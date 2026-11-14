@@ -23,6 +23,7 @@ static method6_fn orig_080 = 0;
 static int inside_dsgnfrm = 0;
 static int create_formdocument = 0;
 static int proxy_formdocument_factory = 0;
+static void *native_customform_factory = 0;
 static void *formdocument_factory_vtable_proxy[7];
 static void **formdocument_factory_original_vtable = 0;
 static void *formdocument_factory_original_create_ptr = 0;
@@ -273,6 +274,10 @@ static int is_formdocument_guid(uintptr_t value) {
         return 0;
     }
     const Guid *g = (const Guid *)value;
+    if (getenv("OOF_NATIVE_COMMANDS")) {
+        return g->a == 0xd5ca80b3u && g->b == 0x5363u && g->c == 0x41a9u &&
+               memcmp(g->d, (unsigned char[]){0xb7,0x1b,0x99,0xbd,0x9b,0x17,0xf3,0x5a}, 8) == 0;
+    }
     return g->a == 0xa3f2959bu && g->b == 0x9763u && g->c == 0x43d6u &&
            g->d[0] == 0x90 && g->d[1] == 0x9d && g->d[2] == 0x1a &&
            g->d[3] == 0x37 && g->d[4] == 0xc1 && g->d[5] == 0x7d &&
@@ -359,11 +364,269 @@ static void try_create_formdocument(uintptr_t class_guid, uintptr_t factory_valu
     }
 }
 
+/* ABI и адрес инициализации проверяются только для закрепленной сборки 8.5.
+ * Реальные core::Value, IContext и IPersist используются внутри Designer.
+ * Новый сохраняемый CustomForm не вызывает Load. EPF-носитель пока нужен
+ * стенду для получения штатного StreamOutPersistenceStorage.
+ */
+static const Guid IID_Persist = {
+    0x45b81b41u,0x9540u,0x11d4u,{
+        0x94,0x27,0x00,0x80,0x48,0xda,0x11,0xf9
+    }
+};
+typedef uintptr_t (*query_fn)(void *,const Guid *,void **);
+typedef struct PersistProxy {
+    void *object;
+    void *slots[8];
+    method6_fn save,load;
+} PersistProxy;
+static PersistProxy persist_proxies[256];
+static unsigned persist_count=0;
+static const Guid native_context_iid={
+    0xfd7b6cc2u,0xdc8eu,0x11d2u,{
+        0xb8,0xd0,0x00,0x80,0x48,0xda,0x03,0x35
+    }
+};
+static void *value_context(void *value){
+    void *object=*(void **)((char *)value+8),*ctx=0;
+    if(!object||((query_fn)(*(void ***)object)[0])(object,&native_context_iid,&ctx)||!ctx)abort();
+    return ctx;
+}
+static uint32_t command_count(FILE *f){
+    uint32_t n;
+    if(fread(&n,4,1,f)!=1||n>100000)abort();
+    return n;
+}
+static uint16_t *command_text(FILE *f){
+    uint32_t n=command_count(f);
+    if(n%2)abort();
+    uint16_t *s=calloc(1,n+2);
+    if(!s||fread(s,1,n,f)!=n)abort();
+    return s;
+}
+static int native_prop(void *ctx,const uint16_t *name){
+    void **v=*(void ***)ctx;
+    int n=((int(*)(void *))v[3])(ctx);
+    for(int i=0;i<n;i++){
+        const uint16_t *p=((const uint16_t *(*)(void *,int,int))v[4])(ctx,i,0);
+        int z=0;
+        while(p&&p[z]&&p[z]==name[z])z++;
+        if(p&&!p[z]&&!name[z])return i;
+    }
+    return -1;
+}
+static void build_native_xml(void *self,int edit){
+    const char *path=getenv("OOF_NATIVE_COMMANDS");
+    if(!path)return;
+    FILE *f=fopen(path,"rb");
+    if(!f)abort();
+    void(*init)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ev");
+    void(*text_init)(void *,const uint16_t *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1EPKDs");
+    void(*bool_init)(void *,unsigned char)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Eb");
+    void(*int_init)(void *,int)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ei");
+    void(*destroy)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
+    void(*type_init)(void *,const uint16_t *)=dlsym(RTLD_DEFAULT,"_ZN4core4TypeC1EPKDs");
+    void *(*type_value)(void *)=dlsym(RTLD_DEFAULT,"_ZNK4core4Type13getITypeValueEv");
+    void(*object_init)(void *,void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1EPNS_6IValueE");
+    void(*type_destroy)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core4TypeD1Ev");
+    unsigned char(*eq_text)(void *,const uint16_t *)=dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEPKDs");
+    unsigned char(*eq_bool)(void *,unsigned char)=dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEb");
+    unsigned char(*eq_int)(void *,int)=dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEi");
+    if(!init||!text_init||!bool_init||!int_init||!destroy||!type_init||!type_value||!object_init||!type_destroy||!eq_text||!eq_bool||!eq_int)abort();
+    void *root=0;
+    if(((query_fn)(*(void ***)self)[0])(self,&native_context_iid,&root)||!root)abort();
+    void **rv=*(void ***)root;
+    _Alignas(16) unsigned char collection[32];
+    init(collection);
+    ((void(*)(void *,int,void *))rv[17])(root,0,collection);
+    void *controls=value_context(collection);
+    void **cv=*(void ***)controls;
+    uint32_t count=command_count(f),properties=0;
+    if(count<2)abort();
+    for(uint32_t r=0;r<count;r++){
+        uint16_t *typ=command_text(f),*name=command_text(f);
+        uint32_t np=command_count(f);
+        void *target=root;
+        _Alignas(16) unsigned char result[32];
+        init(result);
+        if(typ[0]=='@'){
+            ((void(*)(void *,int,void *))rv[17])(root,1,result);
+            target=value_context(result);
+        } else if(typ[0]){
+            _Alignas(16) unsigned char type[32],args[4][32];
+            for(int a=0;a<4;a++)init(args[a]);
+            if(edit){
+                destroy(args[0]);
+                type_init(type,typ);
+                object_init(args[0],type_value(type));
+                destroy(args[1]);
+                text_init(args[1],name);
+                destroy(args[2]);
+                bool_init(args[2],1);
+            } else {
+                destroy(args[0]);
+                text_init(args[0],name);
+            }
+            void *argp[]={
+                args[0],args[1],args[2],args[3]
+            };
+            int n=edit?4:1;
+            struct{
+                void **begin,**end,**capacity;
+            }
+            vec={
+                argp,argp+n,argp+n
+            };
+            ((void(*)(void *,int,void *,void *))cv[19])(controls,edit?1:5,result,&vec);
+            target=value_context(result);
+            for(int a=0;a<4;a++)destroy(args[a]);
+            if(edit)type_destroy(type);
+        }
+        void **tv=*(void ***)target;
+        for(uint32_t q=0;q<np;q++){
+            uint16_t *key=command_text(f),*kind=command_text(f),*text=command_text(f);
+            int id=native_prop(target,key);
+            if(id<0||!((unsigned char(*)(void *,int))tv[5])(target,id)||(edit&&!((unsigned char(*)(void *,int))tv[6])(target,id))){
+                fprintf(stderr,"OOF_NATIVE_XML unsupported record=%u property=%u\n",r,q);
+                abort();
+            }
+            _Alignas(16) unsigned char value[32],actual[32];
+            if(kind[0]=='s')text_init(value,text);
+            else if(kind[0]=='b')bool_init(value,text[0]=='t');
+            else if(kind[0]=='i'){
+                char number[80]={
+                    0
+                };
+                int z=0;
+                while(text[z]&&z<79){
+                    number[z]=text[z];
+                    z++;
+                }
+                int_init(value,atoi(number));
+            } else abort();
+            if(edit)((void(*)(void *,int,const void *))tv[18])(target,id,value);
+            init(actual);
+            ((void(*)(void *,int,void *))tv[17])(target,id,actual);
+            char number_check[80]={
+                0
+            };
+            for(int z=0;text[z]&&z<79;z++)number_check[z]=text[z];
+            if(!(kind[0]=='s'?eq_text(actual,text):kind[0]=='b'?eq_bool(actual,text[0]=='t'):eq_int(actual,atoi(number_check)))){
+                fprintf(stderr,"OOF_NATIVE_XML mismatch record=%u property=%u\n",r,q);
+                abort();
+            }
+            destroy(actual);
+            destroy(value);
+            free(key);
+            free(kind);
+            free(text);
+            properties++;
+        }
+        if(target!=root)((release_fn)tv[2])(target);
+        destroy(result);
+        free(typ);
+        free(name);
+    }
+    if(fgetc(f)!=EOF)abort();
+    fclose(f);
+    _Alignas(16) unsigned char total[32];
+    init(total);
+    void *unused=0;
+    struct{
+        void **b,**e,**c;
+    }
+    empty={
+        &unused,&unused,&unused
+    };
+    ((void(*)(void *,int,void *,void *))cv[19])(controls,0,total,&empty);
+    if(!eq_int(total,count-2))abort();
+    destroy(total);
+    ((release_fn)cv[2])(controls);
+    destroy(collection);
+    ((release_fn)rv[2])(root);
+    fprintf(stderr,"OOF_NATIVE_XML mode=%s objects=%u properties=%u controls=%u verified=yes\n",edit?"build":"cold",count,properties,count-2);
+}
+static uintptr_t persist_call(int is_load,void *self,uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t d,uintptr_t e) {
+    PersistProxy *p=0;
+    for(unsigned i=0;i<persist_count;i++) if(persist_proxies[i].object==self && *(void ***)self==persist_proxies[i].slots+2){
+        p=&persist_proxies[i];
+        break;
+    }
+    if(!p){
+        fprintf(stderr,"OOF_PERSIST_PROXY_MISSING\n");
+        abort();
+    }
+    uintptr_t result;
+    if(!is_load && getenv("OOF_NATIVE_FRESH") && native_customform_factory) {
+        void *fresh=0;
+        create_instance_fn create=(create_instance_fn)formdocument_factory_original_create_ptr;
+        uintptr_t hr=create(native_customform_factory,0,&IID_Persist,&fresh);
+        fprintf(stderr,"OOF_NATIVE_FRESH create_hr=0x%lx created=%d\n",(unsigned long)hr,fresh!=0);
+        if(hr || !fresh)abort();
+        void **fresh_vt=*(void ***)fresh;
+        void *root=(char *)fresh+(intptr_t)fresh_vt[-2];
+        Dl_info native_module={
+            0
+        };
+        if(!dladdr((void *)p->load,&native_module)||!native_module.dli_fbase ||
+        (uintptr_t)p->load-(uintptr_t)native_module.dli_fbase != 0x28b7480)abort();
+        static const Guid extension={
+            0x09ccdc77u,0xea1au,0x4a6du,{
+                0xab,0x1c,0x34,0x35,0xea,0xda,0x24,0x33
+            }
+        };
+        unsigned char initialized=((unsigned char(*)(void *,const Guid *))((char *)native_module.dli_fbase+0x34833c0))(root,&extension);
+        fprintf(stderr,"OOF_NATIVE_ROOT_INIT result=%u state=%d\n",initialized,*(void **)((char *)root+0x1c0)!=0);
+        if(!initialized)abort();
+        build_native_xml(fresh,1);
+        void **fv=*(void ***)fresh;
+        result=((method6_fn)fv[4])(fresh,a,b,c,d,e);
+        fprintf(stderr,"OOF_NATIVE_FRESH saved=yes\n");
+        ((release_fn)fv[2])(fresh);
+    } else result=(is_load?p->load:p->save)(self,a,b,c,d,e);
+    if(is_load && getenv("OOF_NATIVE_COLD"))build_native_xml(self,0);
+    return result;
+}
+static uintptr_t persist_save(void *s,uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t d,uintptr_t e){
+    return persist_call(0,s,a,b,c,d,e);
+}
+static uintptr_t persist_load(void *s,uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t d,uintptr_t e){
+    return persist_call(1,s,a,b,c,d,e);
+}
+static void install_persist(void *object) {
+    if(!object || persist_count==256)return;
+    refresh_readable_ranges();
+    void **vt=*(void ***)object;
+    void *p=0;
+    uintptr_t hr=((query_fn)vt[0])(object,&IID_Persist,&p);
+    if(hr || !p){
+        fprintf(stderr,"OOF_PERSIST_QI_FAILED hr=%lu\n",(unsigned long)hr);
+        return;
+    }
+    vt=*(void ***)p;
+    PersistProxy *proxy=&persist_proxies[persist_count++];
+    proxy->object=p;
+    memcpy(proxy->slots,vt-2,sizeof proxy->slots);
+    proxy->save=(method6_fn)vt[4];
+    proxy->load=(method6_fn)vt[5];
+    proxy->slots[6]=(void *)persist_save;
+    proxy->slots[7]=(void *)persist_load;
+    *(void ***)p=proxy->slots+2;
+    fprintf(stderr,"OOF_PERSIST_INSTALLED ordinal=%u\n",persist_count);
+    Dl_info di={
+        0
+    };
+    if(dladdr((void *)proxy->load,&di)&&di.dli_fbase)
+    fprintf(stderr,"OOF_NATIVE_PERSIST_BODY load=0x%lx save=0x%lx\n",(unsigned long)((uintptr_t)proxy->load-(uintptr_t)di.dli_fbase),(unsigned long)((uintptr_t)proxy->save-(uintptr_t)di.dli_fbase));
+    ((release_fn)vt[2])(p);
+}
+
 static uintptr_t hook_formdocument_create(void *factory, void *outer, const Guid *iid, void **out) {
     create_instance_fn original_create = (create_instance_fn)formdocument_factory_original_create_ptr;
     uintptr_t hr = original_create
                        ? original_create(factory, outer, iid, out)
                        : 0xffffffffu;
+    if(hr==0 && getenv("OOF_NATIVE_COMMANDS"))install_persist(out?*out:0);
     char iid_buf[64];
     char buf[1400];
     guid_text((uintptr_t)iid, iid_buf, sizeof(iid_buf));
@@ -386,6 +649,7 @@ static void install_formdocument_factory_proxy(uintptr_t class_guid, uintptr_t f
     if (!proxy_formdocument_factory || !is_formdocument_guid(class_guid) || !factory_value) {
         return;
     }
+    if(getenv("OOF_NATIVE_COMMANDS"))native_customform_factory=(void *)factory_value;
     uintptr_t vtable_value = 0;
     if (!readable_bytes(factory_value, sizeof(vtable_value))) {
         return;
@@ -454,11 +718,11 @@ static void log_method(const char *slot, void *self, uintptr_t a, uintptr_t b,
 
 static uintptr_t hook_060(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e) {
     if (inside_dsgnfrm) {
-        log_method("060", self, a, b, c, d, e);
+        if(!getenv("OOF_NATIVE_COMMANDS"))log_method("060", self, a, b, c, d, e);
     }
     uintptr_t result = orig_060 ? orig_060(self, a, b, c, d, e) : 0;
     if (inside_dsgnfrm) {
-        log_factory_rtti(a, b);
+        if(!getenv("OOF_NATIVE_COMMANDS"))log_factory_rtti(a, b);
         install_formdocument_factory_proxy(a, b);
         try_create_formdocument(a, b);
     }
@@ -467,14 +731,14 @@ static uintptr_t hook_060(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uin
 
 static uintptr_t hook_070(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e) {
     if (inside_dsgnfrm) {
-        log_method("070", self, a, b, c, d, e);
+        if(!getenv("OOF_NATIVE_COMMANDS"))log_method("070", self, a, b, c, d, e);
     }
     return orig_070 ? orig_070(self, a, b, c, d, e) : 0;
 }
 
 static uintptr_t hook_080(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e) {
     if (inside_dsgnfrm) {
-        log_method("080", self, a, b, c, d, e);
+        if(!getenv("OOF_NATIVE_COMMANDS"))log_method("080", self, a, b, c, d, e);
     }
     return orig_080 ? orig_080(self, a, b, c, d, e) : 0;
 }
@@ -485,7 +749,7 @@ static int module_is_dsgnfrm(void *module) {
     }
     void *vptr = *(void **)module;
     const char *obj = obj_name_for(vptr);
-    return strstr(obj, "dsgnfrm.so") != 0;
+    return strstr(obj, getenv("OOF_NATIVE_COMMANDS") ? "frame.so" : "dsgnfrm.so") != 0;
 }
 
 void oof_register_all(void *self, void *process, void *registrar)
