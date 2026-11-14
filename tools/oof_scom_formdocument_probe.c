@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <math.h>
+#include <locale.h>
+extern void native_failure(void);
+extern int native_try(void (*)(void *),void *);
 
 typedef struct Range {
     uintptr_t start;
@@ -366,8 +370,8 @@ static void try_create_formdocument(uintptr_t class_guid, uintptr_t factory_valu
 
 /* ABI и адрес инициализации проверяются только для закрепленной сборки 8.5.
  * Реальные core::Value, IContext и IPersist используются внутри Designer.
- * Новый сохраняемый CustomForm не вызывает Load. EPF-носитель пока нужен
- * стенду для получения штатного StreamOutPersistenceStorage.
+ * Новый сохраняемый CustomForm не вызывает Load. Native StreamOutPersistenceStorage
+ * создаётся отдельно и работает с native memory file, без EPF-носителя.
  */
 static const Guid IID_Persist = {
     0x45b81b41u,0x9540u,0x11d4u,{
@@ -389,19 +393,19 @@ static const Guid native_context_iid={
 };
 static void *value_context(void *value){
     void *object=*(void **)((char *)value+8),*ctx=0;
-    if(!object||((query_fn)(*(void ***)object)[0])(object,&native_context_iid,&ctx)||!ctx)abort();
+    if(!object||((query_fn)(*(void ***)object)[0])(object,&native_context_iid,&ctx)||!ctx)native_failure();
     return ctx;
 }
 static uint32_t command_count(FILE *f){
     uint32_t n;
-    if(fread(&n,4,1,f)!=1||n>100000)abort();
+    if(fread(&n,4,1,f)!=1||n>100000)native_failure();
     return n;
 }
 static uint16_t *command_text(FILE *f){
     uint32_t n=command_count(f);
-    if(n%2)abort();
+    if(n%2)native_failure();
     uint16_t *s=calloc(1,n+2);
-    if(!s||fread(s,1,n,f)!=n)abort();
+    if(!s||fread(s,1,n,f)!=n)native_failure();
     return s;
 }
 static int native_prop(void *ctx,const uint16_t *name){
@@ -415,11 +419,110 @@ static int native_prop(void *ctx,const uint16_t *name){
     }
     return -1;
 }
+static void read_native_value(FILE *input,void *output,unsigned depth){
+    if(depth>32)native_failure();
+    uint16_t *kind=command_text(input),*text=command_text(input);
+    void(*init)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ev");
+    void(*string)(void *,const uint16_t *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1EPKDs");
+    void(*boolean)(void *,unsigned char)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Eb");
+    void(*integer)(void *,int)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ei");
+    void(*number)(void *,double)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ed");
+    void(*destroy)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
+    if(!init||!string||!boolean||!integer||!number||!destroy)native_failure();
+    if(kind[0]=='s'&&!kind[1])string(output,text);
+    else if(kind[0]=='b'&&!kind[1]){
+        if(!((text[0]=='t'&&text[1]=='r'&&text[2]=='u'&&text[3]=='e'&&!text[4])||(text[0]=='f'&&text[1]=='a'&&text[2]=='l'&&text[3]=='s'&&text[4]=='e'&&!text[5])))native_failure();
+        boolean(output,text[0]=='t');
+    } else if((kind[0]=='i'||kind[0]=='n')&&!kind[1]){
+        char buffer[100]={
+            0
+        };
+        int z=0;
+        while(text[z]&&z<99){
+            if(text[z]>127)native_failure();
+            buffer[z]=text[z];
+            z++;
+        }
+        if(text[z])native_failure();
+        char *end=0;
+        if(kind[0]=='i'){
+            long v=strtol(buffer,&end,10);
+            if(!end||end==buffer||*end||v<INT32_MIN||v>INT32_MAX)native_failure();
+            integer(output,(int)v);
+        } else{
+            static locale_t numeric_locale=0;
+            if(!numeric_locale)numeric_locale=newlocale(LC_NUMERIC_MASK,"C",0);
+            if(!numeric_locale)native_failure();
+            double v=strtod_l(buffer,&end,numeric_locale);
+            if(!end||end==buffer||*end||!isfinite(v))native_failure();
+            number(output,v);
+        }
+    } else if(kind[0]=='u'&&!kind[1]){
+        if(text[0])native_failure();
+        init(output);
+    } else if((kind[0]=='o'||kind[0]=='d'||kind[0]=='e')&&!kind[1]){
+        void(*type_init)(void *,const uint16_t *)=dlsym(RTLD_DEFAULT,"_ZN4core4TypeC1EPKDs");
+        void(*type_destroy)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core4TypeD1Ev");
+        void(*wrap)(void *,void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1EPNS_6IValueE");
+        if(!type_init||!type_destroy||!wrap)native_failure();
+        _Alignas(16) unsigned char type[32];
+        type_init(type,text);
+        void *typ=*(void **)type;
+        void **v=*(void ***)typ;
+        void *value=0;
+        if(kind[0]=='e'){
+            uint16_t *member=command_text(input);
+            void *factory=0,*context=0;
+            ((void(*)(void **,void *))v[13])(&factory,typ);
+            if(!factory||((query_fn)(*(void ***)factory)[0])(factory,&native_context_iid,&context)||!context)native_failure();
+            void **cv=*(void ***)context;
+            int id=native_prop(context,member);
+            if(id<0)native_failure();
+            init(output);
+            ((void(*)(void *,int,void *))cv[17])(context,id,output);
+            ((release_fn)cv[2])(context);
+            ((release_fn)(*(void ***)factory)[2])(factory);
+            type_destroy(type);
+            free(member);
+            free(kind);
+            free(text);
+            return;
+        }
+        if(kind[0]=='d')((void(*)(void **,void *))v[9])(&value,typ);
+        else {
+            uint32_t count=command_count(input);
+            if(count>64||!((unsigned char(*)(void *,unsigned))v[10])(typ,count))native_failure();
+            _Alignas(16) unsigned char args[64][32];
+            void *pointers[64];
+            for(uint32_t i=0;i<count;i++){
+                read_native_value(input,args[i],depth+1);
+                pointers[i]=args[i];
+            }
+            struct{
+                void **begin,**end,**capacity;
+            }
+            vec={
+                pointers,pointers+count,pointers+count
+            };
+            ((void(*)(void **,void *,void *))v[11])(&value,typ,&vec);
+            for(uint32_t i=0;i<count;i++)destroy(args[i]);
+        }
+        if(!value)native_failure();
+        wrap(output,value);
+        ((release_fn)(*(void ***)value)[2])(value);
+        type_destroy(type);
+    } else{
+        fprintf(stderr,"OOF_NATIVE_VALUE unsupported_kind\n");
+        native_failure();
+    }
+    free(kind);
+    free(text);
+}
 static void build_native_xml(void *self,int edit){
     const char *path=getenv("OOF_NATIVE_COMMANDS");
     if(!path)return;
     FILE *f=fopen(path,"rb");
-    if(!f)abort();
+    if(!f)native_failure();
     void(*init)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ev");
     void(*text_init)(void *,const uint16_t *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1EPKDs");
     void(*bool_init)(void *,unsigned char)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Eb");
@@ -429,12 +532,10 @@ static void build_native_xml(void *self,int edit){
     void *(*type_value)(void *)=dlsym(RTLD_DEFAULT,"_ZNK4core4Type13getITypeValueEv");
     void(*object_init)(void *,void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1EPNS_6IValueE");
     void(*type_destroy)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core4TypeD1Ev");
-    unsigned char(*eq_text)(void *,const uint16_t *)=dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEPKDs");
-    unsigned char(*eq_bool)(void *,unsigned char)=dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEb");
     unsigned char(*eq_int)(void *,int)=dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEi");
-    if(!init||!text_init||!bool_init||!int_init||!destroy||!type_init||!type_value||!object_init||!type_destroy||!eq_text||!eq_bool||!eq_int)abort();
+    if(!init||!text_init||!bool_init||!int_init||!destroy||!type_init||!type_value||!object_init||!type_destroy||!eq_int)native_failure();
     void *root=0;
-    if(((query_fn)(*(void ***)self)[0])(self,&native_context_iid,&root)||!root)abort();
+    if(((query_fn)(*(void ***)self)[0])(self,&native_context_iid,&root)||!root)native_failure();
     void **rv=*(void ***)root;
     _Alignas(16) unsigned char collection[32];
     init(collection);
@@ -442,7 +543,7 @@ static void build_native_xml(void *self,int edit){
     void *controls=value_context(collection);
     void **cv=*(void ***)controls;
     uint32_t count=command_count(f),properties=0;
-    if(count<2)abort();
+    if(count<2)native_failure();
     for(uint32_t r=0;r<count;r++){
         uint16_t *typ=command_text(f),*name=command_text(f);
         uint32_t np=command_count(f);
@@ -484,42 +585,25 @@ static void build_native_xml(void *self,int edit){
         }
         void **tv=*(void ***)target;
         for(uint32_t q=0;q<np;q++){
-            uint16_t *key=command_text(f),*kind=command_text(f),*text=command_text(f);
+            uint16_t *key=command_text(f);
             int id=native_prop(target,key);
             if(id<0||!((unsigned char(*)(void *,int))tv[5])(target,id)||(edit&&!((unsigned char(*)(void *,int))tv[6])(target,id))){
                 fprintf(stderr,"OOF_NATIVE_XML unsupported record=%u property=%u\n",r,q);
-                abort();
+                native_failure();
             }
             _Alignas(16) unsigned char value[32],actual[32];
-            if(kind[0]=='s')text_init(value,text);
-            else if(kind[0]=='b')bool_init(value,text[0]=='t');
-            else if(kind[0]=='i'){
-                char number[80]={
-                    0
-                };
-                int z=0;
-                while(text[z]&&z<79){
-                    number[z]=text[z];
-                    z++;
-                }
-                int_init(value,atoi(number));
-            } else abort();
+            read_native_value(f,value,0);
             if(edit)((void(*)(void *,int,const void *))tv[18])(target,id,value);
             init(actual);
-            ((void(*)(void *,int,void *))tv[17])(target,id,actual);
-            char number_check[80]={
-                0
-            };
-            for(int z=0;text[z]&&z<79;z++)number_check[z]=text[z];
-            if(!(kind[0]=='s'?eq_text(actual,text):kind[0]=='b'?eq_bool(actual,text[0]=='t'):eq_int(actual,atoi(number_check)))){
+            if(!edit)((void(*)(void *,int,void *))tv[17])(target,id,actual);
+            unsigned char(*equals)(void *,void *)=dlsym(RTLD_DEFAULT,"_ZNK4core5Value8equalsToERKNS_12GenericValueE");
+            if(!equals||(!edit&&!equals(actual,value))){
                 fprintf(stderr,"OOF_NATIVE_XML mismatch record=%u property=%u\n",r,q);
-                abort();
+                native_failure();
             }
             destroy(actual);
             destroy(value);
             free(key);
-            free(kind);
-            free(text);
             properties++;
         }
         if(target!=root)((release_fn)tv[2])(target);
@@ -527,7 +611,7 @@ static void build_native_xml(void *self,int edit){
         free(typ);
         free(name);
     }
-    if(fgetc(f)!=EOF)abort();
+    if(fgetc(f)!=EOF)native_failure();
     fclose(f);
     _Alignas(16) unsigned char total[32];
     init(total);
@@ -539,12 +623,15 @@ static void build_native_xml(void *self,int edit){
         &unused,&unused,&unused
     };
     ((void(*)(void *,int,void *,void *))cv[19])(controls,0,total,&empty);
-    if(!eq_int(total,count-2))abort();
+    if(!eq_int(total,count-2))native_failure();
     destroy(total);
     ((release_fn)cv[2])(controls);
     destroy(collection);
     ((release_fn)rv[2])(root);
-    fprintf(stderr,"OOF_NATIVE_XML mode=%s objects=%u properties=%u controls=%u verified=yes\n",edit?"build":"cold",count,properties,count-2);
+    fprintf(stderr,"OOF_NATIVE_XML mode=%s objects=%u properties=%u controls=%u %s=yes\n",edit?"build":"cold",count,properties,count-2,edit?"applied":"verified");
+}
+static void verify_native_xml(void *self) {
+    build_native_xml(self,0);
 }
 static uintptr_t persist_call(int is_load,void *self,uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t d,uintptr_t e) {
     PersistProxy *p=0;
@@ -554,37 +641,11 @@ static uintptr_t persist_call(int is_load,void *self,uintptr_t a,uintptr_t b,uin
     }
     if(!p){
         fprintf(stderr,"OOF_PERSIST_PROXY_MISSING\n");
-        abort();
+        native_failure();
     }
     uintptr_t result;
-    if(!is_load && getenv("OOF_NATIVE_FRESH") && native_customform_factory) {
-        void *fresh=0;
-        create_instance_fn create=(create_instance_fn)formdocument_factory_original_create_ptr;
-        uintptr_t hr=create(native_customform_factory,0,&IID_Persist,&fresh);
-        fprintf(stderr,"OOF_NATIVE_FRESH create_hr=0x%lx created=%d\n",(unsigned long)hr,fresh!=0);
-        if(hr || !fresh)abort();
-        void **fresh_vt=*(void ***)fresh;
-        void *root=(char *)fresh+(intptr_t)fresh_vt[-2];
-        Dl_info native_module={
-            0
-        };
-        if(!dladdr((void *)p->load,&native_module)||!native_module.dli_fbase ||
-        (uintptr_t)p->load-(uintptr_t)native_module.dli_fbase != 0x28b7480)abort();
-        static const Guid extension={
-            0x09ccdc77u,0xea1au,0x4a6du,{
-                0xab,0x1c,0x34,0x35,0xea,0xda,0x24,0x33
-            }
-        };
-        unsigned char initialized=((unsigned char(*)(void *,const Guid *))((char *)native_module.dli_fbase+0x34833c0))(root,&extension);
-        fprintf(stderr,"OOF_NATIVE_ROOT_INIT result=%u state=%d\n",initialized,*(void **)((char *)root+0x1c0)!=0);
-        if(!initialized)abort();
-        build_native_xml(fresh,1);
-        void **fv=*(void ***)fresh;
-        result=((method6_fn)fv[4])(fresh,a,b,c,d,e);
-        fprintf(stderr,"OOF_NATIVE_FRESH saved=yes\n");
-        ((release_fn)fv[2])(fresh);
-    } else result=(is_load?p->load:p->save)(self,a,b,c,d,e);
-    if(is_load && getenv("OOF_NATIVE_COLD"))build_native_xml(self,0);
+    result=(is_load?p->load:p->save)(self,a,b,c,d,e);
+    if(is_load && getenv("OOF_NATIVE_COLD") && native_try(verify_native_xml,self))_exit(1);
     return result;
 }
 static uintptr_t persist_save(void *s,uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t d,uintptr_t e){
@@ -619,6 +680,86 @@ static void install_persist(void *object) {
     if(dladdr((void *)proxy->load,&di)&&di.dli_fbase)
     fprintf(stderr,"OOF_NATIVE_PERSIST_BODY load=0x%lx save=0x%lx\n",(unsigned long)((uintptr_t)proxy->load-(uintptr_t)di.dli_fbase),(unsigned long)((uintptr_t)proxy->save-(uintptr_t)di.dli_fbase));
     ((release_fn)vt[2])(p);
+}
+static int standalone_completed=0;
+static void standalone_action(void *unused){
+    (void)unused;
+    if(!getenv("OOF_NATIVE_OUTPUT"))return;
+    void *fresh=0;
+    uintptr_t hr=((create_instance_fn)formdocument_factory_original_create_ptr)(native_customform_factory,0,&IID_Persist,&fresh);
+    if(hr)fprintf(stderr,"OOF_STANDALONE create_failed hr=%lu\n",(unsigned long)hr);
+    if(hr||!fresh)native_failure();
+    void **fv=*(void ***)fresh;
+    void *root=(char *)fresh+(intptr_t)fv[-2];
+    Dl_info module={
+        0
+    };
+    if(!dladdr(fv[5],&module)||!module.dli_fbase||(uintptr_t)fv[5]-(uintptr_t)module.dli_fbase!=0x28b7480)native_failure();
+    static const Guid panel_type={
+        0x09ccdc77,0xea1a,0x4a6d,{
+            0xab,0x1c,0x34,0x35,0xea,0xda,0x24,0x33
+        }
+    };
+    unsigned char ok=((unsigned char(*)(void *,const Guid *))((char *)module.dli_fbase+0x34833c0))(root,&panel_type);
+    if(!ok){
+        fprintf(stderr,"OOF_STANDALONE not_ready\n");
+        ((release_fn)fv[2])(fresh);
+        native_failure();
+    }
+    fprintf(stderr,"OOF_STANDALONE initialized=%u\n",ok);
+    build_native_xml(fresh,1);
+    void *create_mem_symbol=dlsym(RTLD_DEFAULT,"_ZN4core18create_memory_fileEm");
+    Dl_info core={
+        0
+    };
+    if(!create_mem_symbol||!dladdr(create_mem_symbol,&core)||!core.dli_fbase)native_failure();
+    void *file=0;
+    ((void(*)(void **,size_t))create_mem_symbol)(&file,0);
+    if(!file)native_failure();
+    static const Guid iid_out={
+        0x24865123,0xab36,0x11d4,{
+            0xb9,0xa4,0x00,0x80,0x48,0xda,0x03,0x34
+        }
+    };
+    static const Guid iid_init={
+        0x86eb9cd0,0xffa0,0x4e4c,{
+            0x81,0x34,0x05,0xdc,0xf5,0x7c,0x25,0x3c
+        }
+    };
+    void *storage=0,*initializer=0;
+    uintptr_t storage_hr=((uintptr_t(*)(void *,const Guid *,void **))((char *)core.dli_fbase+0x858da0))(0,&iid_out,&storage);
+    if(storage_hr||!storage||((query_fn)(*(void ***)storage)[0])(storage,&iid_init,&initializer)||!initializer)native_failure();
+    ((void(*)(void *,void *))(*(void ***)initializer)[3])(initializer,file);
+    fprintf(stderr,"OOF_STANDALONE before_native_storage_save\n");
+    ((method6_fn)fv[4])(fresh,(uintptr_t)storage,0,0,0,0);
+    fprintf(stderr,"OOF_STANDALONE after_native_storage_save\n");
+    ((release_fn)(*(void ***)initializer)[2])(initializer);
+    ((release_fn)(*(void ***)storage)[2])(storage);
+    void **file_vt=*(void ***)file;
+    ((uint64_t(*)(void *,int64_t,int))file_vt[7])(file,0,1);
+    FILE *output=fopen(getenv("OOF_NATIVE_OUTPUT"),"wb");
+    if(!output)native_failure();
+    unsigned char buffer[16384];
+    size_t total=0;
+    for(;;){
+        size_t count=((size_t(*)(void *,void *,size_t))file_vt[4])(file,buffer,sizeof buffer);
+        if(!count)break;
+        total+=count;
+        if(total>64*1024*1024||count>sizeof buffer||fwrite(buffer,1,count,output)!=count)native_failure();
+    }
+    if(!total)native_failure();
+    fclose(output);
+    ((release_fn)file_vt[2])(file);
+    ((release_fn)fv[2])(fresh);
+    fprintf(stderr,"OOF_STANDALONE native_storage_bytes=%zu\n",total);
+    standalone_completed=1;
+    fprintf(stderr,"OOF_STANDALONE saved=yes source_bin=no\n");
+}
+static void standalone_save(void) {
+    if (standalone_completed) return;
+    const int failed = native_try(standalone_action, 0);
+    standalone_completed = 1;
+    if (failed) _exit(1);
 }
 
 static uintptr_t hook_formdocument_create(void *factory, void *outer, const Guid *iid, void **out) {
@@ -763,6 +904,7 @@ void oof_register_all(void *self, void *process, void *registrar) {
 
     if (!module_is_dsgnfrm(self) || !registrar) {
         fn(self, process, registrar);
+        if(self){const char *owner=obj_name_for(*(void **)self);const char *n=strrchr(owner,'/');(void)n;if(strstr(owner,"devtool.so")){if(getenv("OOF_NATIVE_OUTPUT"))standalone_save();}}
         return;
     }
 
@@ -792,6 +934,7 @@ void oof_register_all(void *self, void *process, void *registrar) {
     fn(self, process, registrar);
     inside_dsgnfrm = 0;
     *(void ***)registrar = saved;
+
 
     n = snprintf(buf, sizeof(buf), "OOF_REGISTRAR_PROXY_DONE module=%p registrar=%p\n", self, registrar);
     if (n > 0) {
