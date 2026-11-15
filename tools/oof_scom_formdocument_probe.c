@@ -419,7 +419,7 @@ static int native_prop(void *ctx,const uint16_t *name){
     }
     return -1;
 }
-static void read_native_value(FILE *input,void *output,unsigned depth){
+static void read_native_value(FILE *input,void *output,unsigned depth,int *position_value){
     if(depth>32)native_failure();
     uint16_t *kind=command_text(input),*text=command_text(input);
     void(*init)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ev");
@@ -429,6 +429,7 @@ static void read_native_value(FILE *input,void *output,unsigned depth){
     void(*number)(void *,double)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ed");
     void(*destroy)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
     if(!init||!string||!boolean||!integer||!number||!destroy)native_failure();
+    if(position_value && (kind[0]!='i'||kind[1]))native_failure();
     if(kind[0]=='s'&&!kind[1])string(output,text);
     else if(kind[0]=='b'&&!kind[1]){
         if(!((text[0]=='t'&&text[1]=='r'&&text[2]=='u'&&text[3]=='e'&&!text[4])||(text[0]=='f'&&text[1]=='a'&&text[2]=='l'&&text[3]=='s'&&text[4]=='e'&&!text[5])))native_failure();
@@ -449,6 +450,7 @@ static void read_native_value(FILE *input,void *output,unsigned depth){
             long v=strtol(buffer,&end,10);
             if(!end||end==buffer||*end||v<INT32_MIN||v>INT32_MAX)native_failure();
             integer(output,(int)v);
+            if(position_value)*position_value=(int)v;
         } else{
             static locale_t numeric_locale=0;
             if(!numeric_locale)numeric_locale=newlocale(LC_NUMERIC_MASK,"C",0);
@@ -495,7 +497,7 @@ static void read_native_value(FILE *input,void *output,unsigned depth){
             _Alignas(16) unsigned char args[64][32];
             void *pointers[64];
             for(uint32_t i=0;i<count;i++){
-                read_native_value(input,args[i],depth+1);
+                read_native_value(input,args[i],depth+1,0);
                 pointers[i]=args[i];
             }
             struct{
@@ -517,6 +519,38 @@ static void read_native_value(FILE *input,void *output,unsigned depth){
     }
     free(kind);
     free(text);
+}
+/* Геометрия автора задаётся целиком после остальных свойств. Обычные
+ * сеттеры времени выполнения ограничивают её панелью и минимумом контрола.
+ * Проверенная функция платформы временно включает режим установки позиции,
+ * вызывает виртуальный SetRect и сама восстанавливает режим. Память объекта
+ * здесь не изменяется напрямую. ABI допускается только для закреплённой 8.5.
+ */
+static int native_position_axis(const uint16_t *key){
+    static const char *names[]={"Left","Top","Width","Height"};
+    for(int axis=0;axis<4;axis++){
+        unsigned n=0;
+        while(key[n]&&names[axis][n]&&key[n]==(unsigned char)names[axis][n])n++;
+        if(!key[n]&&!names[axis][n])return axis;
+    }
+    return -1;
+}
+static void *native_position_control(void *context,long rect[4],void **module_base){
+    void **v=*(void ***)context;
+    Dl_info frame={0};
+    if(!dladdr(v[18],&frame)||!frame.dli_fbase||
+       (char*)v[18]-(char*)frame.dli_fbase!=0x284b130)native_failure();
+    void *wrapper=(char*)context+(intptr_t)v[-2];
+    void *common=*(void**)((char*)wrapper+0x80);
+    if(!common)native_failure();
+    void **cv=*(void ***)common;
+    void *control=(char*)common+(intptr_t)cv[-2];
+    void **control_v=*(void ***)control;
+    if((char*)control_v[10]-(char*)frame.dli_fbase!=0x2dd54a0||
+       (char*)control_v[95]-(char*)frame.dli_fbase!=0x2dd7410)native_failure();
+    ((void(*)(long*,void*))control_v[10])(rect,control);
+    *module_base=frame.dli_fbase;
+    return control;
 }
 static void build_native_xml(void *self,int edit){
     const char *path=getenv("OOF_NATIVE_COMMANDS");
@@ -584,6 +618,8 @@ static void build_native_xml(void *self,int edit){
             if(edit)type_destroy(type);
         }
         void **tv=*(void ***)target;
+        void *position_control=0,*position_module=0;
+        long rect[4];
         for(uint32_t q=0;q<np;q++){
             uint16_t *key=command_text(f);
             int id=native_prop(target,key);
@@ -592,8 +628,16 @@ static void build_native_xml(void *self,int edit){
                 native_failure();
             }
             _Alignas(16) unsigned char value[32],actual[32];
-            read_native_value(f,value,0);
-            if(edit)((void(*)(void *,int,const void *))tv[18])(target,id,value);
+            int axis=edit&&r>1?native_position_axis(key):-1;
+            int coordinate=0;
+            read_native_value(f,value,0,axis>=0?&coordinate:0);
+            if(axis>=0){
+                if(!position_control)position_control=native_position_control(target,rect,&position_module);
+                if(axis<2){
+                    rect[axis+2]+=coordinate-rect[axis];
+                    rect[axis]=coordinate;
+                }else rect[axis]=rect[axis-2]+coordinate;
+            }else if(edit)((void(*)(void *,int,const void *))tv[18])(target,id,value);
             init(actual);
             if(!edit)((void(*)(void *,int,void *))tv[17])(target,id,actual);
             unsigned char(*equals)(void *,void *)=dlsym(RTLD_DEFAULT,"_ZNK4core5Value8equalsToERKNS_12GenericValueE");
@@ -605,6 +649,9 @@ static void build_native_xml(void *self,int edit){
             destroy(value);
             free(key);
             properties++;
+        }
+        if(position_control){
+            ((void(*)(void*,const long*))((char*)position_module+0x2dd7530))(position_control,rect);
         }
         if(target!=root)((release_fn)tv[2])(target);
         destroy(result);
