@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Внутренний вход нативного стенда: именованный XML в типизированные вызовы.
 
-Это не формат хранения формы и не замена Form.xml. Составные значения пока
+Это не формат хранения формы и не замена Form.xml. Неподдержанные понятия
 отклоняются до запуска платформы. Исходный Form.bin здесь не читается.
 """
 import argparse
@@ -25,7 +25,9 @@ def compile_commands(source, output):
     scalar_names = {'Caption': 's', 'ToolTip': 's', 'Name': 's',
                     'AutoTitle': 'b', 'Enabled': 'b', 'Visible': 'b',
                     'Width': 'i', 'Height': 'i', 'Left': 'i', 'Top': 'i'}
-    scalar_codecs = {'boolean': 'b', 'integer': 'i', 'string': 's'}
+    scalar_codecs = {'boolean': 'b', 'integer': 'i', 'integer32': 'i',
+                     'string': 's', 'localized-text': 's', 'localized-string': 's',
+                     'decimal': 'n'}
 
     def compound(node):
         attrs = node.attrib
@@ -66,14 +68,49 @@ def compile_commands(source, output):
 
     def properties(obj, descriptor=None):
         names = dict(scalar_names)
+        enums = set()
+        aliases = {}
+        events = {e.get('name'): e.get('apiName') or e.get('name')
+                  for e in descriptor.iter('Event')} if descriptor is not None else {}
         if descriptor is not None:
             for prop in descriptor.iter('Property'):
                 kind = scalar_codecs.get(prop.get('valueCodec'))
+                key = prop.get('name')
+                aliases[key] = prop.get('apiName') or key
                 if kind:
-                    names[prop.get('name')] = kind
+                    names[key] = kind
+                if prop.get('valueCodec') == 'enumeration':
+                    enums.add(key)
         values = []
         seen = set()
         for node in obj:
+            if node.tag == 'Events':
+                if node.attrib or node.tag in seen or (node.text or '').strip():
+                    raise ValueError('Некорректная коллекция Events')
+                seen.add(node.tag)
+                event_names = set()
+                for event in node:
+                    if (event.tag not in events or event.tag in event_names or
+                            set(event.attrib) - {'id'} or (event.tail or '').strip()):
+                        raise ValueError(f'Не поддержано событие: {event.tag}')
+                    event_names.add(event.tag)
+                    if len(event):
+                        if (len(event) != 1 or event[0].tag != 'Action' or
+                                set(event[0].attrib) != {'name'} or len(event[0]) or
+                                (event[0].text or '').strip() or
+                                (event[0].tail or '').strip() or
+                                (event.text or '').strip()):
+                            raise ValueError(f'Не поддержано действие события: {event.tag}')
+                        handler = event[0].get('name')
+                    else:
+                        handler = (event.text or '').strip()
+                    if handler:
+                        if not handler.isidentifier():
+                            raise ValueError(f'Некорректное имя обработчика: {event.tag}')
+                        values.append(('@Event:' + events[event.tag], 'o', ('Action', [('s', handler)])))
+                    else:
+                        values.append(('@Event:' + events[event.tag], 'u', ''))
+                continue
             if obj is root.find('Panel') and node.tag in ('Position', 'Width', 'Height', 'Left', 'Top'):
                 raise ValueError('Геометрия главной Panel не поддержана нативным входом')
             if obj is root and node.tag in ('ChildItems', 'Panel'):
@@ -82,12 +119,20 @@ def compile_commands(source, output):
                 raise ValueError('Не поддержаны атрибуты Position')
             nodes = list(node) if node.tag == 'Position' else [node]
             for value in nodes:
+                if value.tag in enums and set(value.attrib) == {'type', 'member'} and not len(value):
+                    if (value.tag in seen or not value.get('type') or
+                            not value.get('member') or (value.text or '').strip()):
+                        raise ValueError(f'Некорректное перечисление: {value.tag}')
+                    seen.add(value.tag)
+                    values.append((aliases.get(value.tag, value.tag), 'e',
+                                   (value.get('type'), value.get('member'))))
+                    continue
                 if value.attrib and not len(value):
                     if value.tag in seen:
                         raise ValueError(f'Повторное свойство: {value.tag}')
                     kind, recipe = compound(value)
                     seen.add(value.tag)
-                    values.append((value.tag, kind, recipe))
+                    values.append((aliases.get(value.tag, value.tag), kind, recipe))
                     continue
                 if len(value) or value.attrib or value.tag not in names:
                     raise ValueError(f'Не поддержано нативным стендом: {value.tag}')
@@ -102,16 +147,16 @@ def compile_commands(source, output):
                     if not -(2**31) <= number < 2**31:
                         raise ValueError(f'Число вне диапазона: {value.tag}')
                     text = str(number)
-                values.append((value.tag, kind, text))
+                values.append((aliases.get(value.tag, value.tag), kind, text))
         return values
 
-    records = [('', '', properties(root))]
+    records = [('', '', properties(root, palette.find('.//Palette/Form')))]
     panels = root.findall('Panel')
     if panels and panels[0].attrib:
         raise ValueError('Не поддержаны атрибуты главной Panel')
     if len(panels) > 1:
         raise ValueError('Главная Panel должна быть единственной')
-    records.append(('@Panel', '', properties(panels[0]) if panels else []))
+    records.append(('@Panel', '', properties(panels[0], controls.get('Panel')) if panels else []))
     names = set()
     children = root.findall('ChildItems')
     if len(children) > 1:

@@ -1,0 +1,146 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Form ordinaryFormVersion="2.1" name="NativeValues" id="1">
+  <AutoTitle>false</AutoTitle>
+  <Height>600</Height>
+  <Caption>Native values and events</Caption>
+  <Width>600</Width>
+  <Events>
+    <OnClose id="2" />
+    <OnOpen id="1">OnOpenHandler</OnOpen>
+  </Events>
+  <ChildItems>
+    <Button name="Control0" id="2">
+      <Position>
+        <Top>20</Top>
+        <Height>40</Height>
+        <Left>20</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <ToolTip>Control 0</ToolTip>
+      <Events>
+        <Click id="1">Control0Handler</Click>
+      </Events>
+    </Button>
+    <PictureDecoration name="Control2" id="4">
+      <Position>
+        <Top>110</Top>
+        <Height>40</Height>
+        <Left>40</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <ToolTip>Control 2</ToolTip>
+      <Events>
+        <Click id="1">Control2Handler</Click>
+      </Events>
+    </PictureDecoration>
+    <CheckBox name="Control5" id="7">
+      <Position>
+        <Top>245</Top>
+        <Height>40</Height>
+        <Left>70</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <ToolTip>Control 5</ToolTip>
+      <Events>
+        <OnChange id="1">Control5Handler</OnChange>
+      </Events>
+    </CheckBox>
+    <ChoiceField name="Control4" id="6">
+      <Position>
+        <Top>200</Top>
+        <Height>40</Height>
+        <Left>60</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <ToolTip>Control 4</ToolTip>
+      <Events>
+        <StartChoice id="1">Control4Handler</StartChoice>
+      </Events>
+    </ChoiceField>
+    <RadioButton name="Control6" id="8">
+      <Position>
+        <Top>290</Top>
+        <Height>40</Height>
+        <Left>80</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <ToolTip>Control 6</ToolTip>
+      <Events>
+        <OnChange id="1">Control6Handler</OnChange>
+      </Events>
+    </RadioButton>
+    <InputField name="Control3" id="5">
+      <Position>
+        <Top>155</Top>
+        <Height>40</Height>
+        <Left>50</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <ToolTip>Control 3</ToolTip>
+      <Events>
+        <AutoCompleteText id="1">Control3Handler</AutoCompleteText>
+      </Events>
+    </InputField>
+    <ProgressBar name="Control7" id="9">
+      <Position>
+        <Top>335</Top>
+        <Height>40</Height>
+        <Left>90</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <MaxValue>1000</MaxValue>
+      <MinValue>0</MinValue>
+      <ToolTip>Control 7</ToolTip>
+      <Step>25</Step>
+    </ProgressBar>
+    <TrackBar name="Control8" id="10">
+      <Position>
+        <Top>380</Top>
+        <Height>40</Height>
+        <Left>100</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <ToolTip>Control 8</ToolTip>
+      <Events>
+        <OnChange id="1">Control8Handler</OnChange>
+      </Events>
+    </TrackBar>
+    <CalendarField name="Control9" id="11">
+      <Position>
+        <Top>425</Top>
+        <Height>40</Height>
+        <Left>110</Left>
+        <Width>350</Width>
+      </Position>
+      <Enabled>true</Enabled>
+      <ToolTip>Control 9</ToolTip>
+      <SelectionMode type="DateSelectionMode" member="Multiple" />
+      <Events>
+        <Selection id="1">Control9Handler</Selection>
+      </Events>
+    </CalendarField>
+    <LabelDecoration name="Control1" id="3">
+      <Position>
+        <Top>65</Top>
+        <Height>40</Height>
+        <Left>30</Left>
+        <Width>350</Width>
+      </Position>
+      <VerticalAlign type="VerticalAlign" member="Bottom" />
+      <HorizontalAlign type="HorizontalAlign" member="Auto" />
+      <Enabled>true</Enabled>
+      <ToolTip>Control 1</ToolTip>
+      <Events>
+        <Click id="1">Control1Handler</Click>
+      </Events>
+    </LabelDecoration>
+  </ChildItems>
+</Form>

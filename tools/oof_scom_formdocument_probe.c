@@ -419,6 +419,27 @@ static int native_prop(void *ctx,const uint16_t *name){
     }
     return -1;
 }
+static void native_event_action(void *target,const uint16_t *event,void *action,void *result,int edit){
+    void **v=*(void ***)target;
+    const char *wanted=edit?"SetAction":"GetAction";
+    int methods=((int(*)(void*))v[8])(target),id=-1;
+    for(int i=0;i<methods;i++){
+        const uint16_t *name=((const uint16_t*(*)(void*,int,int))v[9])(target,i,0);
+        unsigned n=0;
+        while(name&&name[n]&&wanted[n]&&name[n]==(unsigned char)wanted[n])n++;
+        if(name&&!name[n]&&!wanted[n]){id=i;break;}
+    }
+    if(id<0||((int(*)(void*,int))v[10])(target,id)!=(edit?2:1))native_failure();
+    void(*text_init)(void*,const uint16_t*)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1EPKDs");
+    void(*destroy)(void*)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
+    if(!text_init||!destroy)native_failure();
+    _Alignas(16) unsigned char name[32];
+    text_init(name,event);
+    void *args[]={name,action};
+    struct{void **begin,**end,**capacity;} params={args,args+(edit?2:1),args+(edit?2:1)};
+    ((void(*)(void*,int,void*,void*))v[19])(target,id,result,&params);
+    destroy(name);
+}
 static void read_native_value(FILE *input,void *output,unsigned depth,int *position_value){
     if(depth>32)native_failure();
     uint16_t *kind=command_text(input),*text=command_text(input);
@@ -430,7 +451,8 @@ static void read_native_value(FILE *input,void *output,unsigned depth,int *posit
     void(*destroy)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
     if(!init||!string||!boolean||!integer||!number||!destroy)native_failure();
     if(position_value && (kind[0]!='i'||kind[1]))native_failure();
-    if(kind[0]=='s'&&!kind[1])string(output,text);
+    if(kind[0]=='u'&&!kind[1]&&!text[0])init(output);
+    else if(kind[0]=='s'&&!kind[1])string(output,text);
     else if(kind[0]=='b'&&!kind[1]){
         if(!((text[0]=='t'&&text[1]=='r'&&text[2]=='u'&&text[3]=='e'&&!text[4])||(text[0]=='f'&&text[1]=='a'&&text[2]=='l'&&text[3]=='s'&&text[4]=='e'&&!text[5])))native_failure();
         boolean(output,text[0]=='t');
@@ -622,13 +644,17 @@ static void build_native_xml(void *self,int edit){
         long rect[4];
         for(uint32_t q=0;q<np;q++){
             uint16_t *key=command_text(f);
-            int id=native_prop(target,key);
-            if(id<0||!((unsigned char(*)(void *,int))tv[5])(target,id)||(edit&&!((unsigned char(*)(void *,int))tv[6])(target,id))){
+            static const uint16_t event_prefix[]={'@','E','v','e','n','t',':',0};
+            unsigned prefix=0;
+            while(key[prefix]&&event_prefix[prefix]&&key[prefix]==event_prefix[prefix])prefix++;
+            int event=prefix==7;
+            int id=event?-1:native_prop(target,key);
+            if(!event&&(id<0||!((unsigned char(*)(void *,int))tv[5])(target,id)||(edit&&!((unsigned char(*)(void *,int))tv[6])(target,id)))){
                 fprintf(stderr,"OOF_NATIVE_XML unsupported record=%u property=%u\n",r,q);
                 native_failure();
             }
             _Alignas(16) unsigned char value[32],actual[32];
-            int axis=edit&&r>1?native_position_axis(key):-1;
+            int axis=edit&&r>1&&!event?native_position_axis(key):-1;
             int coordinate=0;
             read_native_value(f,value,0,axis>=0?&coordinate:0);
             if(axis>=0){
@@ -637,9 +663,10 @@ static void build_native_xml(void *self,int edit){
                     rect[axis+2]+=coordinate-rect[axis];
                     rect[axis]=coordinate;
                 }else rect[axis]=rect[axis-2]+coordinate;
-            }else if(edit)((void(*)(void *,int,const void *))tv[18])(target,id,value);
+            }else if(edit&&!event)((void(*)(void *,int,const void *))tv[18])(target,id,value);
             init(actual);
-            if(!edit)((void(*)(void *,int,void *))tv[17])(target,id,actual);
+            if(event)native_event_action(target,key+7,value,actual,edit);
+            else if(!edit)((void(*)(void *,int,void *))tv[17])(target,id,actual);
             unsigned char(*equals)(void *,void *)=dlsym(RTLD_DEFAULT,"_ZNK4core5Value8equalsToERKNS_12GenericValueE");
             if(!equals||(!edit&&!equals(actual,value))){
                 fprintf(stderr,"OOF_NATIVE_XML mismatch record=%u property=%u\n",r,q);
