@@ -98,6 +98,7 @@ if [ "$native_mode" -eq 1 ]; then
   printf '%s  %s\n' \
     d696135e088a25bf1c88ba9179b4d5673cb4bb072e55f5fc062f4cd1b652aae7 "$platform/frame.so" \
     38a37bf3f00e983ceea91e71d126b92985918df632a8f4bf17b335f3daaf59a1 "$platform/core85.so" \
+    416f3d4317a9c18949a4527f1ccc817dc8bf067f87a2414f99a469ca32574523 "$platform/dsgnfrm.so" \
     954ce4932a9ed0b958e248934f6e5cda482a1802f6a5204dee123c5ed00577e7 "$platform/1cv8" \
     | sha256sum -c - >"$base/out/native-library-check.txt"
 fi

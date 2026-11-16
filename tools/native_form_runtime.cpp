@@ -18,3 +18,214 @@ extern "C" int native_try(void (*action)(void*), void* context) {
         return 1;
     }
 }
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <dlfcn.h>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace {
+struct NativeGuid {
+    std::uint32_t a;
+    std::uint16_t b, c;
+    std::uint8_t d[8];
+};
+struct NativeAttributeId {
+    std::uint64_t number = 0;
+    NativeGuid scope{};
+    std::uint8_t numeric = 1;
+    std::uint8_t padding[7]{};
+};
+static_assert(sizeof(NativeAttributeId) == 32);
+
+template<class T> T native_symbol(const char* name) {
+    auto pointer = dlsym(RTLD_DEFAULT, name);
+    if (!pointer) native_failure();
+    return reinterpret_cast<T>(pointer);
+}
+std::uint32_t attribute_u32(std::FILE* input) {
+    std::uint32_t value;
+    if (std::fread(&value, sizeof value, 1, input) != 1) native_failure();
+    return value;
+}
+std::u16string attribute_text(std::FILE* input) {
+    const auto bytes = attribute_u32(input);
+    if (bytes > 100000 || bytes % 2) native_failure();
+    std::u16string text(bytes / 2, u'\0');
+    if (bytes && std::fread(&text[0], 1, bytes, input) != bytes) native_failure();
+    if (text.find(u'\0') != std::u16string::npos) native_failure();
+    return text;
+}
+
+// Объекты значений конструирует и уничтожает сама платформа.
+struct NativeAttributeString {
+    alignas(8) std::array<unsigned char, 24> storage{};
+    NativeAttributeString() {
+        native_symbol<void(*)(void*)>("_ZN3ale11BasicStringIDsLm0ELm0ESaEC1Ev")(this);
+    }
+    ~NativeAttributeString() {
+        native_symbol<void(*)(void*)>("_ZN3ale11BasicStringIDsLm0ELm0ESaED1Ev")(this);
+    }
+    NativeAttributeString(const NativeAttributeString&) = delete;
+    NativeAttributeString& operator=(const NativeAttributeString&) = delete;
+    void assign(const std::u16string& text) {
+        native_symbol<void(*)(void*,const char16_t*)>("_ZN3ale11BasicStringIDsLm0ELm0ESaEaSEPKDs")(this, text.c_str());
+    }
+    bool equals(const NativeAttributeString& other) const {
+        auto size = native_symbol<std::size_t(*)(const void*)>("_ZNK3ale11BasicStringIDsLm0ELm0ESaE4sizeEv");
+        auto data = native_symbol<const char16_t*(*)(const void*)>("_ZNK3ale11BasicStringIDsLm0ELm0ESaE4dataEv");
+        const auto count = size(this);
+        return count == size(&other) && std::memcmp(data(this), data(&other), count * 2) == 0;
+    }
+};
+struct NativeAttributePattern {
+    void* storage = nullptr;
+    NativeAttributePattern() {
+        const std::vector<NativeGuid> empty;
+        native_symbol<void(*)(void*,const std::vector<NativeGuid>&)>("_ZN4core17TypeDomainPatternC1ERKSt6vectorI5_GUIDSaIS2_EE")(this, empty);
+    }
+    ~NativeAttributePattern() {
+        native_symbol<void(*)(void*)>("_ZN4core17TypeDomainPatternD1Ev")(this);
+    }
+    NativeAttributePattern(const NativeAttributePattern&) = delete;
+    NativeAttributePattern& operator=(const NativeAttributePattern&) = delete;
+    bool equals(const NativeAttributePattern& other) const {
+        return native_symbol<unsigned char(*)(const void*,const void*)>("_ZNK4core17TypeDomainPatterneqERKS0_")(this, &other);
+    }
+};
+struct NativeAttributeDescription {
+    NativeAttributeString name, lookup_name, presentation;
+    NativeAttributePattern type;
+    std::uint16_t options = 0;
+};
+static_assert(offsetof(NativeAttributeDescription, type) == 0x48);
+static_assert(sizeof(NativeAttributeDescription) == 0x58);
+
+NativeGuid attribute_type_guid(const std::u16string& name) {
+    alignas(16) unsigned char type[32]{};
+    native_symbol<void(*)(void*,const char16_t*)>("_ZN4core4TypeC1EPKDs")(type, name.c_str());
+    void* object = nullptr;
+    std::memcpy(&object, type, sizeof object);
+    if (!object) native_failure();
+    auto table = *reinterpret_cast<void***>(object);
+    const auto result = *reinterpret_cast<const NativeGuid*(*)(void*)>(table[4])(object);
+    native_symbol<void(*)(void*)>("_ZN4core4TypeD1Ev")(type);
+    return result;
+}
+void attribute_type(std::FILE* input, NativeAttributePattern& pattern) {
+    const auto type_name = attribute_text(input);
+    const auto has_guid = attribute_u32(input);
+    NativeGuid guid{};
+    if (has_guid > 1) native_failure();
+    if (has_guid) {
+        if (std::fread(&guid, sizeof guid, 1, input) != 1) native_failure();
+        if (!type_name.empty()) {
+            const auto resolved = attribute_type_guid(type_name);
+            if (std::memcmp(&guid, &resolved, sizeof guid)) native_failure();
+        }
+    } else {
+        if (type_name.empty()) native_failure();
+        guid = attribute_type_guid(type_name);
+    }
+    native_symbol<void(*)(void*,const NativeGuid&)>("_ZN4core17TypeDomainPattern7addTypeERK5_GUID")(&pattern, guid);
+    const auto qualifiers = attribute_u32(input);
+    const auto length = attribute_u32(input), precision = attribute_u32(input);
+    const auto flags = attribute_u32(input);
+    if (qualifiers == 1 || qualifiers == 4) {
+        struct {std::uint32_t length; std::uint8_t variable; std::uint8_t padding[3];} value{length, static_cast<std::uint8_t>(flags), {}};
+        if (flags > 1 || precision) native_failure();
+        const char* setter = qualifiers == 1 ? "_ZN4core17TypeDomainPattern19setStringQualifiersERKNS_16StringQualifiersE" : "_ZN4core17TypeDomainPattern19setBinaryQualifiersERKNS_16BinaryQualifiersE";
+        native_symbol<void(*)(void*,const void*)>(setter)(&pattern, &value);
+    } else if (qualifiers == 2) {
+        if (length > 64 || precision > length || flags > 1) native_failure();
+        alignas(8) unsigned char value[16]{};
+        native_symbol<void(*)(void*,unsigned,unsigned,unsigned char)>("_ZN4core17NumericQualifiersC1Ejjb")(value, length, precision, flags);
+        native_symbol<void(*)(void*,const void*)>("_ZN4core17TypeDomainPattern20setNumericQualifiersERKNS_17NumericQualifiersE")(&pattern, value);
+    } else if (qualifiers == 3) {
+        if (length || precision || flags > 3) native_failure();
+        std::uint32_t value = 0;
+        native_symbol<void(*)(void*,int)>("_ZN4core14DateQualifiersC1Ei")(&value, flags);
+        native_symbol<void(*)(void*,const void*)>("_ZN4core17TypeDomainPattern17setDateQualifiersERKNS_14DateQualifiersE")(&pattern, &value);
+    } else if (qualifiers || length || precision || flags) native_failure();
+}
+bool same_attribute_id(const NativeAttributeId& left, const NativeAttributeId& right) {
+    return left.number == right.number && left.numeric == right.numeric &&
+        (left.numeric || std::memcmp(&left.scope, &right.scope, sizeof left.scope) == 0);
+}
+}
+
+// Авторские методы IForm из закреплённого frame.so 8.5.1.1343.
+// FormDocument присоединяет этот же объект перед штатным Save.
+extern "C" void native_form_attributes(std::FILE* input, void* form, void* module_base, int edit) {
+    const auto count = attribute_u32(input);
+    const auto has_main = attribute_u32(input), main_number = attribute_u32(input);
+    if (count > 100000 || has_main > 1 || main_number > INT32_MAX) native_failure();
+    auto base = static_cast<char*>(module_base);
+    using Add = void(*)(void*,void*,const void*,unsigned char,int,const void*);
+    using Get = unsigned char(*)(void*,const void*,void*);
+    for (std::uint32_t index = 0; index < count; ++index) {
+        NativeAttributeId id;
+        id.number = attribute_u32(input);
+        if (id.number > INT32_MAX) native_failure();
+        NativeAttributeDescription expected, actual;
+        const auto name = attribute_text(input);
+        if (name.empty()) native_failure();
+        expected.name.assign(name);
+        expected.lookup_name.assign(name);
+        const auto main_flag = attribute_u32(input), stored = attribute_u32(input);
+        const auto types = attribute_u32(input);
+        if (main_flag > 1 || stored > 1 || types > 100000) native_failure();
+        for (std::uint32_t t = 0; t < types; ++t) attribute_type(input, expected.type);
+        if (edit) {
+            NativeAttributeId result;
+            reinterpret_cast<Add>(base + 0x285cf50)(&result, form, &expected, main_flag, stored, &id);
+            if (!same_attribute_id(result, id)) native_failure();
+        } else {
+            if (!reinterpret_cast<Get>(base + 0x2869240)(form, &id, &actual) ||
+                !expected.name.equals(actual.name) || !expected.type.equals(actual.type) ||
+                reinterpret_cast<unsigned char(*)(void*,const void*)>(base + 0x285e4e0)(form, &id) != main_flag ||
+                reinterpret_cast<int(*)(void*,const void*)>(base + 0x285e920)(form, &id) != static_cast<int>(stored)) {
+                std::fprintf(stderr, "OOF_NATIVE_ATTRIBUTES mismatch index=%u\n", index);
+                native_failure();
+            }
+        }
+    }
+    NativeAttributeId expected_main, actual_main;
+    expected_main.number = has_main ? main_number : std::numeric_limits<std::uint64_t>::max();
+    if (edit && has_main) reinterpret_cast<void(*)(void*,const void*)>(base + 0x285dda0)(form, &expected_main);
+    if (!edit) {
+        reinterpret_cast<void(*)(void*,void*)>(base + 0x2869200)(&actual_main, form);
+        const auto actual_count = reinterpret_cast<int(*)(void*)>(base + 0x2869120)(form);
+        if (!same_attribute_id(expected_main, actual_main) || actual_count != static_cast<int>(count + 1)) {
+            std::fprintf(stderr, "OOF_NATIVE_ATTRIBUTES collection_mismatch\n");
+            native_failure();
+        }
+    }
+    std::fprintf(stderr, "OOF_NATIVE_ATTRIBUTES mode=%s count=%u main=%u %s=yes\n", edit ? "build" : "cold", count, has_main, edit ? "applied" : "verified");
+}
+
+// Описание типа значения для любого контрола использует тот же TypeDomainPattern.
+extern "C" void native_form_type_value(std::FILE* input, void* value) {
+    const auto count = attribute_u32(input);
+    if (count > 100000) native_failure();
+    NativeAttributePattern pattern;
+    for (std::uint32_t index = 0; index < count; ++index) attribute_type(input, pattern);
+    void* object = nullptr;
+    native_symbol<void(*)(void**,const void*)>("_ZN4core22create_type_domain_valERKNS_17TypeDomainPatternE")(&object, &pattern);
+    if (!object) native_failure();
+    native_symbol<void(*)(void*,void*)>("_ZN4core5ValueC1EP8IUnknown")(value, object);
+    auto methods = *static_cast<void***>(object);
+    reinterpret_cast<std::uintptr_t(*)(void*)>(methods[2])(object);
+}
+
+// Поиск выполняет платформа с её правилами имён и приоритетом расширений.
+extern "C" int native_context_find(void* context, const std::uint16_t* name, int method) {
+    NativeAttributeString text;
+    text.assign(std::u16string(reinterpret_cast<const char16_t*>(name)));
+    auto table = *static_cast<void***>(context);
+    return reinterpret_cast<int(*)(void*,const void*)>(table[method ? 15 : 7])(context, &text);
+}

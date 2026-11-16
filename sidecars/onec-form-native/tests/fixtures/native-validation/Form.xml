@@ -4,10 +4,68 @@
   <Height>600</Height>
   <Caption>Native values and events</Caption>
   <Width>600</Width>
+  <MainAttribute attributeId="100" />
   <Events>
     <OnClose id="2" />
     <OnOpen id="1">OnOpenHandler</OnOpen>
   </Events>
+  <Attributes>
+    <Attribute id="100" name="Attribute0">
+      <TypeDomain>
+        <Entry term="valueTable" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="101" name="Attribute1">
+      <TypeDomain>
+        <Entry term="string" length="80" variable="true" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="102" name="Attribute2">
+      <TypeDomain>
+        <Entry term="numeric" length="18" precision="3" nonNegative="false" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="103" name="Attribute3">
+      <TypeDomain>
+        <Entry term="boolean" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="104" name="Attribute4">
+      <TypeDomain>
+        <Entry term="date" date="true" time="false" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="105" name="Attribute5">
+      <TypeDomain>
+        <Entry term="valueList" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="106" name="Attribute6">
+      <TypeDomain>
+        <Entry term="valueTree" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="107" name="Attribute7">
+      <TypeDomain>
+        <Entry term="string" length="80" variable="false" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="108" name="Attribute8">
+      <TypeDomain>
+        <Entry term="numeric" length="18" precision="3" nonNegative="true" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="109" name="Attribute9">
+      <TypeDomain>
+        <Entry term="date" date="true" time="true" />
+      </TypeDomain>
+    </Attribute>
+    <Attribute id="110" name="OpaqueObject">
+      <TypeDomain>
+        <Entry term="object" typeUuid="44444444-1111-4222-8333-555555555555" />
+      </TypeDomain>
+    </Attribute>
+  </Attributes>
   <ChildItems>
     <Button name="Control0" id="2">
       <Position>
@@ -36,6 +94,10 @@
       </Events>
     </PictureDecoration>
     <CheckBox name="Control5" id="7">
+      <DataPath attributeId="103" />
+      <ValueType>
+        <Entry term="boolean" />
+      </ValueType>
       <Position>
         <Top>245</Top>
         <Height>40</Height>
@@ -49,6 +111,10 @@
       </Events>
     </CheckBox>
     <ChoiceField name="Control4" id="6">
+      <DataPath attributeId="107" />
+      <ValueType>
+        <Entry term="string" length="80" variable="false" />
+      </ValueType>
       <Position>
         <Top>200</Top>
         <Height>40</Height>
@@ -75,6 +141,10 @@
       </Events>
     </RadioButton>
     <InputField name="Control3" id="5">
+      <DataPath attributeId="101" />
+      <ValueType>
+        <Entry term="string" length="80" variable="true" />
+      </ValueType>
       <Position>
         <Top>155</Top>
         <Height>40</Height>
@@ -88,6 +158,10 @@
       </Events>
     </InputField>
     <ProgressBar name="Control7" id="9">
+      <DataPath attributeId="102" />
+      <ValueType>
+        <Entry term="numeric" length="18" precision="3" nonNegative="false" />
+      </ValueType>
       <Position>
         <Top>335</Top>
         <Height>40</Height>
@@ -128,6 +202,10 @@
       </Events>
     </CalendarField>
     <LabelDecoration name="Control1" id="3">
+      <DataPath attributeId="101" />
+      <ValueType>
+        <Entry term="string" length="80" variable="true" />
+      </ValueType>
       <Position>
         <Top>65</Top>
         <Height>40</Height>
