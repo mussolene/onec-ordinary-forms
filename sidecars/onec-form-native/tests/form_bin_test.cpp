@@ -541,6 +541,18 @@ void test_module_utf8_validation() {
     const auto no_bom_decoded = oof::load_form_bin(formbin::serialize_container(bom_container), "Main");
     expect(no_bom_decoded.ok() && no_bom_decoded.value().module().text == "Строка Ω\n",
         "UTF-8 module without BOM must load with canonical line endings");
+
+    const std::string embedded_marker = "Строка " "\xef\xbb\xbf" "Ω\n";
+    module->payload.assign({0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf});
+    module->payload.insert(module->payload.end(), embedded_marker.begin(), embedded_marker.end());
+    const auto duplicate_bom = oof::load_form_bin(formbin::serialize_container(bom_container), "Main");
+    expect(duplicate_bom.ok() && duplicate_bom.value().module().text == embedded_marker,
+        "duplicate leading UTF-8 signatures must be removed without touching the BSL text");
+    const auto rebuilt = oof::save_form_bin(duplicate_bom.value());
+    expect(rebuilt.ok(), "normalized module must be writable");
+    const auto reloaded = oof::load_form_bin(rebuilt.value(), "Main");
+    expect(reloaded.ok() && reloaded.value().module().text == embedded_marker,
+        "normalized module must survive a second load");
 }
 
 }  // namespace

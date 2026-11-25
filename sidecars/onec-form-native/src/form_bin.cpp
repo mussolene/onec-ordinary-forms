@@ -72,7 +72,9 @@ std::vector<std::uint8_t> bom_payload(std::string_view text) {
     return bytes;
 }
 
-std::string canonical_module_newlines(std::string_view text, bool platform_crlf) {
+std::string canonical_module_text(std::string_view text, bool platform_crlf) {
+    const std::string_view signature(reinterpret_cast<const char*>(utf8_bom.data()), utf8_bom.size());
+    while (text.starts_with(signature)) text.remove_prefix(signature.size());
     std::string normalized;
     normalized.reserve(text.size());
     for (std::size_t index = 0; index < text.size(); ++index) {
@@ -155,7 +157,7 @@ Result<model::OrdinaryFormDocument> load_form_bin(
         }
         auto document = decoded.take_value();
         document.set_module(model::FormModule{
-            canonical_module_newlines(module_text, false)});
+            canonical_module_text(module_text, false)});
         const bool normalizable_warnings = std::any_of(decoded.diagnostics().begin(), decoded.diagnostics().end(),
             [](const auto& item) { return item.code == "OOF1140"; }) &&
             std::all_of(decoded.diagnostics().begin(), decoded.diagnostics().end(), [](const auto& item) {
@@ -218,7 +220,7 @@ Result<std::vector<std::uint8_t>> save_form_bin(
         storage::formbin::OneCContainer container;
         container.block_size = storage::formbin::container_block_size;
         container.files.push_back({"form", 0, 0, bom_payload(form_text)});
-        const std::string module_text = canonical_module_newlines(document.module().text, true);
+        const std::string module_text = canonical_module_text(document.module().text, true);
         container.files.push_back({"module", 0, 0, bom_payload(module_text)});
         auto bytes = storage::formbin::serialize_container(container);
 
