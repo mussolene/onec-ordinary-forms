@@ -9,11 +9,15 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <libxml/parser.h>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -33,6 +37,8 @@
 
 namespace {
 
+namespace fs = std::filesystem;
+
 constexpr std::string_view version = OOF_VERSION;
 constexpr std::uintmax_t max_input_bytes = 64U * 1024U * 1024U;
 
@@ -40,6 +46,8 @@ void print_usage(std::ostream& output) {
     output
         << "Usage: oof dump <Form.bin> <Form.xml> [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
         << "       oof build <Form.xml> <Form.bin> [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>] (requires <XML-stem>/Module.bsl)\n"
+        << "       oof dump <platform-tree> <new-source-tree> [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
+        << "       oof build <source-tree> <new-platform-tree> [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
         << "       oof --coverage [--json]\n"
         << "       oof --version\n";
 }
@@ -160,8 +168,12 @@ void print_success(
     std::string_view command,
     const std::filesystem::path& output,
     const oof::Diagnostics& diagnostics,
-    bool json) {
+    bool json,
+    std::optional<std::size_t> converted_forms = std::nullopt) {
     if (!json) {
+        if (converted_forms) {
+            std::cout << "Converted ordinary forms: " << *converted_forms << " [" << output.string() << "]\n";
+        }
         for (const auto& item : diagnostics) {
             if (item.severity != oof::DiagnosticSeverity::warning &&
                 item.severity != oof::DiagnosticSeverity::info) continue;
@@ -175,6 +187,7 @@ void print_success(
     print_json_string(std::cout, command);
     std::cout << ",\"output\":";
     print_json_string(std::cout, output.string());
+    if (converted_forms) std::cout << ",\"convertedForms\":" << *converted_forms;
     std::cout << ",\"diagnostics\":[";
     bool first = true;
     for (const auto& item : diagnostics) {
@@ -524,7 +537,7 @@ std::filesystem::path checked_sidecar_path(
 }
 
 void load_picture_assets(oof::model::OrdinaryFormDocument& document, const std::filesystem::path& xml_path,
-                         const std::filesystem::path& output) {
+                         const std::filesystem::path& output, std::vector<fs::path>& source_files) {
     if (document.assets().empty()) return;
     const auto root = package_root_for(xml_path);
     if (!std::filesystem::is_directory(root)) {
@@ -537,6 +550,7 @@ void load_picture_assets(oof::model::OrdinaryFormDocument& document, const std::
         auto bytes = read_bytes(asset_path, remaining);
         remaining -= bytes.size();
         document.set_asset_bytes(asset.id, std::move(bytes));
+        source_files.push_back(asset_path);
     }
 }
 
@@ -625,27 +639,24 @@ std::optional<TypeSchemaInput> load_type_schema(
     return TypeSchemaInput{parsed.take_value(), std::move(*path)};
 }
 
-int dump_form(
+oof::Result<void> dump_form(
     const std::filesystem::path& input,
     const std::filesystem::path& output,
-    bool json, std::shared_ptr<const oof::MetadataContext> metadata_context,
+    std::shared_ptr<const oof::MetadataContext> metadata_context,
     const TypeSchemaInput* types) {
     const auto loaded = oof::load_form_bin(read_bytes(input), "Form", std::move(metadata_context));
     if (!loaded) {
-        print_diagnostics(loaded.diagnostics(), json);
-        return 1;
+        return oof::Result<void>::failure(loaded.diagnostics());
     }
     if (!loaded.value().reconstruction_complete()) {
         auto diagnostics = loaded.diagnostics();
         diagnostics.push_back({"OOF1140", oof::DiagnosticSeverity::error, {}, "$", "reconstructionComplete",
             "true", "false", "Cannot export an incomplete form as an editable source package. No output files were written."});
-        print_diagnostics(diagnostics, json);
-        return 1;
+        return oof::Result<void>::failure(std::move(diagnostics));
     }
     const auto xml = oof::source::serialize_form_xml(loaded.value(), types ? &types->schema : nullptr);
     if (!xml) {
-        print_diagnostics(xml.diagnostics(), json);
-        return 1;
+        return oof::Result<void>::failure(xml.diagnostics());
     }
     reject_input_output_overlap(input, output);
     const auto root = package_root_for(output);
@@ -667,52 +678,231 @@ int dump_form(
     write_file_set(std::move(writes));
     auto diagnostics = loaded.diagnostics();
     diagnostics.insert(diagnostics.end(), xml.diagnostics().begin(), xml.diagnostics().end());
-    print_success("dump", output, diagnostics, json);
-    return 0;
+    return oof::Result<void>::success(std::move(diagnostics));
 }
 
-int build_form(
+oof::Result<std::vector<fs::path>> build_form(
     const std::filesystem::path& input,
     const std::filesystem::path& output,
-    bool json, std::shared_ptr<const oof::MetadataContext> metadata_context,
+    std::string_view xml,
+    std::shared_ptr<const oof::MetadataContext> metadata_context,
     const TypeSchemaInput* types) {
+    using BuildResult = oof::Result<std::vector<fs::path>>;
     reject_input_output_overlap(input, output);
-    auto parsed = oof::source::parse_form_xml(read_text(input), std::move(metadata_context),
+    auto parsed = oof::source::parse_form_xml(xml, std::move(metadata_context),
         types ? &types->schema : nullptr);
     if (!parsed) {
-        print_diagnostics(parsed.diagnostics(), json);
-        return 1;
+        return BuildResult::failure(parsed.diagnostics());
     }
+    std::vector<fs::path> sidecars;
     try {
-        load_picture_assets(parsed.value(), input, output);
+        load_picture_assets(parsed.value(), input, output, sidecars);
     } catch (const std::exception& error) {
-        print_diagnostics(cli_failure("OOF0006", input.string(), "accessible picture assets inside source package", {}, error.what()), json);
-        return 1;
+        return BuildResult::failure(cli_failure(
+            "OOF0006", input.string(), "accessible picture assets inside source package", {}, error.what()));
     }
     const auto module_path = module_path_for(input);
     if (!std::filesystem::exists(module_path)) {
-        print_diagnostics(
-            cli_failure(
-                "OOF0005",
-                module_path.string(),
-                "existing Module.bsl sidecar (an empty file is allowed)",
-                "missing file",
-                "Build requires the module sidecar to avoid silently dropping module code"),
-            json);
-        return 1;
+        return BuildResult::failure(cli_failure(
+            "OOF0005",
+            module_path.string(),
+            "existing Module.bsl sidecar (an empty file is allowed)",
+            "missing file",
+            "Build requires the module sidecar to avoid silently dropping module code"));
     }
     const auto checked_module_path = checked_sidecar_path(package_root_for(input), "Module.bsl", true);
     reject_input_output_overlap(checked_module_path, output);
     parsed.value().set_module(oof::model::FormModule{read_text(checked_module_path)});
+    sidecars.push_back(checked_module_path);
     const auto encoded = oof::save_form_bin(parsed.value());
     if (!encoded) {
-        print_diagnostics(encoded.diagnostics(), json);
-        return 1;
+        return BuildResult::failure(encoded.diagnostics());
     }
     write_file_set({PendingWrite{output, &encoded.value()}});
     auto diagnostics = parsed.diagnostics();
     diagnostics.insert(diagnostics.end(), encoded.diagnostics().begin(), encoded.diagnostics().end());
-    print_success("build", output, diagnostics, json);
+    return BuildResult::success(std::move(sidecars), std::move(diagnostics));
+}
+
+class StagedTree {
+public:
+    explicit StagedTree(const fs::path& parent) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (unsigned attempt = 0; attempt < 128; ++attempt) {
+            auto candidate = parent / (".oof-tree-" + std::to_string(stamp) + "-" + std::to_string(attempt));
+            std::error_code error;
+            if (fs::create_directory(candidate, error)) {
+                path = std::move(candidate);
+                return;
+            }
+            if (error && error != std::errc::file_exists) {
+                throw fs::filesystem_error("cannot stage output tree", candidate, error);
+            }
+        }
+        throw std::runtime_error("cannot allocate a staging directory beside the output tree");
+    }
+
+    StagedTree(const StagedTree&) = delete;
+    StagedTree& operator=(const StagedTree&) = delete;
+
+    ~StagedTree() {
+        if (path.empty()) return;
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+
+    void publish(const fs::path& output) {
+        if (fs::exists(fs::symlink_status(output))) {
+            throw std::runtime_error("output tree already exists: " + output.string());
+        }
+        fs::rename(path, output);
+        path.clear();
+    }
+
+    fs::path path;
+};
+
+bool is_form_location(const fs::path& relative) {
+    const auto extension = relative.parent_path();
+    const auto form = extension.parent_path();
+    const auto collection = form.parent_path().filename();
+    return extension.filename() == "Ext" && (collection == "Forms" || collection == "CommonForms");
+}
+
+bool is_ordinary_form_xml(std::string_view xml) {
+    const std::unique_ptr<xmlDoc, decltype(&xmlFreeDoc)> document(xmlReadMemory(
+        xml.data(), static_cast<int>(xml.size()), "Form.xml", nullptr,
+        XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING), xmlFreeDoc);
+    const auto* root = document ? xmlDocGetRootElement(document.get()) : nullptr;
+    if (!root) throw std::runtime_error("Form.xml is not well-formed XML");
+    return xmlHasNsProp(root, BAD_CAST "ordinaryFormVersion", nullptr) ||
+        (!root->ns && xmlStrEqual(root->name, BAD_CAST "Form"));
+}
+
+void append_form_diagnostics(oof::Diagnostics& diagnostics, const oof::Diagnostics& form_diagnostics,
+                             const fs::path& relative) {
+    for (auto item : form_diagnostics) {
+        if (item.path.empty()) {
+            item.path = relative.generic_string();
+        } else {
+            item.path = relative.generic_string() + ": " + item.path;
+        }
+        diagnostics.push_back(std::move(item));
+    }
+}
+
+int convert_tree(std::string_view command, const fs::path& input, const fs::path& output,
+                 bool json, const std::shared_ptr<const oof::MetadataContext>& metadata,
+                 const TypeSchemaInput* types) {
+    const auto input_entry = input.has_filename() ? input : input.parent_path();
+    if (fs::is_symlink(fs::symlink_status(input_entry))) {
+        throw std::runtime_error("input tree cannot be a symbolic link");
+    }
+    const auto root = fs::canonical(input);
+    const auto output_entry = output.has_filename() ? output : output.parent_path();
+    if (fs::exists(fs::symlink_status(output_entry))) {
+        throw std::runtime_error("output tree already exists: " + output.string());
+    }
+    const auto target = fs::weakly_canonical(output_entry);
+    if (!fs::is_directory(target.parent_path())) {
+        throw std::runtime_error("output tree parent must be an existing directory: " + target.parent_path().string());
+    }
+    for (auto ancestor = target.parent_path(); ; ancestor = ancestor.parent_path()) {
+        if (fs::equivalent(root, ancestor)) {
+            throw std::runtime_error("output tree cannot be inside the input tree");
+        }
+        if (ancestor == ancestor.parent_path()) break;
+    }
+
+    std::vector<fs::path> files;
+    std::vector<std::pair<fs::path, bool>> directories;
+    for (auto entry = fs::recursive_directory_iterator(root); entry != fs::recursive_directory_iterator(); ++entry) {
+        const auto relative = entry->path().lexically_relative(root);
+        if (relative.filename() == ".git") {
+            entry.disable_recursion_pending();
+            continue;
+        }
+        const auto status = entry->symlink_status();
+        if (fs::is_directory(status)) {
+            directories.emplace_back(relative, fs::is_empty(entry->path()));
+        } else if (fs::is_regular_file(status) && fs::hard_link_count(entry->path()) == 1) {
+            files.push_back(relative);
+        } else {
+            throw std::runtime_error("input tree entry must be a directory or a regular file without links: " +
+                                     relative.generic_string());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    StagedTree stage(target.parent_path());
+    for (const auto& [relative, originally_empty] : directories) {
+        if (!fs::create_directory(stage.path / relative)) {
+            throw std::runtime_error("input directories collide in the output tree: " +
+                                     relative.generic_string());
+        }
+    }
+    std::set<fs::path> consumed;
+    oof::Diagnostics diagnostics;
+    const bool exporting = command == "dump";
+    std::size_t converted = 0;
+    for (const auto& relative : files) {
+        const auto name = relative.filename();
+        if (!is_form_location(relative) || (name != "Form.bin" && name != "Form.xml") ||
+            (exporting && name != "Form.bin")) continue;
+        const auto source = root / relative;
+        const auto converted_path = relative.parent_path() / (exporting ? "Form.xml" : "Form.bin");
+        const auto destination = stage.path / converted_path;
+        try {
+            if (!exporting && name == "Form.bin") {
+                throw std::runtime_error("source tree contains Form.bin; use oof dump before building the editable tree");
+            }
+            if (exporting && fs::exists(root / converted_path)) {
+                throw std::runtime_error("cannot export Form.bin when " + converted_path.generic_string() +
+                                         " is present beside it");
+            }
+            const auto xml = exporting ? std::string{} : read_text(source);
+            if (!exporting && !is_ordinary_form_xml(xml)) continue;
+            if (fs::exists(fs::symlink_status(destination))) {
+                throw std::runtime_error("converted form output collides with another form: " +
+                                         converted_path.generic_string());
+            }
+            if (exporting) {
+                const auto result = dump_form(source, destination, metadata, types);
+                append_form_diagnostics(diagnostics, result.diagnostics(), relative);
+                if (!result) {
+                    print_diagnostics(diagnostics, json);
+                    return 1;
+                }
+            } else {
+                const auto result = build_form(source, destination, xml, metadata, types);
+                append_form_diagnostics(diagnostics, result.diagnostics(), relative);
+                if (!result) {
+                    print_diagnostics(diagnostics, json);
+                    return 1;
+                }
+                for (const auto& sidecar : result.value()) consumed.insert(sidecar.lexically_relative(root));
+            }
+        } catch (const std::exception& error) {
+            const auto issues = cli_failure("OOF0004", relative.generic_string(), "convertible form", {}, error.what());
+            diagnostics.insert(diagnostics.end(), issues.begin(), issues.end());
+            print_diagnostics(diagnostics, json);
+            return 1;
+        }
+        consumed.insert(relative);
+        ++converted;
+    }
+
+    for (const auto& relative : files) {
+        if (consumed.contains(relative)) continue;
+        fs::copy_file(root / relative, stage.path / relative);
+    }
+    // Drop directories emptied by replacing XML sidecars, while retaining empty input directories.
+    for (auto directory = directories.rbegin(); directory != directories.rend(); ++directory) {
+        const auto& [relative, originally_empty] = *directory;
+        const auto path = stage.path / relative;
+        if (!originally_empty && fs::is_empty(path)) fs::remove(path);
+    }
+    stage.publish(target);
+    print_success(command, output, diagnostics, json, converted);
     return 0;
 }
 
@@ -758,11 +948,25 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (command == "dump" || command == "build") {
-            const auto types = load_type_schema(argc, argv, arguments[2]);
+            const fs::path input(arguments[1]);
+            const fs::path output(arguments[2]);
+            const auto types = load_type_schema(argc, argv, output);
             const auto* schema = types ? &*types : nullptr;
-            auto metadata = load_metadata_context(argc, argv, arguments[2]);
-            return command == "dump" ? dump_form(arguments[1], arguments[2], json, std::move(metadata), schema)
-                : build_form(arguments[1], arguments[2], json, std::move(metadata), schema);
+            auto metadata = load_metadata_context(argc, argv, output);
+            if (fs::is_directory(input)) return convert_tree(command, input, output, json, metadata, schema);
+            const auto result = command == "dump"
+                ? dump_form(input, output, std::move(metadata), schema)
+                : [&] {
+                    const auto built = build_form(input, output, read_text(input), std::move(metadata), schema);
+                    return built ? oof::Result<void>::success(built.diagnostics())
+                                 : oof::Result<void>::failure(built.diagnostics());
+                }();
+            if (!result) {
+                print_diagnostics(result.diagnostics(), json);
+                return 1;
+            }
+            print_success(command, output, result.diagnostics(), json);
+            return 0;
         }
         print_diagnostics(
             cli_failure(

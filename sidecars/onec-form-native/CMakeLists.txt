@@ -51,7 +51,7 @@ set_target_properties(
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
 )
-target_link_libraries(oof PRIVATE oof::liboof)
+target_link_libraries(oof PRIVATE oof::liboof LibXml2::LibXml2)
 target_compile_definitions(oof PRIVATE OOF_VERSION="${OOF_VERSION}")
 oof_enable_project_warnings(oof)
 
