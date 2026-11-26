@@ -4594,14 +4594,19 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     std::visit([&](const auto& source) {
                         using Source = std::remove_cvref_t<decltype(source)>;
                         if constexpr (std::is_same_v<Source, TableMetadataColumnField>) {
-                            const auto& field = source.field;
-                            if (field.type) invalid_table("Table metadata field type belongs to the column or editor ValueType");
-                            if (field.uuid && !valid_typed_uuid(field.uuid->canonical)) invalid_table("Table metadata field GUID is invalid");
-                            if (!field.uuid && (catalog_list_source
-                                ? field.name != "Code" && field.name != "Description"
-                                : field.name != "Date" && field.name != "Number"))
-                                invalid_table("Table metadata field without GUID must match its source family");
-                            if (field.name.empty() && !field.uuid) invalid_table("Table metadata field requires a GUID or a supported builtin name");
+                            const auto valid_field = [&](const DataPathMember& member) {
+                                if (member.type) invalid_table("Table metadata field type belongs to the column or editor ValueType");
+                                if (member.uuid) {
+                                    if (!valid_typed_uuid(member.uuid->canonical))
+                                        invalid_table("Table metadata field GUID is invalid");
+                                } else if (catalog_list_source
+                                    ? member.name != "Code" && member.name != "Description"
+                                    : member.name != "Date" && member.name != "Number") {
+                                    invalid_table("Table metadata field without GUID must match its source family");
+                                }
+                            };
+                            if (source.field != DataPathMember{}) valid_field(source.field);
+                            if (source.check_data) valid_field(*source.check_data);
                         } else if constexpr (std::is_same_v<Source, TableStandardPictureColumn>) {
                             if (column.control) invalid_table("Standard Picture Table column cannot have an editor");
                         }
@@ -4618,8 +4623,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 }
                 if (column.value_type) {
-                    if (column.control) {
-                        invalid_table("Table Column ValueType requires an absent Control; editor ValueType belongs to Control");
+                    if (column.control && column.control->kind == ControlKind::input_field) {
+                        invalid_table("Table Column ValueType belongs to the InputField editor");
                     } else {
                         try {
                             (void)storage::value_codec::encode_type_domain(*column.value_type);

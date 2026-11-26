@@ -4629,6 +4629,42 @@ std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_
     return current;
 }
 
+std::span<const StandardMemberDescriptor> table_column_standard_fields(
+    std::optional<model::TableSourceExtensionKind> source) {
+    if (source == model::TableSourceExtensionKind::catalog_list)
+        return std::span{catalog_standard_members}.first<2>();
+    return document_standard_members;
+}
+
+LV encode_table_column_field(const model::DataPathMember& member, std::string_view path,
+    std::optional<model::TableSourceExtensionKind> source) {
+    if (member == model::DataPathMember{}) return list({raw("-1")});
+    if (member.uuid)
+        return encoded_composite_id(model::CompositeIdValue{0, *member.uuid, false}, path);
+    const auto fields = table_column_standard_fields(source);
+    const auto known = std::ranges::find(fields, member.name, &StandardMemberDescriptor::first);
+    if (known == fields.end())
+        fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
+            member.name, "Metadata Table column has no supported named field identity");
+    return list({raw(std::to_string(known->second))});
+}
+
+model::DataPathMember decode_table_column_field(const LV& value, std::string_view path,
+    std::optional<model::TableSourceExtensionKind> source) {
+    const auto field = composite_id(value, path);
+    if (value.items.size() == 1) {
+        if (field.object_id == -1) return {};
+        const auto fields = table_column_standard_fields(source);
+        const auto known = std::ranges::find(fields, field.object_id, &StandardMemberDescriptor::second);
+        if (known != fields.end()) return model::DataPathMember{std::string(known->first)};
+    } else if (value.items.size() == 2 && field.object_id == 0 && !field.is_null &&
+        field.uuid.canonical != null_uuid) {
+        return model::DataPathMember{"", field.uuid};
+    }
+    fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
+        describe(value), "Metadata Table column field identity is unsupported");
+}
+
 LV canonical_table_column_record(const model::TableColumn& column, std::string_view path, bool tree_source = false, std::size_t ordinal = 0,
     const model::OrdinaryFormDocument* document = nullptr, model::ObjectId table_id = {},
     std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt) {
@@ -4678,9 +4714,10 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
     }
     properties.items[22] = encode_control_font(column.text_font, std::string(path) + "/TextFont");
     properties.items[30] = string_value(column.name);
-    const auto& value_type = has_editor ? column.control->value_type : column.value_type;
+    const bool editor_has_value_type = has_editor && column.control->kind == model::ControlKind::input_field;
+    const auto& value_type = editor_has_value_type ? column.control->value_type : column.value_type;
     properties.items[35] = encoded_type_domain(value_type.value_or(model::TypeDomainPatternValue{}),
-        std::string(path) + (has_editor ? "/Control/ValueType" : "/ValueType"));
+        std::string(path) + (editor_has_value_type ? "/Control/ValueType" : "/ValueType"));
     if (has_editor) {
         properties.items[38] = raw(std::string(model::metamodel::descriptor_for(column.control->kind).guid));
         properties.items[39] = encode_table_column_editor_packet(
@@ -4690,30 +4727,20 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         properties.items[5] = raw(std::to_string(ordinal));
         properties.items[6] = raw("-1");
         LV field = list({raw("-1")});
+        LV check_data = list({raw("-1")});
         const bool picture = std::holds_alternative<model::TableStandardPictureColumn>(*column.source);
         if (picture && has_editor)
             fail("OOF1122", std::string(path) + "/Control", "no editor on StandardPicture", "editor present",
                 "StandardPicture Table column cannot have an editor");
         if (picture) properties.items[33] = raw("1");
         if (const auto* source = std::get_if<model::TableMetadataColumnField>(&*column.source)) {
-            if (source->field.uuid) field = encoded_composite_id(
-                model::CompositeIdValue{0, *source->field.uuid, false}, std::string(path) + "/Source/MetadataField");
-            else if (source_extension == model::TableSourceExtensionKind::catalog_list) {
-                const auto standard = std::ranges::find(catalog_standard_members, source->field.name,
-                    &decltype(catalog_standard_members)::value_type::first);
-                if (standard == catalog_standard_members.end() || standard->first == "Parent")
-                    fail("OOF1122", std::string(path) + "/Source", "Code, Description or metadata GUID", source->field.name,
-                        "CatalogList Table column field does not match its source family");
-                field = list({raw(std::to_string(standard->second))});
-            }
-            else if (source->field.name == "Date") field = list({raw("-3")});
-            else if (source->field.name == "Number") field = list({raw("-2")});
-            else fail("OOF1122", std::string(path) + "/Source", "metadata GUID, Date, or Number",
-                source->field.name, "Metadata Table column has no supported named field identity");
+            field = encode_table_column_field(source->field, std::string(path) + "/Source/MetadataField", source_extension);
+            if (source->check_data)
+                check_data = encode_table_column_field(*source->check_data, std::string(path) + "/Source/CheckData", source_extension);
         }
         return list({raw("48a6ebc3-fcc8-4f8f-b399-459fb32aa46b"),
             list({raw("4"), list({raw("8"), std::move(properties), std::move(field),
-                list({raw("-1")}), list({raw("-1")})}), raw(picture ? "1" : "0")})});
+                std::move(check_data), list({raw("-1")})}), raw(picture ? "1" : "0")})});
     }
     return list({
         raw("737535a4-21e6-4971-8513-3e3173a9fedd"),
@@ -12523,30 +12550,23 @@ model::TableColumn decode_table_column(
     }
     column.text_font = decode_control_font(properties.items[22], child_path(properties_path, 22));
     column.name = string_atom(properties.items[30], child_path(properties_path, 30));
+    const bool legacy_empty_check_data = metadata_column &&
+        same_list_value(info.items[3], list({raw("0")}));
     if (metadata_column) {
         const bool picture = bool_atom(body.items[2], child_path(body_path, 2));
         const auto field_path = child_path(info_path, 2);
-        const auto field = composite_id(info.items[2], field_path);
         if (picture) {
             require_exact(info.items[2], list({raw("-1")}), field_path,
                 "StandardPicture column must have no metadata field reference");
             column.source = model::TableStandardPictureColumn{};
         } else {
-            model::DataPathMember member;
-            if (source_extension == model::TableSourceExtensionKind::catalog_list && info.items[2].items.size() == 1) {
-                const auto standard = std::ranges::find(catalog_standard_members, field.object_id,
-                    &decltype(catalog_standard_members)::value_type::second);
-                if (standard == catalog_standard_members.end() || standard->first == "Parent")
-                    fail("OOF1122", field_path, "known CatalogList standard field", "unsupported identity",
-                        "CatalogList Table column standard field is unsupported");
-                member.name = standard->first;
-            } else if (info.items[2].items.size() == 1 && field.object_id == -3) member.name = "Date";
-            else if (info.items[2].items.size() == 1 && field.object_id == -2) member.name = "Number";
-            else if (info.items[2].items.size() == 2 && field.object_id == 0 && !field.is_null &&
-                field.uuid.canonical != null_uuid) member.uuid = field.uuid;
-            else fail("OOF1122", field_path, "metadata GUID, Date, or Number", describe(info.items[2]),
-                "Metadata Table column field identity is unsupported");
-            column.source = model::TableMetadataColumnField{std::move(member)};
+            model::TableMetadataColumnField source{
+                decode_table_column_field(info.items[2], field_path, source_extension)};
+            if (!legacy_empty_check_data) {
+                auto check_data = decode_table_column_field(info.items[3], child_path(info_path, 3), source_extension);
+                if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
+            }
+            column.source = std::move(source);
         }
         (void)integer_atom<std::uint32_t>(properties.items[5], child_path(properties_path, 5));
     } else column.data_path = string_atom(body.items[2], child_path(body_path, 2));
@@ -12712,10 +12732,7 @@ model::TableColumn decode_table_column(
             if (!enabled) column.control->properties.set_explicit(model::PropertyId::from_name("Enabled"), false);
             if (read_only) column.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
         } else {
-            if (!column_type.entries.empty()) {
-                fail("OOF1122", child_path(properties_path, 35), "empty ValueType for non-InputField editor",
-                    describe(properties.items[35]), "Table Column ValueType is supported only for an InputField editor");
-            }
+            if (!column_type.entries.empty()) column.value_type = column_type;
             const auto embedded_payload_path = child_path(editor_path, 1);
             const LV* enabled_atom = nullptr;
             if (editor_kind == model::ControlKind::choice_field) {
@@ -12779,6 +12796,8 @@ model::TableColumn decode_table_column(
     normalized.items[1].items[1].items[1].items[6] = canonical.items[1].items[1].items[1].items[6];
     if (metadata_column)
         normalized.items[1].items[1].items[1].items[5] = canonical.items[1].items[1].items[1].items[5];
+    if (legacy_empty_check_data)
+        normalized.items[1].items[1].items[3] = canonical.items[1].items[1].items[3];
     if (has_editor)
         normalized.items[1].items[1].items[1].items[39] = canonical.items[1].items[1].items[1].items[39];
     require_list_stream_shape(normalized, canonical, path,

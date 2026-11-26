@@ -3330,24 +3330,30 @@ private:
                 } else if (field_name == "Source") {
                     require_typed_container(field, owner);
                     const auto children = element_children(field);
-                    if (children.size() != 1)
-                        fail("OOF2003", field, std::string(owner), "Source", "one named column source", "invalid count",
-                            "Table Column Source must contain one named source");
-                    auto* source_node = children.front();
-                    if (node_name(source_node) == "MetadataField") {
-                        auto member = parse_metadata_member(source_node, owner);
-                        if (member.type)
-                            fail("OOF2003", source_node, std::string(owner), "Source", "field identity only", "TypeDomain",
-                                "Column value type belongs to Column or Control");
-                        column.source = model::TableMetadataColumnField{std::move(member)};
-                    } else if (node_name(source_node) == "StandardPicture") {
+                    if (children.size() == 1 && node_name(children.front()) == "StandardPicture") {
+                        auto* source_node = children.front();
                         require_typed_container(source_node, owner);
                         if (!element_children(source_node).empty())
                             fail("OOF2003", source_node, std::string(owner), "StandardPicture", "empty element", "children",
                                 "StandardPicture cannot contain child elements");
                         column.source = model::TableStandardPictureColumn{};
-                    } else fail("OOF2003", source_node, std::string(owner), "Source", "MetadataField or StandardPicture",
-                        node_name(source_node), "Unknown Table Column source");
+                    } else {
+                        model::TableMetadataColumnField source;
+                        for (auto* source_node : children) {
+                            const auto name = node_name(source_node);
+                            auto member = parse_metadata_member(source_node, owner);
+                            if (member.type)
+                                fail("OOF2003", source_node, std::string(owner), name, "field identity only", "TypeDomain",
+                                    "Column value type belongs to Column or Control");
+                            if (name == "MetadataField" && source.field == model::DataPathMember{})
+                                source.field = std::move(member);
+                            else if (name == "CheckData" && !source.check_data)
+                                source.check_data = std::move(member);
+                            else fail("OOF2003", source_node, std::string(owner), "Source", "unique named column bindings",
+                                name, "Unknown or duplicate Table Column source binding");
+                        }
+                        column.source = std::move(source);
+                    }
                 } else if (field_name == "Header") {
                     column.header = parse_localized_string(field);
                     header_seen = true;
@@ -3495,9 +3501,9 @@ private:
                         "DataPath, Header, Width, TextFont, Visible, ValueType, and Control", field_name, "Unsupported Table Column field");
                 }
             }
-            if (column.control && column.value_type) {
+            if (column.value_type && column.control && column.control->kind == model::ControlKind::input_field) {
                 fail("OOF2003", column_node, std::string(owner), "ValueType",
-                    "Column ValueType only without Control", "both present",
+                    "ValueType on the InputField editor", "Column ValueType present",
                     "Table Column stored type cannot have two owners");
             }
             if (column.value_type && column.value_type->entries.empty()) column.value_type.reset();
@@ -5847,9 +5853,9 @@ private:
     void write_table_columns(const std::vector<model::TableColumn>& columns, std::string_view owner) {
         writer_.open("Columns");
         for (const auto& column : columns) {
-            if (column.control && column.value_type) {
+            if (column.value_type && column.control && column.control->kind == model::ControlKind::input_field) {
                 serialization_fail(std::string(owner), "Column/ValueType",
-                    "Column ValueType only without Control", "both present",
+                    "ValueType on the InputField editor", "Column ValueType present",
                     "Table Column stored type cannot have two owners");
             }
             std::string_view control_type;
@@ -5905,10 +5911,14 @@ private:
             if (column.source) {
                 writer_.open("Source");
                 if (const auto* field = std::get_if<model::TableMetadataColumnField>(&*column.source)) {
-                    XmlAttributes attributes;
-                    if (!field->field.name.empty()) attributes.emplace_back("name", field->field.name);
-                    if (field->field.uuid) attributes.emplace_back("uuid", canonical_uuid(field->field.uuid->canonical));
-                    writer_.empty("MetadataField", attributes);
+                    const auto write_field = [&](std::string_view tag, const model::DataPathMember& member) {
+                        XmlAttributes attributes;
+                        if (!member.name.empty()) attributes.emplace_back("name", member.name);
+                        if (member.uuid) attributes.emplace_back("uuid", canonical_uuid(member.uuid->canonical));
+                        writer_.empty(tag, attributes);
+                    };
+                    if (field->field != model::DataPathMember{}) write_field("MetadataField", field->field);
+                    if (field->check_data) write_field("CheckData", *field->check_data);
                 } else writer_.empty("StandardPicture");
                 writer_.close("Source");
             } else writer_.text("DataPath", column.data_path);

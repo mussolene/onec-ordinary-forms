@@ -1320,6 +1320,7 @@ enum class TableSourceExtensionKind : std::uint8_t { document_list, catalog_list
 
 struct TableMetadataColumnField {
     DataPathMember field;
+    std::optional<DataPathMember> check_data{};
     friend bool operator==(const TableMetadataColumnField&, const TableMetadataColumnField&) = default;
 };
 struct TableStandardPictureColumn {

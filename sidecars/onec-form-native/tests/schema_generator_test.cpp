@@ -1302,7 +1302,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
 
     xmlNodePtr column_sequence = sequence_for_type(schema, "TableColumnType");
     const auto column_fields = direct_children(column_sequence, "element");
-    expect(column_fields.size() == 5 + oof::model::metamodel::table_column_boolean_descriptors().size() +
+    expect(column_fields.size() == 7 + oof::model::metamodel::table_column_boolean_descriptors().size() +
         oof::model::metamodel::table_column_enumeration_descriptors().size(),
         "Table Column properties must follow their shared descriptor tables");
     expect_element_shape(column_fields[0], "Header", "LocalizedStringValueType", "1", "1");
@@ -1315,18 +1315,13 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         expect_element_shape(column_fields[property_cursor++], property.name, "xs:boolean", "0", "1");
     for (const auto& property : oof::model::metamodel::table_column_enumeration_descriptors())
         expect_element_shape(column_fields[property_cursor++], property.name, "EnumerationValueType", "0", "1");
+    expect_element_shape(column_fields[property_cursor++], "ValueType", "TypeDomainValueType", "0", "");
+    expect_element_shape(column_fields[property_cursor], "Control", "TableColumnControlType", "0", "");
     const auto choices = direct_children(column_sequence, "choice");
-    expect(choices.size() == 2, "Column source and editor ownership must be separate choices");
+    expect(choices.size() == 1, "Column must have one choice between direct and metadata sources");
     const auto source_fields = direct_children(choices.front(), "element");
     expect(source_fields.size() == 2 && attribute(source_fields[0], "name") == "DataPath" &&
         attribute(source_fields[1], "name") == "Source", "Column source must be a data path or named metadata source");
-    xmlNodePtr owners = choices.back();
-    expect(owners != nullptr && attribute(owners, "minOccurs") == "0" && attribute(owners, "maxOccurs") == "1",
-        "Table Column stored type and Control must have a single optional owner");
-    const auto owner_fields = direct_children(owners, "element");
-    expect(owner_fields.size() == 2, "Table Column must offer only Control or its own stored type");
-    expect_element_shape(owner_fields[0], "Control", "TableColumnControlType", "0", "1");
-    expect_element_shape(owner_fields[1], "ValueType", "TypeDomainValueType", "1", "1");
     const auto xml = [](std::string_view owner) {
         return std::string(R"XML(<Form id="1" name="Column" ordinaryFormVersion="2.1"><ChildItems><Table id="2" name="Rows"><Position/><Columns><Column name="Code"><DataPath>Code</DataPath><Header><Item language="en">Code</Item></Header><Width unit="form">140</Width><TextFont kind="automatic"/><Visible>false</Visible>)XML") +
             std::string(owner) + "</Column></Columns></Table></ChildItems></Form>";
@@ -1339,7 +1334,8 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
              std::string_view{R"XML(<Control type="CheckBox"/>)XML"},
              std::string_view{R"XML(<Control type="InputField"><ValueType><Entry term="boolean"/></ValueType></Control>)XML"},
              std::string_view{R"XML(<ValueType><Entry term="string" length="20" variable="true"/></ValueType>)XML"},
-             std::string_view{R"XML(<ValueType><Entry term="boolean"/></ValueType>)XML"}}) {
+             std::string_view{R"XML(<ValueType><Entry term="boolean"/></ValueType>)XML"},
+             std::string_view{R"XML(<ValueType><Entry term="string" length="10" variable="true"/></ValueType><Control type="CheckBox"/>)XML"}}) {
         expect(validate_document(compiled, xml(owner)) == 0,
             "XSD must accept an absent editor, either named type owner, and the three supported editors");
     }
@@ -1347,10 +1343,10 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
              std::string_view{R"XML(<Control type="Button"/>)XML"},
              std::string_view{R"XML(<Control type="InputField"><Wrap>invalid</Wrap></Control>)XML"},
              std::string_view{R"XML(<Control type="InputField"/><ValueType/>)XML"},
-             std::string_view{R"XML(<ValueType/><Control type="InputField"/>)XML"},
+             std::string_view{R"XML(<ValueType/><ValueType/>)XML"},
              std::string_view{R"XML(<ValueType><TypeDomain><Entry term="boolean"/></TypeDomain></ValueType>)XML"}}) {
         expect(validate_document(compiled, xml(owner)) != 0,
-            "XSD must reject a missing or unsupported editor kind, two type owners, and a nested TypeDomain wrapper");
+            "XSD must reject a missing or unsupported editor kind, duplicate types, and a nested TypeDomain wrapper");
     }
 }
 

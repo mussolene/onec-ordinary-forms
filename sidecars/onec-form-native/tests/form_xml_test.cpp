@@ -2847,6 +2847,15 @@ void test_document_list_table_source_xml_and_native() {
     const auto decoded = oof::storage::form_stream::decode_document(native.value(), "List");
     expect(decoded.ok(), decoded ? "named source must decode" : decoded.diagnostics().front().message);
     expect(decoded.value().reconstruction_complete(), "the constructed named source must rebuild completely");
+    auto legacy_check_data = native.value();
+    auto& column_records = legacy_check_data.items.at(1).items.at(2).items.at(2).items.at(1)
+        .items.at(2).items.at(2).items.at(1).items.at(23);
+    column_records.items.at(2).items.at(1).items.at(1).items.at(3) = oof::storage::list_stream::parse("{0}");
+    const auto legacy_column = oof::storage::form_stream::decode_document(legacy_check_data, "List");
+    expect(legacy_column.ok() && legacy_column.value().reconstruction_complete(),
+        "legacy empty CheckData must remain supported");
+    expect(source::serialize_form_xml(legacy_column.value()).value() == source::serialize_form_xml(decoded.value()).value(),
+        "legacy empty CheckData must not add a named binding");
     auto small_allocator = native.value();
     small_allocator.items[2].items[1] = oof::storage::list_stream::ListValue::raw_atom("2");
     const auto small_decoded = oof::storage::form_stream::decode_document(small_allocator, "List");
@@ -2865,6 +2874,28 @@ void test_document_list_table_source_xml_and_native() {
         decoded_table.columns[3].source == table.columns[3].source &&
         decoded_table.columns[1].layout_width == table.columns[1].layout_width,
         "named field GUID, builtin source and layout width must survive native serialization");
+    const model::DataPathMember check_member{"", model::UuidValue{"55555555-5555-5555-5555-555555555555"}};
+    for (const auto& binding : {
+            model::TableMetadataColumnField{{}, check_member},
+            model::TableMetadataColumnField{model::DataPathMember{"Date"}, check_member},
+            model::TableMetadataColumnField{}}) {
+        auto variant = parsed.value();
+        auto& payload = std::get<model::TablePayload>(const_cast<model::ControlNode*>(
+            variant.find_control(model::ObjectId{3}))->payload);
+        payload.columns[1].source = binding;
+        const auto xml = source::serialize_form_xml(variant);
+        expect(xml.ok(), "independent column bindings must serialize to XML");
+        const auto read_xml = source::parse_form_xml(xml.value());
+        expect(read_xml.ok(), "named column bindings must parse");
+        const auto stream = oof::storage::form_stream::encode_document(read_xml.value());
+        expect(stream.ok(), "metadata column bindings must have an independent storage identity");
+        const auto read_stream = oof::storage::form_stream::decode_document(stream.value(), "List");
+        expect(read_stream.ok() && read_stream.value().reconstruction_complete(),
+            "rebuilt metadata column must decode without dropping its bindings");
+        const auto& result = std::get<model::TablePayload>(read_stream.value().find_control(model::ObjectId{3})->payload);
+        expect(result.columns[1].source == payload.columns[1].source,
+            "missing primary field and independent CheckData must survive XML and storage");
+    }
     expect(decoded.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{3}},
         model::PropertyId::from_name("EnablePeriodSetting")).value == model::PropertyValue{false},
         "the source Boolean must survive native serialization");
@@ -2975,7 +3006,20 @@ void test_table_columns_without_editors_xml() {
              std::string_view{R"XML(<ValueType><Entry term="boolean"/></ValueType>)XML"}}) {
         expect(!source::parse_form_xml(xml(std::string(type) + "<Control type=\"InputField\"/>")).ok() &&
             !source::parse_form_xml(xml(std::string("<Control type=\"InputField\"/>") + std::string(type))).ok(),
-            "Column ValueType must reject any Control owner, including an empty stored type and either order");
+            "Column ValueType must reject an InputField editor, including an empty stored type and either order");
+    }
+    for (const auto* editor : {"CheckBox", "ChoiceField"}) {
+        const auto typed = source::parse_form_xml(xml(
+            std::string("<ValueType><Entry term=\"string\" length=\"10\" variable=\"true\"/></ValueType><Control type=\"") +
+            editor + "\"/>"));
+        expect(typed.ok(), "Column can hold a ValueType with an editor that has no type property");
+        const auto before = source::serialize_form_xml(typed.value());
+        const auto stream = oof::storage::form_stream::encode_document(typed.value());
+        expect(before.ok() && stream.ok(), "independent Column ValueType must serialize to XML and storage");
+        const auto decoded = oof::storage::form_stream::decode_document(stream.value(), "NoEditors");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(), "typed Column must reload without loss");
+        const auto after = source::serialize_form_xml(decoded.value());
+        expect(after.ok() && before.value() == after.value(), "Column ValueType must remain outside the editor");
     }
     auto ambiguous = source::parse_form_xml(xml("<ValueType/>"));
     expect(ambiguous.ok(), "an explicit empty Column stored type must normalize to the default");
