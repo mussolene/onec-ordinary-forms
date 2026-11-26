@@ -586,11 +586,13 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                             "Characteristic type-set name is duplicated");
                 }
             }
+            const auto object_kind = local_name(metadata_object);
+            const bool register_owner = object_kind == "InformationRegister" || object_kind == "AccumulationRegister";
             for (const auto member : children(direct_child(metadata_object, "ChildObjects", md_uri))) {
                 if (namespace_uri(member) != md_uri) continue;
                 const auto kind = local_name(member);
-                const bool register_resource = kind == "Resource" && local_name(metadata_object) == "InformationRegister";
-                if (kind != "Attribute" && kind != "TabularSection" && !register_resource) continue;
+                const bool register_field = register_owner && (kind == "Dimension" || kind == "Resource");
+                if (kind != "Attribute" && kind != "TabularSection" && !register_field) continue;
                 if (object_types.empty())
                     fail("$/ChildObjects", "GeneratedType for object owner", local_name(metadata_object),
                         "Metadata members have no generated object owner");

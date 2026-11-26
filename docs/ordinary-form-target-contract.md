@@ -346,7 +346,13 @@ OACS `ev_e80684edad1241098ed5c7b2b4f0ace8`.
 записи, их пути должны совпадать.
 
 Текущие именованные семейства источников включают ValueTable, ValueTree,
-DocumentList, CatalogList и TabularSection в пределах исполняемых проверок. У CatalogList
+DocumentList, CatalogList, TabularSection и списки регистров сведений и
+накопления в пределах исполняемых проверок. Оба списка регистров используют
+общий набор полей `Period`, `Recorder`, `LineNumber` и `Active`, а измерения,
+ресурсы и реквизиты приводятся по именам и идентификаторам метаданных.
+Свойства `NewRowShowCheck` и `EnablePeriodSetting` принадлежат обоим
+расширениям, `EditType`, `SelectSlice` и `ChangeEditingMode` принадлежат
+расширению списка регистра сведений. У CatalogList
 есть собственные свойства, события, стандартные колонки Code/Description
 и связи Owner, Parent, ActiveRow. Связь использует `DataPath` либо
 `EventSource` с `FormRef`/`ControlRef` и именем события.

@@ -2694,6 +2694,44 @@ void test_tabular_section_table_xml_only_roundtrip() {
     expect(!source::parse_form_xml(without_field_key), "a configuration field needs a stable identifier");
 }
 
+void test_register_list_table_xml_only_roundtrip() {
+    for (const bool information : {false, true}) {
+        const std::string extension = information ? "InformationRegisterListTableExtension" : "AccumulationRegisterListTableExtension";
+        std::string xml = R"XML(<Form id="1" name="RegisterList" ordinaryFormVersion="2.1">
+  <Attributes><Attribute id="20" name="Rows"><TypeDomain>
+    <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+  </TypeDomain></Attribute></Attributes>
+  <ChildItems><Table id="3" name="RegisterRows">
+    <DataPath attributeId="20"/><Position/>
+    <Columns><Column name="Line"><Source>
+      <MetadataField name="LineNumber"/><CheckData name="Active"/>
+    </Source><Header/></Column></Columns>)XML";
+        xml += "<" + extension + ">";
+        if (information) xml += R"XML(
+          <EditType type="ListEditMode" member="InDialog"/>
+          <SelectSlice type="SliceUse" member="Last"/>
+          <ChangeEditingMode>false</ChangeEditingMode>)XML";
+        xml += R"XML(<NewRowShowCheck type="NewRowShowCheckVariant" member="DontCheck"/>
+          <EnablePeriodSetting>false</EnablePeriodSetting>)XML";
+        xml += "</" + extension + "></Table></ChildItems></Form>";
+        const auto parsed = source::parse_form_xml(xml);
+        expect(parsed.ok(), parsed ? "register list has a named XML source" : parsed.diagnostics().front().message);
+        const auto encoded = oof::storage::form_stream::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "register list builds without the platform" : encoded.diagnostics().front().message);
+        const auto& packet = encoded.value().items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(3).items.at(1);
+        expect(oof::storage::list_stream::dump_compact(packet) == (information
+            ? "{6,1,2,0,{1,0},{3,0,{0,0}}}" : "{3,{1,0},{3,0,{0,0}}}"),
+            "register settings agree with the authoring controller's save format");
+        const auto decoded = oof::storage::form_stream::decode_document(encoded.value(), "RegisterList");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(),
+            decoded ? "register list has a complete named representation" : decoded.diagnostics().front().message);
+        const auto before = source::serialize_form_xml(parsed.value());
+        const auto after = source::serialize_form_xml(decoded.value());
+        expect(before.ok() && after.ok() && before.value() == after.value(),
+            "named props, built-in field and independent CheckData survive without metadata or Form.bin");
+    }
+}
+
 void test_table_editor_links_roundtrip() {
     const std::string xml = R"XML(
 <Form id="1" name="EditorLinks" ordinaryFormVersion="2.1">
@@ -5784,6 +5822,7 @@ int main() {
         test_table_columns_named_profile();
         test_neutral_localized_text_xml();
         test_tabular_section_table_xml_only_roundtrip();
+        test_register_list_table_xml_only_roundtrip();
         test_table_editor_links_roundtrip();
         test_catalog_list_table_source_matrix();
         test_catalog_source_bindings_matrix();

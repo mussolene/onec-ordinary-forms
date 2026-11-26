@@ -4745,13 +4745,12 @@ std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_
     return current;
 }
 
-std::span<const StandardMemberDescriptor> table_column_standard_fields(
+std::span<const model::metamodel::TableSourceFieldDescriptor> table_column_standard_fields(
     std::optional<model::TableSourceExtensionKind> source) {
-    static constexpr std::array<StandardMemberDescriptor, 1> tabular_section_fields{{{"LineNumber", -2}}};
-    if (source == model::TableSourceExtensionKind::tabular_section) return tabular_section_fields;
-    if (source == model::TableSourceExtensionKind::catalog_list)
-        return std::span{catalog_standard_members}.first<2>();
-    return document_standard_members;
+    if (!source) return {};
+    const auto extensions = model::metamodel::table_source_extension_descriptors();
+    const auto found = std::ranges::find(extensions, *source, &model::metamodel::TableSourceExtensionDescriptor::kind);
+    return found == extensions.end() ? std::span<const model::metamodel::TableSourceFieldDescriptor>{} : found->standard_fields;
 }
 
 constexpr std::string_view tabular_section_column_guid = "c2cf1953-2796-4fe2-b78c-ff84140b124e";
@@ -4762,11 +4761,11 @@ LV encode_table_column_field(const model::DataPathMember& member, std::string_vi
     if (member.uuid)
         return encoded_composite_id(model::CompositeIdValue{0, *member.uuid, false}, path);
     const auto fields = table_column_standard_fields(source);
-    const auto known = std::ranges::find(fields, member.name, &StandardMemberDescriptor::first);
+    const auto known = std::ranges::find(fields, member.name, &model::metamodel::TableSourceFieldDescriptor::name);
     if (known == fields.end())
         fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
             member.name, "Metadata Table column has no supported named field identity");
-    return list({raw(std::to_string(known->second))});
+    return list({raw(std::to_string(known->storage_identity))});
 }
 
 model::DataPathMember decode_table_column_field(const LV& value, std::string_view path,
@@ -4775,8 +4774,8 @@ model::DataPathMember decode_table_column_field(const LV& value, std::string_vie
     if (value.items.size() == 1) {
         if (field.object_id == -1) return {};
         const auto fields = table_column_standard_fields(source);
-        const auto known = std::ranges::find(fields, field.object_id, &StandardMemberDescriptor::second);
-        if (known != fields.end()) return model::DataPathMember{std::string(known->first)};
+        const auto known = std::ranges::find(fields, field.object_id, &model::metamodel::TableSourceFieldDescriptor::storage_identity);
+        if (known != fields.end()) return model::DataPathMember{std::string(known->name)};
     } else if (value.items.size() == 2 && field.object_id == 0 && !field.is_null &&
         field.uuid.canonical != null_uuid) {
         return model::DataPathMember{"", field.uuid};
@@ -5231,6 +5230,50 @@ void decode_tabular_section_table_source(const LV& source, model::PropertySet& p
     }
 }
 
+constexpr std::array register_list_sources{
+    model::TableSourceExtensionKind::information_register_list,
+    model::TableSourceExtensionKind::accumulation_register_list,
+};
+
+LV encode_register_list_table_source(const model::PropertySet& properties,
+    model::TableSourceExtensionKind kind, std::string_view path) {
+    const auto descriptors = model::metamodel::table_source_property_descriptors(kind);
+    const auto extra = descriptors.size() - 2;
+    std::vector<LV> values{raw(extra == 0 ? "3" : "6")};
+    for (std::size_t i = 0; i < extra; ++i)
+        values.push_back(encode_table_source_property(properties, descriptors[i], child_path(path, values.size())));
+    values.push_back(list({raw("1"), raw("0")}));
+    const auto settings_path = child_path(path, values.size());
+    values.push_back(list({raw("3"), encode_table_source_property(properties, descriptors[extra], child_path(settings_path, 1)),
+        list({raw("0"), encode_table_source_property(properties, descriptors[extra + 1], child_path(child_path(settings_path, 2), 1))})}));
+    return list(std::move(values));
+}
+
+void decode_register_list_table_source(const LV& source, model::PropertySet& properties,
+    model::TableSourceExtensionKind kind, std::string_view path) {
+    const auto descriptors = model::metamodel::table_source_property_descriptors(kind);
+    const auto extra = descriptors.size() - 2;
+    require_arity(source, extra + 3, path);
+    require_raw_constant(source.items[0], extra == 0 ? "3" : "6", child_path(path, 0));
+    for (std::size_t i = 0; i < extra; ++i)
+        decode_table_source_property(source.items[i + 1], properties, descriptors[i], child_path(path, i + 1));
+    require_exact(source.items[extra + 1], list({raw("1"), raw("0")}), child_path(path, extra + 1),
+        "Register list source contains unsupported events");
+    const auto settings_path = child_path(path, extra + 2);
+    const auto& settings = source.items[extra + 2];
+    require_arity(settings, 3, settings_path);
+    const auto version = raw_atom(settings.items[0], child_path(settings_path, 0));
+    if (version != "1" && version != "3")
+        fail("OOF1106", settings_path, "register list settings version 1 or 3", version,
+            "Register list settings version is unsupported");
+    decode_table_source_property(settings.items[1], properties, descriptors[extra], child_path(settings_path, 1));
+    const auto period_path = child_path(settings_path, 2);
+    const auto& period = settings.items[2];
+    require_arity(period, 2, period_path);
+    require_raw_constant(period.items[0], "0", child_path(period_path, 0));
+    decode_table_source_property(period.items[1], properties, descriptors[extra + 1], child_path(period_path, 1));
+}
+
 LV canonical_table_control_info(
     const model::TypeDomainPatternValue& source_type,
     const std::vector<model::TableColumn>& columns,
@@ -5286,6 +5329,13 @@ LV canonical_table_control_info(
             const model::PropertySet defaults;
             source = list({raw(std::string(model::metamodel::tabular_section_table_extension.guid)),
                 encode_tabular_section_table_source(source_properties ? *source_properties : defaults, path)});
+        } else if (std::ranges::find(register_list_sources, *source_extension) != register_list_sources.end()) {
+            const auto extensions = model::metamodel::table_source_extension_descriptors();
+            const auto descriptor = std::ranges::find(extensions, *source_extension,
+                &model::metamodel::TableSourceExtensionDescriptor::kind);
+            const model::PropertySet defaults;
+            source = list({raw(std::string(descriptor->guid)),
+                encode_register_list_table_source(source_properties ? *source_properties : defaults, *source_extension, path)});
         } else fail("OOF1122", std::string(path), "known Table source extension", "unknown kind",
             "Table source extension is unsupported");
     }
@@ -12974,6 +13024,8 @@ DecodedControl decode_table(
     const bool document_list_source = source_extension == model::TableSourceExtensionKind::document_list;
     const bool catalog_list_source = source_extension == model::TableSourceExtensionKind::catalog_list;
     const bool tabular_section_source = source_extension == model::TableSourceExtensionKind::tabular_section;
+    const bool register_list_source = source_extension &&
+        std::ranges::find(register_list_sources, *source_extension) != register_list_sources.end();
     const auto& bound_type = linked_attribute.required_type();
     const bool tree_source = is_single_value_tree_type_domain(bound_type);
     bool supported_source = tree_source || is_single_value_table_type_domain(bound_type);
@@ -13017,6 +13069,9 @@ DecodedControl decode_table(
         enable_period_setting = bool_atom(settings.items[2].items[1], source_path);
     } else if (tabular_section_source) {
         decode_tabular_section_table_source(info.items[3].items[1], source_properties, child_path(child_path(info_path, 3), 1));
+    } else if (register_list_source) {
+        decode_register_list_table_source(info.items[3].items[1], source_properties, *source_extension,
+            child_path(child_path(info_path, 3), 1));
     } else if (tree_source) {
         const auto mode_path = child_path(info_path, 3);
         require_arity(info.items[3], 2, mode_path);
@@ -13070,7 +13125,7 @@ DecodedControl decode_table(
     if (!enable_period_setting) control.properties().set_explicit(model::PropertyId::from_name("EnablePeriodSetting"), false);
     std::vector<DecodedTableColumnEvent> column_events;
     table.columns.reserve(stored_columns.items.size() - 1);
-    const auto* source_type = tabular_section_source && metadata_context
+    const auto* source_type = (tabular_section_source || register_list_source) && metadata_context
         ? metadata_context->lookup_type(*bound_type.entries.front().type_uuid) : nullptr;
     for (std::size_t index = 1; index < stored_columns.items.size(); ++index) {
         auto column = decode_table_column(
@@ -13108,7 +13163,7 @@ DecodedControl decode_table(
     normalized_info.items[2].items[0] = std::move(base);
     normalized_info.items[4] = list({raw("0")});
     if (document_list_source) normalized_info.items[3].items[1].items[1] = list({raw("0")});
-    if (catalog_list_source || tabular_section_source) normalized_info.items[3] = canonical_info.items[3];
+    if (catalog_list_source || tabular_section_source || register_list_source) normalized_info.items[3] = canonical_info.items[3];
     if (!read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
     auto& normalized_table_properties = normalized_info.items[2].items[1];
     auto normalized_flags = flags;
@@ -14414,7 +14469,7 @@ LV encode_table(
         "HorizontalScrollBar", "VerticalScrollBar", "RowInputMode", "SelectionMode", "RowSelectionMode", "InitialListView", "InitialTreeView",
         "HeaderHeight", "FooterHeight", "FixedLeft", "FixedRight", "Output", "Border", "Tree", "EnablePeriodSetting", "EditType", "HierarchicalView", "ChangeHierarchicalView",
         "ViewFoldersAndItems", "ChangeCurrentParent", "ChangeEditingMode", "NewRowShowCheck", "Autonumeration",
-        "ChangeRowOrder"}, "$/Table");
+        "ChangeRowOrder", "SelectSlice"}, "$/Table");
     const bool read_only = explicit_bool(control.properties(), "ReadOnly", true);
     const auto attribute = resolve_attribute_reference(document, *control.data_path);
     if (!attribute) {
@@ -14426,9 +14481,13 @@ LV encode_table(
     const bool document_list_source = table.source_extension == model::TableSourceExtensionKind::document_list;
     const bool catalog_list_source = table.source_extension == model::TableSourceExtensionKind::catalog_list;
     const bool metadata_source = table.source_extension.has_value();
-    if (!document_list_source && control.properties().find(model::PropertyId::from_name("EnablePeriodSetting")))
-        fail("OOF1122", "$/Table/EnablePeriodSetting", "DocumentList source extension", "other source",
-            "EnablePeriodSetting requires the DocumentList Table interface");
+    const auto source_properties = metadata_source
+        ? model::metamodel::table_source_property_descriptors(*table.source_extension)
+        : std::span<const model::metamodel::PropertyDescriptor>{};
+    if (control.properties().find(model::PropertyId::from_name("EnablePeriodSetting")) &&
+        std::ranges::find(source_properties, "EnablePeriodSetting", &model::metamodel::PropertyDescriptor::api_name) == source_properties.end())
+        fail("OOF1122", "$/Table/EnablePeriodSetting", "a source with period settings", "other source",
+            "EnablePeriodSetting is unavailable for this Table source");
     for (const auto& column : table.columns)
         if (column.source.has_value() != metadata_source)
             fail("OOF1122", "$/Table/Columns/Source", "column source matching the selected Table interface", column.name,

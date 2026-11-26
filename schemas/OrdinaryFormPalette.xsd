@@ -163,6 +163,19 @@
           <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
         </Properties><Events>
         </Events></NamedConcept>
+        <NamedConcept name="InformationRegisterListTableExtension" russianName="Расширение табличного поля списка записей регистра сведений"><Properties>
+          <Property name="EditType" apiName="EditType" russianName="СпособРедактирования" russianType="СпособРедактированияСписка" valueCodec="enumeration"/>
+          <Property name="SelectSlice" apiName="SelectSlice" russianName="ВыбиратьСрез" russianType="ИспользованиеСреза" valueCodec="enumeration"/>
+          <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+          <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="AccumulationRegisterListTableExtension" russianName="Расширение табличного поля списка записей регистра накопления"><Properties>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+          <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Events>
+        </Events></NamedConcept>
         <Controls>
           <Control name="Panel" apiName="Panel" russianName="Панель" children="controlsAndPages">
             <Properties>

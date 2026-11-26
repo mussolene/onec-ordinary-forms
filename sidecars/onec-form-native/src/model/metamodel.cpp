@@ -3090,7 +3090,8 @@ const PropertyDescriptor* find_property(ControlKind kind, PropertyId id) noexcep
 
 std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept {
     static constexpr std::array descriptors{
-        document_list_table_extension, catalog_list_table_extension, tabular_section_table_extension};
+        document_list_table_extension, catalog_list_table_extension, tabular_section_table_extension,
+        information_register_list_table_extension, accumulation_register_list_table_extension};
     return descriptors;
 }
 
@@ -3146,6 +3147,7 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
     static constexpr std::array<std::string_view, 3> folder_modes{"Items", "Folders", "FoldersAndItems"};
     static constexpr std::array<std::string_view, 2> autonumeration{"Auto", "DontUse"};
     static constexpr std::array<std::string_view, 2> row_checks{"DontCheck", "FilterMismatchMessage"};
+    static constexpr std::array<std::string_view, 3> slice_modes{"DontUse", "First", "Last"};
     static const auto catalog_properties = [] {
         std::array<PropertyDescriptor, 9> result{};
         struct Spec { std::string_view name; std::u8string_view russian; DefaultKind kind; std::string_view value; };
@@ -3190,9 +3192,33 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
         result[1].order = 1;
         return result;
     }();
+    static const auto accumulation_register_properties = [] {
+        std::array result{catalog_properties[7], document_properties[0]};
+        result[0].order = 0;
+        result[1].order = 1;
+        return result;
+    }();
+    static const auto information_register_properties = [] {
+        std::array result{catalog_properties[1], catalog_properties[1], catalog_properties[6],
+            accumulation_register_properties[0], accumulation_register_properties[1]};
+        result[0].default_value.canonical = "ListEditMode.InList";
+        auto& slice = result[1];
+        slice.id = PropertyId::from_name("SelectSlice");
+        slice.api_name = slice.xml_name = "SelectSlice";
+        slice.russian_name = u8"ВыбиратьСрез";
+        slice.platform_type = u8"ИспользованиеСреза";
+        slice.default_value.canonical = "SliceUse.DontUse";
+        slice.enumeration_type = "SliceUse";
+        slice.enumeration_members = slice_modes;
+        result[2].default_value.canonical = "true";
+        for (std::size_t index = 0; index < result.size(); ++index) result[index].order = index;
+        return result;
+    }();
     if (kind == TableSourceExtensionKind::document_list) return document_properties;
     if (kind == TableSourceExtensionKind::catalog_list) return catalog_properties;
     if (kind == TableSourceExtensionKind::tabular_section) return tabular_section_properties;
+    if (kind == TableSourceExtensionKind::information_register_list) return information_register_properties;
+    if (kind == TableSourceExtensionKind::accumulation_register_list) return accumulation_register_properties;
     return {};
 }
 

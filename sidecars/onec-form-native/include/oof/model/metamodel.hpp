@@ -301,29 +301,63 @@ struct InputFieldExtensionDescriptor {
     std::string_view xml_name;
     std::u8string_view russian_name;
 };
+struct TableSourceFieldDescriptor {
+    std::string_view name;
+    std::int64_t storage_identity;
+};
 struct TableSourceExtensionDescriptor {
     TableSourceExtensionKind kind;
     std::string_view guid;
     std::string_view xml_name;
     std::u8string_view russian_name;
+    std::span<const TableSourceFieldDescriptor> standard_fields;
+    std::string_view generated_type_prefix{};
+};
+inline constexpr std::array document_list_fields{
+    TableSourceFieldDescriptor{"Number", -2}, TableSourceFieldDescriptor{"Date", -3},
+};
+inline constexpr std::array catalog_list_fields{
+    TableSourceFieldDescriptor{"Code", -2}, TableSourceFieldDescriptor{"Description", -3},
+};
+inline constexpr std::array tabular_section_fields{TableSourceFieldDescriptor{"LineNumber", -2}};
+inline constexpr std::array register_list_fields{
+    TableSourceFieldDescriptor{"Period", -2}, TableSourceFieldDescriptor{"Recorder", -3},
+    TableSourceFieldDescriptor{"LineNumber", -4}, TableSourceFieldDescriptor{"Active", -5},
 };
 inline constexpr TableSourceExtensionDescriptor document_list_table_extension{
     TableSourceExtensionKind::document_list,
     "8d9c2111-ed81-11d5-b9b6-0050bae0a95d",
     "DocumentListTableExtension",
     u8"Расширение табличного поля списка документов",
+    document_list_fields,
 };
 inline constexpr TableSourceExtensionDescriptor catalog_list_table_extension{
     TableSourceExtensionKind::catalog_list,
     "99f52caa-7b96-4bd4-a649-aedbd230a555",
     "CatalogListTableExtension",
     u8"Расширение табличного поля списка справочника",
+    catalog_list_fields, "CatalogList.",
 };
 inline constexpr TableSourceExtensionDescriptor tabular_section_table_extension{
     TableSourceExtensionKind::tabular_section,
     "51d1e122-c0f3-496f-901e-806df8206ba9",
     "TabularSectionTableExtension",
     u8"Расширение табличного поля табличной части",
+    tabular_section_fields,
+};
+inline constexpr TableSourceExtensionDescriptor information_register_list_table_extension{
+    TableSourceExtensionKind::information_register_list,
+    "4b4bf134-a7d5-4277-bb6b-8b3a07fc1527",
+    "InformationRegisterListTableExtension",
+    u8"Расширение табличного поля списка записей регистра сведений",
+    register_list_fields, "InformationRegisterList.",
+};
+inline constexpr TableSourceExtensionDescriptor accumulation_register_list_table_extension{
+    TableSourceExtensionKind::accumulation_register_list,
+    "9b4b78c0-21ff-11d6-a3c7-0050bae0a776",
+    "AccumulationRegisterListTableExtension",
+    u8"Расширение табличного поля списка записей регистра накопления",
+    register_list_fields, "AccumulationRegisterList.",
 };
 inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::catalog, "8585207b-9ca7-425b-9385-e8fd67c4e148",

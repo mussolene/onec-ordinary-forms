@@ -4516,6 +4516,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const bool metadata_source = table->source_extension.has_value();
             const bool catalog_list_source = table->source_extension == TableSourceExtensionKind::catalog_list;
             const bool tabular_section_source = table->source_extension == TableSourceExtensionKind::tabular_section;
+            const auto extensions = metamodel::table_source_extension_descriptors();
+            const auto source_descriptor = metadata_source
+                ? std::ranges::find(extensions, *table->source_extension, &metamodel::TableSourceExtensionDescriptor::kind)
+                : extensions.end();
             const MetadataTypeDescriptor* tabular_section_type = nullptr;
             if (!catalog_list_source && !table->source_bindings.empty())
                 invalid_table("Table source bindings require the CatalogList extension");
@@ -4557,10 +4561,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         invalid_table("Table event source must name a persisted event descriptor of its owner");
                 }
             }
-            if (table->source_extension && std::ranges::none_of(
-                    metamodel::table_source_extension_descriptors(), [&](const auto& descriptor) {
-                        return descriptor.kind == *table->source_extension;
-                    })) {
+            if (metadata_source && source_descriptor == extensions.end()) {
                 invalid_table("Table source extension is not declared");
             }
             if (!control.data_path) {
@@ -4578,12 +4579,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     type->entries.front().date == DateQualifiers{};
                 if (metadata_source) {
                     if (!valid_metadata_source) invalid_table("Metadata Table DataPath requires one qualified object type GUID");
-                    if (catalog_list_source && valid_metadata_source) {
+                    if (valid_metadata_source && source_descriptor != extensions.end() && !source_descriptor->generated_type_prefix.empty()) {
                         const auto& entry = type->entries.front();
                         const auto* metadata = metadata_context_ ? metadata_context_->lookup_type(*entry.type_uuid) : nullptr;
                         const std::string_view name = metadata ? metadata->name : entry.type_name ? entry.type_name->value : std::string_view{};
-                        if (!name.empty() && !name.starts_with("CatalogList."))
-                            invalid_table("CatalogList Table source requires its matching generated type family");
+                        if (!name.empty() && !name.starts_with(source_descriptor->generated_type_prefix))
+                            invalid_table("Table source requires its matching generated type family");
                     }
                     if (tabular_section_source && valid_metadata_source && metadata_context_) {
                         tabular_section_type = metadata_context_->lookup_type(*type->entries.front().type_uuid);
@@ -4657,12 +4658,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                         if (!field || (!member.name.empty() && field->name != member.name))
                                             invalid_table("TabularSection column field must match the metadata owner and name");
                                     }
-                                } else if (tabular_section_source) {
-                                    if (member.name != "LineNumber")
-                                        invalid_table("TabularSection column requires LineNumber or a field UUID");
-                                } else if (catalog_list_source
-                                    ? member.name != "Code" && member.name != "Description"
-                                    : member.name != "Date" && member.name != "Number") {
+                                } else if (source_descriptor == extensions.end() || std::ranges::find(
+                                    source_descriptor->standard_fields, member.name, &metamodel::TableSourceFieldDescriptor::name) ==
+                                    source_descriptor->standard_fields.end()) {
                                     invalid_table("Table metadata field without GUID must match its source family");
                                 }
                             };

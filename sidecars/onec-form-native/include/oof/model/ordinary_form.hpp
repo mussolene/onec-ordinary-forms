@@ -1338,7 +1338,9 @@ struct TableColumnControl {
     InputFieldLinks links{};
 };
 
-enum class TableSourceExtensionKind : std::uint8_t { document_list, catalog_list, tabular_section };
+enum class TableSourceExtensionKind : std::uint8_t {
+    document_list, catalog_list, tabular_section, information_register_list, accumulation_register_list,
+};
 
 struct TableMetadataColumnField {
     DataPathMember field;

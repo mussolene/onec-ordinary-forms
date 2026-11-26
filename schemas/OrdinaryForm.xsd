@@ -2308,6 +2308,17 @@
     <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
 </xs:sequence></xs:complexType>
+  <xs:complexType name="InformationRegisterListTableExtensionType"><xs:sequence>
+    <xs:element name="EditType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="SelectSlice" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeEditingMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="AccumulationRegisterListTableExtensionType"><xs:sequence>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
   <xs:group name="ChartPropertiesBeforeBackColor"><xs:sequence>
       <xs:element name="AutoMaxValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AutoMinValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3075,6 +3086,8 @@
       <xs:element name="DocumentListTableExtension" type="DocumentListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="CatalogListTableExtension" type="CatalogListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TabularSectionTableExtension" type="TabularSectionTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InformationRegisterListTableExtension" type="InformationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AccumulationRegisterListTableExtension" type="AccumulationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="TableEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
