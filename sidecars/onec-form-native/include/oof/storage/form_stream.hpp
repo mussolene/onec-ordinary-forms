@@ -64,6 +64,7 @@ struct AttributeLink {
 };
 
 struct AttributesRecord {
+    // Next automatically assigned attribute ID. Explicit IDs do not advance it.
     std::uint32_t slot_count = 0;
     std::vector<AttributeRecord> attributes;
     std::vector<AttributeLink> links;

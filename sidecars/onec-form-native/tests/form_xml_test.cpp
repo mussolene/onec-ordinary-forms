@@ -2853,8 +2853,11 @@ void test_document_list_table_source_xml_and_native() {
     expect(small_decoded.ok() && small_decoded.value().reconstruction_complete(),
         "native-confirmed two-slot allocator with Attribute zero must decode without configuration metadata");
     small_allocator.items[2].items[1] = oof::storage::list_stream::ListValue::raw_atom("1");
-    expect(!oof::storage::form_stream::decode_document(small_allocator, "List"),
-        "the smaller unproven allocator layout must remain rejected");
+    const auto explicit_ids = oof::storage::form_stream::decode_document(small_allocator, "List");
+    expect(explicit_ids.ok() && explicit_ids.value().reconstruction_complete(),
+        "automatic attribute ID counter must not limit explicitly stored attributes");
+    expect(source::serialize_form_xml(explicit_ids.value()).value() == source::serialize_form_xml(decoded.value()).value(),
+        "automatic attribute ID history must not change the named attribute, links, or table");
     const auto* decoded_control = decoded.value().find_control(model::ObjectId{3});
     const auto& decoded_table = std::get<model::TablePayload>(decoded_control->payload);
     expect(decoded_table.source_extension == table.source_extension && decoded_table.columns.size() == 4 &&

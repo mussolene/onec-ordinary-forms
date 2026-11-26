@@ -2747,6 +2747,14 @@ void test_empty_attributes_allocator_header() {
         decoded.value().collections().controls.front().id == model::ObjectId{10},
         "empty attribute allocation header must not constrain Button IDs");
 
+    auto unallocated_attributes = encoded.value();
+    unallocated_attributes.items[2].items[1] = list_stream::ListValue::raw_atom("0");
+    const auto decoded_unallocated = form_stream::decode_document(unallocated_attributes, "Main");
+    expect(decoded_unallocated.ok() && decoded_unallocated.value().collections().attributes.empty(),
+        "unallocated attribute table from a native CustomForm must decode as empty");
+    expect(form_stream::encode_document(decoded_unallocated.value()).value().items[2].items[1].atom == "11",
+        "unallocated attribute table must normalize to the writer allocation count");
+
     auto designer_three_slots = encoded.value();
     designer_three_slots.items[2].items[1] = list_stream::ListValue::raw_atom("3");
     const auto decoded_three_slots = form_stream::decode_document(designer_three_slots, "Main");
@@ -2761,13 +2769,13 @@ void test_empty_attributes_allocator_header() {
         normalized.value().items[2].items[1].atom == "11",
         "empty attribute allocation header must normalize to the current writer value");
 
-    auto unknown_slot_count = encoded.value();
-    unknown_slot_count.items[2].items[1] = list_stream::ListValue::raw_atom("2");
-    expect_failure(
-        form_stream::decode_document(unknown_slot_count, "Main"),
-        "OOF1114",
-        "$/2/1",
-        "unsupported empty attribute allocation header must be rejected");
+    auto other_allocation_history = encoded.value();
+    other_allocation_history.items[2].items[1] = list_stream::ListValue::raw_atom("2");
+    const auto decoded_other_history = form_stream::decode_document(other_allocation_history, "Main");
+    expect(decoded_other_history.ok(),
+        "empty attribute allocation history must be independent of current controls");
+    expect(form_stream::encode_document(decoded_other_history.value()).value().items[2].items[1].atom == "11",
+        "empty attribute allocation history must normalize to the writer allocation count");
 }
 
 void test_attribute_allocator_is_separate_from_control_ids() {
@@ -2802,13 +2810,15 @@ void test_attribute_allocator_is_separate_from_control_ids() {
     const auto reserved = form_stream::decode_document(reserved_attribute_slots, "Main");
     expect(reserved.ok() && form_stream::encode_document(reserved.value()).value().items[2].items[1].atom == "3",
         "a native allocation boundary above declared Attributes must normalize from named objects");
-    auto wrong_attribute_slots = encoded.value();
-    wrong_attribute_slots.items[2].items[1] = list_stream::ListValue::raw_atom("1");
-    expect_failure(
-        form_stream::decode_document(wrong_attribute_slots, "Main"),
-        "OOF1114",
-        "$/2/1",
-        "nonempty attribute allocation boundary must cover its declared IDs");
+    for (const auto* slots : {"0", "1"}) {
+        auto explicit_attribute_id = encoded.value();
+        explicit_attribute_id.items[2].items[1] = list_stream::ListValue::raw_atom(slots);
+        const auto decoded_explicit_id = form_stream::decode_document(explicit_attribute_id, "Main");
+        expect(decoded_explicit_id.ok() && decoded_explicit_id.value().collections().attributes.front().id == model::ObjectId{1},
+            "explicit native attribute IDs must survive without an automatic allocation history");
+        expect(form_stream::encode_document(decoded_explicit_id.value()).value().items[2].items[1].atom == "3",
+            "the writer must allocate new IDs above preserved explicit attribute IDs");
+    }
 }
 
 void test_usual_group_named_record_round_trip_and_rejections() {
@@ -3983,6 +3993,18 @@ void test_button_click_action_metadata_warning_round_trip() {
     auto* record = find_record_with_guid(changed, model::metamodel::descriptor_for(model::ControlKind::button).guid);
     expect(record != nullptr, "Button.Click fixture must contain its Button record");
     auto& action = record->items.at(2).items.at(2).items.at(1).items.at(2);
+    auto& empty_picture = action.items[2].items[5].items;
+    empty_picture[0] = list_stream::ListValue::raw_atom("3");
+    empty_picture.pop_back();
+    const auto old_picture = form_stream::decode_document(changed, "ButtonActionMetadata");
+    expect(old_picture.ok() && old_picture.value().collections().events.front().handler == "RunHandler" &&
+        !old_picture.value().collections().events.front().action_metadata,
+        "legacy empty Action picture must not turn default metadata into named overrides");
+    const auto normalized_picture = form_stream::encode_document(old_picture.value());
+    expect(normalized_picture.ok() &&
+        list_stream::dump_compact(normalized_picture.value()) == list_stream::dump_compact(encoded.value()),
+        "default Action metadata must normalize to the same Button.Click model");
+    action.items[2].items[5] = list_stream::parse(R"({4,0,{0},"",-1,-1,1,0,""})");
     action.items[2].items[1] = list_stream::ListValue::string_atom("OtherActionName");
     action.items[2].items[2] = list_stream::parse(R"({1,1,{"ru","Different presentation"}})");
 

@@ -3929,8 +3929,9 @@ std::optional<DecodedControlEvent> decode_button_event(
     const auto action_path = child_path(event_path, 2);
     auto action = decode_menu_action(event_record.items[2], action_path);
     std::optional<model::EventActionMetadata> metadata;
-    const auto expected = encode_action(action.handler, action_path);
-    if (list_stream::dump_compact(event_record.items[2]) != list_stream::dump_compact(expected)) {
+    const auto default_caption = decode_action_localized(encoded_localized(action.handler), action_path);
+    if (action.name != action.handler || action.text != default_caption ||
+        action.tooltip != default_caption || action.description != default_caption) {
         metadata = model::EventActionMetadata{std::move(action.name), std::move(action.text),
             std::move(action.tooltip), std::move(action.description)};
     }
@@ -15865,33 +15866,6 @@ Result<model::OrdinaryFormDocument> decode_document(
                 "object IDs below uint32 max",
                 std::to_string(actual_max_id),
                 "Attribute slot count cannot represent the decoded object IDs");
-        }
-        const bool empty_attributes =
-            attributes.attributes.empty() && attributes.links.empty();
-        std::uint64_t attribute_max_id = 0;
-        for (const auto& stored : attributes.attributes) {
-            attribute_max_id = std::max(
-                attribute_max_id,
-                static_cast<std::uint64_t>(stored.id.object_id));
-        }
-        const std::uint64_t expected_slots = std::max<std::uint64_t>(
-            empty_attributes ? 3 : 2,
-            (empty_attributes ? actual_max_id : attribute_max_id) + 1);
-        // Граница выделения ID может превышать последний объявленный реквизит.
-        // Ее история не является свойством публичной формы; writer вычисляет свою границу.
-        const std::string expected_slot_count = empty_attributes
-            ? "1, 3, or " + std::to_string(expected_slots)
-            : "at least " + std::to_string(expected_slots);
-        const bool allocation_covers_attributes = empty_attributes
-            ? attributes.slot_count == expected_slots || attributes.slot_count == 1 || attributes.slot_count == 3
-            : attributes.slot_count >= expected_slots;
-        if (expected_slots > std::numeric_limits<std::uint32_t>::max() || !allocation_covers_attributes) {
-            fail(
-                "OOF1114",
-                "$/2/1",
-                expected_slot_count,
-                std::to_string(attributes.slot_count),
-                "Attribute slot count disagrees with the platform object-ID allocator");
         }
         if (actual_max_id != declared_id_bound)
             fail("OOF1123", "$/1/1/1", "reserved IDs matching decoded form objects", {},
