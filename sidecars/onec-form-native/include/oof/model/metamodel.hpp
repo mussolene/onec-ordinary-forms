@@ -319,6 +319,12 @@ inline constexpr TableSourceExtensionDescriptor catalog_list_table_extension{
     "CatalogListTableExtension",
     u8"Расширение табличного поля списка справочника",
 };
+inline constexpr TableSourceExtensionDescriptor tabular_section_table_extension{
+    TableSourceExtensionKind::tabular_section,
+    "51d1e122-c0f3-496f-901e-806df8206ba9",
+    "TabularSectionTableExtension",
+    u8"Расширение табличного поля табличной части",
+};
 inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::catalog, "8585207b-9ca7-425b-9385-e8fd67c4e148",
         "CatalogInputFieldExtension", u8"Расширение поля ввода справочника"},
@@ -434,7 +440,7 @@ struct TableColumnBooleanDescriptor {
     std::u8string_view russian_name;
     bool TableColumn::*member;
     bool default_value;
-    std::uint32_t mask;
+    std::optional<std::uint32_t> mask;
     bool inverted = false;
 };
 

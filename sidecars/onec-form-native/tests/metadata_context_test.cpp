@@ -120,6 +120,57 @@ bool test_xml_cross_document_and_shared_owner() {
         "RecordSet direct Attribute was not indexed by its metadata object UUID");
 }
 
+bool test_tabular_section_path_and_field_owner() {
+    const std::string section = R"XML(
+      <ChildObjects><TabularSection uuid="33333333-3333-4333-8333-333333333333">
+        <InternalInfo>
+          <xr:GeneratedType name="DocumentTabularSection.Order.Items" category="TabularSection">
+            <xr:TypeId>22222222-2222-4222-8222-222222222222</xr:TypeId>
+          </xr:GeneratedType>
+          <xr:GeneratedType name="DocumentTabularSectionRow.Order.Items" category="TabularSectionRow">
+            <xr:TypeId>66666666-6666-4666-8666-666666666666</xr:TypeId>
+          </xr:GeneratedType>
+        </InternalInfo>
+        <Properties><Name>Items</Name></Properties>
+        <ChildObjects><Attribute uuid="44444444-4444-4444-8444-444444444444">
+          <Properties><Name>Code</Name><Type><v8:Type>xs:string</v8:Type></Type></Properties>
+        </Attribute></ChildObjects>
+      </TabularSection></ChildObjects>)XML";
+    const std::array xml{
+        metadata_document("Document", "Order", "99999999-9999-4999-8999-999999999999",
+            "DocumentObject.Order", "11111111-1111-4111-8111-111111111111", section),
+        metadata_document("InformationRegister", "Ledger", "77777777-7777-4777-8777-777777777777",
+            "InformationRegisterRecordSet.Ledger", "88888888-8888-4888-8888-888888888888",
+            R"XML(<ChildObjects><Resource uuid="55555555-5555-4555-8555-555555555555">
+              <Properties><Name>Measure</Name><Type><v8:Type>xs:decimal</v8:Type></Type></Properties>
+            </Resource></ChildObjects>)XML", "RecordSet")};
+    const auto context = oof::source::parse_metadata_context(xml);
+    if (!expect(context.ok(), "metadata with a tabular section and register resource must load")) return false;
+    const auto root_type = object_type("11111111-1111-4111-8111-111111111111");
+    const std::array names{std::string{"Items"}, std::string{"Code"}};
+    const std::array keys{MetadataMemberKey{UuidValue{"33333333-3333-4333-8333-333333333333"}},
+        MetadataMemberKey{UuidValue{"44444444-4444-4444-8444-444444444444"}}};
+    const auto by_name = context.value().resolve_names(root_type, names);
+    const auto by_key = context.value().resolve_keys(root_type, keys);
+    if (!expect(by_name && by_key && by_name.value() == by_key.value() && by_name.value().leaf_type &&
+        by_name.value().leaf_type->entries.front().term == TypeDomainTerm::string,
+        "tabular section field must resolve identically by name and GUID")) return false;
+    const auto section_type = context.value().resolve_names(root_type, std::span{names}.first(1));
+    if (!expect(section_type && section_type.value().leaf_type ==
+        object_type("22222222-2222-4222-8222-222222222222"),
+        "tabular section must resolve to its own generated collection type")) return false;
+    const auto* row_type = context.value().lookup_type(UuidValue{"66666666-6666-4666-8666-666666666666"});
+    if (!expect(row_type && row_type->category == "TabularSectionRow" &&
+        context.value().lookup_member(row_type->owner_id, keys[1]) &&
+        !context.value().lookup_member(UuidValue{"99999999-9999-4999-8999-999999999999"}, keys[1]),
+        "tabular section row fields must stay scoped to the section")) return false;
+    const std::array measure{std::string{"Measure"}};
+    const auto resource = context.value().resolve_names(object_type("88888888-8888-4888-8888-888888888888"), measure);
+    return expect(resource && resource.value().leaf_type &&
+        resource.value().leaf_type->entries.front().term == TypeDomainTerm::numeric,
+        "information register resource must resolve to its declared type");
+}
+
 bool test_characteristic_type_set_alias() {
     const std::string chart = "<MetaDataObject xmlns=\"" + std::string(md) + "\" xmlns:xr=\"" + std::string(xr) +
         "\" xmlns:v8=\"" + std::string(core) + "\"><ChartOfCharacteristicTypes uuid=\""
@@ -350,6 +401,7 @@ bool test_configuration_type_schema_rejections() {
 int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
         test_context_lookup_and_path() && test_xml_cross_document_and_shared_owner() &&
+        test_tabular_section_path_and_field_owner() &&
         test_generated_type_categories_use_nominal_identity() &&
         test_characteristic_type_set_alias() &&
         test_rejections() && test_factory_validation_and_unresolved_type() ? 0 : 1;

@@ -3089,7 +3089,8 @@ const PropertyDescriptor* find_property(ControlKind kind, PropertyId id) noexcep
 }
 
 std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept {
-    static constexpr std::array descriptors{document_list_table_extension, catalog_list_table_extension};
+    static constexpr std::array descriptors{
+        document_list_table_extension, catalog_list_table_extension, tabular_section_table_extension};
     return descriptors;
 }
 
@@ -3128,6 +3129,7 @@ std::span<const TableColumnBooleanDescriptor> table_column_boolean_descriptors()
         TableColumnBooleanDescriptor{"CheckBoxThreeState", u8"ТриСостоянияФлажка", &TableColumn::check_box_three_state, false, 0x8U, false},
         TableColumnBooleanDescriptor{"ReadOnly", u8"ТолькоПросмотр", &TableColumn::read_only, false, 0x2U, false},
         TableColumnBooleanDescriptor{"ChangePosition", u8"ИзменятьПозицию", &TableColumn::change_position, true, 0x800000U, false},
+        TableColumnBooleanDescriptor{"ShowTotalsInFooter", u8"ОтображатьИтогиВПодвале", &TableColumn::show_totals_in_footer, false, std::nullopt},
     };
     return descriptors;
 }
@@ -3177,8 +3179,20 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
         result[8].enumeration_type = "AutonumerationInForm"; result[8].enumeration_members = autonumeration;
         return result;
     }();
+    static const auto tabular_section_properties = [] {
+        std::array result{
+            PropertyDescriptor{PropertyId::from_name("ChangeRowOrder"), DescriptorOwner::control,
+                PropertySurface::control_payload, ControlKind::table, 0, "ChangeRowOrder", "ChangeRowOrder",
+                u8"ИзменятьПорядокСтрок", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+                ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+                StorageCodec::control_info, {DefaultKind::boolean, "false"}},
+            catalog_properties[7]};
+        result[1].order = 1;
+        return result;
+    }();
     if (kind == TableSourceExtensionKind::document_list) return document_properties;
     if (kind == TableSourceExtensionKind::catalog_list) return catalog_properties;
+    if (kind == TableSourceExtensionKind::tabular_section) return tabular_section_properties;
     return {};
 }
 

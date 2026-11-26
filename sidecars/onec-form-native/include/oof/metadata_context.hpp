@@ -20,6 +20,7 @@ struct MetadataTypeDescriptor {
     model::UuidValue type_id;
     model::UuidValue owner_id;
     std::string name;
+    std::string category{};
 
     friend bool operator==(const MetadataTypeDescriptor&, const MetadataTypeDescriptor&) = default;
 };

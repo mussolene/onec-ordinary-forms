@@ -1620,16 +1620,20 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
 )XSD";
     for (const auto& extension : model::metamodel::table_source_extension_descriptors()) {
         const std::string event_type = std::string(extension.xml_name) + "EventsType";
-        append_event_type(output, event_type, model::metamodel::table_source_event_descriptors(extension.kind));
+        const auto events = model::metamodel::table_source_event_descriptors(extension.kind);
+        if (!events.empty()) append_event_type(output, event_type, events);
         output += "  <xs:complexType";
         append_attribute(output, "name", std::string(extension.xml_name) + "Type");
         output += "><xs:sequence>\n";
         append_property_elements(output, model::metamodel::table_source_property_descriptors(extension.kind), "    ", false);
         if (extension.kind == model::TableSourceExtensionKind::catalog_list)
             output += "    <xs:element name=\"Bindings\" type=\"CatalogTableSourceBindingsType\" minOccurs=\"0\"/>\n";
-        output += "    <xs:element name=\"Events\"";
-        append_attribute(output, "type", event_type);
-        output += " minOccurs=\"0\"/></xs:sequence></xs:complexType>\n";
+        if (!events.empty()) {
+            output += "    <xs:element name=\"Events\"";
+            append_attribute(output, "type", event_type);
+            output += " minOccurs=\"0\"/>";
+        }
+        output += "</xs:sequence></xs:complexType>\n";
     }
 
     std::vector<model::metamodel::PropertyDescriptor> chart_before_color;

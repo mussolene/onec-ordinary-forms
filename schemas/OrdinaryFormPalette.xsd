@@ -157,6 +157,11 @@
           <Event name="BeforeExpand" apiName="BeforeExpand" russianName="ПередРазворачиванием"/>
           <Event name="BeforeCollapse" apiName="BeforeCollapse" russianName="ПередСворачиванием"/>
         </Events></NamedConcept>
+        <NamedConcept name="TabularSectionTableExtension" russianName="Расширение табличного поля табличной части"><Properties>
+          <Property name="ChangeRowOrder" apiName="ChangeRowOrder" russianName="ИзменятьПорядокСтрок" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+        </Properties><Events>
+        </Events></NamedConcept>
         <Controls>
           <Control name="Panel" apiName="Panel" russianName="Панель" children="controlsAndPages">
             <Properties>
@@ -1457,6 +1462,7 @@
           <Property name="CheckBoxThreeState" apiName="CheckBoxThreeState" russianName="ТриСостоянияФлажка" russianType="Булево" valueCodec="boolean"/>
           <Property name="ReadOnly" apiName="ReadOnly" russianName="ТолькоПросмотр" russianType="Булево" valueCodec="boolean"/>
           <Property name="ChangePosition" apiName="ChangePosition" russianName="ИзменятьПозицию" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ShowTotalsInFooter" apiName="ShowTotalsInFooter" russianName="ОтображатьИтогиВПодвале" russianType="Булево" valueCodec="boolean"/>
           <Property name="EditMode" apiName="EditMode" russianName="РежимРедактирования" russianType="РежимРедактированияКолонки" valueCodec="enumeration"/>
           <Property name="HorizontalAlignInColumn" apiName="HorizontalAlignInColumn" russianName="ГоризонтальноеПоложениеВКолонке" russianType="ГоризонтальноеПоложение" valueCodec="enumeration"/>
           <Property name="HeaderHorizontalAlign" apiName="HeaderHorizontalAlign" russianName="ГоризонтальноеПоложениеВШапке" russianType="ГоризонтальноеПоложение" valueCodec="enumeration"/>

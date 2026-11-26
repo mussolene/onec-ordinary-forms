@@ -1323,7 +1323,7 @@ struct TableColumnControl {
     std::optional<InputFieldExtensionKind> extension;
 };
 
-enum class TableSourceExtensionKind : std::uint8_t { document_list, catalog_list };
+enum class TableSourceExtensionKind : std::uint8_t { document_list, catalog_list, tabular_section };
 
 struct TableMetadataColumnField {
     DataPathMember field;
@@ -1365,6 +1365,7 @@ struct TableColumn {
     bool check_box_three_state = false;
     bool read_only = false;
     bool change_position = true;
+    bool show_totals_in_footer = false;
 };
 
 enum class TableSourceBindingRole : std::uint8_t { owner, parent, active_row };

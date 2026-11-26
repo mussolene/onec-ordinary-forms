@@ -122,19 +122,13 @@ void check_tree_limits(xmlNodePtr node, std::size_t depth, std::size_t& count) {
     for (xmlNodePtr child = node->children; child; child = child->next) check_tree_limits(child, depth + 1, count);
 }
 
-struct GeneratedType {
-    model::UuidValue type_id;
-    model::UuidValue owner_id;
-    std::string name;
-    std::string category;
-};
-
 struct PendingMember {
     model::UuidValue owner_id;
     std::string name;
     MetadataMemberKey key;
     xmlNodePtr type_node = nullptr;
     std::string path;
+    std::optional<model::TypeDomainPatternValue> known_type{};
 };
 
 struct TypeSet {
@@ -208,7 +202,7 @@ std::vector<std::pair<xmlNodePtr, bool>> type_items(xmlNodePtr root) {
 }
 
 struct TypeParser {
-    const std::unordered_map<std::string, GeneratedType>& generated;
+    const std::unordered_map<std::string, MetadataTypeDescriptor>& generated;
     const std::unordered_map<std::string, TypeSet>& type_sets;
     std::vector<std::string> stack;
     std::unordered_map<std::string,
@@ -519,8 +513,42 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
 
         std::vector<MetadataTypeDescriptor> types;
         std::vector<PendingMember> pending_members;
-        std::unordered_map<std::string, GeneratedType> generated;
+        std::unordered_map<std::string, MetadataTypeDescriptor> generated;
         std::unordered_map<std::string, TypeSet> type_sets;
+        const auto register_types = [&](xmlNodePtr owner, const model::UuidValue& owner_id) {
+            std::vector<MetadataTypeDescriptor> registered;
+            const auto info = direct_child(owner, "InternalInfo", md_uri);
+            for (const auto node : descendants(info, "GeneratedType", xr_uri)) {
+                const auto name = required_attribute(node, "name", "$/GeneratedType");
+                const auto category = attribute(node, "category").value_or("");
+                const auto ids = descendants(node, "TypeId", xr_uri);
+                if (ids.empty())
+                    fail("$/GeneratedType/TypeId", "GeneratedType.TypeId", "missing", "Generated type UUID is absent");
+                const model::UuidValue type_id{canonical_uuid(content(ids.front()), "$/GeneratedType/TypeId")};
+                MetadataTypeDescriptor entry{type_id, owner_id, name, category};
+                const auto [known, inserted] = generated.emplace(name, entry);
+                if (!inserted && known->second != entry)
+                    fail("$/GeneratedType", "consistent shared generated type identity", name,
+                        "Generated type name has conflicting TypeId, owner or category");
+                if (inserted) types.push_back(entry);
+                registered.push_back(std::move(entry));
+            }
+            return registered;
+        };
+        const auto register_member = [&](xmlNodePtr member, const model::UuidValue& owner_id,
+                                         std::optional<model::TypeDomainPatternValue> known_type = std::nullopt) {
+            const auto path = "$/ChildObjects/" + local_name(member);
+            const auto uuid = required_attribute(member, "uuid", path);
+            const auto properties = direct_child(member, "Properties", md_uri);
+            const auto name = content(direct_child(properties, "Name", md_uri));
+            if (name.empty()) fail(path + "/Properties/Name", "nonempty member name", "missing", "Metadata member has no name");
+            const auto type_node = direct_child(properties, "Type", md_uri);
+            if (!type_node && direct_child_named(properties, "Type"))
+                fail(path + "/" + name + "/Properties/Type", "MDClasses Type element namespace", "wrong namespace",
+                    "Metadata Type element uses an unexpected namespace");
+            pending_members.push_back({owner_id, name, model::UuidValue{canonical_uuid(uuid, path + "/@uuid")},
+                type_node, path + "/" + name + "/Properties/Type", std::move(known_type)});
+        };
         for (std::size_t doc_index = 0; doc_index < documents.size(); ++doc_index) {
             xmlDocPtr doc = documents[doc_index].get();
             xmlNodePtr root = xmlDocGetRootElement(doc);
@@ -534,22 +562,7 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             model::UuidValue object_uuid{canonical_uuid(object_name, "$/MetadataObject/@uuid")};
             xmlNodePtr object_properties = direct_child(metadata_object, "Properties", md_uri);
             const std::string metadata_name = content(direct_child(object_properties, "Name", md_uri));
-            auto generated_nodes = descendants(metadata_object, "GeneratedType", xr_uri);
-            std::optional<model::UuidValue> member_owner;
-            for (xmlNodePtr generated_node : generated_nodes) {
-                const std::string generated_name = required_attribute(generated_node, "name", "$/GeneratedType");
-                const std::string category = attribute(generated_node, "category").value_or("");
-                const auto id_nodes = descendants(generated_node, "TypeId", xr_uri);
-                if (id_nodes.empty()) fail("$/GeneratedType/TypeId", "GeneratedType.TypeId", "missing", "Generated type UUID is absent");
-                model::UuidValue type_id{canonical_uuid(content(id_nodes.front()), "$/GeneratedType/TypeId")};
-                GeneratedType entry{type_id, object_uuid, generated_name, category};
-                const auto [known, inserted] = generated.emplace(generated_name, entry);
-                if (!inserted && (known->second.type_id != type_id || known->second.category != category || known->second.owner_id != object_uuid))
-                    fail("$/GeneratedType", "consistent shared generated type identity", generated_name,
-                        "Generated type name has conflicting TypeId or category");
-                if (inserted) types.push_back({type_id, object_uuid, generated_name});
-                if (!member_owner) member_owner = object_uuid;
-            }
+            const auto object_types = register_types(metadata_object, object_uuid);
             if (local_name(metadata_object) == "DefinedType" || local_name(metadata_object) == "Characteristic") {
                 xmlNodePtr type_node = direct_child(object_properties, "Type", md_uri);
                 if (!type_node && direct_child_named(object_properties, "Type"))
@@ -573,28 +586,34 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                             "Characteristic type-set name is duplicated");
                 }
             }
-            xmlNodePtr child_objects = direct_child(metadata_object, "ChildObjects", md_uri);
-            if (!child_objects) continue;
-            const auto child_nodes = children(child_objects);
-            const bool has_attributes = std::ranges::any_of(child_nodes, [](xmlNodePtr node) {
-                return namespace_uri(node) == md_uri && local_name(node) == "Attribute";
-            });
-            if (!has_attributes) continue;
-            if (!member_owner) fail("$/ChildObjects", "GeneratedType for object owner", local_name(metadata_object), "Metadata members have no generated object owner");
-            for (xmlNodePtr member : child_nodes) {
-                if (namespace_uri(member) != md_uri || local_name(member) != "Attribute") continue;
-                const std::string member_id = required_attribute(member, "uuid", "$/ChildObjects/Attribute");
-                const std::string name = content(direct_child(direct_child(member, "Properties", md_uri), "Name", md_uri));
-                if (name.empty()) fail("$/ChildObjects/Attribute/Properties/Name", "nonempty metadata attribute name", "missing", "Metadata Attribute has no name");
-                xmlNodePtr properties = direct_child(member, "Properties", md_uri);
-                xmlNodePtr type_node = direct_child(properties, "Type", md_uri);
-                if (!type_node && direct_child_named(properties, "Type"))
-                    fail("$/ChildObjects/Attribute/" + name + "/Properties/Type", "MDClasses Type element namespace",
-                        "wrong namespace", "Metadata Type element uses an unexpected namespace");
-                PendingMember pending{*member_owner, name,
-                    MetadataMemberKey{model::UuidValue{canonical_uuid(member_id, "$/ChildObjects/Attribute/@uuid")}},
-                    type_node, "$/ChildObjects/Attribute/" + name + "/Properties/Type"};
-                pending_members.push_back(std::move(pending));
+            for (const auto member : children(direct_child(metadata_object, "ChildObjects", md_uri))) {
+                if (namespace_uri(member) != md_uri) continue;
+                const auto kind = local_name(member);
+                const bool register_resource = kind == "Resource" && local_name(metadata_object) == "InformationRegister";
+                if (kind != "Attribute" && kind != "TabularSection" && !register_resource) continue;
+                if (object_types.empty())
+                    fail("$/ChildObjects", "GeneratedType for object owner", local_name(metadata_object),
+                        "Metadata members have no generated object owner");
+                if (kind != "TabularSection") {
+                    register_member(member, object_uuid);
+                    continue;
+                }
+                constexpr std::string_view section_path = "$/ChildObjects/TabularSection";
+                const model::UuidValue section_id{canonical_uuid(required_attribute(member, "uuid", section_path), section_path)};
+                const auto section_types = register_types(member, section_id);
+                const auto collection = std::ranges::find(section_types, "TabularSection", &MetadataTypeDescriptor::category);
+                if (collection == section_types.end()) {
+                    register_member(member, object_uuid);
+                    continue;
+                }
+                model::TypeDomainEntry section_type;
+                section_type.term = model::TypeDomainTerm::object;
+                section_type.type_uuid = collection->type_id;
+                section_type.type_name = model::QualifiedName{collection->name};
+                register_member(member, object_uuid, model::TypeDomainPatternValue{{std::move(section_type)}});
+                for (const auto row_field : children(direct_child(member, "ChildObjects", md_uri))) {
+                    if (element(row_field, "Attribute", md_uri)) register_member(row_field, section_id);
+                }
             }
         }
 
@@ -602,7 +621,9 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
         std::vector<MetadataMemberDescriptor> members;
         members.reserve(pending_members.size());
         for (const auto& pending : pending_members) {
-            auto parsed = type_parser.parse_type_node(pending.type_node, pending.path);
+            auto parsed = pending.known_type
+                ? std::pair{pending.known_type, std::optional<model::QualifiedName>{}}
+                : type_parser.parse_type_node(pending.type_node, pending.path);
             members.push_back({pending.owner_id, pending.name, pending.key, std::move(parsed.first), std::move(parsed.second)});
         }
         auto context = MetadataContext::create(std::move(types), std::move(members));

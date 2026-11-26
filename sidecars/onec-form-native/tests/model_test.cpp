@@ -3134,10 +3134,10 @@ void test_document_list_table_named_model() {
 void test_table_column_boolean_descriptor_registry() {
     using namespace oof::model::metamodel;
     const auto descriptors = table_column_boolean_descriptors();
-    expect(descriptors.size() == 13, "TableColumn Boolean registry exposes exactly the persisted properties");
     constexpr std::array expected_names{"Visible", "ChangeVisible", "Enabled", "AutoMarkIncomplete", "ChangeSetting",
         "AutoCellHeight", "MarkNegatives", "Hyperlink", "ShowHierarchy", "SkipOnInput", "CheckBoxThreeState",
-        "ReadOnly", "ChangePosition"};
+        "ReadOnly", "ChangePosition", "ShowTotalsInFooter"};
+    expect(descriptors.size() == expected_names.size(), "TableColumn Boolean registry exposes exactly the persisted properties");
     std::set<std::string_view> names;
     std::set<std::uint32_t> masks;
     TableColumn original;
@@ -3145,7 +3145,7 @@ void test_table_column_boolean_descriptor_registry() {
         const auto& descriptor = descriptors[index];
         expect(descriptor.name == expected_names[index] && descriptor.inverted == (index == 1),
             "TableColumn Boolean registry preserves its public order and inversion mapping");
-        expect(names.insert(descriptor.name).second && masks.insert(descriptor.mask).second,
+        expect(names.insert(descriptor.name).second && (!descriptor.mask || masks.insert(*descriptor.mask).second),
             "TableColumn Boolean names and masks are unique");
         expect(original.*descriptor.member == descriptor.default_value,
             "TableColumn Boolean descriptor default matches default construction");

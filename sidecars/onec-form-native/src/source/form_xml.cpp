@@ -3113,8 +3113,11 @@ private:
                         continue;
                     }
                     if (property_name == "Events") {
-                        auto events = parse_control_events(property_node, id,
-                            mm::table_source_event_descriptors(*table.source_extension));
+                        const auto descriptors = mm::table_source_event_descriptors(*table.source_extension);
+                        if (descriptors.empty())
+                            fail("OOF2003", property_node, id_text, property_name, "Table source with event descriptors", name,
+                                "Table source does not expose events");
+                        auto events = parse_control_events(property_node, id, descriptors);
                         control.events.insert(control.events.end(), events.begin(), events.end());
                         continue;
                     }

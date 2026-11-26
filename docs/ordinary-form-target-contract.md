@@ -337,10 +337,18 @@ BSL API. Остальные виды элементов источника по�
 OACS `ev_e80684edad1241098ed5c7b2b4f0ace8`.
 
 Текущие именованные семейства источников включают ValueTable, ValueTree,
-DocumentList и CatalogList в пределах исполняемых проверок. У CatalogList
+DocumentList, CatalogList и TabularSection в пределах исполняемых проверок. У CatalogList
 есть собственные свойства, события, стандартные колонки Code/Description
 и связи Owner, Parent, ActiveRow. Связь использует `DataPath` либо
 `EventSource` с `FormRef`/`ControlRef` и именем события.
+
+`TabularSectionTableExtension` сохраняет `ChangeRowOrder` и
+`NewRowShowCheck`. Для колонки доступны `LineNumber`, идентичность
+поля строки, отдельное `CheckData`, стандартная картинка и свойство
+`ShowTotalsInFooter`. Тип коллекции определяется по `DataPath`.
+При выгрузке с метаданными имена прикладных полей берутся у владельца
+табличной части. UUID полей и тип коллекции сохраняются в самом XML,
+поэтому для сборки из выгруженного пакета индекс метаданных не требуется.
 
 В стандартном пути CatalogList продолжение после стандартного члена без
 UUID отвергается: нативное сохранение теряет проверенные глубокие пути Parent.

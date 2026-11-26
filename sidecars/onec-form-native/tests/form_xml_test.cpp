@@ -2620,6 +2620,80 @@ void test_neutral_localized_text_xml() {
     }
 }
 
+void test_tabular_section_table_xml_only_roundtrip() {
+    const std::string xml = R"XML(
+<Form id="1" name="SectionTable" ordinaryFormVersion="2.1">
+  <Attributes>
+    <Attribute id="0" name="Order"><TypeDomain><Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/></TypeDomain></Attribute>
+  </Attributes>
+  <ChildItems>
+    <Table id="3" name="Rows">
+      <DataPath attributeId="0">
+        <Member name="Items" uuid="22222222-2222-4222-8222-222222222222">
+          <TypeDomain><Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/></TypeDomain>
+        </Member>
+      </DataPath>
+      <Position/>
+      <Columns>
+        <Column name="Picture"><Source><StandardPicture/></Source><Header/></Column>
+        <Column name="Number"><Source><MetadataField name="LineNumber"/></Source><Header/></Column>
+        <Column name="Amount">
+          <Source>
+            <MetadataField name="Amount" uuid="44444444-4444-4444-8444-444444444444"/>
+            <CheckData name="Checked" uuid="55555555-5555-4555-8555-555555555555"/>
+          </Source>
+          <Header/>
+          <ShowTotalsInFooter>true</ShowTotalsInFooter>
+          <Control type="InputField"><ValueType><Entry term="numeric" length="12" precision="2"/></ValueType></Control>
+        </Column>
+      </Columns>
+      <TabularSectionTableExtension>
+        <ChangeRowOrder>true</ChangeRowOrder>
+        <NewRowShowCheck type="NewRowShowCheckVariant" member="DontCheck"/>
+      </TabularSectionTableExtension>
+    </Table>
+  </ChildItems>
+</Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "section table is editable from XML alone" : parsed.diagnostics().front().message);
+    const auto encoded = oof::storage::form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "section table builds from XML alone" : encoded.diagnostics().front().message);
+    const auto decoded = oof::storage::form_stream::decode_document(encoded.value(), "SectionTable");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(),
+        decoded ? "section table is completely decoded" : decoded.diagnostics().front().message);
+    const auto* control = decoded.value().find_control(model::ObjectId{3});
+    expect(control && control->data_path && control->data_path->members.front().uuid &&
+        control->data_path->members.front().uuid->canonical == "22222222-2222-4222-8222-222222222222",
+        "the table retains the section identifier in its DataPath");
+    const auto& table = std::get<model::TablePayload>(control->payload);
+    expect(table.source_extension == model::TableSourceExtensionKind::tabular_section && table.columns.size() == 3 &&
+        std::holds_alternative<model::TableStandardPictureColumn>(*table.columns[0].source) &&
+        std::get<model::TableMetadataColumnField>(*table.columns[1].source).field.name == "LineNumber",
+        "the table retains its named source, picture and standard line number field");
+    const auto& column = table.columns[2];
+    const auto& binding = std::get<model::TableMetadataColumnField>(*column.source);
+    expect(column.show_totals_in_footer && binding.field.uuid && binding.check_data && binding.check_data->uuid &&
+        binding.field.uuid->canonical == "44444444-4444-4444-8444-444444444444" &&
+        binding.check_data->uuid->canonical == "55555555-5555-4555-8555-555555555555" &&
+        column.control && column.control->value_type && column.control->value_type->entries.front().numeric.precision == 2,
+        "the footer flag, field, check data and editor type survive as independent values");
+    using oof::storage::list_stream::ListValue;
+    auto legacy = encoded.value();
+    auto& extension = legacy.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(3).items.at(1);
+    extension.items[0] = ListValue::raw_atom("1");
+    extension.items.pop_back();
+    const auto old = oof::storage::form_stream::decode_document(legacy, "SectionTable");
+    expect(old.ok() && old.value().reconstruction_complete(), "version one omits NewRowShowCheck");
+    const auto normalized_xml = source::serialize_form_xml(old.value());
+    expect(normalized_xml.ok() && normalized_xml.value().find("<ChangeRowOrder>true</ChangeRowOrder>") != std::string::npos &&
+        normalized_xml.value().find("<NewRowShowCheck ") == std::string::npos,
+        "version one retains row order and supplies the Designer default for NewRowShowCheck");
+    auto without_field_key = xml;
+    const std::string field_key = " uuid=\"44444444-4444-4444-8444-444444444444\"";
+    without_field_key.erase(without_field_key.find(field_key), field_key.size());
+    expect(!source::parse_form_xml(without_field_key), "a configuration field needs a stable identifier");
+}
+
 void test_catalog_list_table_source_matrix() {
     const std::string prefix = R"XML(<Form id="1" name="CatalogRows" ordinaryFormVersion="2.1"><Attributes><Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns>
 <Column name="Picture"><Source><StandardPicture/></Source><Header/></Column>
@@ -2905,6 +2979,7 @@ void test_document_list_table_source_xml_and_native() {
         decoded_xml.value().find("<Selection") != std::string::npos,
         "source and common event scopes must both remain editable XML");
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {
+        if (!property.mask) continue;
         auto changed = parsed.value();
         auto& column = std::get<model::TablePayload>(const_cast<model::ControlNode*>(
             changed.find_control(model::ObjectId{3}))->payload).columns[1];
@@ -5637,6 +5712,7 @@ int main() {
         test_table_fixed_column_xml();
         test_table_columns_named_profile();
         test_neutral_localized_text_xml();
+        test_tabular_section_table_xml_only_roundtrip();
         test_catalog_list_table_source_matrix();
         test_catalog_source_bindings_matrix();
         test_document_list_table_source_xml_and_native();

@@ -4489,6 +4489,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
             bool tree_source = false;
             const bool metadata_source = table->source_extension.has_value();
             const bool catalog_list_source = table->source_extension == TableSourceExtensionKind::catalog_list;
+            const bool tabular_section_source = table->source_extension == TableSourceExtensionKind::tabular_section;
+            const MetadataTypeDescriptor* tabular_section_type = nullptr;
             if (!catalog_list_source && !table->source_bindings.empty())
                 invalid_table("Table source bindings require the CatalogList extension");
             std::set<TableSourceBindingRole> binding_roles;
@@ -4541,7 +4543,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 const auto type = resolve_data_path_type(*control.data_path);
                 const TypeDomainEntry value_table{.term = TypeDomainTerm::value_table};
                 const TypeDomainEntry value_tree{.term = TypeDomainTerm::value_tree};
-                const bool valid_document_list = type && type->entries.size() == 1 &&
+                const bool valid_metadata_source = type && type->entries.size() == 1 &&
                     type->entries.front().term == TypeDomainTerm::object && type->entries.front().type_uuid &&
                     valid_typed_uuid(type->entries.front().type_uuid->canonical) &&
                     type->entries.front().numeric == NumericQualifiers{} &&
@@ -4549,13 +4551,18 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     type->entries.front().binary == LengthQualifiers{} &&
                     type->entries.front().date == DateQualifiers{};
                 if (metadata_source) {
-                    if (!valid_document_list) invalid_table("Metadata Table DataPath requires one qualified object type GUID");
-                    if (catalog_list_source && valid_document_list) {
+                    if (!valid_metadata_source) invalid_table("Metadata Table DataPath requires one qualified object type GUID");
+                    if (catalog_list_source && valid_metadata_source) {
                         const auto& entry = type->entries.front();
                         const auto* metadata = metadata_context_ ? metadata_context_->lookup_type(*entry.type_uuid) : nullptr;
                         const std::string_view name = metadata ? metadata->name : entry.type_name ? entry.type_name->value : std::string_view{};
                         if (!name.empty() && !name.starts_with("CatalogList."))
                             invalid_table("CatalogList Table source requires its matching generated type family");
+                    }
+                    if (tabular_section_source && valid_metadata_source && metadata_context_) {
+                        tabular_section_type = metadata_context_->lookup_type(*type->entries.front().type_uuid);
+                        if (!tabular_section_type || tabular_section_type->category != "TabularSection")
+                            invalid_table("TabularSection Table source requires its generated metadata type");
                     }
                 } else if (!type || type->entries.size() != 1 ||
                     (type->entries.front() != value_table && type->entries.front() != value_tree)) {
@@ -4580,6 +4587,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
             }
             std::set<std::string> column_names;
             for (const auto& column : table->columns) {
+                if (column.show_totals_in_footer && !tabular_section_source)
+                    invalid_table("ShowTotalsInFooter requires a TabularSection Table source");
                 if (column.layout_width) {
                     try {
                         const auto width = storage::value_codec::canonical_decimal(column.layout_width->canonical);
@@ -4616,6 +4625,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 if (member.uuid) {
                                     if (!valid_typed_uuid(member.uuid->canonical))
                                         invalid_table("Table metadata field GUID is invalid");
+                                    if (tabular_section_type) {
+                                        const auto* field = metadata_context_->lookup_member(tabular_section_type->owner_id,
+                                            MetadataMemberKey{*member.uuid});
+                                        if (!field || (!member.name.empty() && field->name != member.name))
+                                            invalid_table("TabularSection column field must match the metadata owner and name");
+                                    }
+                                } else if (tabular_section_source) {
+                                    if (member.name != "LineNumber")
+                                        invalid_table("TabularSection column requires LineNumber or a field UUID");
                                 } else if (catalog_list_source
                                     ? member.name != "Code" && member.name != "Description"
                                     : member.name != "Date" && member.name != "Number") {
