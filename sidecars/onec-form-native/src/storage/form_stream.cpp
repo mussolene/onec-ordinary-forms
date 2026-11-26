@@ -2403,15 +2403,6 @@ bool is_single_track_bar_type_domain(const model::TypeDomainPatternValue& value)
     return value.entries.size() == 1 && value.entries.front() == expected;
 }
 
-bool is_concrete_input_reference_type(const model::TypeDomainPatternValue& type) {
-    if (type.entries.empty() || type.entries.size() > 2) return false;
-    const auto object = std::ranges::find(type.entries, model::TypeDomainTerm::object, &model::TypeDomainEntry::term);
-    if (object == type.entries.end() || !object->type_uuid || object->type_uuid->canonical == null_uuid) return false;
-    return std::ranges::all_of(type.entries, [&](const auto& entry) {
-        return &entry == &*object || entry.term == model::TypeDomainTerm::string;
-    });
-}
-
 struct CatalogInputFieldSettings {
     bool quick_choice = false;
     std::int32_t choice_folders_and_items = 2;
@@ -2437,6 +2428,8 @@ LV input_field_reference_pair(model::InputFieldExtensionKind kind,
             settings = parse_constant("{0,0,2,00000000-0000-0000-0000-000000000000,{1,0}}"); break;
         case model::InputFieldExtensionKind::enumeration:
             settings = parse_constant("{1,1,00000000-0000-0000-0000-000000000000}"); break;
+        case model::InputFieldExtensionKind::document:
+            settings = parse_constant("{3,00000000-0000-0000-0000-000000000000}"); break;
     }
     return list({raw(std::string(descriptor->guid)), std::move(settings)});
 }
@@ -2554,11 +2547,12 @@ LV canonical_input_field_info(
     }
     const auto list_mode_flag = std::ranges::find(input_field_flag_mappings, "ListChoiceMode", &InputFieldFlagMapping::name);
     const bool list_choice_mode = flags[static_cast<std::size_t>(list_mode_flag - input_field_flag_mappings.begin())];
+    const bool generic_reference = model::input_field_reference_type_compatible(type);
     if ((extension && list_choice_mode) ||
-        (is_concrete_input_reference_type(type) && !extension && !list_choice_mode))
+        (generic_reference && !extension && !list_choice_mode))
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
             "Reference extension is inapplicable in list-choice mode");
-    const bool composite_reference = type.entries.size() == 2 && is_concrete_input_reference_type(type);
+    const bool composite_reference = type.entries.size() == 2 && generic_reference;
     if (composite_reference && list_choice_mode) {
         const auto string = std::ranges::find(type.entries, model::TypeDomainTerm::string, &model::TypeDomainEntry::term);
         if (string->string != model::LengthQualifiers{})
@@ -2572,9 +2566,9 @@ LV canonical_input_field_info(
     value.items[1] = encoded_type_domain(type, "$/InputField/TypeDomain");
     value.items[3] = list({raw("1"), canonical_input_field_scalar_pair(flags, text_values.mask)});
     if (extension) {
-        if (!is_concrete_input_reference_type(type))
-            fail("OOF1122", "$/InputField/ValueType", "one concrete object type UUID", "incompatible type",
-                "Reference InputField extension requires its concrete nominal type");
+        if (!model::input_field_reference_type_compatible(type, extension))
+            fail("OOF1122", "$/InputField/ValueType", "ValueType compatible with the reference extension", "incompatible type",
+                "Reference InputField extension requires a compatible nominal type");
         value.items[3] = composite_reference
             ? list({raw("2"), canonical_input_field_scalar_pair(flags, text_values.mask), input_field_reference_pair(*extension, catalog_settings)})
             : list({raw("1"), input_field_reference_pair(*extension, catalog_settings)});
@@ -2599,7 +2593,7 @@ LV canonical_input_field_info(
     } else if (is_supported_input_numeric_type_domain(type)) {
         value.items[2].items[0].items[14] = raw(std::to_string(type.entries.front().numeric.length));
         value.items[2].items[0].items[15] = raw(std::to_string(type.entries.front().numeric.length == 0 ? 0 : type.entries.front().numeric.precision));
-    } else if (is_supported_input_date_type_domain(type) || is_concrete_input_reference_type(type)) {
+    } else if (is_supported_input_date_type_domain(type) || generic_reference || extension) {
         value.items[2].items[0].items[14] = raw("0");
     } else {
         throw std::logic_error("canonical InputField profile requires an empty, supported scalar, or concrete nominal reference TypeDomain");
@@ -4475,7 +4469,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         }
         const model::TypeDomainPatternValue empty_type;
         const auto& value_type = control.value_type.value_or(empty_type);
-        if (!value_type.entries.empty()) {
+        if (!value_type.entries.empty() && !control.extension) {
             if (value_type.entries.size() != 1) {
                 fail("OOF1122", std::string(path) + "/ValueType",
                     "single scalar, ValueList, or nominal TypeDomain",
@@ -12198,10 +12192,11 @@ DecodedControl decode_input_field(
             catalog_settings = decode_input_field_reference_pair(pair, *input_extension, pair_path);
         }
     }
+    const bool reference_type = model::input_field_reference_type_compatible(control_type, input_extension);
     const bool supported_type = is_single_string_type_domain(control_type) || is_supported_input_numeric_type_domain(control_type) ||
         is_supported_input_date_type_domain(control_type) ||
-        ((input_extension || list_choice_mode) && is_concrete_input_reference_type(control_type));
-    if ((input_extension && !is_concrete_input_reference_type(control_type)) ||
+        ((input_extension || list_choice_mode) && reference_type);
+    if ((input_extension && !reference_type) ||
         !supported_type || (linked_attribute != nullptr && control_type != linked_attribute->required_type())) {
         fail(
             "OOF1122",
@@ -12313,7 +12308,7 @@ DecodedControl decode_input_field(
             std::to_string(incomplete_choice_mode), "InputField.IncompleteChoiceMode storage value is unsupported");
     }
     const bool inactive_reference_pair = input_extension.has_value() && list_choice_mode;
-    const bool composite_reference = control_type.entries.size() == 2 && is_concrete_input_reference_type(control_type);
+    const bool composite_reference = control_type.entries.size() == 2 && model::input_field_reference_type_compatible(control_type);
     const auto input_field_flags = decode_input_field_flags(info, info_path,
         composite_reference && scalar_pair_present && !list_choice_mode ? InputFieldPairMode::scalar_definition :
             scalar_pair_present ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only);
@@ -12663,8 +12658,8 @@ model::TableColumn decode_table_column(
                         parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"),
                         child_path(paired_path, 1), "Table Column list-choice context is unsupported");
                 } else if (extension != std::end(model::metamodel::input_field_extensions)) {
-                    if (!is_concrete_input_reference_type(embedded_type) || embedded_type.entries.size() != 1)
-                        fail("OOF1122", paired_path, "single nominal type for reference editor", "incompatible type",
+                    if (!model::input_field_reference_type_compatible(embedded_type, extension->kind, false))
+                        fail("OOF1122", paired_path, "nominal ValueType compatible with the reference editor", "incompatible type",
                             "Table Column reference extension requires its named type");
                     const auto catalog_settings = decode_input_field_reference_pair(
                         editor_info.items[3].items[1], extension->kind, child_path(paired_path, 1));
@@ -12975,13 +12970,17 @@ DecodedControl decode_table(
     }
     for (const auto& spec : model::detail::table_enum_specs) {
         const auto slot_path = child_path(table_properties_path, spec.slot);
-        const auto code = integer_atom<int>(properties.items.at(spec.slot), slot_path);
-        if (code < 0 || static_cast<std::size_t>(code) >= spec.members.size())
+        const auto code = integer_atom<std::int64_t>(properties.items.at(spec.slot), slot_path);
+        const auto property = model::PropertyId::from_name(spec.property);
+        if (spec.allows_undefined && (code == -1 || code == std::numeric_limits<std::uint32_t>::max())) {
+            control.properties().set_explicit(property, model::UndefinedValue{});
+        } else if (code < 0 || static_cast<std::uint64_t>(code) >= spec.members.size()) {
             fail("OOF1115", slot_path, "known Table enumeration ordinal", std::to_string(code),
                 "Table enumeration ordinal is unsupported");
-        if (code != spec.default_ordinal)
-            control.properties().set_explicit(model::PropertyId::from_name(spec.property),
+        } else if (code != spec.default_ordinal) {
+            control.properties().set_explicit(property,
                 model::EnumerationValue{std::string(spec.type_name), std::string(spec.members[static_cast<std::size_t>(code)])});
+        }
         normalized_table_properties.items.at(spec.slot) = raw(std::to_string(spec.default_ordinal));
     }
     for (const auto& [name, slot] : table_fixed_column_slots) {
@@ -14150,10 +14149,11 @@ LV encode_input_field(
     const auto catalog_settings = catalog_input_settings_from_properties(
         control.properties(), input_extension, "$/InputField/CatalogInputFieldExtension");
     const bool list_choice_mode = explicit_bool(control.properties(), "ListChoiceMode", false);
-    if ((input_extension && (list_choice_mode || !is_concrete_input_reference_type(*effective_type))) ||
+    const bool reference_type = model::input_field_reference_type_compatible(*effective_type, input_extension);
+    if ((input_extension && (list_choice_mode || !reference_type)) ||
         (!is_single_string_type_domain(*effective_type) && !is_supported_input_numeric_type_domain(*effective_type) &&
         !is_supported_input_date_type_domain(*effective_type) &&
-        !((input_extension || list_choice_mode) && is_concrete_input_reference_type(*effective_type)))) {
+        !((input_extension || list_choice_mode) && reference_type))) {
         fail("OOF1122", attribute.has_value() ? "$/InputField/DataPath" : "$/InputField/ValueType",
             "supported scalar or concrete nominal reference TypeDomainPattern", {},
             "InputField type is outside the supported profile");
@@ -14332,6 +14332,10 @@ LV encode_table(
     for (const auto& spec : model::detail::table_enum_specs) {
         auto ordinal = spec.default_ordinal;
         if (const auto* entry = control.properties().find(model::PropertyId::from_name(spec.property))) {
+            if (spec.allows_undefined && std::holds_alternative<model::UndefinedValue>(entry->value)) {
+                table_properties.items.at(spec.slot) = raw(std::to_string(std::numeric_limits<std::uint32_t>::max()));
+                continue;
+            }
             const auto property_path = std::string("$/Table/") + std::string(spec.property);
             const auto* value = std::get_if<model::EnumerationValue>(&entry->value);
             if (!value || value->type_name != spec.type_name)

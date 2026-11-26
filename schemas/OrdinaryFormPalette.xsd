@@ -132,6 +132,7 @@
         <NamedConcept name="ChartOfAccountsInputFieldExtension" russianName="Расширение поля ввода плана счетов"/>
         <NamedConcept name="ChartOfCharacteristicTypesInputFieldExtension" russianName="Расширение поля ввода вида характеристик"/>
         <NamedConcept name="EnumInputFieldExtension" russianName="Расширение поля ввода перечисления"/>
+        <NamedConcept name="DocumentInputFieldExtension" russianName="Расширение поля ввода документа"/>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
         </Properties><Events>

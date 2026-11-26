@@ -14,6 +14,7 @@ struct TableEnumSpec {
     std::size_t slot;
     int default_ordinal;
     std::string_view default_qualified;
+    bool allows_undefined = false;
 };
 
 inline constexpr std::array<std::string_view, 3> table_scroll_bar_use{"DontUse", "UseAlways", "AutoUse"};
@@ -31,7 +32,7 @@ inline constexpr std::array<TableEnumSpec, 8> table_enum_specs{{
     {"RowInputMode", "TableBoxRowInputMode", table_row_input_mode, 13, 0, "TableBoxRowInputMode.EndOfList"},
     {"RowSelectionMode", "TableBoxRowSelectionMode", table_row_selection_mode, 14, 0, "TableBoxRowSelectionMode.Cell"},
     {"SelectionMode", "TableBoxSelectionMode", table_selection_mode, 15, 0, "TableBoxSelectionMode.SingleLine"},
-    {"InitialListView", "InitialListView", table_initial_list_view, 20, 0, "InitialListView.Beginning"},
+    {"InitialListView", "InitialListView", table_initial_list_view, 20, 0, "InitialListView.Beginning", true},
     {"InitialTreeView", "InitialTreeView", table_initial_tree_view, 21, 0, "InitialTreeView.NoExpand"},
     {"Output", "Output", table_output, 24, 0, "Output.Auto"},
 }};

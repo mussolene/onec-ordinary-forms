@@ -1378,7 +1378,8 @@ model::PropertyValue parse_property_value(
     xmlNodePtr node,
     mm::ValueCodec codec,
     std::string_view object_id,
-    model::TypedValueBudget& typed_budget
+    model::TypedValueBudget& typed_budget,
+    bool allows_undefined = false
 ) {
     const std::string property = node_name(node);
     switch (codec) {
@@ -1472,6 +1473,18 @@ model::PropertyValue parse_property_value(
         case mm::ValueCodec::type_domain:
             return parse_type_domain(node);
         case mm::ValueCodec::enumeration:
+            if (allows_undefined) {
+                const auto children = element_children(node);
+                if (!children.empty()) {
+                    if (children.size() == 1 && node_name(children.front()) == "Undefined" &&
+                        !node->properties && !children.front()->properties && element_children(children.front()).empty() &&
+                        node_text(children.front()) == "undefined") {
+                        return model::UndefinedValue{};
+                    }
+                    fail("OOF2003", node, std::string(object_id), property, "enumeration or Undefined", "mixed content",
+                        "Enumeration attributes and the Undefined child are mutually exclusive");
+                }
+            }
             return parse_enumeration(node);
         case mm::ValueCodec::color:
             return parse_color(node);
@@ -3250,7 +3263,7 @@ private:
                         "Property is unavailable on the ordinary-form platform owner");
                 }
                 model::PropertyValue value =
-                    parse_property_value(child, property->value_codec, id_text, typed_budget_);
+                    parse_property_value(child, property->value_codec, id_text, typed_budget_, property->allows_undefined);
                 if (equals_descriptor_default(*property, value)) {
                     continue;
                 }
@@ -4718,6 +4731,12 @@ private:
                 write_type_domain(name, require_value<model::TypeDomainPatternValue>(value, object_id, name, "type domain"), object_id);
                 return;
             case mm::ValueCodec::enumeration: {
+                if (descriptor.allows_undefined && std::holds_alternative<model::UndefinedValue>(value)) {
+                    writer_.open(name);
+                    writer_.text("Undefined", "undefined");
+                    writer_.close(name);
+                    return;
+                }
                 const auto& enumeration = require_value<model::EnumerationValue>(value, object_id, name, "enumeration");
                 writer_.empty(name, {{"type", enumeration.type_name}, {"member", enumeration.member}});
                 return;

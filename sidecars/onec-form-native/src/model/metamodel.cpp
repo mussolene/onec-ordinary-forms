@@ -1512,7 +1512,9 @@ void apply_proven_storage_overrides(
     }
     for (const auto& spec : detail::table_enum_specs) {
         classify_property(table, spec.property, StorageCodec::control_info, DefaultKind::enumeration, spec.default_qualified);
-        std::ranges::find(table, spec.property, &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
+        auto& property = *std::ranges::find(table, spec.property, &PropertyDescriptor::api_name);
+        property.value_codec = ValueCodec::enumeration;
+        property.allows_undefined = spec.allows_undefined;
     }
     std::ranges::find(table, "RowSelectionMode", &PropertyDescriptor::api_name)->api_access = ApiAccess::read_write;
     for (const auto name : {"HeaderHeight", "FooterHeight"}) {

@@ -1237,12 +1237,46 @@ void test_table_enumeration_properties() {
                         "Table enum XML/native round-trip must match");
                 }
                 for (const auto invalid : {-1, static_cast<int>(spec.members.size())}) {
+                    if (spec.allows_undefined && invalid == -1) continue;
                     auto corrupted = default_native.value();
                     auto* record = find_record_with_guid(corrupted, model::metamodel::descriptor_for(model::ControlKind::table).guid);
                     expect(record != nullptr, "Table record must exist");
                     record->items.at(2).items.at(2).items.at(1).items.at(spec.slot) = list_stream::ListValue::raw_atom(std::to_string(invalid));
                     expect(!form_stream::decode_document(corrupted, "InvalidTableEnum"),
                         std::string(spec.property) + " must reject invalid ordinals");
+                }
+                auto undefined = baseline;
+                const auto status = undefined.set_prop_val(key, property, model::UndefinedValue{});
+                if (!spec.allows_undefined) {
+                    expect(status != model::PropertyMutationStatus::applied,
+                        "Other Table enumerations must reject Undefined");
+                    continue;
+                }
+                expect(status == model::PropertyMutationStatus::applied, "InitialListView must accept Undefined");
+                const auto encoded = form_stream::encode_document(undefined);
+                expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+                for (const auto spelling : {"4294967295", "-1"}) {
+                    auto native = encoded.value();
+                    auto* record = find_record_with_guid(native, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+                    auto& slot = record->items.at(2).items.at(2).items.at(1).items.at(spec.slot);
+                    expect(slot.atom == "4294967295", "Undefined InitialListView must use the native unsigned encoding");
+                    slot = list_stream::ListValue::raw_atom(spelling);
+                    const auto decoded = form_stream::decode_document(native, "TableEnums");
+                    expect(decoded.ok() && decoded.value().reconstruction_complete(), "Both spellings must decode fully");
+                    expect(decoded.value().get_prop_val(key, property).value == model::PropertyValue{model::UndefinedValue{}},
+                        "Undefined must remain distinct from all enum members and the default");
+                    const auto xml = source::serialize_form_xml(decoded.value());
+                    expect(xml.ok() && xml.value().find("<Undefined>undefined</Undefined>") != std::string::npos,
+                        "The named XML must expose the actual Undefined value");
+                    const auto parsed = source::parse_form_xml(xml.value());
+                    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+                    const auto rebuilt = form_stream::encode_document(parsed.value());
+                    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+                        "Undefined XML must reproduce the canonical native ordinal");
+                    auto mixed = xml.value();
+                    mixed.replace(mixed.find("<InitialListView>"), std::string_view{"<InitialListView>"}.size(),
+                        "<InitialListView type=\"InitialListView\" member=\"Auto\">");
+                    expect(!source::parse_form_xml(mixed), "One property cannot contain both forms of InitialListView");
                 }
             }
             auto all = baseline;
@@ -27596,7 +27630,7 @@ void test_input_field_reference_extensions_round_trip_and_guards() {
             expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
             const auto rebuilt = form_stream::encode_document(reparsed.value());
             expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
-                "Reference extension must round trip all twelve family and flag combinations canonically");
+                "Reference extension must round trip every registered family and flag combination canonically");
             if (variant == 2 || variant == 3) {
                 auto runtime = encoded.value();
                 auto& runtime_info = runtime.items[1].items[2].items[2].items[1].items[2];
@@ -27660,6 +27694,40 @@ void test_input_field_reference_extensions_round_trip_and_guards() {
         expect(!wrong_type.validate().ok() && !form_stream::encode_document(wrong_type),
             "Reference extension must reject primitive ValueType in model and writer");
     }
+}
+
+void test_document_input_context_for_fields_and_columns() {
+    const auto xml = R"XML(<Form id="1" name="DocumentEditors" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="3" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+        <ChildItems>
+            <InputField id="2" name="Document"><DocumentInputFieldExtension/><ValueType>
+                <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
+                <Entry term="object" typeUuid="33333333-3333-3333-3333-333333333333"/>
+            </ValueType><Position/></InputField>
+            <Table id="4" name="RowsTable"><DataPath attributeId="3"/><Position/><Columns>
+                <Column name="Document"><DataPath>Document</DataPath><Header><Item language="en">Document</Item></Header><Control type="InputField"><ValueType>
+                    <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
+                    <Entry term="object" typeUuid="33333333-3333-3333-3333-333333333333"/>
+                </ValueType><DocumentInputFieldExtension/></Control></Column>
+            </Columns></Table>
+        </ChildItems>
+    </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto decoded = form_stream::decode_document(encoded.value(), "DocumentEditors");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(), decoded ? "" : decoded.diagnostics().front().message);
+    const auto named = source::serialize_form_xml(decoded.value());
+    const auto canonical = source::serialize_form_xml(parsed.value());
+    expect(named.ok() && canonical.ok() && named.value() == canonical.value(),
+        "Two nominal document types must survive in both the field and the embedded editor");
+    auto incorrect = named.value();
+    const auto at = incorrect.find("<Entry term=\"object\"");
+    expect(at != std::string::npos, "Fixture must contain a named object type");
+    const auto end = incorrect.find("/>", at);
+    incorrect.replace(at, end + 2 - at, "<Entry term=\"string\"/>");
+    expect(!source::parse_form_xml(incorrect), "Document editor must reject a String member");
 }
 
 void test_catalog_input_field_named_settings_batch() {
@@ -27742,6 +27810,7 @@ void test_input_field_composite_reference_domains_round_trip_and_guards() {
     constexpr std::array<std::size_t, 4> payload_slots{0, 26, 5, 38};
     constexpr std::array<unsigned, 4> lengths{0, 25, 25, 100};
     for (const auto& extension : model::metamodel::input_field_extensions) {
+        if (extension.kind == model::InputFieldExtensionKind::document) continue;
         for (std::size_t variant = 0; variant < string_entries.size(); ++variant) {
             for (const bool string_first : {false, true}) {
                 const std::string object = R"XML(<Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>)XML";
@@ -28747,6 +28816,7 @@ int main() {
         test_empty_form_extensions_named_round_trip_and_guards();
         test_input_field_reference_extensions_round_trip_and_guards();
         test_catalog_input_field_named_settings_batch();
+        test_document_input_context_for_fields_and_columns();
         test_input_field_composite_reference_domains_round_trip_and_guards();
         test_embedded_chart_dynamic_back_color();
         test_pivot_chart_types();

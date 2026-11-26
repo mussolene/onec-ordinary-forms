@@ -328,6 +328,8 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
         "ChartOfCharacteristicTypesInputFieldExtension", u8"Расширение поля ввода вида характеристик"},
     {InputFieldExtensionKind::enumeration, "30ee7b7c-8dac-4e20-b58e-e7f7742ae8d8",
         "EnumInputFieldExtension", u8"Расширение поля ввода перечисления"},
+    {InputFieldExtensionKind::document, "11fe1b25-97c5-4d25-ab3f-8c9a5655122e",
+        "DocumentInputFieldExtension", u8"Расширение поля ввода документа"},
 };
 
 struct StandardMenuCommandDescriptor {
@@ -401,6 +403,7 @@ struct PropertyDescriptor {
     std::span<const std::string_view> enumeration_members{};
     std::optional<FormExtensionKind> extension_kind{};
     bool designer_only = false;
+    bool allows_undefined = false;
 };
 
 struct TableColumnEnumerationMember {

@@ -1065,7 +1065,14 @@ enum class InputFieldExtensionKind : std::uint8_t {
     chart_of_accounts,
     chart_of_characteristic_types,
     enumeration,
+    document,
 };
+[[nodiscard]] bool input_field_reference_type_compatible(
+    const TypeDomainPatternValue& type,
+    std::optional<InputFieldExtensionKind> extension = std::nullopt,
+    bool allow_string_context = true
+) noexcept;
+
 struct InputFieldPayload final : TypedControlPayload<ControlKind::input_field> {
     std::optional<InputFieldExtensionKind> extension;
     std::optional<AttributeRef> type_link;

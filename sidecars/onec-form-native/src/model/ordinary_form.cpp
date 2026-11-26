@@ -274,7 +274,8 @@ bool property_value_matches(
             const auto expected = descriptor.value_codec;
             using Value = std::remove_cvref_t<decltype(typed_value)>;
             if constexpr (std::is_same_v<Value, UndefinedValue>) {
-                return expected == metamodel::ValueCodec::date ||
+                return descriptor.allows_undefined ||
+                       expected == metamodel::ValueCodec::date ||
                        expected == metamodel::ValueCodec::value_list_item_reference ||
                        expected == metamodel::ValueCodec::action_source_reference ||
                        expected == metamodel::ValueCodec::context_menu_reference ||
@@ -1356,6 +1357,28 @@ bool ValidationReport::has(InvariantCode code) const noexcept {
         }
     }
     return false;
+}
+
+bool input_field_reference_type_compatible(
+    const TypeDomainPatternValue& type,
+    std::optional<InputFieldExtensionKind> extension,
+    bool allow_string_context
+) noexcept {
+    const auto is_nominal = [](const TypeDomainEntry& entry) {
+        return entry.term == TypeDomainTerm::object && entry.type_uuid &&
+            canonical_nonzero_uuid(entry.type_uuid->canonical);
+    };
+    if (type.entries.empty()) return false;
+    if (extension == InputFieldExtensionKind::document) {
+        return std::ranges::all_of(type.entries, [&](const auto& entry) {
+            return is_nominal(entry) && (!entry.type_name || entry.type_name->value.starts_with("DocumentRef."));
+        });
+    }
+    if (type.entries.size() > (allow_string_context ? 2U : 1U)) return false;
+    const auto object = std::ranges::find_if(type.entries, is_nominal);
+    return object != type.entries.end() && std::ranges::all_of(type.entries, [&](const auto& entry) {
+        return &entry == &*object || entry.term == TypeDomainTerm::string;
+    });
 }
 
 InvariantError::InvariantError(ValidationReport report)
@@ -4140,15 +4163,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField reference extension is inapplicable in active list-choice mode");
                 const auto type = effective_input_type(*this, control);
-                const auto object = type ? std::ranges::find(type->entries, TypeDomainTerm::object,
-                    &TypeDomainEntry::term) : std::vector<TypeDomainEntry>::const_iterator{};
-                if (!type || type->entries.empty() || type->entries.size() > 2 || object == type->entries.end() ||
-                    !object->type_uuid || !canonical_nonzero_uuid(object->type_uuid->canonical) ||
-                    !std::ranges::all_of(type->entries, [&](const auto& entry) {
-                        return &entry == &*object || entry.term == TypeDomainTerm::string;
-                    }))
+                if (!type || !input_field_reference_type_compatible(*type, input->extension))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
-                        "InputField reference extension requires one concrete nominal object with an optional String context");
+                        "InputField ValueType must be compatible with its reference extension");
             }
             const auto* type_link_item = control.properties().find(PropertyId::from_name("TypeLinkItem"));
             const auto item_value = type_link_item != nullptr && std::holds_alternative<std::int64_t>(type_link_item->value)
@@ -4640,9 +4657,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     const auto& type = column.control->value_type;
                     if (column.control->kind != ControlKind::input_field ||
                         extension == std::end(metamodel::input_field_extensions) || !type ||
-                        type->entries.size() != 1 || type->entries.front().term != TypeDomainTerm::object ||
-                        !type->entries.front().type_uuid || type->entries.front().type_uuid->canonical == "00000000-0000-0000-0000-000000000000")
-                        invalid_table("Table Column reference extension requires an InputField with one concrete nominal type");
+                        !input_field_reference_type_compatible(*type, column.control->extension, false))
+                        invalid_table("Table Column reference extension requires a compatible nominal ValueType");
                 }
                 if (column.control->kind != ControlKind::input_field && !column.control->events.empty())
                     invalid_table("Table Column events require an InputField editor");

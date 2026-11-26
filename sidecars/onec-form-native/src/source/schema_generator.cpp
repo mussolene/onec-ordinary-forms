@@ -218,6 +218,8 @@ std::string_view xsd_type(const PropertyDescriptor& property) {
     }
     if (property.control_kind == model::ControlKind::picture_decoration && property.api_name == "PictureSize")
         return "PictureSizeValueType";
+    if (property.allows_undefined && property.value_codec == ValueCodec::enumeration)
+        return "NullableEnumerationValueType";
     return xsd_type(property.value_codec);
 }
 
@@ -537,6 +539,12 @@ void append_value_types(std::string& output) {
   <xs:complexType name="EnumerationValueType">
     <xs:attribute name="type" type="NonEmptyTokenType" use="required"/>
     <xs:attribute name="member" type="NonEmptyTokenType" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="NullableEnumerationValueType">
+    <xs:sequence><xs:element name="Undefined" type="UndefinedValueType" minOccurs="0"/></xs:sequence>
+    <xs:attribute name="type" type="NonEmptyTokenType" use="optional"/>
+    <xs:attribute name="member" type="NonEmptyTokenType" use="optional"/>
   </xs:complexType>
 
   <xs:complexType name="EnterKeyBehaviorValueType">

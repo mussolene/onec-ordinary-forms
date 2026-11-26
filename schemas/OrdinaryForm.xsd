@@ -152,6 +152,12 @@
     <xs:attribute name="member" type="NonEmptyTokenType" use="required"/>
   </xs:complexType>
 
+  <xs:complexType name="NullableEnumerationValueType">
+    <xs:sequence><xs:element name="Undefined" type="UndefinedValueType" minOccurs="0"/></xs:sequence>
+    <xs:attribute name="type" type="NonEmptyTokenType" use="optional"/>
+    <xs:attribute name="member" type="NonEmptyTokenType" use="optional"/>
+  </xs:complexType>
+
   <xs:complexType name="EnterKeyBehaviorValueType">
     <xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="EnterKeyBehaviorType"/>
     <xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string">
@@ -2164,6 +2170,7 @@
         <xs:element name="ChartOfAccountsInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ChartOfCharacteristicTypesInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="EnumInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
       </xs:choice>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReadOnly" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -2599,6 +2606,7 @@
         <xs:element name="ChartOfAccountsInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ChartOfCharacteristicTypesInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="EnumInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
       </xs:choice>
       <xs:element name="AutoContextMenu" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ModifiesData" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3021,7 +3029,7 @@
       <xs:element name="ChangeRowSet" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Columns" type="TableColumnsType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="InitialTreeView" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="InitialListView" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InitialListView" type="NullableEnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Footer" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="EnableStartDrag" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
