@@ -6483,7 +6483,7 @@ void test_command_bar_owner_pair_and_strict_profile() {
     unsupported_base_leaf.items[1].items[2].items[2].items[1].items[2].items[1].items[0].items[20] =
         list_stream::ListValue::raw_atom("1");
     expect(!form_stream::decode_document(unsupported_base_leaf, "CommandBarUnknownBaseLeaf"),
-        "noncanonical unmodeled CommandBar base leaf must be rejected");
+        "malformed CommandBar PictureColor must be rejected");
 
     const auto encode_owner_four = [](std::vector<model::CommandBarButton> entries) {
         model::Form owner_form; owner_form.id = model::ObjectId{1}; owner_form.name = "CommandBarOwnerFour";
@@ -7586,11 +7586,16 @@ void test_command_bar_colors_named_round_trip_and_guards() {
         return result;
     };
     model::ControlNode colored{model::ObjectId{2}, "Colored", model::CommandBarPayload{}};
-    const std::array<std::pair<std::string_view, model::ColorValue>, 3> colors{{
+    const std::array<std::pair<std::string_view, model::ColorValue>, 7> colors{{
         {"BorderColor", model::ColorValue{model::ColorKind::style_reference, 0, 0, 0, 255,
             model::QualifiedName{"StyleColors.BorderColor"}}},
         {"ButtonTextColor", model::ColorValue{model::ColorKind::absolute, 44, 55, 66, 255, std::monostate{}}},
-        {"BackColor", model::ColorValue{model::ColorKind::absolute, 77, 88, 99, 255, std::monostate{}}}}};
+        {"BackColor", model::ColorValue{model::ColorKind::absolute, 77, 88, 99, 255, std::monostate{}}},
+        {"TextColor", model::ColorValue{model::ColorKind::style_reference, 0, 0, 0, 255,
+            model::QualifiedName{"StyleColors.FormTextColor"}}},
+        {"FieldBackColor", model::ColorValue{model::ColorKind::absolute, 1, 0, 0, 255, std::monostate{}}},
+        {"FieldTextColor", model::ColorValue{model::ColorKind::absolute, 0, 1, 0, 255, std::monostate{}}},
+        {"PictureColor", model::ColorValue{model::ColorKind::absolute, 0, 0, 1, 255, std::monostate{}}}}};
     for (const auto& [name, color] : colors)
         colored.properties().set_explicit(model::PropertyId::from_name(name), color);
     const auto document = make_document(colored);
@@ -7598,7 +7603,9 @@ void test_command_bar_colors_named_round_trip_and_guards() {
     expect(encoded.ok(), encoded ? "CommandBar colors must encode" : encoded.diagnostics().front().message);
     const auto& base = encoded.value().items[1].items[2].items[2].items[1].items[2].items[1].items[0];
     expect(base.items[6].items[2].items[0].atom == "-22" &&
-        base.items[10].items[2].items[0].atom == "4339500" && base.items[2].items[2].items[0].atom == "6510669",
+        base.items[10].items[2].items[0].atom == "4339500" && base.items[2].items[2].items[0].atom == "6510669" &&
+        base.items[3].items[2].items[0].atom == "-3" && base.items[7].items[2].items[0].atom == "1" &&
+        base.items[8].items[2].items[0].atom == "256" && base.items[20].items[2].items[0].atom == "65536",
         "independently observed native color slots must contain the matching named values");
     const auto decoded = form_stream::decode_document(encoded.value(), "CommandBarColors");
     expect(decoded.ok(), decoded ? "CommandBar colors must decode" : decoded.diagnostics().front().message);
@@ -7609,15 +7616,21 @@ void test_command_bar_colors_named_round_trip_and_guards() {
         expect(!decoded.value().find_control(model::ObjectId{3})->properties().contains(model::PropertyId::from_name(name)),
             "default sibling colors must stay implicit and independent");
     }
+    auto legacy = encoded.value();
+    legacy.items[1].items[2].items[2].items[1].items[2].items[1].items[0].items[3] = list_stream::parse("{3,3,{-3}}");
+    const auto legacy_read = form_stream::decode_document(legacy, "CommandBarColors");
+    expect(legacy_read.ok() && legacy_read.value().get_prop_val(
+        {model::ObjectCategory::control, model::ObjectId{2}}, model::PropertyId::from_name("TextColor")).value ==
+        model::PropertyValue{colors[3].second}, "legacy CommandBar style color must retain its named value");
     const auto xml = source::serialize_form_xml(decoded.value());
     expect(xml.ok() && xml.value().find("<ButtonTextColor") != std::string::npos &&
-        xml.value().find("<TextColor") == std::string::npos,
-        "CommandBar XML must use the platform ButtonTextColor name");
+        xml.value().find("<TextColor") != std::string::npos,
+        "CommandBar XML must preserve both text color properties independently");
     const auto parsed = source::parse_form_xml(xml.value());
     expect(parsed.ok(), "named CommandBar color XML must parse");
     const auto rebuilt = form_stream::encode_document(parsed.value());
     expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
-        "named XML must independently rebuild all three colors");
+        "named XML must independently rebuild the CommandBar colors");
     auto automatic_text = colored;
     automatic_text.properties().set_explicit(
         model::PropertyId::from_name("ButtonTextColor"), model::ColorValue{});

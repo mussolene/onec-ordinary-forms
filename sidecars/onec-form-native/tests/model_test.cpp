@@ -3313,11 +3313,17 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 436,
-        "executable metamodel must include Chart and spreadsheet properties");
+        coverage.control_property_occurrences == 440,
+        "executable metamodel must include CommandBar, Chart and spreadsheet properties");
     expect(
-        coverage.unique_control_property_names == 214,
-        "Button ActionSource must count once among unique concrete control properties");
+        coverage.unique_control_property_names == 215,
+        "CommandBar PictureColor must count among unique concrete control properties");
+    for (const auto name : {"TextColor", "FieldBackColor", "FieldTextColor", "PictureColor"}) {
+        const auto* field = find_property(ControlKind::command_bar, name);
+        expect(field && field->designer_only && field->value_codec == ValueCodec::color &&
+            field->storage_codec == StorageCodec::control_base && field->default_value.canonical == "automatic",
+            "CommandBar authoring colors must use the shared control base and the automatic default");
+    }
     expect(
         coverage.control_event_occurrences == 79,
         "help catalog must retain 79 control event occurrences");

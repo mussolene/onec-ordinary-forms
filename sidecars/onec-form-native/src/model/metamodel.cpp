@@ -1162,6 +1162,20 @@ void apply_proven_storage_overrides(
         DefaultKind::color, "automatic");
     classify_property(command_bar, "ButtonTextColor", StorageCodec::control_base,
         DefaultKind::color, "StyleColors.ButtonTextColor");
+    for (const auto& [name, russian_name] : std::array{
+             std::pair{"TextColor", u8"Цвет текста"},
+             std::pair{"FieldBackColor", u8"Цвет фона поля"},
+             std::pair{"FieldTextColor", u8"Цвет текста поля"},
+             std::pair{"PictureColor", u8"Цвет картинки"}}) {
+        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::command_bar,
+            std::ranges::max_element(command_bar, {}, &PropertyDescriptor::order)->order + 1,
+            name, name, russian_name, u8"Цвет", ValueKind::color, ValueCodec::color,
+            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_base, {DefaultKind::color, "automatic"}};
+        property.designer_only = true;
+        command_bar.push_back(property);
+    }
     classify_property(command_bar, "Buttons", StorageCodec::control_info, DefaultKind::none, "");
     std::ranges::find(command_bar, "Buttons", &PropertyDescriptor::api_name)->value_codec = ValueCodec::command_bar_buttons;
     classify_property(

@@ -1458,6 +1458,13 @@ constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::check_box, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::check_box, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::check_box, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::command_bar, "BackColor", 2, ControlColorDefault::automatic},
+    {model::ControlKind::command_bar, "TextColor", 3, ControlColorDefault::automatic},
+    {model::ControlKind::command_bar, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::command_bar, "FieldTextColor", 8, ControlColorDefault::automatic},
+    {model::ControlKind::command_bar, "ButtonBackColor", 9, ControlColorDefault::automatic},
+    {model::ControlKind::command_bar, "ButtonTextColor", 10, ControlColorDefault::button_text},
+    {model::ControlKind::command_bar, "PictureColor", 20, ControlColorDefault::automatic},
     {model::ControlKind::choice_field, "ButtonTextColor", 10, ControlColorDefault::button_text},
     {model::ControlKind::choice_field, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::choice_field, "ButtonBackColor", 9, ControlColorDefault::button_back},
@@ -1860,24 +1867,9 @@ LV canonical_button_base(bool enabled, model::PropertyValue tool_tip = std::stri
 
 constexpr std::string_view command_bar_root_marker = "b78f2e80-ec68-11d4-9dcf-0050bae2bc79";
 
-LV canonical_command_bar_base(bool enabled, model::PropertyValue tool_tip,
-                              const model::ColorValue* border_color = nullptr,
-                              const model::ColorValue* button_text_color = nullptr,
-                              const model::ColorValue* back_color = nullptr,
-                              const model::BorderValue* border = nullptr, bool transparent = false,
-                              const model::ColorValue* button_back_color = nullptr,
-                              const model::FontValue* font = nullptr) {
+LV canonical_command_bar_base(const CommonControlBaseFields& fields = {}) {
     auto value = parse_constant(R"OOF({19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-21},3},{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}})OOF");
-    encode_common_control_base(value,
-        CommonControlBaseFields{enabled, tool_tip,
-            font == nullptr ? std::nullopt : std::optional<model::FontValue>{*font},
-            border_color == nullptr ? std::nullopt : std::optional<model::ColorValue>{*border_color}},
-        "$/CommandBar");
-    value.items[5] = raw(transparent ? "1" : "0");
-    if (button_text_color != nullptr) value.items[10] = encode_control_color(*button_text_color, "$/CommandBar/ButtonTextColor");
-    if (back_color != nullptr) value.items[2] = encode_control_color(*back_color, "$/CommandBar/BackColor");
-    if (button_back_color != nullptr) value.items[9] = encode_control_color(*button_back_color, "$/CommandBar/ButtonBackColor");
-    if (border != nullptr) value.items[11] = encode_control_border(*border, "$/CommandBar/Border");
+    encode_common_control_base(value, fields, "$/CommandBar");
     return value;
 }
 
@@ -1930,20 +1922,14 @@ std::uint64_t command_bar_collection_id(const model::OrdinaryFormDocument& docum
     return candidate;
 }
 
-LV canonical_command_bar_properties(bool enabled, model::PropertyValue tool_tip,
+LV canonical_command_bar_properties(LV base,
                                      const std::vector<model::CommandBarButton>& buttons,
                                      const model::OrdinaryFormDocument& document, std::uint64_t control_id, bool secondary = true,
-                                     const model::ColorValue* border_color = nullptr,
-                                     const model::ColorValue* button_text_color = nullptr,
-                                     const model::ColorValue* back_color = nullptr,
-                                     const model::BorderValue* border = nullptr, bool auto_fill = false,
-                                     bool transparent = false, std::int32_t orientation = 2,
+                                     bool auto_fill = false, std::int32_t orientation = 2,
                                      std::int32_t buttons_alignment = 0,
-                                     const model::ColorValue* button_back_color = nullptr,
-                                     const model::FontValue* font = nullptr, const model::CommandBarButtonsState& buttons_state = {}) {
+                                     const model::CommandBarButtonsState& buttons_state = {}) {
     std::vector<LV> properties(14, raw("0"));
-    properties[0] = canonical_command_bar_base(enabled, tool_tip, border_color, button_text_color,
-        back_color, border, transparent, button_back_color, font);
+    properties[0] = std::move(base);
     // Slot 1 observed canonical default.
     properties[1] = raw("9");
     properties[2] = raw(std::to_string(orientation));
@@ -7041,7 +7027,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     model::OrdinaryFormDocument empty_document(std::move(empty_form));
     std::optional<LV> legacy_properties;
     if (properties_version == "8") {
-        legacy_properties = canonical_command_bar_properties(true, std::string{}, {}, empty_document, raw_id);
+        legacy_properties = canonical_command_bar_properties(canonical_command_bar_base(), {}, empty_document, raw_id);
         std::copy(source_properties.items.begin(), source_properties.items.end(), legacy_properties->items.begin());
         legacy_properties->items[1] = raw("9");
     }
@@ -7055,17 +7041,11 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     auto base = properties.items[0];
     const auto base_path = child_path(properties_path, 0);
     read_common_control_base(base, base_path, [] {
-        return canonical_command_bar_base(true, std::string{});
+        return canonical_command_bar_base();
     }, {warnings, raw_id, "CommandBar", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(base, base_path, CommonControlBaseCapabilities{true, true});
-    const bool enabled = common.enabled;
-    const auto& tool_tip = common.tool_tip;
-    const auto& border_color = *common.border_color;
-    const auto& font = *common.font;
-    const auto button_text_color = decode_control_color(base.items[10], child_path(base_path, 10));
-    const auto back_color = decode_control_color(base.items[2], child_path(base_path, 2));
-    const bool transparent = bool_atom(base.items[5], child_path(base_path, 5));
-    const auto button_back_color = decode_control_color(base.items[9], child_path(base_path, 9));
+    constexpr auto kind = model::ControlKind::command_bar;
+    const auto common = decode_common_control_base(base, base_path,
+        CommonControlBaseCapabilities{true, true, kind, kind, kind});
     const bool auto_fill = bool_atom(properties.items[3], child_path(properties_path, 3));
     const auto orientation = integer_atom<std::int32_t>(properties.items[2], child_path(properties_path, 2));
     const auto buttons_alignment = integer_atom<std::int32_t>(properties.items[4], child_path(properties_path, 4));
@@ -7073,7 +7053,6 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
         fail("OOF1114", child_path(properties_path, 2), "Orientation code 0..2", std::to_string(orientation), "Unsupported Orientation");
     if (buttons_alignment < 0 || buttons_alignment > 2)
         fail("OOF1114", child_path(properties_path, 4), "ButtonsAlignment code 0..2", std::to_string(buttons_alignment), "Unsupported ButtonsAlignment");
-    const auto border = decode_control_border(base.items[11], child_path(base_path, 11));
     const auto runtime_state = raw_atom(base.items[17], child_path(base_path, 17));
     if (runtime_state != "1" && runtime_state != "2")
         fail("OOF1114", child_path(base_path, 17), "observed CommandBar state 1 or 2, or native-confirmed strict-export state", runtime_state,
@@ -7081,8 +7060,9 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     auto normalized_base = base;
     // Платформа при загрузке переводит наблюденное состояние создания 1 в 2.
     normalized_base.items[17] = raw("2");
-    normalized_base.items[12] = encoded_localized_text(tool_tip, child_path(base_path, 12));
-    normalized_base.items[11] = encode_control_border(border, child_path(base_path, 11));
+    normalized_base.items[12] = encoded_localized_text(common.tool_tip, child_path(base_path, 12));
+    normalized_base.items[11] = encode_control_border(*common.border, child_path(base_path, 11), kind);
+    normalize_control_base_appearance(normalized_base, kind, base_path);
     require_raw_constant(properties.items[8], command_bar_root_marker, child_path(properties_path, 8));
     const auto root_group_id = integer_atom<std::uint64_t>(properties.items[9], child_path(properties_path, 9));
     const bool secondary = bool_atom(properties.items[5], child_path(properties_path, 5));
@@ -7110,9 +7090,8 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     // the named action selection, not the transient source identity.
     normalized.items[10] = raw("9d0a2e40-b978-11d4-84b6-008048da06df");
     normalized.items[11] = raw("0");
-    const auto expected = canonical_command_bar_properties(enabled, tool_tip, {}, empty_document, raw_id, secondary,
-        &border_color, &button_text_color, &back_color, &border, auto_fill, transparent, orientation,
-        buttons_alignment, &button_back_color, &font);
+    const auto expected = canonical_command_bar_properties(canonical_command_bar_base(common), {}, empty_document, raw_id,
+        secondary, auto_fill, orientation, buttons_alignment);
     const auto& expected_base = expected.items[0];
     const auto base_mismatch = std::mismatch(normalized.items[0].items.begin(), normalized.items[0].items.end(),
         expected_base.items.begin(), expected_base.items.end(), [](const auto& left, const auto& right) {
@@ -7144,9 +7123,6 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     else if (action_source != std::numeric_limits<std::uint32_t>::max())
         control.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"), model::ControlRef{model::ObjectId{action_source}});
     if (auto_fill) control.properties().set_explicit(model::PropertyId::from_name("AutoFill"), true);
-    if (transparent) control.properties().set_explicit(model::PropertyId::from_name("Transparent"), true);
-    if (button_back_color != model::ColorValue{})
-        control.properties().set_explicit(model::PropertyId::from_name("ButtonBackColor"), button_back_color);
     if (orientation != 2) {
         constexpr std::array<std::string_view, 3> members{"Vertical", "Horizontal", "Auto"};
         control.properties().set_explicit(model::PropertyId::from_name("Orientation"),
@@ -7159,10 +7135,6 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     }
     apply_common_control_base(control.properties(), common);
     if (!secondary) control.properties().set_explicit(model::PropertyId::from_name("Secondary"), false);
-    if (button_text_color != button_color_default("ButtonTextColor"))
-        control.properties().set_explicit(model::PropertyId::from_name("ButtonTextColor"), button_text_color);
-    if (back_color != model::ColorValue{}) control.properties().set_explicit(model::PropertyId::from_name("BackColor"), back_color);
-    if (border != model::BorderValue{}) control.properties().set_explicit(model::PropertyId::from_name("Border"), border);
     std::get<model::CommandBarPayload>(control.payload).buttons = std::move(menu.entries);
     std::get<model::CommandBarPayload>(control.payload).buttons_state = std::move(menu.state);
     control.position = geometry.position;
@@ -13241,7 +13213,9 @@ LV encode_command_bar(const model::OrdinaryFormDocument& document, const model::
     if (!control.events.empty() || control.data_path || !control.children.empty())
         fail("OOF1122", "$/CommandBar", "CommandBar without events, DataPath, or child controls",
             control.name, "CommandBar uses a storage concept outside the supported profile");
-    require_allowed_properties(control.properties(), {"Enabled", "ToolTip", "Secondary", "BorderColor", "ButtonTextColor", "BackColor", "Border", "AutoFill", "Transparent", "ButtonBackColor", "Orientation", "ButtonsAlignment", "Font"}, "$/CommandBar");
+    require_allowed_properties(control.properties(), {"Enabled", "ToolTip", "Secondary", "BorderColor", "ButtonTextColor",
+        "BackColor", "Border", "AutoFill", "Transparent", "ButtonBackColor", "Orientation", "ButtonsAlignment", "Font",
+        "TextColor", "FieldBackColor", "FieldTextColor", "PictureColor"}, "$/CommandBar");
     std::uint32_t action_source = std::numeric_limits<std::uint32_t>::max();
     if (const auto* entry = control.extension_properties.find(model::PropertyId::from_name("ActionSource"))) {
         if (const auto* form = std::get_if<model::FormRef>(&entry->value)) {
@@ -13262,32 +13236,27 @@ LV encode_command_bar(const model::OrdinaryFormDocument& document, const model::
     }
     const auto* payload = std::get_if<model::CommandBarPayload>(&control.payload);
     if (payload == nullptr) fail("OOF1122", "$/CommandBar", "CommandBarPayload", "different payload", "CommandBar payload is invalid");
-    const bool enabled = explicit_bool(control.properties(), "Enabled", true);
-    const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/CommandBar");
-    const auto border_color = explicit_control_color(control.properties(), "BorderColor", "CommandBar");
-    const auto button_text_color = explicit_control_color(control.properties(), "ButtonTextColor", "CommandBar");
-    const auto back_color = control.properties().contains(model::PropertyId::from_name("BackColor"))
-        ? explicit_control_color(control.properties(), "BackColor", "CommandBar") : model::ColorValue{};
-    const auto button_back_color = control.properties().contains(model::PropertyId::from_name("ButtonBackColor"))
-        ? explicit_control_color(control.properties(), "ButtonBackColor", "CommandBar") : model::ColorValue{};
-    const auto font = explicit_control_font(control.properties(), "$/CommandBar/Font");
+    constexpr auto kind = model::ControlKind::command_bar;
+    CommonControlBaseFields common{
+        explicit_bool(control.properties(), "Enabled", true),
+        explicit_localized_text(control.properties(), "ToolTip", "$/CommandBar"),
+        explicit_control_font(control.properties(), "$/CommandBar/Font"),
+        explicit_control_color(control.properties(), "BorderColor", "CommandBar")};
+    common.named_border_control = kind;
+    common.border = explicit_control_border(control.properties(), kind, "$/CommandBar/Border");
+    common.named_transparent_control = kind;
+    common.transparent = explicit_bool(control.properties(), "Transparent", false);
+    auto base = canonical_command_bar_base(common);
+    encode_named_control_colors(base, kind, control.properties(), "$/CommandBar");
     const auto auto_fill = explicit_bool(control.properties(), "AutoFill", false);
-    const auto transparent = explicit_bool(control.properties(), "Transparent", false);
     const auto orientation = explicit_enum_storage_value(control.properties(), "CommandBar", "Orientation", "Orientation", 2,
         {{"Auto", 2}, {"Horizontal", 1}, {"Vertical", 0}});
     const auto buttons_alignment = explicit_enum_storage_value(control.properties(), "CommandBar", "ButtonsAlignment", "CommandBarButtonAlignment", 0,
         {{"Left", 0}, {"Center", 1}, {"Right", 2}});
-    model::BorderValue border;
-    if (const auto* entry = control.properties().find(model::PropertyId::from_name("Border"))) {
-        const auto* typed_border = std::get_if<model::BorderValue>(&entry->value);
-        if (typed_border == nullptr) fail("OOF1122", "$/CommandBar/Border", "BorderValue", "different value type", "Border has the wrong value type");
-        border = *typed_border;
-    }
-    const auto properties = canonical_command_bar_properties(enabled, tool_tip, payload->buttons, document, control.id.value(),
-        explicit_bool(control.properties(), "Secondary", true), &border_color, &button_text_color, &back_color,
-        &border, auto_fill, transparent, orientation, buttons_alignment, &button_back_color, &font, payload->buttons_state);
+    auto properties = canonical_command_bar_properties(std::move(base), payload->buttons, document, control.id.value(),
+        explicit_bool(control.properties(), "Secondary", true), auto_fill, orientation, buttons_alignment, payload->buttons_state);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::command_bar);
-    const auto info = list({raw("2"), properties});
+    const auto info = list({raw("2"), std::move(properties)});
     const auto metadata = encode_control_metadata(control, "$/CommandBar", action_source);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())), info,
         encode_geometry(control.position, context, IncomingAnchorLists{}), metadata, list({raw("0")})});

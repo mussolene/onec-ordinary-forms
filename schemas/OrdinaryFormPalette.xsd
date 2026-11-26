@@ -201,6 +201,10 @@
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="ButtonBackColor" apiName="ButtonBackColor" russianName="ЦветФонаКнопки" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="TextColor" apiName="TextColor" russianName="Цвет текста" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="PictureColor" apiName="PictureColor" russianName="Цвет картинки" russianType="Цвет" designerOnly="true" valueCodec="color"/>
             </Properties>
             <Events>
             </Events>
