@@ -757,6 +757,45 @@ static void install_persist(void *object) {
     fprintf(stderr,"OOF_NATIVE_PERSIST_BODY load=0x%lx save=0x%lx\n",(unsigned long)((uintptr_t)proxy->load-(uintptr_t)di.dli_fbase),(unsigned long)((uintptr_t)proxy->save-(uintptr_t)di.dli_fbase));
     ((release_fn)vt[2])(p);
 }
+static void position_native_default_page(void *form, char *frame) {
+    typedef struct { long x, y; } Point;
+    typedef Point (*read_point_fn)(void *, int);
+    typedef void (*set_point_fn)(void *, int, const Point *);
+    void **form_v = *(void ***)form;
+    void *panel = ((void *(*)(void *))form_v[12])(form);
+    void *window = NULL;
+    const Guid *iid_window = (const Guid *)(frame + 0x91e720);
+    if (!panel || ((query_fn)(*(void ***)panel)[0])(panel, iid_window, &window) || !window)
+        native_failure();
+
+    void **window_v = *(void ***)window;
+    if (window_v[7] != frame + 0x3597740 || (intptr_t)window_v[-2] != -0x428) {
+        ((release_fn)window_v[2])(window);
+        native_failure();
+    }
+
+    // У новой формы Designer границы страницы еще не рассчитаны.
+    // Используем размер формы и поля по умолчанию из самого объекта.
+    void *content = (char *)window + (intptr_t)window_v[-2];
+    const Point size = ((read_point_fn)form_v[44])(form, 0);
+    const Point start = ((read_point_fn)(frame + 0x359de90))(content, 0);
+    const Point margin = ((read_point_fn)(frame + 0x359de20))(content, 0);
+    const Point end = {size.x - margin.x, size.y - margin.y};
+    int positioned = end.x >= start.x && end.x <= INT32_MAX &&
+                     end.y >= start.y && end.y <= INT32_MAX;
+    if (positioned) {
+        ((set_point_fn)(frame + 0x359dfe0))(content, 0, &end);
+        const Point saved = ((read_point_fn)(frame + 0x359df70))(content, 0);
+        positioned = saved.x == end.x && saved.y == end.y;
+    }
+    ((release_fn)window_v[2])(window);
+    if (!positioned) {
+        fprintf(stderr, "OOF_NATIVE_ROOT_PAGE invalid_extent\n");
+        native_failure();
+    }
+    fprintf(stderr, "OOF_NATIVE_ROOT_PAGE positioned=yes\n");
+}
+
 static int standalone_completed=0;
 static void standalone_action(void *unused){
     (void)unused;
@@ -784,6 +823,7 @@ static void standalone_action(void *unused){
     }
     fprintf(stderr,"OOF_STANDALONE initialized=%u\n",ok);
     build_native_xml(fresh,1);
+    position_native_default_page(root, (char *)module.dli_fbase);
     // Подключение редактора меняет контекст модуля. Значения задаются до него.
     if(!native_authoring_factory||!native_authoring_create)native_failure();
     void *authoring=0,*iform=0,*document_form=0,*writer=0;
