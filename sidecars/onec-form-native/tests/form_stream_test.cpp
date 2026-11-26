@@ -8721,7 +8721,7 @@ void test_attribute_id_zero_form_bin_round_trip() {
     expect(input && input->data_path && input->data_path->attribute == model::AttributeRef{model::ObjectId{3}} &&
         object_label && object_label->data_path &&
         object_label->data_path->attribute == model::AttributeRef{model::ObjectId{0}} &&
-        payload && payload->type_link == model::AttributeRef{model::ObjectId{0}},
+        payload && payload->links.type_link == model::InputFieldLink{model::DataPath{model::AttributeRef{model::ObjectId{0}}, {}}},
         "Form.bin must preserve the typed DataPath and TypeLink AttributeRef values at ID 0");
     const auto serialized = source::serialize_form_xml(loaded.value());
     expect(serialized.ok() && serialized.value().find("<MainAttribute attributeId=\"0\"/>") != std::string::npos &&

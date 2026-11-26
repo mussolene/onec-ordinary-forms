@@ -3709,6 +3709,37 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
     };
 
+    const auto validate_input_field_link = [&](ObjectId source, const InputFieldLink& link, bool type_link) {
+        const auto validate_members = [&](const std::vector<DataPathMember>& members, bool table) {
+            if (members.size() > MetadataContext::max_path_depth ||
+                std::ranges::any_of(members, [table](const auto& member) {
+                    return member.type || (member.uuid ? !canonical_nonzero_uuid(member.uuid->canonical) :
+                        table || member.name.empty());
+                })) {
+                add_violation(report, InvariantCode::invalid_property, source, {},
+                    "InputField link members require a named identity within the supported path");
+            }
+        };
+        if (const auto* path = std::get_if<DataPath>(&link)) {
+            require_attribute(source, path->attribute);
+            validate_members(path->members, false);
+            const auto type = resolve_data_path_type(*path);
+            if (type_link && type && (type->entries.size() != 1 ||
+                type->entries.front().term != TypeDomainTerm::object || !type->entries.front().type_uuid ||
+                !canonical_nonzero_uuid(type->entries.front().type_uuid->canonical))) {
+                add_violation(report, InvariantCode::invalid_property, source, path->attribute.id(),
+                    "InputField TypeLink source must have one external object type UUID");
+            }
+        } else {
+            const auto& row = std::get<TableDataPath>(link);
+            const auto* table = find_control(row.table.id());
+            if (!table || table->kind() != ControlKind::table)
+                add_violation(report, InvariantCode::dangling_reference, source, row.table.id(),
+                    "InputField link must resolve to a Table");
+            validate_members(row.members, true);
+        }
+    };
+
     const auto validate_property_value = [&](ObjectId source, const PropertyValue& value) {
         std::visit(
             [&](const auto& typed_value) {
@@ -4170,22 +4201,17 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const auto* type_link_item = control.properties().find(PropertyId::from_name("TypeLinkItem"));
             const auto item_value = type_link_item != nullptr && std::holds_alternative<std::int64_t>(type_link_item->value)
                 ? std::get<std::int64_t>(type_link_item->value) : std::int64_t{1};
-            if (input->type_link) {
-                const Attribute* attribute = input->type_link->has_value()
-                    ? find_attribute(input->type_link->id()) : nullptr;
-                if (attribute == nullptr) {
-                    add_violation(report, InvariantCode::dangling_reference, control.id,
-                        input->type_link->id(), "InputField TypeLink must resolve to a local Attribute");
-                } else if (attribute->type.entries.size() != 1 ||
-                    attribute->type.entries.front().term != TypeDomainTerm::object ||
-                    !attribute->type.entries.front().type_uuid ||
-                    !canonical_nonzero_uuid(attribute->type.entries.front().type_uuid->canonical)) {
-                    add_violation(report, InvariantCode::invalid_property, control.id,
-                        attribute->id, "InputField TypeLink source must have one external object type UUID");
-                }
+            if (input->links.type_link) {
+                validate_input_field_link(control.id, *input->links.type_link, true);
             } else if (item_value != 1) {
                 add_violation(report, InvariantCode::invalid_property, control.id, {},
                     "InputField TypeLinkItem requires a named TypeLink source");
+            }
+            if (input->links.choice_by_owner) {
+                if (input->extension != InputFieldExtensionKind::catalog)
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "ChoiceByOwner requires a CatalogInputFieldExtension");
+                validate_input_field_link(control.id, *input->links.choice_by_owner, false);
             }
         }
         if (const auto* spreadsheet = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
@@ -4669,6 +4695,16 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 }
                 if (!column.control) continue;
+                const auto& links = column.control->links;
+                if (links.type_link || links.choice_by_owner) {
+                    if (column.control->kind != ControlKind::input_field ||
+                        (links.choice_by_owner && column.control->extension != InputFieldExtensionKind::catalog))
+                        invalid_table("Table Column link is incompatible with its editor");
+                    if (links.type_link && links.choice_by_owner)
+                        invalid_table("Table Column cannot store both TypeLink and ChoiceByOwner");
+                    if (links.type_link) validate_input_field_link(control.id, *links.type_link, true);
+                    if (links.choice_by_owner) validate_input_field_link(control.id, *links.choice_by_owner, false);
+                }
                 if (column.control->extension) {
                     const auto extension = std::ranges::find(metamodel::input_field_extensions,
                         *column.control->extension, &metamodel::InputFieldExtensionDescriptor::kind);

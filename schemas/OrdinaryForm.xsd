@@ -2158,13 +2158,20 @@
       </xs:extension>
     </xs:simpleContent>
   </xs:complexType>
+  <xs:complexType name="InputFieldLinkType">
+    <xs:sequence><xs:element name="Member" type="DataPathMemberType" minOccurs="0" maxOccurs="128"/></xs:sequence>
+    <xs:attribute name="attributeId" type="AttributeReferenceValueType"/>
+    <xs:attribute name="tableId" type="ObjectIdType"/>
+  </xs:complexType>
   <xs:complexType name="CatalogInputFieldExtensionType"><xs:sequence>
     <xs:element name="QuickChoice" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChoiceFoldersAndItems" type="FoldersAndItemsUseValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChoiceByOwner" type="InputFieldLinkType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
   <xs:complexType name="TableColumnControlType">
     <xs:sequence>
       <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TypeLink" type="InputFieldLinkType" minOccurs="0" maxOccurs="1"/>
       <xs:choice minOccurs="0" maxOccurs="1">
         <xs:element name="CatalogInputFieldExtension" type="CatalogInputFieldExtensionType"/>
         <xs:element name="ChartOfAccountsInputFieldExtension"><xs:complexType/></xs:element>
@@ -2609,7 +2616,7 @@
   <xs:complexType name="InputFieldType">
     <xs:sequence>
       <xs:element name="DataPath" type="DataPathType" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="TypeLink" minOccurs="0" maxOccurs="1"><xs:complexType><xs:attribute name="attributeId" type="AttributeReferenceValueType" use="required"/></xs:complexType></xs:element>
+      <xs:element name="TypeLink" type="InputFieldLinkType" minOccurs="0" maxOccurs="1"/>
       <xs:choice minOccurs="0" maxOccurs="1">
         <xs:element name="CatalogInputFieldExtension" type="CatalogInputFieldExtensionType"/>
         <xs:element name="ChartOfAccountsInputFieldExtension"><xs:complexType/></xs:element>

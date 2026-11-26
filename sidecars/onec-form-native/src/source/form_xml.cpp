@@ -2267,21 +2267,29 @@ private:
         return descriptor;
     }
 
-    model::DataPath parse_data_path(xmlNodePtr node, std::string_view owner_id) {
-        model::DataPath path;
-        path.attribute = model::AttributeRef{parse_attribute_id(
-            required_attribute(node, "attributeId", owner_id),
-            node,
-            "attributeId",
-            owner_id)};
-        require_typed_container(node, owner_id, "attributeId");
+    std::vector<model::DataPathMember> parse_data_path_members(xmlNodePtr node, std::string_view owner_id) {
+        std::vector<model::DataPathMember> members;
         for (xmlNodePtr member : element_children(node)) {
-            if (node_name(member) != "Member" || path.members.size() >= 128)
+            if (node_name(member) != "Member" || members.size() >= 128)
                 fail("OOF2003", member, std::string(owner_id), "DataPath", "at most 128 Member elements",
                     node_name(member), "Data path contains unsupported content or exceeds its depth limit");
-            path.members.push_back(parse_metadata_member(member, owner_id));
+            members.push_back(parse_metadata_member(member, owner_id));
         }
-        return path;
+        return members;
+    }
+
+    model::DataPath parse_data_path(xmlNodePtr node, std::string_view owner_id) {
+        require_typed_container(node, owner_id, "attributeId");
+        return {model::AttributeRef{parse_attribute_id(required_attribute(node, "attributeId", owner_id),
+            node, "attributeId", owner_id)}, parse_data_path_members(node, owner_id)};
+    }
+
+    model::InputFieldLink parse_input_field_link(xmlNodePtr node, std::string_view owner) {
+        const auto table_id = optional_attribute(node, "tableId");
+        if (!table_id) return parse_data_path(node, owner);
+        require_typed_container(node, owner, "tableId");
+        return model::TableDataPath{
+            model::ControlRef{parse_object_id(*table_id, node, "tableId", owner)}, parse_data_path_members(node, owner)};
     }
 
     model::Bindings parse_bindings(xmlNodePtr node, std::string_view owner_id) {
@@ -2668,12 +2676,16 @@ private:
     }
 
     void parse_catalog_input_extension(xmlNodePtr node, const std::string& owner,
-        model::PropertySet& properties) {
+        model::PropertySet& properties, model::InputFieldLinks& links) {
         require_typed_container(node, owner);
         const auto descriptors = mm::catalog_input_field_property_descriptors();
         std::set<model::PropertyId> seen;
         for (xmlNodePtr child : element_children(node)) {
             const std::string name = node_name(child);
+            if (name == "ChoiceByOwner" && !links.choice_by_owner) {
+                links.choice_by_owner = parse_input_field_link(child, owner);
+                continue;
+            }
             const auto descriptor = std::ranges::find(descriptors, name, &mm::PropertyDescriptor::xml_name);
             if (descriptor == descriptors.end() || !seen.insert(descriptor->id).second)
                 fail("OOF2003", child, owner, name, "one declared CatalogInputFieldExtension property",
@@ -3138,7 +3150,7 @@ private:
                     fail("OOF2003", child, id_text, name, "one named InputField extension", "duplicate",
                         "InputField extensions are mutually exclusive");
                 if (extension->kind == model::InputFieldExtensionKind::catalog)
-                    parse_catalog_input_extension(child, id_text, control.properties());
+                    parse_catalog_input_extension(child, id_text, control.properties(), input_field->links);
                 else if (child->properties != nullptr || !element_children(child).empty() ||
                     !trim_ascii(node_text(child)).empty())
                     fail("OOF2003", child, id_text, name, "empty InputField extension", "settings",
@@ -3148,15 +3160,7 @@ private:
                 if (type_link_seen)
                     fail("OOF2003", child, id_text, name, "one TypeLink", "duplicate", "Duplicate InputField TypeLink");
                 type_link_seen = true;
-                for (xmlAttrPtr attribute = child->properties; attribute != nullptr; attribute = attribute->next) {
-                    if (attribute->name == nullptr || std::string_view(reinterpret_cast<const char*>(attribute->name)) != "attributeId")
-                        fail("OOF2003", child, id_text, std::string(reinterpret_cast<const char*>(attribute->name)),
-                            "attributeId only", std::string(reinterpret_cast<const char*>(attribute->name)), "Unknown TypeLink attribute");
-                }
-                if (!element_children(child).empty() || !trim_ascii(node_text(child)).empty())
-                    fail("OOF2003", child, id_text, name, "empty TypeLink element", "content", "TypeLink cannot contain text or child elements");
-                input_field->type_link = model::AttributeRef{parse_attribute_id(
-                    required_attribute(child, "attributeId", id_text), child, "attributeId", id_text)};
+                input_field->links.type_link = parse_input_field_link(child, id_text);
             } else if (dendrogram != nullptr && name == "Items") {
                 if (dendrogram_items_seen) {
                     fail("OOF2003", child, id_text, name, "one owned Items collection", "duplicate", "Dendrogram Items is duplicated");
@@ -3433,6 +3437,11 @@ private:
                     std::set<std::string> control_properties;
                     for (xmlNodePtr property_node : element_children(field)) {
                         const std::string property_name = node_name(property_node);
+                        if (property_name == "TypeLink" && column.control->kind == model::ControlKind::input_field &&
+                            !column.control->links.type_link) {
+                            column.control->links.type_link = parse_input_field_link(property_node, owner);
+                            continue;
+                        }
                         const auto extension = std::ranges::find(mm::input_field_extensions, property_name,
                             &mm::InputFieldExtensionDescriptor::xml_name);
                         if (extension != std::end(mm::input_field_extensions)) {
@@ -3441,7 +3450,8 @@ private:
                                     "one named InputField extension", "invalid owner or duplicate",
                                     "Invalid Table Column editor extension");
                             if (extension->kind == model::InputFieldExtensionKind::catalog)
-                                parse_catalog_input_extension(property_node, std::string(owner), column.control->properties);
+                                parse_catalog_input_extension(property_node, std::string(owner),
+                                    column.control->properties, column.control->links);
                             else if (property_node->properties || !element_children(property_node).empty() ||
                                 !trim_ascii(node_text(property_node)).empty())
                                 fail("OOF2003", property_node, std::string(owner), property_name,
@@ -5103,17 +5113,17 @@ private:
         writer_.close("PictureAssets");
     }
 
-    void write_data_path(const model::DataPath& path) {
-        XmlAttributes attributes{{"attributeId", object_id_text(path.attribute.id())}};
-        if (path.members.empty()) {
-            writer_.empty("DataPath", attributes);
+    void write_data_path(std::string_view name, const XmlAttributes& attributes,
+        const std::vector<model::DataPathMember>& members) {
+        if (members.empty()) {
+            writer_.empty(name, attributes);
             return;
         }
-        writer_.open("DataPath", attributes);
-        if (path.members.size() > 128)
+        writer_.open(name, attributes);
+        if (members.size() > 128)
             serialization_fail({}, "DataPath", "at most 128 members", "excessive depth",
                 "Data path exceeds its depth limit");
-        for (const auto& member : path.members) {
+        for (const auto& member : members) {
             if ((trim_ascii(member.name).empty() && !member.uuid) ||
                 (!member.name.empty() && trim_ascii(member.name).empty()) ||
                 (member.uuid && !nonzero_uuid(member.uuid->canonical)))
@@ -5132,7 +5142,20 @@ private:
                 writer_.close("Member");
             } else writer_.empty("Member", member_attributes);
         }
-        writer_.close("DataPath");
+        writer_.close(name);
+    }
+
+    void write_data_path(const model::DataPath& path) {
+        write_data_path("DataPath", {{"attributeId", object_id_text(path.attribute.id())}}, path.members);
+    }
+
+    void write_input_field_link(std::string_view name, const model::InputFieldLink& value) {
+        if (const auto* path = std::get_if<model::DataPath>(&value)) {
+            write_data_path(name, {{"attributeId", object_id_text(path->attribute.id())}}, path->members);
+        } else {
+            const auto& table = std::get<model::TableDataPath>(value);
+            write_data_path(name, {{"tableId", object_id_text(table.table.id())}}, table.members);
+        }
     }
 
     void write_enumeration(std::string_view name, const model::EnumerationValue& value) {
@@ -5628,7 +5651,7 @@ private:
     }
 
     void write_input_field_extension(model::InputFieldExtensionKind kind,
-        const model::PropertySet& properties, std::string_view owner) {
+        const model::PropertySet& properties, const model::InputFieldLinks& links, std::string_view owner) {
         const auto descriptor = std::ranges::find(mm::input_field_extensions, kind,
             &mm::InputFieldExtensionDescriptor::kind);
         if (descriptor == std::end(mm::input_field_extensions))
@@ -5640,12 +5663,13 @@ private:
                 const auto* entry = properties.find(property.id);
                 return entry != nullptr && !equals_descriptor_default(property, entry->value);
             });
-            if (!has_nondefault) {
+            if (!has_nondefault && !links.choice_by_owner) {
                 writer_.empty(descriptor->xml_name);
                 return;
             }
             writer_.open(descriptor->xml_name);
             write_property_set(properties, properties_to_write, owner);
+            if (links.choice_by_owner) write_input_field_link("ChoiceByOwner", *links.choice_by_owner);
             writer_.close(descriptor->xml_name);
         } else {
             writer_.empty(descriptor->xml_name);
@@ -5662,11 +5686,11 @@ private:
         writer_.open(descriptor.public_name, attributes);
         if (control.data_path.has_value()) write_data_path(*control.data_path);
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload);
-            input_field != nullptr && input_field->type_link.has_value())
-            writer_.empty("TypeLink", {{"attributeId", object_id_text(input_field->type_link->id())}});
+            input_field != nullptr && input_field->links.type_link)
+            write_input_field_link("TypeLink", *input_field->links.type_link);
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload);
             input_field != nullptr && input_field->extension)
-            write_input_field_extension(*input_field->extension, control.properties(), id);
+            write_input_field_extension(*input_field->extension, control.properties(), input_field->links, id);
         write_property_set(
             control.extension_properties,
             metamodel_.control_extension_properties(),
@@ -5977,9 +6001,11 @@ private:
                     if (!column.control->value_type->entries.empty())
                         write_type_domain("ValueType", *column.control->value_type, owner);
                 }
+                if (column.control->links.type_link)
+                    write_input_field_link("TypeLink", *column.control->links.type_link);
                 if (column.control->extension) {
                     write_input_field_extension(*column.control->extension,
-                        column.control->properties, owner);
+                        column.control->properties, column.control->links, owner);
                 }
                 const auto write_editor_property = [&](std::string_view name) {
                     const auto* descriptor = metamodel_.property(column.control->kind, name);

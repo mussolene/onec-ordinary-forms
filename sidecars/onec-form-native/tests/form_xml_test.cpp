@@ -1175,7 +1175,7 @@ void test_input_field_type_link_xml_contract() {
     expect(parsed.ok(), parsed ? "twelve typed TypeLinks must parse" : parsed.diagnostics().front().message);
     for (int index = 0; index < 12; ++index) {
         const auto* input = std::get_if<model::InputFieldPayload>(&parsed.value().find_control(model::ObjectId{200 + static_cast<std::uint64_t>(index)})->payload);
-        expect(input && input->type_link == model::AttributeRef{model::ObjectId{100 + static_cast<std::uint64_t>(index)}},
+        expect(input && input->links.type_link == model::InputFieldLink{model::DataPath{model::AttributeRef{model::ObjectId{100 + static_cast<std::uint64_t>(index)}}, {}}},
             "TypeLink must resolve as a named local Attribute reference");
     }
     auto serialized = source::serialize_form_xml(parsed.value());
@@ -1209,7 +1209,7 @@ void test_attribute_id_zero_xml_contract() {
     const auto* zero_payload = zero_input ? std::get_if<model::InputFieldPayload>(&zero_input->payload) : nullptr;
     expect(zero_payload && zero_input->data_path &&
         zero_input->data_path->attribute == model::AttributeRef{model::ObjectId{0}} &&
-        zero_payload->type_link == model::AttributeRef{model::ObjectId{0}},
+        zero_payload->links.type_link == model::InputFieldLink{model::DataPath{model::AttributeRef{model::ObjectId{0}}, {}}},
         "DataPath and TypeLink must retain explicit Attribute ID 0");
     expect(absent_main.value().find_control(model::ObjectId{5}) &&
         !absent_main.value().find_control(model::ObjectId{5})->data_path,
@@ -2692,6 +2692,77 @@ void test_tabular_section_table_xml_only_roundtrip() {
     const std::string field_key = " uuid=\"44444444-4444-4444-8444-444444444444\"";
     without_field_key.erase(without_field_key.find(field_key), field_key.size());
     expect(!source::parse_form_xml(without_field_key), "a configuration field needs a stable identifier");
+}
+
+void test_table_editor_links_roundtrip() {
+    const std::string xml = R"XML(
+<Form id="1" name="EditorLinks" ordinaryFormVersion="2.1">
+  <Attributes>
+    <Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/></TypeDomain></Attribute>
+    <Attribute id="2" name="Owner"><TypeDomain><Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/></TypeDomain></Attribute>
+  </Attributes>
+  <ChildItems>
+    <Table id="3" name="Rows">
+      <DataPath attributeId="0"/><Position/>
+      <Columns>
+        <Column name="Attribute"><Source><MetadataField name="Code"/></Source><Header/>
+          <Control type="InputField">
+            <ValueType><Entry term="string" length="20"/></ValueType>
+            <TypeLink attributeId="2"/>
+          </Control>
+        </Column>
+        <Column name="CurrentData"><Source><MetadataField name="Description"/></Source><Header/>
+          <Control type="InputField">
+            <ValueType><Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/></ValueType>
+            <CatalogInputFieldExtension>
+              <ChoiceByOwner tableId="3"><Member uuid="44444444-4444-4444-8444-444444444444"/></ChoiceByOwner>
+            </CatalogInputFieldExtension>
+          </Control>
+        </Column>
+      </Columns>
+      <CatalogListTableExtension/>
+    </Table>
+  </ChildItems>
+</Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "both column links parse from XML" : parsed.diagnostics().front().message);
+    const auto canonical = source::serialize_form_xml(parsed.value());
+    expect(canonical.ok(), "column links serialize as named paths");
+    const auto stream = oof::storage::form_stream::encode_document(parsed.value());
+    expect(stream.ok(), stream ? "column links build without a base" : stream.diagnostics().front().message);
+    const auto verify = [&](const auto& data) {
+        const auto loaded = oof::storage::form_stream::decode_document(data, "EditorLinks");
+        expect(loaded.ok() && loaded.value().reconstruction_complete(),
+            loaded ? "column links decode completely" : loaded.diagnostics().front().message);
+        const auto output = source::serialize_form_xml(loaded.value());
+        expect(output.ok() && output.value() == canonical.value(), "both named links roundtrip exactly");
+    };
+    verify(stream.value());
+    auto stripped = stream.value();
+    const auto find_table = [](auto&& self, auto& node) -> oof::storage::list_stream::ListValue* {
+        if (node.is_list && node.items.size() == 6 &&
+            node.items[0].atom == model::metamodel::descriptor_for(model::ControlKind::table).guid)
+            return &node;
+        for (auto& item : node.items) {
+            if (auto* found = self(self, item)) return found;
+        }
+        return nullptr;
+    };
+    auto* table = find_table(find_table, stripped);
+    expect(table != nullptr, "encoded Table can be inspected with the existing stream parser");
+    auto& cols = table->items.at(2).items.at(2).items.at(1).items.at(23).items;
+    auto& first = cols.at(1).items.at(1).items.at(1).items.at(1).items.at(39);
+    auto& second = cols.at(2).items.at(1).items.at(1).items.at(1).items.at(39);
+    expect(first.items.at(2).items.at(0).atom == "0" && second.items.at(2).items.at(0).atom == "1",
+        "the binary writer derives the two Designer roles from their typed editor link");
+    second.items.at(2).items.at(2).items.at(3).items.at(0).atom = "9";
+    expect(!oof::storage::form_stream::decode_document(stripped, "EditorLinks"),
+        "a conflicting external path must not override its editor link");
+    for (auto* packet : {&first, &second}) {
+        packet->items[1].atom = "0";
+        packet->items.pop_back();
+    }
+    verify(stripped);
 }
 
 void test_catalog_list_table_source_matrix() {
@@ -5713,6 +5784,7 @@ int main() {
         test_table_columns_named_profile();
         test_neutral_localized_text_xml();
         test_tabular_section_table_xml_only_roundtrip();
+        test_table_editor_links_roundtrip();
         test_catalog_list_table_source_matrix();
         test_catalog_source_bindings_matrix();
         test_document_list_table_source_xml_and_native();

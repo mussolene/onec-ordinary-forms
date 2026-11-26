@@ -1525,14 +1525,21 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      </xs:extension>\n"
         "    </xs:simpleContent>\n"
         "  </xs:complexType>\n"
+        "  <xs:complexType name=\"InputFieldLinkType\">\n"
+        "    <xs:sequence><xs:element name=\"Member\" type=\"DataPathMemberType\" minOccurs=\"0\" maxOccurs=\"128\"/></xs:sequence>\n"
+        "    <xs:attribute name=\"attributeId\" type=\"AttributeReferenceValueType\"/>\n"
+        "    <xs:attribute name=\"tableId\" type=\"ObjectIdType\"/>\n"
+        "  </xs:complexType>\n"
         "  <xs:complexType name=\"CatalogInputFieldExtensionType\"><xs:sequence>\n";
     for (const auto& property : model::metamodel::catalog_input_field_property_descriptors())
         append_property_element(output, property, "    ", true);
     output +=
+        "    <xs:element name=\"ChoiceByOwner\" type=\"InputFieldLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "  </xs:sequence></xs:complexType>\n"
         "  <xs:complexType name=\"TableColumnControlType\">\n"
         "    <xs:sequence>\n"
         "      <xs:element name=\"ValueType\" type=\"TypeDomainValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"TypeLink\" type=\"InputFieldLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         ;
     output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"1\">\n";
     for (const auto& extension : model::metamodel::input_field_extensions) {
@@ -1679,7 +1686,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         output +=
             "      <xs:element name=\"DataPath\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         if (control.kind == model::ControlKind::input_field)
-            output += "      <xs:element name=\"TypeLink\" minOccurs=\"0\" maxOccurs=\"1\"><xs:complexType><xs:attribute name=\"attributeId\" type=\"AttributeReferenceValueType\" use=\"required\"/></xs:complexType></xs:element>\n";
+            output += "      <xs:element name=\"TypeLink\" type=\"InputFieldLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         if (control.kind == model::ControlKind::input_field) {
             output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"1\">\n";
             for (const auto& extension : model::metamodel::input_field_extensions) {
@@ -1889,7 +1896,8 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         output,
         metamodel.panel_placement_properties(),
         "          ");
-    output += "        </SharedProperties>\n        <NamedConcept name=\"MainAttribute\" russianName=\"Основной реквизит\"/>\n        <NamedConcept name=\"TypeLink\" russianName=\"СвязьПоТипу\"/>\n";
+    output += "        </SharedProperties>\n        <NamedConcept name=\"MainAttribute\" russianName=\"Основной реквизит\"/>\n        <NamedConcept name=\"TypeLink\" russianName=\"СвязьПоТипу\"/>\n"
+        "        <NamedConcept name=\"ChoiceByOwner\" russianName=\"ВыборПоВладельцу\"/>\n";
     for (const auto& extension : model::metamodel::form_extensions) {
         output += "        <NamedConcept";
         append_attribute(output, "name", extension.xml_name);

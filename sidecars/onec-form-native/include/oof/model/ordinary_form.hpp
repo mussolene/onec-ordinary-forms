@@ -522,6 +522,20 @@ struct DataPath {
     friend bool operator==(const DataPath&, const DataPath&) = default;
 };
 
+struct TableDataPath {
+    ControlRef table;
+    std::vector<DataPathMember> members;
+
+    friend bool operator==(const TableDataPath&, const TableDataPath&) = default;
+};
+
+using InputFieldLink = std::variant<DataPath, TableDataPath>;
+
+struct InputFieldLinks {
+    std::optional<InputFieldLink> type_link;
+    std::optional<InputFieldLink> choice_by_owner;
+};
+
 enum class PictureFormat : std::uint8_t {
     gif,
     png,
@@ -1075,7 +1089,7 @@ enum class InputFieldExtensionKind : std::uint8_t {
 
 struct InputFieldPayload final : TypedControlPayload<ControlKind::input_field> {
     std::optional<InputFieldExtensionKind> extension;
-    std::optional<AttributeRef> type_link;
+    InputFieldLinks links{};
 };
 struct UsualGroupPayload final : TypedControlPayload<ControlKind::usual_group> {};
 struct SplitterPayload final : TypedControlPayload<ControlKind::splitter> {};
@@ -1321,6 +1335,7 @@ struct TableColumnControl {
     PropertySet properties;
     std::vector<EventRef> events;
     std::optional<InputFieldExtensionKind> extension;
+    InputFieldLinks links{};
 };
 
 enum class TableSourceExtensionKind : std::uint8_t { document_list, catalog_list, tabular_section };

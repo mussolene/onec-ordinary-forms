@@ -1941,7 +1941,7 @@ void test_input_field_type_link_model() {
         document.add_attribute(Attribute{attribute_id, "Object" + std::to_string(index), type});
         ControlNode input{control_id, "Input" + std::to_string(index), InputFieldPayload{}};
         auto& payload = std::get<InputFieldPayload>(input.payload);
-        payload.type_link = AttributeRef{attribute_id};
+        payload.links.type_link = DataPath{AttributeRef{attribute_id}, {}};
         input.properties().set_explicit(PropertyId::from_name("TypeLinkItem"), std::int64_t{2});
         document.add_control(std::move(input));
     }
@@ -1950,7 +1950,7 @@ void test_input_field_type_link_model() {
         const ObjectId control_id{200 + index};
         const OrdinaryFormDocument::ObjectKey owner{ObjectCategory::control, control_id};
         const auto* input = std::get_if<InputFieldPayload>(&document.find_control(control_id)->payload);
-        expect(input && input->type_link == AttributeRef{ObjectId{100 + index}} &&
+        expect(input && input->links.type_link == InputFieldLink{DataPath{AttributeRef{ObjectId{100 + index}}, {}}} &&
             document.get_prop_val(owner, PropertyId::from_name("TypeLinkItem")).value == PropertyValue{std::int64_t{2}} &&
             document.set_prop_val(owner, PropertyId::from_name("TypeLinkItem"), std::int64_t{3}) == PropertyMutationStatus::read_only &&
             document.reset_prop_val(owner, PropertyId::from_name("TypeLinkItem")) == PropertyMutationStatus::read_only,
@@ -1958,17 +1958,17 @@ void test_input_field_type_link_model() {
     }
 
     auto dangling_document = document;
-    std::get<InputFieldPayload>(const_cast<ControlNode*>(dangling_document.find_control(ObjectId{200}))->payload).type_link = AttributeRef{ObjectId{999}};
+    std::get<InputFieldPayload>(const_cast<ControlNode*>(dangling_document.find_control(ObjectId{200}))->payload).links.type_link = DataPath{AttributeRef{ObjectId{999}}, {}};
     expect(dangling_document.validate().has(InvariantCode::dangling_reference), "TypeLink cannot reference a missing local attribute");
 
     TypeDomainEntry scalar_type; scalar_type.term = TypeDomainTerm::string;
     auto scalar_document = document;
     scalar_document.add_attribute(Attribute{ObjectId{500}, "Scalar", TypeDomainPatternValue{{scalar_type}}});
-    std::get<InputFieldPayload>(const_cast<ControlNode*>(scalar_document.find_control(ObjectId{200}))->payload).type_link = AttributeRef{ObjectId{500}};
+    std::get<InputFieldPayload>(const_cast<ControlNode*>(scalar_document.find_control(ObjectId{200}))->payload).links.type_link = DataPath{AttributeRef{ObjectId{500}}, {}};
     expect(scalar_document.validate().has(InvariantCode::invalid_property), "TypeLink source must have exactly one object type with UUID");
 
     auto unbound_document = document;
-    std::get<InputFieldPayload>(const_cast<ControlNode*>(unbound_document.find_control(ObjectId{200}))->payload).type_link.reset();
+    std::get<InputFieldPayload>(const_cast<ControlNode*>(unbound_document.find_control(ObjectId{200}))->payload).links.type_link.reset();
     expect(unbound_document.validate().has(InvariantCode::invalid_property), "nondefault TypeLinkItem requires named TypeLink");
     Form default_form; default_form.id = ObjectId{700}; default_form.name = "TypeLinkDefaults";
     default_form.children.emplace_back(ControlRef{ObjectId{601}});
