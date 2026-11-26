@@ -2,7 +2,7 @@
 # Run an in-process SCOM/FormDocument probe inside the 1C platform process.
 set -euo pipefail
 if [[ $# -lt 1 || $# -gt 2 || -z "${OOF_PLATFORM_CONTAINER:-}" ]]; then
-  echo "Usage: OOF_PLATFORM_CONTAINER=<running-container> $0 <Form.xml|input.epf|input.erf> [out-dir]" >&2
+  echo "Usage: OOF_PLATFORM_CONTAINER=<running-container> [OOF_NATIVE_TRACE=1] $0 <Form.xml|input.epf|input.erf> [out-dir]" >&2
   exit 2
 fi
 if [[ "$(docker inspect -f '{{.State.Running}}' "$OOF_PLATFORM_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
@@ -88,13 +88,13 @@ else
   docker cp "$input_abs" "$OOF_PLATFORM_CONTAINER:$base/input/input.$extension" >/dev/null
 fi
 set +e
-docker exec -i "$OOF_PLATFORM_CONTAINER" sh -s -- "$base" "$extension" "$native_mode" <<'REMOTE'
+docker exec -e "OOF_NATIVE_TRACE=${OOF_NATIVE_TRACE:-0}" -i "$OOF_PLATFORM_CONTAINER" sh -s -- "$base" "$extension" "$native_mode" <<'REMOTE'
 set -eu
 base=$1
 extension=$2
 native_mode=$3
 platform=/opt/1cv8/x86_64/8.5.1.1343
-if [ "$native_mode" -eq 1 ]; then
+if [ "$native_mode" -eq 1 ] || [ "$OOF_NATIVE_TRACE" = 1 ]; then
   printf '%s  %s\n' \
     d696135e088a25bf1c88ba9179b4d5673cb4bb072e55f5fc062f4cd1b652aae7 "$platform/frame.so" \
     38a37bf3f00e983ceea91e71d126b92985918df632a8f4bf17b335f3daaf59a1 "$platform/core85.so" \
@@ -103,7 +103,9 @@ if [ "$native_mode" -eq 1 ]; then
     | sha256sum -c - >"$base/out/native-library-check.txt"
 fi
 gcc -fexceptions -fPIC -O2 -c "$base/oof_scom_formdocument_probe.c" -o "$base/probe.o"
-g++ -shared -fPIC -O2 "$base/native_form_runtime.cpp" "$base/probe.o" -ldl -o "$base/probe.so"
+set --
+if [ "$OOF_NATIVE_TRACE" = 1 ]; then set -- -DOOF_TRACE_NATIVE_STREAMS; fi
+g++ -shared -fPIC -O2 "$@" "$base/native_form_runtime.cpp" "$base/probe.o" -ldl -o "$base/probe.so"
 "$platform/ibcmd" infobase --data="$base/dbroot" --database-path=db create --locale=ru_RU >"$base/out/create.log" 2>&1
 if [ "$native_mode" -eq 0 ]; then
   set +e

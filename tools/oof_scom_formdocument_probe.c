@@ -11,6 +11,7 @@ extern void native_failure(void);
 extern int native_try(void (*)(void *),void *);
 extern void native_form_attributes(FILE *,void *,void *,int);
 extern void native_form_type_value(FILE *,void *);
+extern void native_trace_function(const char *,const void *);
 extern int native_context_find(void *,const uint16_t *,int);
 
 typedef struct Range {
@@ -426,6 +427,7 @@ static void native_event_action(void *target,const uint16_t *event,void *action,
     text_init(name,event);
     void *args[]={name,action};
     struct{void **begin,**end,**capacity;} params={args,args+(edit?2:1),args+(edit?2:1)};
+    native_trace_function(edit?"SetAction":"GetAction",v[19]);
     ((void(*)(void*,int,void*,void*))v[19])(target,id,result,&params);
     destroy(name);
 }
@@ -615,6 +617,8 @@ static void build_native_xml(void *self,int edit){
                 text_init(args[1],name);
                 destroy(args[2]);
                 bool_init(args[2],1);
+                native_trace_function("IContext.GetPropVal.MainPanel",rv[17]);
+                ((void(*)(void *,int,void *))rv[17])(root,1,args[3]);
             } else {
                 destroy(args[0]);
                 text_init(args[0],name);
@@ -629,6 +633,7 @@ static void build_native_xml(void *self,int edit){
             vec={
                 argp,argp+n,argp+n
             };
+            native_trace_function(edit?"Controls.Add":"Controls.Find",cv[19]);
             ((void(*)(void *,int,void *,void *))cv[19])(controls,edit?1:5,result,&vec);
             target=value_context(result);
             for(int a=0;a<4;a++)destroy(args[a]);
@@ -658,13 +663,18 @@ static void build_native_xml(void *self,int edit){
                     rect[axis+2]+=coordinate-rect[axis];
                     rect[axis]=coordinate;
                 }else rect[axis]=rect[axis-2]+coordinate;
-            }else if(edit&&!event&&((unsigned char(*)(void *,int))tv[6])(target,id))
+            }else if(edit&&!event&&((unsigned char(*)(void *,int))tv[6])(target,id)){
+                native_trace_function("IContext.SetPropVal",tv[18]);
                 ((void(*)(void *,int,const void *))tv[18])(target,id,value);
+            }
             init(actual);
             // Неизменяемое производное свойство является проверяемым ограничением XML.
             int verify_value=!edit||(!event&&axis<0&&!((unsigned char(*)(void *,int))tv[6])(target,id));
             if(event)native_event_action(target,key+7,value,actual,edit);
-            else if(verify_value)((void(*)(void *,int,void *))tv[17])(target,id,actual);
+            else if(verify_value){
+                native_trace_function("IContext.GetPropVal",tv[17]);
+                ((void(*)(void *,int,void *))tv[17])(target,id,actual);
+            }
             unsigned char(*equals)(void *,void *)=dlsym(RTLD_DEFAULT,"_ZNK4core5Value8equalsToERKNS_12GenericValueE");
             if(!equals||(verify_value&&!equals(actual,value))){
                 fprintf(stderr,"OOF_NATIVE_XML mismatch record=%u property=%u\n",r,q);
@@ -716,6 +726,7 @@ static uintptr_t persist_call(int is_load,void *self,uintptr_t a,uintptr_t b,uin
         native_failure();
     }
     uintptr_t result;
+    native_trace_function(is_load?"IPersist.Load":"IPersist.Save",(const void *)(is_load?p->load:p->save));
     result=(is_load?p->load:p->save)(self,a,b,c,d,e);
     if(is_load && getenv("OOF_NATIVE_COLD") && native_try(verify_native_xml,self))_exit(1);
     return result;
@@ -831,6 +842,7 @@ static void standalone_action(void *unused){
     if(((create_instance_fn)native_authoring_create)(native_authoring_factory,0,&IID_IFormDocument,&authoring)||!authoring||
        ((query_fn)fv[0])(fresh,&iid_form,&iform)||!iform)native_failure();
     void **av=*(void ***)authoring;
+    native_trace_function("FormDocument.Attach",av[3]);
     ((void(*)(void*,void*))av[3])(authoring,iform);
     ((void(*)(void**,void*))av[4])(&document_form,authoring);
     if(document_form!=iform||((query_fn)(*(void ***)document_form)[0])(document_form,&IID_Persist,&writer)||!writer)native_failure();
@@ -861,6 +873,7 @@ static void standalone_action(void *unused){
     if(storage_hr||!storage||((query_fn)(*(void ***)storage)[0])(storage,&iid_init,&initializer)||!initializer)native_failure();
     ((void(*)(void *,void *))(*(void ***)initializer)[3])(initializer,file);
     fprintf(stderr,"OOF_STANDALONE before_native_storage_save\n");
+    native_trace_function("IPersist.Save",writer_v[4]);
     ((method6_fn)writer_v[4])(writer,(uintptr_t)storage,0,0,0,0);
     fprintf(stderr,"OOF_STANDALONE after_native_storage_save\n");
     ((release_fn)(*(void ***)initializer)[2])(initializer);

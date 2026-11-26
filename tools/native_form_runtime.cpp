@@ -22,11 +22,48 @@ extern "C" int native_try(void (*action)(void*), void* context) {
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <limits>
 #include <string>
 #include <vector>
+
+extern "C" void native_trace_function(const char* operation, const void* address) {
+    static const bool enabled = [] {
+        const char* setting = std::getenv("OOF_NATIVE_TRACE");
+        return setting && std::strcmp(setting, "1") == 0;
+    }();
+    Dl_info info{};
+    if (!enabled || !address || !dladdr(address, &info) || !info.dli_fbase || !info.dli_fname) return;
+    const auto* slash = std::strrchr(info.dli_fname, '/');
+    const auto offset = reinterpret_cast<std::uintptr_t>(address) -
+        reinterpret_cast<std::uintptr_t>(info.dli_fbase);
+    std::fprintf(stderr, "OOF_NATIVE_TRACE %s %s 0x%zx\n",
+        operation, slash ? slash + 1 : info.dli_fname, static_cast<std::size_t>(offset));
+}
+
+#ifdef OOF_TRACE_NATIVE_STREAMS
+// Трассировка вызывающей стороны для штатных методов потоков Linux 8.5.1.1343.
+#define OOF_TRACE_STREAM(function, symbol, operation)                               \
+    extern "C" void function(void*, void*) __asm__(symbol);                         \
+    extern "C" void function(void* value, void* stream) {                            \
+        static const auto original = reinterpret_cast<void(*)(void*, void*)>(      \
+            dlsym(RTLD_NEXT, symbol));                                               \
+        if (!original) native_failure();                                           \
+        native_trace_function(operation, __builtin_return_address(0));             \
+        original(value, stream);                                                    \
+    }
+
+OOF_TRACE_STREAM(trace_type_save, "_ZNK4core17TypeDomainPattern9serializeERNS_13ListOutStreamE", "TypeDomainPattern.Save.caller")
+OOF_TRACE_STREAM(trace_type_load, "_ZN4core17TypeDomainPattern11deserializeERNS_12ListInStreamE", "TypeDomainPattern.Load.caller")
+OOF_TRACE_STREAM(trace_identity_save, "_ZNK4core11CompositeID9serializeERNS_13ListOutStreamE", "CompositeID.Save.caller")
+OOF_TRACE_STREAM(trace_identity_load, "_ZN4core11CompositeID11deserializeERNS_12ListInStreamE", "CompositeID.Load.caller")
+OOF_TRACE_STREAM(trace_text_save, "_ZNK4core12LocalWString9serializeERNS_13ListOutStreamE", "LocalWString.Save.caller")
+OOF_TRACE_STREAM(trace_text_load, "_ZN4core12LocalWString11deserializeERNS_12ListInStreamE", "LocalWString.Load.caller")
+
+#undef OOF_TRACE_STREAM
+#endif
 
 namespace {
 struct NativeGuid {
@@ -182,9 +219,11 @@ extern "C" void native_form_attributes(std::FILE* input, void* form, void* modul
         for (std::uint32_t t = 0; t < types; ++t) attribute_type(input, expected.type);
         if (edit) {
             NativeAttributeId result;
+            native_trace_function("IForm.AddAttribute", base + 0x285cf50);
             reinterpret_cast<Add>(base + 0x285cf50)(&result, form, &expected, main_flag, stored, &id);
             if (!same_attribute_id(result, id)) native_failure();
         } else {
+            native_trace_function("IForm.GetAttribute", base + 0x2869240);
             if (!reinterpret_cast<Get>(base + 0x2869240)(form, &id, &actual) ||
                 !expected.name.equals(actual.name) || !expected.type.equals(actual.type) ||
                 reinterpret_cast<unsigned char(*)(void*,const void*)>(base + 0x285e4e0)(form, &id) != main_flag ||
