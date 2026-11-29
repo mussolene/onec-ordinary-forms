@@ -29281,6 +29281,66 @@ void test_pivot_chart_default_factory_round_trip_and_rejections() {
 }
 
 
+void test_platform_member_binding_round_trip() {
+    const std::string xml = R"XML(<Form id="1" name="PlatformBindings" ordinaryFormVersion="2.1">
+  <Attributes>
+    <Attribute id="2" name="Composer">
+      <TypeDomain><Entry term="object" typeUuid="cab0d12b-3c88-4993-8edc-8c3827cadc7d"/></TypeDomain>
+    </Attribute>
+    <Attribute id="3" name="Builder">
+      <TypeDomain><Entry term="object" typeUuid="0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059"/></TypeDomain>
+    </Attribute>
+  </Attributes>
+  <ChildItems>
+    <LabelDecoration id="4" name="CompositionFilter">
+      <DataPath attributeId="2"><Member name="Settings"/><Member name="Filter"/></DataPath>
+      <Position><Top>10</Top><Height>20</Height><Left>12</Left><Width>100</Width></Position>
+    </LabelDecoration>
+    <LabelDecoration id="5" name="ReportFilter">
+      <DataPath attributeId="3"><Member name="Filter"/></DataPath>
+      <Position><Top>40</Top><Height>20</Height><Left>12</Left><Width>100</Width></Position>
+    </LabelDecoration>
+  </ChildItems>
+</Form>)XML";
+    const auto document = source::parse_form_xml(xml);
+    expect(document.ok(), document ? "" : document.diagnostics().front().message);
+    const auto stream = form_stream::encode_document(document.value());
+    expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+    const auto attributes = form_stream::decode_attributes(stream.value().items[2]);
+    expect(attributes && attributes.value().links.size() == 2 &&
+        attributes.value().links[0].member_keys ==
+            std::vector<oof::MetadataMemberKey>{std::int64_t{0}, std::int64_t{1}} &&
+        attributes.value().links[1].member_keys ==
+            std::vector<oof::MetadataMemberKey>{std::int64_t{0}},
+        "designer bindings must use the storage identities of their respective owners");
+    const auto bytes = oof::save_form_bin(document.value());
+    expect(bytes.ok(), bytes ? "" : bytes.diagnostics().front().message);
+    const auto reopened = oof::load_form_bin(bytes.value(), "PlatformBindings");
+    expect(reopened.ok(), reopened ? "" : reopened.diagnostics().front().message);
+    const auto exported = source::serialize_form_xml(reopened.value());
+    expect(exported && exported.value().find("<Member>Settings</Member>") != std::string::npos &&
+        exported.value().find("<Member>Filter</Member>") != std::string::npos,
+        "exported XML must display the resolved platform property names");
+    const auto reparsed = source::parse_form_xml(exported.value());
+    expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
+    const auto rebuilt = oof::save_form_bin(reparsed.value());
+    expect(rebuilt && rebuilt.value() == bytes.value(),
+        "platform member paths must rebuild independently of configuration metadata");
+    std::string edited_xml = exported.value();
+    const std::string filter = "<Member>Filter</Member>";
+    const auto edited_member = edited_xml.find(filter);
+    expect(edited_member != std::string::npos, "expected named Filter member in the extracted XML");
+    edited_xml.replace(edited_member, filter.size(), "<Member>Order</Member>");
+    const auto edited = source::parse_form_xml(edited_xml);
+    expect(edited.ok(), edited ? "" : edited.diagnostics().front().message);
+    const auto edited_stream = form_stream::encode_document(edited.value());
+    expect(edited_stream.ok(), edited_stream ? "" : edited_stream.diagnostics().front().message);
+    const auto edited_attributes = form_stream::decode_attributes(edited_stream.value().items[2]);
+    expect(edited_attributes && edited_attributes.value().links[0].member_keys ==
+        std::vector<oof::MetadataMemberKey>{std::int64_t{0}, std::int64_t{3}},
+        "changing only the member name must update the serialized binding");
+}
+
 void test_metadata_member_binding_shared_round_trip() {
     const model::UuidValue root_type{"11111111-1111-1111-1111-111111111111"};
     const model::UuidValue child_type{"33333333-3333-3333-3333-333333333333"};
@@ -29618,6 +29678,7 @@ int main() {
         test_choice_and_input_field_picture_properties_round_trip();
         test_label_decoration_shared_attribute_links_round_trip();
         test_attribute_id_zero_form_bin_round_trip();
+        test_platform_member_binding_round_trip();
         test_metadata_member_binding_shared_round_trip();
         test_button_then_label_decoration_round_trip();
         test_decoration_property_and_picture_generations();

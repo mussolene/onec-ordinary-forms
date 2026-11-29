@@ -167,10 +167,86 @@ std::span<const StandardMemberDescriptor> standard_binding_members(
     }
 }
 
+const MetadataContext* platform_binding_context(const model::TypeDomainPatternValue& type) {
+    if (type.entries.size() != 1) return nullptr;
+    const auto& entry = type.entries.front();
+    const auto& context = MetadataContext::platform_bindings();
+    return entry.type_uuid && context.lookup_type(*entry.type_uuid) ? &context : nullptr;
+}
+
+std::optional<model::TypeDomainPatternValue> decode_binding_members(
+    const model::OrdinaryFormDocument& document, const model::TypeDomainPatternValue& root_type,
+    std::span<const MetadataMemberKey> keys, model::DataPath& path, std::string_view storage_path,
+    bool strict_configuration = true) {
+    if (keys.empty()) return std::nullopt;
+    const auto* platform = platform_binding_context(root_type);
+    const auto* context = platform;
+    auto standard_members = standard_binding_members(document.form(), path);
+    const auto first_key = std::get_if<std::int64_t>(&keys.front());
+    if (!context && (!first_key ||
+        std::ranges::find(standard_members, *first_key, &StandardMemberDescriptor::storage_identity) ==
+            standard_members.end())) context = document.metadata_context().get();
+    std::optional<MetadataPath> resolved;
+    if (context) {
+        auto result = context->resolve_keys(root_type, keys);
+        if (result) resolved = result.take_value();
+        else if (strict_configuration || platform)
+            throw DecodeFailure(result.diagnostics().front());
+    }
+    for (std::size_t index = 0; index < keys.size(); ++index) {
+        const auto& key = keys[index];
+        const auto* uuid = std::get_if<model::UuidValue>(&key);
+        std::string name;
+        if (resolved) {
+            name = resolved->members[index];
+        } else if (uuid) {
+            standard_members = {};
+        } else {
+            const auto identity = std::get<std::int64_t>(key);
+            const auto descriptor = std::ranges::find(standard_members, identity,
+                &StandardMemberDescriptor::storage_identity);
+            if (descriptor == standard_members.end())
+                fail("OOF1123", std::string(storage_path), "known member of the current owner",
+                    std::to_string(identity), "Numeric metadata member has no supported named descriptor");
+            name = descriptor->name;
+            if (!descriptor->can_continue && index + 1 != keys.size())
+                fail("OOF1123", std::string(storage_path), "terminal standard member or CatalogItem.Parent", name,
+                    "Only CatalogItem.Parent can precede another standard member");
+        }
+        path.members.emplace_back(std::move(name), uuid ? std::optional{*uuid} : std::nullopt);
+    }
+    return resolved ? std::move(resolved->leaf_type) : std::nullopt;
+}
+
 std::vector<MetadataMemberKey> encode_binding_members(
-    const model::Form& form, const model::DataPath& path) {
+    const model::OrdinaryFormDocument& document, const model::DataPath& path) {
+    if (path.members.empty()) return {};
+    const auto* attribute = document.find_attribute(path.attribute.id());
+    const auto* context = attribute ? platform_binding_context(attribute->type) : nullptr;
+    auto standard_members = standard_binding_members(document.form(), path);
+    const bool needs_named_keys = std::ranges::any_of(path.members, [](const auto& member) { return !member.uuid; });
+    if (!context && attribute && needs_named_keys &&
+        std::ranges::find(standard_members, path.members.front().name, &StandardMemberDescriptor::name) == standard_members.end())
+        context = document.metadata_context().get();
+    if (context) {
+        std::vector<std::string> names;
+        names.reserve(path.members.size());
+        for (const auto& member : path.members) names.push_back(member.name);
+        auto resolved = context->resolve_names(attribute->type, names);
+        if (!resolved) throw DecodeFailure(resolved.diagnostics().front());
+        auto keys = std::move(resolved.value().keys);
+        for (std::size_t index = 0; index < path.members.size(); ++index) {
+            const auto& member = path.members[index];
+            if (!member.uuid && std::holds_alternative<model::UuidValue>(keys[index]))
+                fail("OOF1123", "$/DataPath/Member", "explicit configuration member UUID", member.name,
+                    "A configured member requires its UUID in the form");
+            if (member.uuid && keys[index] != MetadataMemberKey{*member.uuid})
+                fail("OOF1123", "$/DataPath/Member", "member UUID matching its owner and name", member.name,
+                    "Named metadata member conflicts with its UUID");
+        }
+        return keys;
+    }
     std::vector<MetadataMemberKey> keys;
-    auto standard_members = standard_binding_members(form, path);
     for (std::size_t index = 0; index < path.members.size(); ++index) {
         const auto& member = path.members[index];
         if (member.uuid) {
@@ -198,11 +274,11 @@ std::optional<ResolvedBinding> resolve_attribute_reference(
     if (!root) return std::nullopt;
     ResolvedBinding binding{root->name, root->type, path};
     if (path.members.empty()) return binding;
-    (void)encode_binding_members(document.form(), path);
+    (void)encode_binding_members(document, path);
     for (const auto& member : path.members) {
         if (!member.name.empty()) binding.name += "." + member.name;
     }
-    binding.type = path.members.back().type;
+    binding.type = document.resolve_data_path_type(path);
     return binding;
 }
 
@@ -2423,43 +2499,33 @@ model::InputFieldLink decode_input_field_link(const LV& record,
     if (value.items.size() - index > MetadataContext::max_path_depth)
         fail("OOF1122", std::string(path), "bounded link members", {}, "InputField link path depth is unsupported");
     const auto attr = model::AttributeRef{model::ObjectId{table ? 0U : static_cast<std::uint64_t>(root.object_id)}};
-    const model::DataPath root_path{attr, {}};
-    auto standard_members = table ? std::span<const StandardMemberDescriptor>{}
-                                  : standard_binding_members(document.form(), root_path);
     std::vector<MetadataMemberKey> keys;
     for (; index < value.items.size(); ++index) {
         const auto key = composite_id(value.items[index], path);
         if (!key.is_null && key.object_id == 0 && key.uuid.canonical != null_uuid) {
-            members.emplace_back("", key.uuid);
             keys.emplace_back(key.uuid);
-            standard_members = {};
             continue;
         }
-        const auto found = std::ranges::find(standard_members, key.object_id, &StandardMemberDescriptor::storage_identity);
-        if (!key.is_null || found == standard_members.end())
+        if (!key.is_null || table)
             fail("OOF1123", std::string(path), "known member or metadata UUID", {}, "InputField link member is unsupported");
-        if (!found->can_continue && index + 1 != value.items.size())
-            fail("OOF1123", std::string(path), "terminal standard member or CatalogItem.Parent", {},
-                "Only CatalogItem.Parent can precede another metadata member");
-        members.emplace_back(std::string(found->name));
+        keys.emplace_back(key.object_id);
     }
-    if (table) return model::TableDataPath{model::ControlRef{table_id}, std::move(members)};
-    if (!keys.empty() && keys.size() == members.size() && document.metadata_context()) {
-        if (const auto* attribute = document.find_attribute(attr.id())) {
-            const auto resolved = document.metadata_context()->resolve_keys(attribute->type, keys);
-            if (resolved) {
-                for (std::size_t i = 0; i < members.size(); ++i) members[i].name = resolved.value().members.at(i);
-            }
-        }
+    if (table) {
+        for (const auto& key : keys) members.emplace_back("", std::get<model::UuidValue>(key));
+        return model::TableDataPath{model::ControlRef{table_id}, std::move(members)};
     }
-    return model::DataPath{attr, std::move(members)};
+    model::DataPath result{attr, {}};
+    const auto* attribute = document.find_attribute(attr.id());
+    (void)decode_binding_members(document, attribute ? attribute->type : model::TypeDomainPatternValue{},
+        keys, result, path, false);
+    return result;
 }
 
-LV encode_input_field_link(const model::InputFieldLink& link, const model::Form& form, std::string_view path) {
+LV encode_input_field_link(const model::InputFieldLink& link, const model::OrdinaryFormDocument& document, std::string_view path) {
     std::vector<LV> parts{raw("2"), raw("0")};
     if (const auto* attribute = std::get_if<model::DataPath>(&link)) {
         parts.push_back(list({raw(std::to_string(attribute->attribute.id().value()))}));
-        for (const auto& member : encode_binding_members(form, *attribute)) {
+        for (const auto& member : encode_binding_members(document, *attribute)) {
             if (const auto* uuid = std::get_if<model::UuidValue>(&member))
                 parts.push_back(encoded_composite_id({0, *uuid, false}, path));
             else parts.push_back(list({raw(std::to_string(std::get<std::int64_t>(member)))}));
@@ -2626,7 +2692,7 @@ CatalogInputFieldSettings decode_input_field_reference_pair(const LV& pair,
         const auto link_path = child_path(settings_path, 4);
         links.choice_by_owner = decode_input_field_link_collection(stored.items[4], document, link_path);
         if (links.choice_by_owner)
-            settings.owner_link = encode_input_field_link(*links.choice_by_owner, document.form(), link_path);
+            settings.owner_link = encode_input_field_link(*links.choice_by_owner, document, link_path);
     }
     require_exact(pair, input_field_reference_pair(kind, settings), path,
         "Reference InputField extension settings are not represented by the named model");
@@ -4848,7 +4914,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         auto catalog_settings = catalog_input_settings_from_properties(control.properties, control.extension, path);
         if (control.links.choice_by_owner) {
             if (!document) fail("OOF1123", std::string(path), "document for ChoiceByOwner", {}, "Editor link context is missing");
-            catalog_settings.owner_link = encode_input_field_link(*control.links.choice_by_owner, document->form(), path);
+            catalog_settings.owner_link = encode_input_field_link(*control.links.choice_by_owner, *document, path);
         }
         InputFieldFlagValues flags{};
         for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
@@ -4892,7 +4958,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         encode_named_control_border(info.items[2].items[0].items[0], control.kind, control.properties, path);
         if (control.links.type_link) {
             if (!document) fail("OOF1123", std::string(path), "document for TypeLink", {}, "Editor link context is missing");
-            info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*control.links.type_link, document->form(), path)});
+            info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*control.links.type_link, *document, path)});
         }
         info.items[1] = encoded_type_domain(value_type, std::string(path) + "/ValueType");
         if (!value_type.entries.empty() && value_type.entries.size() == 1 &&
@@ -5301,7 +5367,7 @@ LV encode_table_source_bindings(const std::vector<model::TableSourceBinding>& bi
             if (!resolve_attribute_reference(document, *target))
                 fail("OOF1123", std::string(path), "existing DataPath Attribute", "missing",
                     "Table source DataPath does not resolve");
-            const auto members = encode_binding_members(document.form(), *target);
+            const auto members = encode_binding_members(document, *target);
             std::vector<LV> fields{raw("2"), raw(std::to_string(members.size() + 1)),
                 encoded_composite_id({static_cast<std::int64_t>(target->attribute.id().value()),
                     model::UuidValue{std::string(null_uuid)}, true}, path)};
@@ -5347,28 +5413,7 @@ model::TableSourceBinding resolve_table_source_binding(const PendingTableSourceB
         if (!attribute) fail("OOF1123", std::string(path), "existing Attribute", "missing",
             "Table source DataPath Attribute does not resolve");
         model::DataPath result{reference, {}};
-        std::optional<MetadataPath> resolved;
-        if (document.metadata_context() && std::ranges::all_of(target->members,
-            [](const auto& key) { return std::holds_alternative<model::UuidValue>(key); })) {
-            const auto value = document.metadata_context()->resolve_keys(attribute->type, target->members);
-            if (!value) throw DecodeFailure(value.diagnostics().front());
-            resolved = value.value();
-        }
-        auto standard_members = standard_binding_members(document.form(), result);
-        for (std::size_t index = 0; index < target->members.size(); ++index) {
-            const auto& key = target->members[index];
-            if (const auto* uuid = std::get_if<model::UuidValue>(&key)) {
-                result.members.emplace_back(resolved ? resolved->members.at(index) : std::string{}, *uuid);
-                standard_members = {};
-            } else {
-                const auto standard = std::ranges::find(standard_members, std::get<std::int64_t>(key),
-                    &StandardMemberDescriptor::storage_identity);
-                if (standard == standard_members.end() || index + 1 != target->members.size())
-                    fail("OOF1123", std::string(path), "known standard metadata member", "unsupported member",
-                        "Table source DataPath standard member is unsupported");
-                result.members.emplace_back(std::string(standard->name));
-            }
-        }
+        (void)decode_binding_members(document, attribute->type, target->members, result, path);
         return {binding.role, std::move(result)};
     }
     const auto& target = std::get<PendingTableEventSource>(binding.source);
@@ -15175,7 +15220,7 @@ LV encode_input_field(
         control.properties(), input_extension, "$/InputField/CatalogInputFieldExtension");
     const auto& links = std::get<model::InputFieldPayload>(control.payload).links;
     if (links.choice_by_owner)
-        catalog_settings.owner_link = encode_input_field_link(*links.choice_by_owner, document.form(), "$/InputField/ChoiceByOwner");
+        catalog_settings.owner_link = encode_input_field_link(*links.choice_by_owner, document, "$/InputField/ChoiceByOwner");
     const bool list_choice_mode = explicit_bool(control.properties(), "ListChoiceMode", false);
     const bool reference_type = model::input_field_reference_type_compatible(*effective_type, input_extension);
     if ((input_extension && (list_choice_mode || !reference_type)) ||
@@ -15215,7 +15260,7 @@ LV encode_input_field(
             "InputField TypeLinkItem is outside its supported range");
     input_info.items[7] = raw(std::to_string(type_link_item - 1));
     if (links.type_link) {
-        input_info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*links.type_link, document.form(), "$/InputField/TypeLink")});
+        input_info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*links.type_link, document, "$/InputField/TypeLink")});
     } else if (type_link_item != 1) {
         fail("OOF1122", "$/InputField/TypeLink", "named source for nondefault TypeLinkItem", {},
             "InputField TypeLinkItem cannot be reconstructed without its source");
@@ -16815,37 +16860,11 @@ Result<model::OrdinaryFormDocument> decode_document(
                             model::DataPath{model::AttributeRef{model::ObjectId{
                                 static_cast<std::uint64_t>(root.id.object_id)}}, {}}});
                         if (!link.member_keys.empty()) {
-                            std::optional<MetadataPath> resolved;
-                            if (metadata_context && std::ranges::all_of(link.member_keys,
-                                [](const auto& key) { return std::holds_alternative<model::UuidValue>(key); })) {
-                                const auto result = metadata_context->resolve_keys(root.type, link.member_keys);
-                                if (!result) throw DecodeFailure(result.diagnostics().front());
-                                resolved = result.value();
-                            }
+                            const auto resolved_type = decode_binding_members(
+                                document, root.type, link.member_keys, binding->data_path, "$/2/3");
+                            for (const auto& member : binding->data_path.members)
+                                if (!member.name.empty()) binding->name += "." + member.name;
                             binding->type.reset();
-                            auto standard_members = standard_binding_members(document.form(), binding->data_path);
-                            for (std::size_t index = 0; index < link.member_keys.size(); ++index) {
-                                const auto* uuid = std::get_if<model::UuidValue>(&link.member_keys[index]);
-                                std::string name;
-                                if (uuid) {
-                                    if (resolved) name = resolved->members.at(index);
-                                    standard_members = {};
-                                } else {
-                                    const auto key = std::get<std::int64_t>(link.member_keys[index]);
-                                    const auto standard = std::ranges::find(standard_members, key,
-                                        &StandardMemberDescriptor::storage_identity);
-                                    if (standard == standard_members.end())
-                                        fail("OOF1123", "$/2/3", "known standard member for this object", "unsupported numeric member key",
-                                            "Numeric metadata member has no supported named descriptor");
-                                    name = standard->name;
-                                    if (!standard->can_continue && index + 1 != link.member_keys.size())
-                                        fail("OOF1123", "$/2/3", "terminal standard member or CatalogItem.Parent", name,
-                                            "Only CatalogItem.Parent can precede another standard member");
-                                }
-                                binding->data_path.members.emplace_back(name,
-                                    uuid ? std::optional<model::UuidValue>{*uuid} : std::nullopt);
-                                if (!name.empty()) binding->name += "." + name;
-                            }
                             if (guid == input_descriptor.guid || radio_button_guid ||
                                 guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
                                 const auto info_path = child_path(record_path, 2);
@@ -16864,13 +16883,14 @@ Result<model::OrdinaryFormDocument> decode_document(
                                 } else entry.term = model::TypeDomainTerm::value_list;
                                 binding->type = model::TypeDomainPatternValue{{entry}};
                             }
-                            if (resolved && resolved->leaf_type) {
-                                if (binding->type && *binding->type != *resolved->leaf_type)
+                            if (resolved_type) {
+                                if (binding->type && *binding->type != *resolved_type)
                                     fail("OOF1123", "$/2/3", "member type matching metadata context", "type mismatch",
                                         "Stored control type disagrees with the supplied metadata descriptor");
-                                binding->type = resolved->leaf_type;
+                                binding->type = resolved_type;
                             }
-                            binding->data_path.members.back().type = binding->type;
+                            if (!platform_binding_context(root.type))
+                                binding->data_path.members.back().type = binding->type;
                         }
                         linked_attribute = &*binding;
                     }
@@ -17674,7 +17694,7 @@ Result<list_stream::ListValue> encode_document(
                         static_cast<std::int64_t>(control->id.value()),
                         model::CompositeIdValue{static_cast<std::int64_t>(control->data_path->attribute.id().value()),
                             model::UuidValue{std::string(null_uuid)}, true}, {}};
-                    link.member_keys = encode_binding_members(document.form(), *control->data_path);
+                    link.member_keys = encode_binding_members(document, *control->data_path);
                     ordered_control_links.push_back(std::move(link));
                 }
                 max_id = std::max(max_id, control->id.value());

@@ -1445,11 +1445,11 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
     if (std::ranges::any_of(path.members, [](const auto& member) { return member.uuid.has_value(); }) &&
         !has_concrete_member_root(attribute->type)) return std::nullopt;
     if (path.members.back().type) return path.members.back().type;
-    if (!metadata_context_) return std::nullopt;
     std::vector<std::string> names;
     names.reserve(path.members.size());
     for (const auto& member : path.members) names.push_back(member.name);
-    const auto resolved = metadata_context_->resolve_names(attribute->type, names);
+    const auto& context = metadata_context_ ? *metadata_context_ : MetadataContext::platform_bindings();
+    const auto resolved = context.resolve_names(attribute->type, names);
     return resolved ? resolved.value().leaf_type : std::nullopt;
 }
 

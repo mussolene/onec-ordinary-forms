@@ -1,6 +1,7 @@
 #include "oof/metadata_context.hpp"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_set>
@@ -64,6 +65,65 @@ Result<MetadataPath> path_failure(std::string path, std::string expected, std::s
 }
 
 }  // namespace
+
+const MetadataContext& MetadataContext::platform_bindings() {
+    static const auto context = [] {
+        constexpr std::string_view composer = "cab0d12b-3c88-4993-8edc-8c3827cadc7d";
+        constexpr std::string_view settings = "3c72ff56-7e04-4385-bc03-92d4bd6c351c";
+        constexpr std::string_view composition_filter = "f6841c6b-6c71-4c82-ae9e-d08b49db326c";
+        constexpr std::string_view selection = "a549d202-3b0a-420b-ab2b-6b396fd38da2";
+        constexpr std::string_view order = "11743ff3-2db3-4cfc-9404-90ed8209437f";
+        constexpr std::string_view report_builder = "0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059";
+        constexpr std::string_view available_fields = "9d9f5b23-a154-4b09-8a43-d8f7cbcff42e";
+        const std::array owners{
+            std::pair{composer, "DataCompositionSettingsComposer"},
+            std::pair{settings, "DataCompositionSettings"},
+            std::pair{composition_filter, "DataCompositionFilter"},
+            std::pair{selection, "DataCompositionSelection"},
+            std::pair{order, "DataCompositionOrder"},
+            std::pair{report_builder, "ReportBuilder"},
+        };
+        struct Property {
+            std::string_view owner;
+            std::int64_t key;
+            std::string_view name;
+            std::string_view type;
+        };
+        // Identities in the Designer data path are independent of IContext ordinals.
+        constexpr Property properties[]{
+            {composer, 0, "Settings", settings},
+            {settings, 0, "DataParameters", "6217eee1-6289-49d2-9315-d87888cd2d62"},
+            {settings, 1, "Filter", composition_filter},
+            {settings, 2, "Selection", selection},
+            {settings, 3, "Order", order},
+            {settings, 4, "ConditionalAppearance", "93de27ad-a2d8-4b10-a82b-483c9b0648fe"},
+            {settings, 5, "OutputParameters", "3300f132-2b00-4f2d-a0bc-a1495d02d706"},
+            {settings, 6, "UserFields", "58f85874-8948-4976-b0a6-b1b5fee095ba"},
+            {composition_filter, 0, "FilterAvailableFields", available_fields},
+            {selection, 0, "SelectionAvailableFields", available_fields},
+            {order, 0, "OrderAvailableFields", available_fields},
+            {report_builder, 0, "Filter", "4652c4ec-1d1d-4af4-b835-e33fcb43af8c"},
+            {report_builder, 1, "AvailableFields", "4d599114-9432-447f-ab67-2d9aafbce68e"},
+            {report_builder, 2, "Order", "0bbd3a56-3629-40a6-bf30-f3ea76d721a5"},
+            {report_builder, 3, "SelectedFields", "12cf13c1-b5a6-4d5b-b089-f8faad42f56d"},
+        };
+        std::vector<MetadataTypeDescriptor> types;
+        std::vector<MetadataMemberDescriptor> members;
+        for (const auto& [id, name] : owners)
+            types.push_back({{std::string(id)}, {std::string(id)}, name, "Platform"});
+        for (const auto& property : properties) {
+            model::TypeDomainEntry entry;
+            entry.term = model::TypeDomainTerm::object;
+            entry.type_uuid = model::UuidValue{std::string(property.type)};
+            members.push_back({{std::string(property.owner)}, std::string(property.name), property.key,
+                model::TypeDomainPatternValue{{std::move(entry)}}, {}});
+        }
+        auto bindings = create(std::move(types), std::move(members));
+        if (!bindings) throw std::logic_error(bindings.diagnostics().front().message);
+        return bindings.take_value();
+    }();
+    return context;
+}
 
 Result<MetadataContext> MetadataContext::create(
     std::vector<MetadataTypeDescriptor> types,
@@ -207,14 +267,17 @@ Result<MetadataPath> MetadataContext::resolve(
     if (!root_type)
         return path_failure("$/Path", "one unambiguous object or reference root type", std::to_string(root.entries.size()),
             "Metadata path root is not a singular resolvable object type");
-    const auto* root_descriptor = lookup_type(*root_type);
-    if (!root_descriptor)
-        return path_failure("$/Path", "registered generated TypeId for root object", root_type->canonical,
-            "Metadata path root type is not present in this context");
-    model::UuidValue owner = root_descriptor->owner_id;
+    const auto& platform = platform_bindings();
+    auto current_type = std::move(*root_type);
     for (std::size_t index = 0; index < count; ++index) {
+        const auto* owner = platform.lookup_type(current_type);
+        const auto& context = owner ? platform : *this;
+        if (!owner) owner = lookup_type(current_type);
+        if (!owner)
+            return path_failure("$/Path/" + std::to_string(index), "registered TypeId for current owner",
+                current_type.canonical, "Metadata path owner type is not present in this context");
         const MetadataMemberDescriptor* member = by_name
-            ? lookup_member(owner, names[index]) : lookup_member(owner, keys[index]);
+            ? context.lookup_member(owner->owner_id, names[index]) : context.lookup_member(owner->owner_id, keys[index]);
         const std::string path = "$/Path/" + std::to_string(index);
         if (member == nullptr)
             return path_failure(path, "member declared by current owner", by_name ? names[index] : key_description(keys[index]),
@@ -235,11 +298,7 @@ Result<MetadataPath> MetadataContext::resolve(
             return path_failure(path, "one object or reference UUID for intermediate member type",
                 std::to_string(member->type->entries.size()),
                 "Metadata path intermediate type is unknown or ambiguous");
-        const auto* next_descriptor = lookup_type(*next_type);
-        if (!next_descriptor)
-            return path_failure(path, "registered generated TypeId for intermediate object", next_type->canonical,
-                "Metadata path intermediate type is not present in this context");
-        owner = next_descriptor->owner_id;
+        current_type = std::move(*next_type);
     }
     return path_failure("$/Path", "resolvable metadata path", "unreachable", "Metadata path resolution failed");
 }

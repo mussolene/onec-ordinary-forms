@@ -91,6 +91,44 @@ bool test_context_lookup_and_path() {
     return expect(empty.ok() && empty.value().leaf_type == object_type(root_id.canonical), "empty path did not preserve its root type");
 }
 
+bool test_platform_binding_owners() {
+    const auto composer = object_type("cab0d12b-3c88-4993-8edc-8c3827cadc7d");
+    const auto report_builder = object_type("0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059");
+    const auto& platform = MetadataContext::platform_bindings();
+    const std::array filter_keys{MetadataMemberKey{std::int64_t{0}}, MetadataMemberKey{std::int64_t{1}}};
+    const std::array filter_names{std::string("Settings"), std::string("Filter")};
+    const auto composer_filter = platform.resolve_keys(composer, filter_keys);
+    const auto rebuilt = platform.resolve_names(composer, filter_names);
+    if (!expect(composer_filter && rebuilt && composer_filter.value() == rebuilt.value() &&
+            rebuilt.value().leaf_type == object_type("f6841c6b-6c71-4c82-ae9e-d08b49db326c"),
+            "DataCompositionSettingsComposer.Settings.Filter did not roundtrip without configuration metadata"))
+        return false;
+    const auto builder_filter = platform.resolve_keys(report_builder, std::span(filter_keys).first(1));
+    if (!expect(builder_filter && builder_filter.value().members == std::vector<std::string>{"Filter"} &&
+            builder_filter.value().leaf_type == object_type("4652c4ec-1d1d-4af4-b835-e33fcb43af8c"),
+            "ReportBuilder key zero should pick its own Filter type"))
+        return false;
+    if (!expect(!platform.resolve_keys(report_builder, filter_keys) && !platform.resolve_names(report_builder, filter_names),
+            "ReportBuilder accepted a path from the data composition owner"))
+        return false;
+
+    const UuidValue catalog_type{"11111111-1111-4111-8111-111111111111"};
+    const UuidValue catalog_owner{"22222222-2222-4222-8222-222222222222"};
+    const MetadataMemberKey catalog_member{UuidValue{"33333333-3333-4333-8333-333333333333"}};
+    const auto configuration = MetadataContext::create(
+        {{catalog_type, catalog_owner, "CatalogObject.Reports"}},
+        {{catalog_owner, "Composer", catalog_member, composer, {}}});
+    if (!expect(configuration.ok(), "Test configuration context could not be created")) return false;
+    const auto root = object_type(catalog_type.canonical);
+    const std::array mixed_keys{catalog_member, filter_keys[0], filter_keys[1]};
+    const std::array mixed_names{std::string("Composer"), filter_names[0], filter_names[1]};
+    const auto mixed = configuration.value().resolve_names(root, mixed_names);
+    const auto mixed_readback = configuration.value().resolve_keys(root, mixed_keys);
+    return expect(mixed && mixed_readback && mixed.value() == mixed_readback.value() &&
+        mixed.value().leaf_type == composer_filter.value().leaf_type,
+        "Mixed configuration UUID and platform numeric members lost their current owner");
+}
+
 bool test_xml_cross_document_and_shared_owner() {
     const std::string root_attrs = "<ChildObjects>" + attribute_xml("Child", "33333333-3333-4333-8333-333333333333",
         "<v8:Type>cfg:CatalogObject.Child</v8:Type>") + "</ChildObjects>";
@@ -425,7 +463,7 @@ bool test_configuration_type_schema_rejections() {
 
 int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
-        test_context_lookup_and_path() && test_xml_cross_document_and_shared_owner() &&
+        test_context_lookup_and_path() && test_platform_binding_owners() && test_xml_cross_document_and_shared_owner() &&
         test_tabular_section_path_and_field_owner() &&
         test_generated_type_categories_use_nominal_identity() &&
         test_characteristic_type_set_alias() &&

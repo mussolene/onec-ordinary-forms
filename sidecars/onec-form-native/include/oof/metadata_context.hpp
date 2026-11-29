@@ -56,6 +56,8 @@ public:
         std::vector<MetadataTypeDescriptor> types,
         std::vector<MetadataMemberDescriptor> members);
 
+    [[nodiscard]] static const MetadataContext& platform_bindings();
+
     [[nodiscard]] const MetadataTypeDescriptor* lookup_type(const model::UuidValue& type_id) const;
     [[nodiscard]] const MetadataMemberDescriptor* lookup_member(
         const model::UuidValue& owner_id,
