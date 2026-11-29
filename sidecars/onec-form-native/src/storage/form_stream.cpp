@@ -4743,7 +4743,35 @@ bool spreadsheet_editor_flag_default(const InputFieldFlagMapping& mapping, model
         (term != model::TypeDomainTerm::numeric && term != model::TypeDomainTerm::date));
 }
 
-LV spreadsheet_cell_editor_info(const model::TypeDomainPatternValue& type,
+LV named_small_editor_info(model::ControlKind kind, const model::PropertySet& properties, std::string_view path) {
+    const bool enabled = explicit_bool(properties, "Enabled", true);
+    const auto tool_tip = explicit_localized_text(properties, "ToolTip", path);
+    const auto font = explicit_control_font(properties, std::string(path) + "/Font");
+    const auto border_color = explicit_control_color(properties, "BorderColor");
+    const bool transparent = explicit_bool(properties, "Transparent", false);
+    if (kind == model::ControlKind::choice_field) {
+        auto info = canonical_choice_field_info(enabled, tool_tip, border_color, &font, transparent,
+            explicit_bool(properties, "ChoiceButton", false), explicit_bool(properties, "ClearButton", false),
+            explicit_bool(properties, "SpinButton", false), explicit_bool(properties, "OpenButton", false),
+            explicit_bool(properties, "ReadOnly", false), explicit_integer(properties, "ChoiceListHeight", 0, path),
+            explicit_integer(properties, "ChoiceListWidth", 0, path));
+        encode_embedded_editor_appearance(info.items[1].items[0], kind, properties, path);
+        return info;
+    }
+    const auto title = explicit_enum_storage_value(properties, "CheckBox", "TitleLocation",
+        "TitleLocation", 1, {{"TitleLeft", 0}, {"TitleRight", 1}});
+    const auto horizontal = explicit_enum_storage_value(properties, "CheckBox", "HorizontalAlign",
+        "HorizontalAlign", 0, {{"Left", 0}, {"Center", 1}, {"Right", 2}});
+    const auto vertical = explicit_enum_storage_value(properties, "CheckBox", "VerticalAlign",
+        "VerticalAlign", 1, {{"Top", 0}, {"Center", 1}, {"Bottom", 2}});
+    auto info = canonical_check_box_info(enabled, explicit_localized_text(properties, "Caption", path),
+        tool_tip, &font, &border_color, transparent, title, horizontal, vertical,
+        explicit_bool(properties, "ThreeState", false));
+    encode_embedded_editor_appearance(info.items[1].items[0].items[0], kind, properties, path);
+    return info;
+}
+
+LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
     const model::SpreadsheetDocumentCellControl& control, std::string_view path) {
     if (type.entries.size() != 1)
         fail("OOF1114", std::string(path), "one scalar Cell.ValueType", {}, "Cell editor requires one scalar type");
@@ -4767,14 +4795,18 @@ LV spreadsheet_cell_editor_info(const model::TypeDomainPatternValue& type,
     if (!is_scalar_input_field_type_domain(type))
         fail("OOF1114", std::string(path), "String, Number, Boolean, or Date Cell editor", {},
             "Cell editor type is unsupported");
+    return info;
+}
+
+LV spreadsheet_cell_editor_events(const model::SpreadsheetDocumentCellControl& control, std::string_view path) {
     std::vector<std::pair<std::uint32_t, LV>> actions;
-    const auto descriptors = model::metamodel::event_descriptors(model::ControlKind::input_field);
+    const auto descriptors = model::metamodel::event_descriptors(control.kind);
     for (const auto& event : control.events) {
         const auto found = std::ranges::find(descriptors, event.name, &model::metamodel::EventDescriptor::api_name);
         if (found == descriptors.end() || !found->storage_event_id ||
             found->persistence != model::metamodel::PersistenceClass::persisted_editable ||
             found->storage_codec != model::metamodel::StorageCodec::event_record || found->storage_tag.empty())
-            fail("OOF1114", std::string(path), "named InputField event", event.name, "Cell editor event is unsupported");
+            fail("OOF1114", std::string(path), "named editor event", event.name, "Cell editor event is unsupported");
         model::Event action{.name = event.name, .handler = event.handler, .action_metadata = event.action_metadata};
         actions.emplace_back(*found->storage_event_id, list({raw(std::to_string(*found->storage_event_id)),
             raw(std::string(found->storage_tag)), encode_event_action(action, path)}));
@@ -4782,16 +4814,24 @@ LV spreadsheet_cell_editor_info(const model::TypeDomainPatternValue& type,
     std::ranges::sort(actions, {}, [](const auto& action) { return action.first; });
     std::vector<LV> events{raw(std::to_string(actions.size()))};
     for (auto& action : actions) events.push_back(std::move(action.second));
-    info.items[4] = list(std::move(events));
-    return info;
+    return list(std::move(events));
 }
 
 LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, std::string_view path) {
     const auto& control = *cell.control;
-    if (control.kind != model::ControlKind::input_field || !cell.typed_value.has_value())
-        fail("OOF1114", std::string(path), "InputField on a typed Cell", {}, "Cell editor owner or kind is unsupported");
-    const auto envelope = list({raw("2"), raw("1"), raw("381ed624-9217-4e63-85db-c4c3cb87daae"),
-        list({spreadsheet_cell_editor_info(cell.typed_value->type, control, path)}), raw("0")});
+    const auto kind = control.kind;
+    if (!cell.typed_value || std::ranges::find(model::metamodel::spreadsheet_cell_editor_kinds, kind) ==
+        model::metamodel::spreadsheet_cell_editor_kinds.end())
+        fail("OOF1114", std::string(path), "named editor on a typed Cell", {}, "Cell editor owner or kind is unsupported");
+    const bool input = kind == model::ControlKind::input_field;
+    auto info = input ? spreadsheet_input_field_info(cell.typed_value->type, control, path) :
+        named_small_editor_info(kind, control.properties, path);
+    info.items[input ? 4 : 2] = spreadsheet_cell_editor_events(control, path);
+    const bool has_choices = control.choices && *control.choices != model::ValueListValue{};
+    std::vector<LV> fields{raw("2"), raw("1"), raw(std::string(model::metamodel::descriptor_for(kind).guid)),
+        list({std::move(info)}), raw(has_choices ? "1" : "0")};
+    if (has_choices) fields.push_back(encode_value_list_body(*control.choices, path));
+    const auto envelope = list(std::move(fields));
     const auto wrapped = list_stream::dump_listout(envelope);
     const std::string text = std::string("\xef\xbb\xbf") + wrapped.substr(1, wrapped.size() - 2);
     const auto encoded = encode_base64(std::span<const std::uint8_t>(
@@ -4833,13 +4873,88 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     const auto envelope_version = integer_atom<unsigned>(at(envelope, 0, path), path);
     if (envelope_version != 1 && envelope_version != 2)
         fail("OOF1114", std::string(path), "Cell editor envelope 1 or 2", {}, "Cell editor envelope generation is unsupported");
-    require_arity(envelope, envelope_version == 1 ? 4 : 5, path);
-    require_raw_constant(envelope.items[1], "1", path);
-    if (uuid_atom(envelope.items[2], path).canonical != "381ed624-9217-4e63-85db-c4c3cb87daae")
-        fail("OOF1114", std::string(path), "InputField cell editor GUID", {}, "Cell editor type is unsupported");
-    if (envelope_version == 2) require_raw_constant(envelope.items[4], "0", path);
+    require_raw_constant(at(envelope, 1, path), "1", path);
+    const auto guid = uuid_atom(at(envelope, 2, path), path);
+    const auto* descriptor = model::metamodel::find_by_guid(guid.canonical);
+    if (!descriptor || std::ranges::find(model::metamodel::spreadsheet_cell_editor_kinds, descriptor->kind) ==
+        model::metamodel::spreadsheet_cell_editor_kinds.end())
+        fail("OOF1114", std::string(path), "named cell editor GUID", {}, "Cell editor type is unsupported");
+    const auto kind = descriptor->kind;
+    const bool has_choices = envelope_version == 2 && bool_atom(at(envelope, 4, path), path);
+    require_arity(envelope, envelope_version == 1 ? 4 : has_choices ? 6 : 5, path);
+    if (has_choices && kind != model::ControlKind::choice_field)
+        fail("OOF1114", std::string(path), "ChoiceList on a ChoiceField", {}, "Cell editor cannot own a list");
     require_arity(envelope.items[3], 1, path);
     auto& info = envelope.items[3].items[0];
+    model::SpreadsheetDocumentCellControl control;
+    control.kind = kind;
+    if (has_choices) {
+        model::TypedValueBudget budget;
+        control.choices = decode_value_list_body(envelope.items[5], path, 0, budget);
+    }
+    if (kind != model::ControlKind::input_field) {
+        require_arity(info, 3, path);
+        const auto prototype = [&] { return named_small_editor_info(kind, {}, path); };
+        auto& payload = info.items[1];
+        LV* base = nullptr;
+        const auto set_boolean = [&](std::string_view name, const LV& value) {
+            if (bool_atom(value, path)) control.properties.set_explicit(model::PropertyId::from_name(name), true);
+        };
+        if (kind == model::ControlKind::choice_field) {
+            require_raw_constant(info.items[0], "2", path);
+            read_editor_properties(payload, kind, path);
+            base = &payload.items[0];
+            for (const auto& [name, slot] : std::array<std::pair<std::string_view, unsigned>, 5>{{
+                {"ChoiceButton", 7U}, {"ClearButton", 8U}, {"SpinButton", 9U}, {"OpenButton", 10U},
+                {"ReadOnly", 13U}}})
+                set_boolean(name, payload.items[slot]);
+            for (const auto& [name, slot] : std::array<std::pair<std::string_view, unsigned>, 2>{{
+                {"ChoiceListHeight", 31U}, {"ChoiceListWidth", 32U}}}) {
+                const auto value = integer_atom<std::int32_t>(payload.items[slot], path);
+                if (value != 0) control.properties.set_explicit(model::PropertyId::from_name(name), static_cast<std::int64_t>(value));
+            }
+        } else {
+            read_check_box_info(info, path);
+            require_arity(payload, 7, path);
+            auto& fields = payload.items[0];
+            require_arity(fields, 9, path);
+            base = &fields.items[0];
+            const auto caption = decoded_localized_text(fields.items[2], path);
+            if (caption != model::PropertyValue{std::string{}})
+                control.properties.set_explicit(model::PropertyId::from_name("Caption"), caption);
+            fields.items[2] = encoded_localized_text(caption, path);
+            const auto set_enum = [&](std::string_view name, std::size_t slot, int default_value,
+                std::span<const std::string_view> members) {
+                const auto storage = integer_atom<unsigned>(fields.items[slot], path);
+                if (storage >= members.size())
+                    fail("OOF1114", std::string(path), "known editor enumeration member", std::to_string(storage),
+                        "Cell CheckBox enumeration is out of range");
+                if (storage != static_cast<unsigned>(default_value))
+                    control.properties.set_explicit(model::PropertyId::from_name(name),
+                        model::EnumerationValue{std::string(name), std::string(members[storage])});
+            };
+            constexpr std::array<std::string_view, 2> locations{"TitleLeft", "TitleRight"};
+            constexpr std::array<std::string_view, 3> horizontal{"Left", "Center", "Right"};
+            constexpr std::array<std::string_view, 3> vertical{"Top", "Center", "Bottom"};
+            set_enum("TitleLocation", 3, 1, locations);
+            set_enum("HorizontalAlign", 4, 0, horizontal);
+            set_enum("VerticalAlign", 5, 1, vertical);
+            set_boolean("ThreeState", payload.items[2]);
+        }
+        read_common_control_base(*base, path, [&] {
+            auto standard = prototype();
+            return kind == model::ControlKind::choice_field ? standard.items[1].items[0] :
+                standard.items[1].items[0].items[0];
+        }, {warnings, owner_id, descriptor->public_name, CommonControlBaseStatePolicy::strict_default_layouts});
+        decode_embedded_editor_base(*base, kind, control.properties, path);
+        set_boolean("Transparent", base->items[control_base_transparent.slot]);
+        for (auto& event : decode_control_event_collection(info.items[2], path, kind))
+            control.events.push_back({std::move(event.name), std::move(event.handler), std::move(event.action_metadata)});
+        info.items[2] = list({raw("0")});
+        require_exact(info, named_small_editor_info(kind, control.properties, path), path,
+            "Cell editor contains an unsupported property");
+        return control;
+    }
     require_arity(info, 10, path);
     require_arity(info.items[2], 1, path);
     auto& payload = info.items[2].items[0];
@@ -4857,9 +4972,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
         scalar.items[0] = raw("4");
         scalar.items.push_back(raw("0"));
     }
-    model::SpreadsheetDocumentCellControl control;
     auto& base = payload.items[0];
-    constexpr auto kind = model::ControlKind::input_field;
     read_common_control_base(base, path, [&] {
         return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
     }, {warnings, owner_id, "Cell.InputField", CommonControlBaseStatePolicy::strict_default_layouts});
@@ -4878,7 +4991,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     }
     for (auto& event : decode_control_event_collection(info.items[4], path, kind))
         control.events.push_back({std::move(event.name), std::move(event.handler), std::move(event.action_metadata)});
-    auto expected = spreadsheet_cell_editor_info(type, control, path);
+    auto expected = spreadsheet_input_field_info(type, control, path);
     normalize_input_field_runtime_state(info, expected, type, path, InputFieldOwner::spreadsheet_cell);
     if (type_domain(info.items[1], path) == type) info.items[1] = expected.items[1];
     info.items[4] = expected.items[4];
@@ -5085,21 +5198,8 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         return info;
     }
     if (control.kind == model::ControlKind::choice_field || control.kind == model::ControlKind::check_box) {
-        const auto names = model::metamodel::table_column_editor_property_names(control.kind);
-        require_allowed_properties(control.properties, names, path);
-        const bool enabled = explicit_bool(control.properties, "Enabled", true);
-        const auto tool_tip = explicit_localized_text(control.properties, "ToolTip", path);
-        const auto font = explicit_control_font(control.properties, std::string(path) + "/Font");
-        const auto border_color = explicit_control_color(control.properties, "BorderColor");
-        if (control.kind == model::ControlKind::choice_field) {
-            auto info = canonical_choice_field_info(enabled, tool_tip, border_color, &font);
-            encode_embedded_editor_appearance(info.items[1].items[0], control.kind, control.properties, path);
-            return info;
-        }
-        auto info = canonical_check_box_info(enabled, explicit_localized_text(control.properties, "Caption", path),
-            tool_tip, &font, &border_color);
-        encode_embedded_editor_appearance(info.items[1].items[0].items[0], control.kind, control.properties, path);
-        return info;
+        require_allowed_properties(control.properties, model::metamodel::table_column_editor_property_names(control.kind), path);
+        return named_small_editor_info(control.kind, control.properties, path);
     }
     fail("OOF1122", std::string(path), "InputField, ChoiceField, or CheckBox", "unsupported kind",
         "Table Column editor kind is unsupported");
@@ -12716,7 +12816,8 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
                 };
                 add_typed_property("ContainsValue", true);
                 add_typed_property("ValueType", cell->typed_value->type);
-                add_typed_property("ControlType", model::UuidValue{"381ed624-9217-4e63-85db-c4c3cb87daae"});
+                const auto kind = cell->control ? cell->control->kind : model::ControlKind::input_field;
+                add_typed_property("ControlType", model::UuidValue{std::string(model::metamodel::descriptor_for(kind).guid)});
             }
             const auto reference = format_reference(format);
             if (cell->typed_value) {
@@ -13315,6 +13416,8 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
             }
             if (cell_flags[i] & 1) cell.control = decoded_spreadsheet_cell_control(
                 document_info.items[cell_record_indices[i]].items[3], cell.typed_value->type, document_path, warnings, raw_id);
+            const auto kind = cell.control ? cell.control->kind : model::ControlKind::input_field;
+            const model::UuidValue control_type{std::string(model::metamodel::descriptor_for(kind).guid)};
             for (const auto name : {"ContainsValue", "ValueType", "ControlType"}) {
                 const auto id = model::PropertyId::from_name(name);
                 const auto* entry = cell.format.properties.find(id);
@@ -13322,7 +13425,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
                 const auto* inherited = payload.inherited_cell_property(cell, id);
                 const model::PropertyValue standard = std::string_view(name) == "ContainsValue" ? model::PropertyValue{true} :
                     std::string_view(name) == "ValueType" ? model::PropertyValue{cell.typed_value->type} :
-                    model::PropertyValue{model::UuidValue{"381ed624-9217-4e63-85db-c4c3cb87daae"}};
+                    model::PropertyValue{control_type};
                 if (entry->value == standard && (!inherited || inherited->value != standard)) cell.format.properties.unset(id);
             }
         } else if (cell.typed_value || (cell_flags[i] & 1)) {

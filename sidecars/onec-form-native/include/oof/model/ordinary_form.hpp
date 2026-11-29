@@ -1470,11 +1470,12 @@ struct SpreadsheetDocumentCellControl final {
     ControlKind kind = ControlKind::input_field;
     PropertySet properties;
     std::vector<SpreadsheetCellEditorEvent> events;
+    std::optional<ValueListValue> choices;
 
     friend bool operator==(const SpreadsheetDocumentCellControl& left,
                            const SpreadsheetDocumentCellControl& right) {
         if (left.kind != right.kind || left.properties.size() != right.properties.size() ||
-            left.events != right.events) return false;
+            left.events != right.events || left.choices != right.choices) return false;
         bool equal = true;
         left.properties.for_each_explicit([&](const PropertyEntry& entry) {
             const auto* other = right.properties.find(entry.id);

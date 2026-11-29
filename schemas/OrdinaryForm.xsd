@@ -1708,7 +1708,8 @@
   <xs:complexType name="DendrogramLinkType"><xs:sequence><xs:element name="FirstItem" type="xs:string"/><xs:element name="SecondItem" type="xs:string"/><xs:element name="Title" type="LocalizedStringValueType"/><xs:element name="Distance" type="xs:decimal" minOccurs="0"/></xs:sequence></xs:complexType>
 
   <xs:simpleType name="SpreadsheetCoordinateType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="4294967295"/></xs:restriction></xs:simpleType>
-  <xs:simpleType name="SpreadsheetDocumentCellControlKindType"><xs:restriction base="xs:string"><xs:enumeration value="InputField"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="SpreadsheetDocumentCellControlKindType"><xs:restriction base="xs:string"><xs:enumeration value="InputField"/><xs:enumeration value="CheckBox"/><xs:enumeration value="ChoiceField"/></xs:restriction></xs:simpleType>
+
   <xs:complexType name="SpreadsheetCellEditorEventType" mixed="true"><xs:sequence><xs:element name="Action" type="EventActionMetadataType" minOccurs="0"/></xs:sequence></xs:complexType>
   <xs:complexType name="SpreadsheetCellEditorEventsType"><xs:sequence>
     <xs:element name="AutoCompleteText" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
@@ -1756,6 +1757,10 @@
     <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ThreeState" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="TitleLocation" type="IndicatorTitleLocationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChoiceList" minOccurs="0"><xs:complexType><xs:sequence><xs:element name="ValueList" type="ValueListValueType"/></xs:sequence></xs:complexType></xs:element>
     <xs:element name="Events" type="SpreadsheetCellEditorEventsType" minOccurs="0"/>
   </xs:sequence><xs:attribute name="type" type="SpreadsheetDocumentCellControlKindType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentFormatPictureType"><xs:simpleContent><xs:extension base="PictureReferenceValueType"><xs:attribute name="empty" type="xs:boolean" fixed="true"/></xs:extension></xs:simpleContent></xs:complexType>

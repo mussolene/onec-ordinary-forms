@@ -1456,7 +1456,7 @@ void test_spreadsheet_document_instances(xmlSchemaPtr schema) {
     constexpr std::string_view cell_control = R"XML(<Form id="1" name="Spreadsheet" ordinaryFormVersion="2.1"><ChildItems><SpreadsheetDocumentField id="2" name="Sheet"><Position/><Document><Cell row="1" column="1"><ContainsValue>true</ContainsValue><ValueType><Entry term="boolean"/></ValueType><Control type="InputField"><ReadOnly>true</ReadOnly></Control></Cell></Document></SpreadsheetDocumentField></ChildItems></Form>)XML";
     expect(validate_document(schema, cell_control) == 0, "XSD must accept named Cell.Control on a typed default value");
     std::string bad_control(cell_control);
-    bad_control.replace(bad_control.find("InputField"), 10, "CheckBox");
+    bad_control.replace(bad_control.find("InputField"), 10, "Button");
     expect(validate_document(schema, bad_control) != 0, "XSD must reject unsupported Cell.Control kind");
     constexpr std::string_view typed_cell = R"XML(<Form id="1" name="Spreadsheet" ordinaryFormVersion="2.1"><ChildItems><SpreadsheetDocumentField id="2" name="Sheet"><Position/><Document><Cell row="1" column="1"><ContainsValue>true</ContainsValue><ValueType><Entry term="boolean"/></ValueType><Value>false</Value></Cell></Document></SpreadsheetDocumentField></ChildItems></Form>)XML";
     constexpr std::string_view false_contains_value = R"XML(<Form id="1" name="Spreadsheet" ordinaryFormVersion="2.1"><ChildItems><SpreadsheetDocumentField id="2" name="Sheet"><Position/><Document><Cell row="1" column="1"><ContainsValue>false</ContainsValue><ValueType><Entry term="boolean"/></ValueType><Value>false</Value></Cell></Document></SpreadsheetDocumentField></ChildItems></Form>)XML";

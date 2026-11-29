@@ -18729,6 +18729,22 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     editor.properties.set_explicit(model::PropertyId::from_name("Format"),
         model::LocalizedStringValue{{{"#", "ЧДЦ=2"}}});
     editor.events.push_back({"OnChange", "ИзменениеЯчейки", std::nullopt});
+    auto& check = *qualified_cells[2].control;
+    check.kind = model::ControlKind::check_box;
+    check.properties.clear();
+    check.properties.set_explicit(model::PropertyId::from_name("Caption"),
+        model::LocalizedStringValue{{{"#", "Активность"}}});
+    check.properties.set_explicit(model::PropertyId::from_name("ThreeState"), true);
+    check.events.push_back({"OnChange", "ИзменениеФлажка", std::nullopt});
+    auto choice = qualified_cells[0];
+    choice.row = 2;
+    choice.control.emplace();
+    choice.control->kind = model::ControlKind::choice_field;
+    choice.control->properties.set_explicit(model::PropertyId::from_name("ChoiceButton"), true);
+    choice.control->events.push_back({"OnChange", "ИзменениеВыбора", std::nullopt});
+    choice.control->choices.emplace();
+    choice.control->choices->items.push_back({0, std::string("Код"), std::string("Представление"), true, std::nullopt});
+    qualified_cells.push_back(std::move(choice));
     qualified.add_control(qualified_field);
     const auto qualified_encoded = form_stream::encode_document(qualified);
     expect(qualified_encoded.ok(), "Cell.Control must derive qualifiers without a hardcoded String100 restriction");
@@ -18737,7 +18753,7 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         "Named Cell.Control must round-trip supported qualifiers, settings, and actions");
     model::OrdinaryFormDocument unsupported(document.form());
     auto unsupported_field = *document.find_control(model::ObjectId{2});
-    std::get<model::SpreadsheetDocumentFieldPayload>(unsupported_field.payload).document.cells[0].control->kind = model::ControlKind::check_box;
+    std::get<model::SpreadsheetDocumentFieldPayload>(unsupported_field.payload).document.cells[0].control->kind = model::ControlKind::button;
     unsupported.add_control(std::move(unsupported_field));
     expect(!form_stream::encode_document(unsupported), "Model must reject unsupported Cell editor kinds before serialization");
     for (int mutation = 0; mutation < 12; ++mutation) {

@@ -2205,17 +2205,51 @@ void apply_proven_storage_overrides(
 
 }  // namespace
 
-std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties() {
-    static const auto properties = [] {
-        std::vector<PropertyDescriptor> result;
-        for (const auto name : table_column_input_properties) {
-            auto descriptor = *find_property(ControlKind::input_field, name);
-            if (name == "Format") descriptor.value_codec = ValueCodec::localized_text;
-            result.push_back(std::move(descriptor));
+std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties(std::optional<ControlKind> kind) {
+    static const auto descriptors = [] {
+        std::array<std::vector<PropertyDescriptor>, spreadsheet_cell_editor_kinds.size() + 1> result;
+        auto& all = result.back();
+        for (std::size_t index = 0; index < spreadsheet_cell_editor_kinds.size(); ++index) {
+            const auto editor = spreadsheet_cell_editor_kinds[index];
+            const auto append = [&](std::string_view name) {
+                const auto* property = find_property(editor, name);
+                if (!property) throw std::logic_error("missing cell editor property descriptor");
+                auto named = *property;
+                if (name == "Format") named.value_codec = ValueCodec::localized_text;
+                result[index].push_back(named);
+                if (std::ranges::find(all, name, &PropertyDescriptor::api_name) == all.end()) all.push_back(named);
+            };
+            for (const auto name : table_column_editor_property_names(editor)) append(name);
+            if (editor == ControlKind::check_box) {
+                for (const auto name : {"ThreeState", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"})
+                    append(name);
+            } else if (editor == ControlKind::choice_field) {
+                for (const auto name : {"ReadOnly", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton",
+                    "ChoiceListHeight", "ChoiceListWidth"}) append(name);
+            }
         }
         return result;
     }();
-    return properties;
+    if (!kind) return descriptors.back();
+    const auto found = std::ranges::find(spreadsheet_cell_editor_kinds, *kind);
+    if (found == spreadsheet_cell_editor_kinds.end()) return {};
+    return descriptors[static_cast<std::size_t>(found - spreadsheet_cell_editor_kinds.begin())];
+}
+
+std::span<const EventDescriptor> spreadsheet_cell_editor_events() {
+    static const auto events = [] {
+        std::vector<EventDescriptor> result;
+        for (const auto kind : spreadsheet_cell_editor_kinds) {
+            for (const auto& event : event_descriptors(kind)) {
+                if (event.persistence != PersistenceClass::persisted_editable || event.storage_codec != StorageCodec::event_record ||
+                    !event.storage_event_id || event.storage_tag.empty() ||
+                    std::ranges::find(result, event.xml_name, &EventDescriptor::xml_name) != result.end()) continue;
+                result.push_back(event);
+            }
+        }
+        return result;
+    }();
+    return events;
 }
 
 std::span<const PropertyDescriptor> spreadsheet_format_properties() {

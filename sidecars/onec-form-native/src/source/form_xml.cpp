@@ -3178,19 +3178,29 @@ private:
                         if (std::string_view(reinterpret_cast<const char*>(attr->name)) != "type")
                             fail("OOF2003", value_node, id_text, name, "type attribute only", "unsupported attribute", "Unsupported Cell.Control attribute");
                     }
-                    if (required_attribute(value_node, "type", id_text) != "InputField")
-                        fail("OOF2003", value_node, id_text, name, "InputField", "unsupported type", "Unsupported Cell.Control kind");
+                    const auto type_name = required_attribute(value_node, "type", id_text);
+                    const auto* control_descriptor = mm::find_by_public_name(type_name);
+                    if (!control_descriptor || std::ranges::find(mm::spreadsheet_cell_editor_kinds, control_descriptor->kind) ==
+                        mm::spreadsheet_cell_editor_kinds.end())
+                        fail("OOF2003", value_node, id_text, name, "named cell editor", type_name, "Unsupported Cell.Control kind");
                     cell_control.emplace();
-                    const auto descriptors = mm::spreadsheet_cell_editor_properties();
-                    const auto events = metamodel_.events_for(model::ControlKind::input_field);
+                    cell_control->kind = control_descriptor->kind;
+                    const auto descriptors = mm::spreadsheet_cell_editor_properties(cell_control->kind);
+                    const auto events = metamodel_.events_for(cell_control->kind);
                     for (auto* property_node : element_children(value_node)) {
                         const auto property_name = node_name(property_node);
+                        if (property_name == "ChoiceList" && cell_control->kind == model::ControlKind::choice_field) {
+                            auto value = parse_typed_value(property_node, id_text, typed_budget_);
+                            auto& choices = std::get<model::ValueListValue>(value);
+                            if (choices != model::ValueListValue{}) cell_control->choices = std::move(choices);
+                            continue;
+                        }
                         if (property_name == "Events") {
                             for (auto* event_node : element_children(property_node)) {
                                 const auto event_name = node_name(event_node);
                                 const auto found = std::ranges::find(events, event_name, &mm::EventDescriptor::xml_name);
                                 if (found == events.end())
-                                    fail("OOF2003", event_node, id_text, event_name, "InputField event", event_name,
+                                    fail("OOF2003", event_node, id_text, event_name, "event for the selected editor kind", event_name,
                                         "Unsupported Cell.Control event");
                                 auto [handler, metadata, standard] = parse_event_content(event_node);
                                 if (standard) fail("OOF2003", event_node, id_text, event_name, "named handler",
@@ -3201,7 +3211,7 @@ private:
                         }
                         const auto property = std::ranges::find(descriptors, property_name, &mm::PropertyDescriptor::xml_name);
                         if (property == descriptors.end() || cell_control->properties.contains(property->id))
-                            fail("OOF2003", property_node, id_text, property_name, "named InputField property",
+                            fail("OOF2003", property_node, id_text, property_name, "named property for the selected editor kind",
                                 property_name, "Unsupported or repeated Cell.Control property");
                         cell_control->properties.set_explicit(property->id,
                             parse_property_value(property_node, property->value_codec, id_text, typed_budget_));
@@ -6204,15 +6214,22 @@ private:
                 }
             }
             if (cell.control.has_value()) {
-                writer_.open("Control", {{"type", "InputField"}});
+                const auto kind = cell.control->kind;
+                writer_.open("Control", {{"type", std::string(mm::descriptor_for(kind).public_name)}});
                 for (const auto& property : mm::spreadsheet_cell_editor_properties()) {
                     if (const auto* value = cell.control->properties.find(property.id))
                         write_property(property, value->value, id);
-                    else if (property.api_name == "ReadOnly") writer_.text("ReadOnly", "false");
+                    else if (kind == model::ControlKind::input_field && property.api_name == "ReadOnly")
+                        writer_.text("ReadOnly", "false");
+                }
+                if (cell.control->choices && *cell.control->choices != model::ValueListValue{}) {
+                    writer_.open("ChoiceList");
+                    write_value_list(*cell.control->choices, id);
+                    writer_.close("ChoiceList");
                 }
                 if (!cell.control->events.empty()) {
                     writer_.open("Events");
-                    for (const auto& descriptor : metamodel_.events_for(model::ControlKind::input_field)) {
+                    for (const auto& descriptor : mm::spreadsheet_cell_editor_events()) {
                         const auto event = std::ranges::find(cell.control->events,
                             descriptor.api_name, &model::SpreadsheetCellEditorEvent::name);
                         if (event != cell.control->events.end())

@@ -650,7 +650,10 @@ struct TableColumnEnumerationMember {
 
 // Один именованный контракт для форматирования документа, строк, колонок и ячеек.
 [[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_format_properties();
-[[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties();
+inline constexpr std::array spreadsheet_cell_editor_kinds{
+    ControlKind::input_field, ControlKind::check_box, ControlKind::choice_field};
+[[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties(
+    std::optional<ControlKind> kind = std::nullopt);
 struct SpreadsheetDrawingDescriptor {
     SpreadsheetDrawingKind kind;
     std::string_view name;
@@ -864,6 +867,8 @@ struct EventDescriptor {
     std::optional<std::uint32_t> storage_event_id{};
     std::span<const FormExtensionKind> extension_kinds{};
 };
+
+[[nodiscard]] std::span<const EventDescriptor> spreadsheet_cell_editor_events();
 
 // Empty scope denotes the common Form table, not an arbitrary extension table.
 [[nodiscard]] bool form_event_uses_table(const EventDescriptor& event,

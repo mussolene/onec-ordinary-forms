@@ -1879,6 +1879,9 @@
           <Property name="ButtonTextColor" apiName="ButtonTextColor" russianName="ЦветТекстаКнопки" russianType="Цвет" valueCodec="color"/>
           <Property name="ToolTip" apiName="ToolTip" russianName="Подсказка" russianType="Строка" valueCodec="localized-text"/>
           <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+          <Property name="Caption" apiName="Caption" russianName="Заголовок" russianType="Строка" valueCodec="localized-text"/>
+          <Property name="ThreeState" apiName="ThreeState" russianName="ТриСостояния" russianType="Булево" valueCodec="boolean"/>
+          <Property name="TitleLocation" apiName="TitleLocation" russianName="ПоложениеЗаголовка" russianType="ПоложениеЗаголовка" valueCodec="enumeration"/>
         </Properties></NamedConcept>
         <NamedConcept name="TableColumnControl" russianName="ЭлементУправленияКолонкиТабличногоПоля"><Properties>
           <Property name="Type" russianName="ВидРедактора"/><Property name="ValueType" russianName="ТипЗначения"/>

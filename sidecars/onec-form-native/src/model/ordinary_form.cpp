@@ -3515,11 +3515,13 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 check_format(cell.format);
                 if (cell.typed_value) check_typed_value(cell.typed_value->value);
                 if (cell.control) {
-                    const auto properties = metamodel::spreadsheet_cell_editor_properties();
+                    const auto properties = metamodel::spreadsheet_cell_editor_properties(cell.control->kind);
                     check_property_values(cell.control->properties, [&](PropertyId id) -> const metamodel::PropertyDescriptor* {
                         const auto descriptor = std::ranges::find(properties, id, &metamodel::PropertyDescriptor::id);
                         return descriptor == properties.end() ? nullptr : &*descriptor;
                     });
+                    if (cell.control->choices && typed_values_valid &&
+                        !validate_value_list_contents(*cell.control->choices, typed_budget, 0)) typed_values_valid = false;
                     for (const auto& event : cell.control->events) {
                         check_typed_value(event.handler);
                         if (event.action_metadata) {
@@ -4595,14 +4597,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 }
                 if (cell.control.has_value()) {
-                    bool supported = cell.typed_value.has_value() &&
-                        cell.control->kind == ControlKind::input_field;
-                    const auto properties = metamodel::spreadsheet_cell_editor_properties();
+                    const auto kind = cell.control->kind;
+                    const auto properties = metamodel::spreadsheet_cell_editor_properties(kind);
+                    bool supported = cell.typed_value.has_value() && !properties.empty() &&
+                        (!cell.control->choices || kind == ControlKind::choice_field);
                     cell.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
                         const auto property = std::ranges::find(properties, entry.id, &metamodel::PropertyDescriptor::id);
                         if (property == properties.end() || !property_value_matches(*property, entry.value)) supported = false;
                     });
-                    const auto events = metamodel::event_descriptors(ControlKind::input_field);
+                    const auto events = metamodel::event_descriptors(kind);
                     std::set<std::string> event_names;
                     for (const auto& event : cell.control->events) {
                         const auto descriptor = std::ranges::find(events, event.name, &metamodel::EventDescriptor::api_name);
@@ -4619,7 +4622,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                     if (!supported) {
                         add_violation(report, InvariantCode::invalid_property, control.id, control.id,
-                            "Spreadsheet Cell.Control requires a typed cell and valid InputField properties and events");
+                            "Spreadsheet Cell.Control requires a typed cell and properties and events valid for its editor");
                         break;
                     }
                 }
