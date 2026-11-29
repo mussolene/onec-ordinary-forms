@@ -16315,21 +16315,31 @@ Result<model::OrdinaryFormDocument> decode_document(
             std::unordered_map<std::uint64_t, DecodedControl*> controls;
             for (auto& item : pending_controls) controls.emplace(item.control.id.value(), &item);
             std::unordered_set<std::uint64_t> seen;
+            const auto reserved_control_id = std::max(stored_max_id, declared_id_bound);
             for (std::size_t i = 0; i < count; ++i) {
                 const auto base = 1 + 5 * i;
                 const auto control_id = integer_atom<std::uint64_t>(table.items[base], child_path("$/11", base));
-                const auto owner_id = integer_atom<std::uint64_t>(table.items[base + 1], child_path("$/11", base + 1));
+                const auto owner_id = integer_atom<std::uint32_t>(table.items[base + 1], child_path("$/11", base + 1));
                 const auto marker = uuid_atom(table.items[base + 2], child_path("$/11", base + 2)).canonical;
-                const auto item_id = integer_atom<std::uint64_t>(table.items[base + 3], child_path("$/11", base + 3));
+                const auto item_id = integer_atom<std::uint32_t>(table.items[base + 3], child_path("$/11", base + 3));
                 const auto automatic = bool_atom(table.items[base + 4], child_path("$/11", base + 4));
-                if ((control_id != 0 && !controls.contains(control_id)) || !seen.insert(control_id).second)
-                    fail("OOF1123", "$/11", "unique form or existing control", std::to_string(control_id), "Context menu owner is invalid");
+                if (control_id > reserved_control_id || !seen.insert(control_id).second)
+                    fail("OOF1123", "$/11", "unique form or reserved control ID", std::to_string(control_id), "Context menu owner is invalid");
+                const bool default_context = owner_id == std::numeric_limits<std::uint32_t>::max();
+                if (default_context && (marker != standard_menu_default_context_marker ||
+                    item_id != std::numeric_limits<std::int32_t>::max()))
+                    fail("OOF1114", "$/11", "default context menu", "unknown", "Default context menu record is invalid");
+                if (control_id != 0 && !controls.contains(control_id)) {
+                    // CustomForm stores this table independently of the live control collection.
+                    // Its property getters look up only the ID of the current control.
+                    warnings.push_back({"OOF1144", DiagnosticSeverity::info, std::to_string(control_id),
+                        child_path("$/11", base), "ContextMenu", "active control or form", "absent control",
+                        "Inactive context menu row is omitted from the named form."});
+                    continue;
+                }
                 auto& properties = control_id == 0 ? form.properties : controls.at(control_id)->control.extension_properties;
                 if (!automatic) properties.set_explicit(model::PropertyId::from_name("AutoContextMenu"), false);
-                if (owner_id == std::numeric_limits<std::uint32_t>::max()) {
-                    if (marker != standard_menu_default_context_marker || item_id != std::numeric_limits<std::int32_t>::max())
-                        fail("OOF1114", "$/11", "default context menu", "unknown", "Default context menu record is invalid");
-                } else {
+                if (!default_context) {
                     if (!controls.contains(owner_id) || controls.at(owner_id)->control.kind() != model::ControlKind::command_bar)
                         fail("OOF1123", "$/11", "existing CommandBar", std::to_string(owner_id), "Context menu target is invalid");
                     auto* owner = controls.at(owner_id);
@@ -17105,7 +17115,9 @@ Result<list_stream::ListValue> encode_document(
                     const auto* owner = document.find_control(bar->id());
                     if (!owner || owner->kind() != model::ControlKind::command_bar)
                         fail("OOF1123", "$/ContextMenu", "existing CommandBar", "invalid", "Context menu target is invalid");
-                    owner_id = bar->id().value(); menu_id = owner_id; marker = command_bar_root_marker;
+                    owner_id = bar->id().value();
+                    menu_id = command_bar_collection_id(document, owner_id);
+                    marker = command_bar_root_marker;
                 } else if (const auto* button = std::get_if<model::CommandBarButtonRef>(&context->value)) {
                     const auto* owner = document.find_control(button->owner.id());
                     if (!owner || owner->kind() != model::ControlKind::command_bar || button->path.empty())

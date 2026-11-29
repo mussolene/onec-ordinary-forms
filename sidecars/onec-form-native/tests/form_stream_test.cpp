@@ -23806,6 +23806,41 @@ void test_context_menu_named_reference_roundtrip() {
     expect(reread.ok() && reread.value().reconstruction_complete(), "rebuilt context menu stream must decode");
     check(reread.value());
 
+    auto inactive = encoded.value();
+    auto& inactive_rows = inactive.items[11].items;
+    const auto inactive_row_count = std::stoul(inactive_rows.front().atom);
+    const auto extra_rows = list_stream::parse(
+        "{3,4294967295,357c6a54-357d-425d-a2bd-22f4f6e86c87,2147483647,0,"
+        "4,2,b78f2e80-ec68-11d4-9dcf-0050bae2bc79,2,1}");
+    inactive_rows.insert(inactive_rows.end(), extra_rows.items.begin(), extra_rows.items.end());
+    inactive_rows.front().atom = std::to_string(inactive_row_count + 2);
+    const auto inactive_read = form_stream::decode_document(inactive);
+    expect(inactive_read.ok() && inactive_read.value().reconstruction_complete(),
+        "menu rows for absent controls within the allocation range must not block the named form");
+    expect(std::ranges::count(inactive_read.diagnostics(), std::string{"OOF1144"}, &oof::Diagnostic::code) == 2,
+        "inactive rows must produce informational diagnostics");
+    const auto inactive_xml = source::serialize_form_xml(inactive_read.value());
+    expect(inactive_xml.ok() && inactive_xml.value() == public_xml.value(),
+        "inactive menu rows must not change properties of existing controls");
+    const auto inactive_rebuilt = form_stream::encode_document(inactive_read.value());
+    expect(inactive_rebuilt.ok() && list_stream::dump_compact(inactive_rebuilt.value().items[11]) ==
+        list_stream::dump_compact(encoded.value().items[11]), "rebuild must keep only active menu rows");
+
+    const auto separate_bar = source::parse_form_xml(R"XML(
+<Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems>
+  <Button id="2" name="Button"><ContextMenu controlId="4"/><Position/></Button>
+  <CommandBar id="4" name="Bar"><Position/></CommandBar>
+</ChildItems></Form>)XML");
+    expect(separate_bar.ok(), "context menu with distinct command bar and collection identities must parse");
+    const auto separate_bar_wire = form_stream::encode_document(separate_bar.value());
+    expect(separate_bar_wire.ok(), "context menu must target the assigned root collection");
+    const auto separate_bar_read = form_stream::decode_document(separate_bar_wire.value());
+    expect(separate_bar_read.ok(), "context menu with a reserved command bar ID must decode");
+    const auto* button = separate_bar_read.value().find_control(model::ObjectId{2});
+    const auto* menu_ref = button ? button->extension_properties.find(context_id) : nullptr;
+    expect(menu_ref && menu_ref->value == model::PropertyValue{model::ControlRef{model::ObjectId{4}}},
+        "context menu must still reference its command bar");
+
     auto separate_root = encoded.value();
     auto* bar_record = find_record_with_guid(separate_root, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
     auto& bar_properties = bar_record->items[2].items[1];
