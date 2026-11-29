@@ -18843,7 +18843,7 @@ void test_spreadsheet_format_owners_and_assets() {
     auto inactive_alias = form_stream::decode_document(nondefault_alias.value(), "InactiveDesignAlias");
     expect(inactive_alias && inactive_alias.value().reconstruction_complete(),
         "an inactive design alias must use process defaults without losing named language settings");
-    for (unsigned variant = 0; variant < 12; ++variant) {
+    for (const auto offset : std::array{3U, 4U, 5U, 19U, 20U}) {
         auto invalid = form_stream::encode_document(document);
         auto* record = const_cast<list_stream::ListValue*>(find_control_record(invalid.value(), 2));
         auto& d = record->items[2].items[11];
@@ -18853,8 +18853,7 @@ void test_spreadsheet_format_owners_and_assets() {
             cursor += 2; const auto count = std::stoul(d.items[cursor++].atom); cursor += count * 2;
         }
         cursor += 2;
-        constexpr std::array<unsigned, 9> offsets{0,1,3,4,5,6,7,19,20};
-        d.items[cursor + offsets[variant % offsets.size()]] = list_stream::ListValue::raw_atom("1");
+        d.items[cursor + offset] = list_stream::ListValue::raw_atom("1");
         const auto rejected = form_stream::decode_document(invalid.value(), "UnsupportedCollection");
         expect(!rejected && rejected.diagnostics().front().code == "OOF1114" &&
             rejected.diagnostics().front().message.starts_with("Spreadsheet "),

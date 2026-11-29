@@ -11814,11 +11814,16 @@ void visit_spreadsheet_formats(Sheet& sheet, Visitor visitor) {
     visitor(sheet.default_format); visitor(sheet.default_column_format);
     for (auto& row : sheet.rows) visitor(row.format);
     for (auto& column : sheet.columns) visitor(column.format);
+    for (auto& set : sheet.column_sets) {
+        visitor(set.default_column_format);
+        for (auto& column : set.columns) visitor(column.format);
+    }
     for (auto& cell : sheet.cells) visitor(cell.format);
 }
 
 struct SpreadsheetSections {
     std::size_t tail = 0;
+    std::size_t formats_start = 0;
     std::size_t pictures_end = 0;
     std::size_t masks_end = 0;
 };
@@ -11971,8 +11976,44 @@ LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload
     document_info.items[columns_index] = list(std::move(columns));
     document_info.items[columns_index + 1] = raw(std::to_string(payload.height.value_or(derived_height)));
     const auto tail = columns_index + 2;
-    const auto original_tail = document_info.items;
-    std::vector<LV> output(original_tail.begin(), original_tail.begin() + static_cast<std::ptrdiff_t>(tail + 25));
+    const auto column_set_index = [&](const model::UuidValue& uuid) {
+        const auto found = std::ranges::find(payload.column_sets, uuid, &model::SpreadsheetDocumentColumnSet::uuid);
+        if (found == payload.column_sets.end())
+            fail("OOF1122", "$/SpreadsheetDocumentField/Document/ColumnSet", "existing ColumnSet UUID", {},
+                "Spreadsheet column-set reference does not resolve");
+        return found - payload.column_sets.begin();
+    };
+    auto& factory = document_info.items;
+    std::vector<LV> output(factory.begin(), factory.begin() + static_cast<std::ptrdiff_t>(tail));
+    output.push_back(raw(std::to_string(payload.column_sets.size())));
+    for (const auto& set : payload.column_sets) {
+        std::vector<LV> values{raw(std::to_string(set.width)),
+            raw(std::to_string(format_reference(set.default_column_format))),
+            raw(set.uuid.canonical), raw(std::to_string(set.columns.size()))};
+        for (const auto& column : set.columns) {
+            values.push_back(raw(std::to_string(column.index - 1)));
+            values.push_back(raw(std::to_string(format_reference(column.format))));
+        }
+        output.push_back(list(std::move(values)));
+    }
+    output.push_back(raw(std::to_string(payload.row_column_set_refs.size())));
+    for (const auto& binding : payload.row_column_set_refs) {
+        output.push_back(raw(std::to_string(binding.row - 1)));
+        output.push_back(raw(std::to_string(column_set_index(binding.column_set_uuid))));
+    }
+    output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 2),
+        factory.begin() + static_cast<std::ptrdiff_t>(tail + 6));
+    output.push_back(raw(std::to_string(payload.vertical_page_breaks.size())));
+    for (const auto position : payload.vertical_page_breaks)
+        output.push_back(raw(std::to_string(position)));
+    output.push_back(raw(std::to_string(payload.horizontal_page_breaks.size())));
+    for (const auto& page_break : payload.horizontal_page_breaks) {
+        output.push_back(raw(std::to_string(page_break.position)));
+        output.push_back(raw(page_break.column_set_uuid ? std::to_string(column_set_index(*page_break.column_set_uuid)) : "-1"));
+    }
+    output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 8),
+        factory.begin() + static_cast<std::ptrdiff_t>(tail + 25));
+    const auto formats_start = output.size();
     output.push_back(raw(std::to_string(formats.size())));
     output.insert(output.end(), formats.begin(), formats.end());
     const auto append_resources = [&](const auto& values, auto encode) {
@@ -11993,18 +12034,18 @@ LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload
     });
     const auto pictures_end = output.size();
     // После таблиц следуют свойства документа, затем отдельный реестр масок.
-    output.insert(output.end(), original_tail.begin() + static_cast<std::ptrdiff_t>(tail + 34),
-        original_tail.begin() + static_cast<std::ptrdiff_t>(tail + 40));
+    output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 34),
+        factory.begin() + static_cast<std::ptrdiff_t>(tail + 40));
     append_resources(resources.masks, [](const auto& v) { return list_stream::parse(value_codec::encode_localized_string(v)); });
     const auto masks_end = output.size();
-    output.insert(output.end(), original_tail.begin() + static_cast<std::ptrdiff_t>(tail + 41), original_tail.end());
+    output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 41), factory.end());
     document_info.items = std::move(output);
     std::vector<LV> lines{raw(std::to_string(resources.lines.size()))};
     for (const auto& line : resources.lines) {
         lines.push_back(raw("1")); lines.push_back(list_stream::parse(value_codec::encode_line(line))); lines.push_back(raw("0"));
     }
     document_info.items[5] = list(std::move(lines));
-    if (sections) *sections = {tail, pictures_end, masks_end};
+    if (sections) *sections = {tail, formats_start, pictures_end, masks_end};
     if (fresh_add_default) {
         view_info.items[1] = raw("0");
         view_info.items[2] = raw("0");
@@ -12166,22 +12207,90 @@ DecodedControl decode_spreadsheet_document_field(
     }
     const auto height = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
     const auto tail_start = cursor;
+    struct AdditionalColumnSetReferences {
+        std::uint32_t width{};
+        std::uint32_t default_format_reference{};
+        model::UuidValue uuid;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> columns;
+    };
+    std::vector<AdditionalColumnSetReferences> additional_sets;
+    const auto set_count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+    if (set_count > document_info.items.size() - cursor)
+        fail("OOF1114", document_path, "bounded ColumnSet count", {}, "Spreadsheet ColumnSet count exceeds its document");
+    for (std::uint32_t i = 0; i < set_count; ++i) {
+        const auto set_path = child_path(document_path, cursor);
+        const auto& record = at(document_info, cursor++, document_path);
+        AdditionalColumnSetReferences set;
+        set.width = integer_atom<std::uint32_t>(at(record, 0, set_path), set_path);
+        set.default_format_reference = integer_atom<std::uint32_t>(at(record, 1, set_path), set_path);
+        set.uuid = model::UuidValue{raw_atom(at(record, 2, set_path), set_path)};
+        const auto count = integer_atom<std::uint32_t>(at(record, 3, set_path), set_path);
+        if (count > (record.items.size() - 4) / 2)
+            fail("OOF1114", set_path, "bounded ColumnSet column count", {}, "Spreadsheet ColumnSet columns exceed its record");
+        require_arity(record, 4 + std::size_t(count) * 2, set_path);
+        std::optional<std::uint32_t> previous;
+        for (std::uint32_t c = 0; c < count; ++c) {
+            const auto index = integer_atom<std::uint32_t>(record.items[4 + c * 2], set_path);
+            const auto reference = integer_atom<std::uint32_t>(record.items[5 + c * 2], set_path);
+            if (index == UINT32_MAX || (previous && index <= *previous))
+                fail("OOF1114", set_path, "increasing ColumnSet column indices", {}, "Spreadsheet ColumnSet column index is invalid");
+            previous = index;
+            set.columns.emplace_back(index + 1, reference);
+        }
+        additional_sets.push_back(std::move(set));
+    }
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> row_column_set_references;
+    const auto binding_count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+    if (binding_count > (document_info.items.size() - cursor) / 2)
+        fail("OOF1114", document_path, "bounded RowColumnSetRef count", {}, "Spreadsheet RowColumnSetRef count exceeds its document");
+    std::optional<std::uint32_t> previous_binding_row;
+    for (std::uint32_t i = 0; i < binding_count; ++i) {
+        const auto row = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+        const auto set_index = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+        if (row == UINT32_MAX || row >= height || (previous_binding_row && row <= *previous_binding_row) ||
+            set_index >= set_count)
+            fail("OOF1114", document_path, "ascending in-range RowColumnSetRef", {}, "Spreadsheet RowColumnSetRef is invalid");
+        previous_binding_row = row;
+        row_column_set_references.emplace_back(row + 1, set_index);
+    }
     for (const auto& [offset, name] : std::array{
-        std::pair{0U, "additional column sets"}, std::pair{1U, "row column-set bindings"},
-        std::pair{3U, "drawings"}, std::pair{4U, "horizontal groups"},
-        std::pair{5U, "vertical groups"}, std::pair{6U, "horizontal page breaks"},
-        std::pair{7U, "vertical page breaks"}}) {
+        std::pair{1U, "drawings"}, std::pair{2U, "horizontal groups"},
+        std::pair{3U, "vertical groups"}}) {
         const auto count = integer_atom<std::uint32_t>(at(document_info, cursor + offset, document_path), document_path);
         if (count != 0) fail("OOF1114", child_path(document_path, cursor + offset),
             "named spreadsheet collection", {}, "Spreadsheet " + std::string(name) + " are unsupported");
     }
-    if (bool_atom(at(document_info, cursor + 19, document_path), document_path))
-        fail("OOF1114", child_path(document_path, cursor + 19), "named print column-set binding", {},
+    cursor += 4;
+    const auto read_break_count = [&](std::size_t record_size) {
+        const auto count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+        if (count > (document_info.items.size() - cursor) / record_size)
+            fail("OOF1114", document_path, "bounded PageBreak count", {}, "Spreadsheet page breaks exceed their document");
+        return count;
+    };
+    // XDTO calls the first collection verticalPageBreak. The second carries
+    // the columnsID of its owner, with a storage reference of -1 for the default.
+    const auto vertical_count = read_break_count(1);
+    for (std::uint32_t i = 0; i < vertical_count; ++i)
+        payload.vertical_page_breaks.push_back(integer_atom<std::int32_t>(at(document_info, cursor++, document_path), document_path));
+    const auto horizontal_count = read_break_count(2);
+    for (std::uint32_t i = 0; i < horizontal_count; ++i) {
+        const auto position = integer_atom<std::int32_t>(at(document_info, cursor++, document_path), document_path);
+        const auto set_index = integer_atom<std::int32_t>(at(document_info, cursor++, document_path), document_path);
+        if (set_index < -1 || (set_index >= 0 && static_cast<std::uint32_t>(set_index) >= set_count))
+            fail("OOF1114", document_path, "default or existing PageBreak ColumnSet", {},
+                "Spreadsheet horizontal page break references an unknown column set");
+        std::optional<model::UuidValue> uuid;
+        if (set_index >= 0) uuid = additional_sets[static_cast<std::size_t>(set_index)].uuid;
+        payload.horizontal_page_breaks.push_back({position, std::move(uuid)});
+    }
+    if (bool_atom(at(document_info, cursor + 11, document_path), document_path))
+        fail("OOF1114", child_path(document_path, cursor + 11), "named print column-set binding", {},
             "Spreadsheet print column-set binding is unsupported");
-    if (integer_atom<std::uint32_t>(at(document_info, cursor + 20, document_path), document_path) != 0)
-        fail("OOF1114", child_path(document_path, cursor + 20), "named drawing data sources", {},
+    if (integer_atom<std::uint32_t>(at(document_info, cursor + 12, document_path), document_path) != 0)
+        fail("OOF1114", child_path(document_path, cursor + 12), "named drawing data sources", {},
             "Spreadsheet drawing data sources are unsupported");
-    cursor += 25;
+    cursor += 17;
+    const auto formats_start = cursor;
     std::vector<LV> format_records;
     const auto read_resources = [&](auto& destination, auto decode, std::string_view name) {
         const auto count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
@@ -12266,6 +12375,14 @@ DecodedControl decode_spreadsheet_document_field(
     payload.default_column_format = resolve(default_column_reference);
     for (const auto [index, reference] : row_references) payload.rows.push_back({index, resolve(reference)});
     for (const auto [index, reference] : column_references) payload.columns.push_back({index, resolve(reference)});
+    for (const auto& set : additional_sets) {
+        model::SpreadsheetDocumentColumnSet named{set.uuid, set.width, resolve(set.default_format_reference), {}};
+        for (const auto [index, reference] : set.columns)
+            named.columns.push_back({index, resolve(reference)});
+        payload.column_sets.push_back(std::move(named));
+    }
+    for (const auto [row, set_index] : row_column_set_references)
+        payload.row_column_set_refs.push_back({row, payload.column_sets[set_index].uuid});
     std::uint32_t derived_height = 0, derived_width = 0;
     for (const auto& row : payload.rows) derived_height = std::max(derived_height, row.index);
     for (const auto& column : payload.columns) derived_width = std::max(derived_width, column.index);
@@ -12411,8 +12528,8 @@ DecodedControl decode_spreadsheet_document_field(
     named_projection[3] = expected[3];
     named_projection[4] = expected[4]; named_projection[5] = expected[5];
     named_projection.insert(named_projection.end(), expected.begin() + 15, expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.tail));
-    named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(tail_start), normalized.begin() + static_cast<std::ptrdiff_t>(tail_start + 25));
-    named_projection.insert(named_projection.end(), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.tail + 25), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.pictures_end));
+    named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(tail_start), normalized.begin() + static_cast<std::ptrdiff_t>(formats_start));
+    named_projection.insert(named_projection.end(), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.formats_start), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.pictures_end));
     named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(pictures_end), normalized.begin() + static_cast<std::ptrdiff_t>(pictures_end + 6));
     named_projection.insert(named_projection.end(), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.pictures_end + 6), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.masks_end));
     named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(masks_end), normalized.end());

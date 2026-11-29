@@ -28,9 +28,17 @@ const PropertyEntry* SpreadsheetDocumentFieldPayload::inherited_cell_property(
     const SpreadsheetDocumentCell& cell, PropertyId id) const {
     for (const auto& row : rows) if (row.index == cell.row)
         if (const auto* entry = row.format.properties.find(id)) return entry;
-    for (const auto& column : columns) if (column.index == cell.column)
+    const SpreadsheetDocumentColumnSet* selected_set = nullptr;
+    for (const auto& binding : row_column_set_refs) if (binding.row == cell.row) {
+        const auto found = std::ranges::find(column_sets, binding.column_set_uuid, &SpreadsheetDocumentColumnSet::uuid);
+        if (found != column_sets.end()) selected_set = &*found;
+        break;
+    }
+    const auto& selected_columns = selected_set ? selected_set->columns : columns;
+    for (const auto& column : selected_columns) if (column.index == cell.column)
         if (const auto* entry = column.format.properties.find(id)) return entry;
-    if (const auto* entry = default_column_format.properties.find(id)) return entry;
+    const auto& selected_default = selected_set ? selected_set->default_column_format : default_column_format;
+    if (const auto* entry = selected_default.properties.find(id)) return entry;
     return default_format.properties.find(id);
 }
 
@@ -3487,6 +3495,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
             check_format(spreadsheet->default_column_format);
             for (const auto& row : spreadsheet->rows) check_format(row.format);
             for (const auto& column : spreadsheet->columns) check_format(column.format);
+            for (const auto& set : spreadsheet->column_sets) {
+                check_format(set.default_column_format);
+                for (const auto& column : set.columns) check_format(column.format);
+            }
             for (const auto& cell : spreadsheet->cells) {
                 check_composite_value(cell.text);
                 check_format(cell.format);
@@ -4297,6 +4309,27 @@ ValidationReport OrdinaryFormDocument::validate() const {
             };
             validate_indexed_formats(spreadsheet->rows);
             validate_indexed_formats(spreadsheet->columns);
+            std::set<std::string> set_ids;
+            for (const auto& set : spreadsheet->column_sets) {
+                if (!canonical_nonzero_uuid(set.uuid.canonical) || !set_ids.insert(set.uuid.canonical).second)
+                    add_violation(report, InvariantCode::invalid_property, control.id, control.id,
+                        "Spreadsheet ColumnSet requires a unique nonzero UUID");
+                validate_format(set.default_column_format);
+                validate_indexed_formats(set.columns);
+            }
+            std::uint32_t previous_binding_row = 0;
+            for (const auto& binding : spreadsheet->row_column_set_refs) {
+                if (binding.row == 0 || binding.row <= previous_binding_row ||
+                    !set_ids.contains(binding.column_set_uuid.canonical) ||
+                    (spreadsheet->height && binding.row > *spreadsheet->height))
+                    add_violation(report, InvariantCode::invalid_property, control.id, control.id,
+                        "Spreadsheet RowColumnSetRef must reference an existing set and ascending row");
+                previous_binding_row = binding.row;
+            }
+            for (const auto& page_break : spreadsheet->horizontal_page_breaks)
+                if (page_break.column_set_uuid && !set_ids.contains(page_break.column_set_uuid->canonical))
+                    add_violation(report, InvariantCode::invalid_property, control.id, control.id,
+                        "Spreadsheet HorizontalPageBreak must reference an existing ColumnSet");
             std::set<std::pair<std::uint32_t, std::uint32_t>> coordinates;
             std::optional<std::pair<std::uint32_t, std::uint32_t>> previous;
             for (const auto& cell : spreadsheet->cells) {
@@ -5333,6 +5366,10 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
             if (has_picture(spreadsheet->default_format.properties) || has_picture(spreadsheet->default_column_format.properties)) return;
             for (const auto& row : spreadsheet->rows) if (has_picture(row.format.properties)) return;
             for (const auto& column : spreadsheet->columns) if (has_picture(column.format.properties)) return;
+            for (const auto& set : spreadsheet->column_sets) {
+                if (has_picture(set.default_column_format.properties)) return;
+                for (const auto& column : set.columns) if (has_picture(column.format.properties)) return;
+            }
             for (const auto& cell : spreadsheet->cells) if (has_picture(cell.format.properties)) return;
         }
         if (const auto* button = std::get_if<ButtonPayload>(&control.payload); button && menu_has_picture(menu_has_picture, button->buttons)) return;

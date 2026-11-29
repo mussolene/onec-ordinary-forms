@@ -487,15 +487,26 @@ struct FontValue {
     FontKind kind = FontKind::automatic;
     StyleReference style;
     std::optional<std::string> face_name;
+    bool face_name_explicit = true;
     std::optional<double> height;
+    bool height_explicit = true;
     std::optional<bool> bold;
+    bool bold_explicit = true;
     std::optional<bool> italic;
+    bool italic_explicit = true;
     std::optional<bool> underline;
+    bool underline_explicit = true;
     std::optional<bool> strikeout;
+    bool strikeout_explicit = true;
     double scale = 100.0;
     bool scale_override = false;
     std::optional<WindowsFont> windows_font;
     bool auto_char_set = true;
+    std::uint8_t char_set = 0;
+    std::uint8_t out_precision = 0;
+    std::uint8_t clip_precision = 0;
+    std::uint8_t quality = 0;
+    std::uint8_t pitch_and_family = 0;
 
     friend bool operator==(const FontValue&, const FontValue&) = default;
 };
@@ -1307,6 +1318,23 @@ struct SpreadsheetDocumentColumn final {
     SpreadsheetDocumentFormat format;
     friend bool operator==(const SpreadsheetDocumentColumn&, const SpreadsheetDocumentColumn&) = default;
 };
+struct SpreadsheetDocumentColumnSet final {
+    UuidValue uuid;
+    std::uint32_t width{};
+    SpreadsheetDocumentFormat default_column_format;
+    std::vector<SpreadsheetDocumentColumn> columns;
+    friend bool operator==(const SpreadsheetDocumentColumnSet&, const SpreadsheetDocumentColumnSet&) = default;
+};
+struct SpreadsheetDocumentRowColumnSetRef final {
+    std::uint32_t row{};
+    UuidValue column_set_uuid;
+    friend bool operator==(const SpreadsheetDocumentRowColumnSetRef&, const SpreadsheetDocumentRowColumnSetRef&) = default;
+};
+struct SpreadsheetDocumentHorizontalPageBreak final {
+    std::int32_t position{};
+    std::optional<UuidValue> column_set_uuid;
+    friend bool operator==(const SpreadsheetDocumentHorizontalPageBreak&, const SpreadsheetDocumentHorizontalPageBreak&) = default;
+};
 struct SpreadsheetDocumentCellValue final {
     TypeDomainPatternValue type;
     PropertyValue value;
@@ -1440,6 +1468,10 @@ struct SpreadsheetDocumentFieldPayload final
     std::vector<SpreadsheetDocumentCell> cells;
     std::vector<SpreadsheetDocumentRow> rows;
     std::vector<SpreadsheetDocumentColumn> columns;
+    std::vector<SpreadsheetDocumentColumnSet> column_sets;
+    std::vector<SpreadsheetDocumentRowColumnSetRef> row_column_set_refs;
+    std::vector<std::int32_t> vertical_page_breaks;
+    std::vector<SpreadsheetDocumentHorizontalPageBreak> horizontal_page_breaks;
     SpreadsheetDocumentFormat default_format;
     SpreadsheetDocumentFormat default_column_format;
     std::optional<std::uint32_t> height;

@@ -763,6 +763,12 @@ void append_value_types(std::string& output) {
     <xs:attribute name="kind" type="FontKindType" use="required"/>
     <xs:attribute name="windowsFont" type="WindowsFontType" use="optional"/>
     <xs:attribute name="faceName" type="xs:string" use="optional"/>
+    <xs:attribute name="faceNameExplicit" type="xs:boolean" use="optional" default="true"/>
+    <xs:attribute name="heightExplicit" type="xs:boolean" use="optional" default="true"/>
+    <xs:attribute name="boldExplicit" type="xs:boolean" use="optional" default="true"/>
+    <xs:attribute name="italicExplicit" type="xs:boolean" use="optional" default="true"/>
+    <xs:attribute name="underlineExplicit" type="xs:boolean" use="optional" default="true"/>
+    <xs:attribute name="strikeoutExplicit" type="xs:boolean" use="optional" default="true"/>
     <xs:attribute name="height" type="xs:double" use="optional"/>
     <xs:attribute name="bold" type="xs:boolean" use="optional"/>
     <xs:attribute name="italic" type="xs:boolean" use="optional"/>
@@ -771,6 +777,11 @@ void append_value_types(std::string& output) {
     <xs:attribute name="scale" type="xs:double" use="optional"/>
     <xs:attribute name="scaleOverride" type="xs:boolean" use="optional"/>
     <xs:attribute name="autoCharSet" type="xs:boolean" use="optional" default="true"/>
+    <xs:attribute name="charSet" type="xs:unsignedByte" use="optional"/>
+    <xs:attribute name="outPrecision" type="xs:unsignedByte" use="optional"/>
+    <xs:attribute name="clipPrecision" type="xs:unsignedByte" use="optional"/>
+    <xs:attribute name="quality" type="xs:unsignedByte" use="optional"/>
+    <xs:attribute name="pitchAndFamily" type="xs:unsignedByte" use="optional"/>
     <xs:attribute name="styleName" type="NonEmptyTokenType" use="optional"/>
     <xs:attribute name="styleObjectId" type="xs:long" use="optional"/>
     <xs:attribute name="styleUuid" type="UuidValueType" use="optional"/>
@@ -1411,7 +1422,11 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   <xs:complexType name="SpreadsheetDocumentCellType"><xs:sequence><xs:choice><xs:sequence><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="DetailParameter" type="xs:string" minOccurs="0"/></xs:sequence><xs:sequence><xs:element name="ContainsValue" type="xs:boolean" fixed="true"/><xs:element name="ValueType" type="TypeDomainValueType"/><xs:element name="Value" type="xs:string" minOccurs="0"/><xs:element name="Control" type="SpreadsheetDocumentCellControlType" minOccurs="0"/><xs:element name="DetailParameter" type="xs:string" minOccurs="0"/></xs:sequence><xs:element name="DetailParameter" type="xs:string"/></xs:choice><xs:element name="Format" type="SpreadsheetDocumentFormatType" minOccurs="0"/></xs:sequence><xs:attribute name="row" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="column" type="SpreadsheetCoordinateType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetLanguageInfoType"><xs:attribute name="id" type="xs:string" use="required"/><xs:attribute name="code" type="xs:string" use="required"/><xs:attribute name="description" type="xs:string"/></xs:complexType>
   <xs:complexType name="SpreadsheetLanguageSettingsType"><xs:sequence><xs:element name="Language" type="SpreadsheetLanguageInfoType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="currentLanguage" type="xs:string" use="required"/><xs:attribute name="defaultLanguage" type="xs:string" use="required"/></xs:complexType>
-  <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentColumnSetType"><xs:sequence><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="uuid" type="UuidValueType" use="required"/><xs:attribute name="width" type="xs:unsignedInt" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentRowColumnSetRefType"><xs:attribute name="row" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="columnSetUuid" type="UuidValueType" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentVerticalPageBreakType"><xs:attribute name="position" type="xs:int" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentHorizontalPageBreakType"><xs:attribute name="position" type="xs:int" use="required"/><xs:attribute name="columnSetUuid" type="UuidValueType"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
 )XSD";
 

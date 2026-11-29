@@ -494,6 +494,8 @@ void test_font() {
             "every Font kind must preserve disabled automatic character set selection");
         auto legacy = modern;
         legacy[1] = '7';
+        if (value.kind == model::FontKind::absolute)
+            legacy.erase(legacy.size() - 3, 2);
         expect(codec::decode_font(legacy) == value, "Font7 must preserve autoCharSet independently from scale");
         legacy[1] = '6';
         const auto scale = legacy.rfind(",100");
@@ -538,7 +540,7 @@ void test_font() {
              std::pair{"{6,3,1,\"Arial\",1}", "{8,3,1,\"Arial\",1,100}"},
              std::pair{"{6,3,6,80,700,1}", "{8,3,6,80,700,1,100}"},
              std::pair{"{6,2,4,{-20},700,1}", "{8,2,4,{-20},700,1,100}"},
-             std::pair{"{6,0,63,200,0,0,0,700,0,0,0,0,0,0,0,0,\"Arial\",1,0}",
+             std::pair{"{6,0,63,200,0,0,0,700,0,0,0,0,0,0,0,0,\"Arial\",1}",
                        "{8,0,63,200,0,0,0,700,0,0,0,0,0,0,0,0,\"Arial\",1,100,0}"}}) {
         const auto value = codec::decode_font(legacy);
         expect(value == codec::decode_font(modern) && codec::encode_font(value) == modern &&
@@ -564,6 +566,8 @@ void test_font() {
         const auto modern = codec::encode_font(value);
         auto intermediate = modern;
         intermediate[1] = '7';
+        if (value.kind == model::FontKind::absolute)
+            intermediate.erase(intermediate.size() - 3, 2);
         const auto decoded = codec::decode_font(intermediate);
         expect(decoded == value && codec::encode_font(decoded) == modern,
             "native-confirmed Font7 payload must preserve typed properties and write Font8");
@@ -641,12 +645,10 @@ void test_font() {
     expect_rejected(
         [] { static_cast<void>(codec::decode_font("{8,0,1024,0,0,0,0,400,0,0,0,0,0,0,0,0,\"Arial\",1,100,0}")); },
         "unknown Font presence flags must be rejected");
-    expect_rejected(
-        [] { static_cast<void>(codec::decode_font("{8,0,0,0,0,0,0,400,0,0,0,0,0,0,0,0,\"\",1,100,0}")); },
-        "absolute Font without a faceName flag must be rejected");
-    expect_rejected(
-        [] { static_cast<void>(codec::decode_font("{8,0,1,0,0,0,0,400,0,0,0,0,0,0,0,0,\"\",1,100,0}")); },
-        "flagged empty absolute Font faceName must be rejected");
+    for (const auto raw : {"{8,0,0,0,0,0,0,400,0,0,0,0,0,0,0,0,\"\",1,100,0}",
+                           "{8,0,1,0,0,0,0,400,0,0,0,0,0,0,0,0,\"\",1,100,0}"})
+        expect(codec::encode_font(codec::decode_font(raw)) == raw,
+            "absolute Font must preserve an empty FaceName and its independent explicit marker");
     expect_rejected(
         [] { static_cast<void>(codec::decode_font("{8,0,3,2147483648,0,0,0,400,0,0,0,0,0,0,0,0,\"Arial\",1,100,0}")); },
         "Font height above signed 32-bit range must be rejected");
@@ -677,8 +679,8 @@ void test_font() {
         "Windows font without a named selector must be rejected");
     model::FontValue no_face;
     no_face.kind = model::FontKind::absolute;
-    expect_rejected([&] { static_cast<void>(codec::encode_font(no_face)); },
-        "absolute Font without faceName must not invent storage values");
+    expect(codec::decode_font(codec::encode_font(no_face)) == no_face,
+        "absolute Font without FaceName uses the platform's empty stored value");
     model::FontValue fractional_height;
     fractional_height.kind = model::FontKind::absolute;
     fractional_height.face_name = "Arial";
@@ -1021,20 +1023,54 @@ void test_native_absolute_font_hints() {
     expected.kind = model::FontKind::absolute;
     expected.face_name = "Arial"; expected.height = 11; expected.bold = true;
     expected.italic = false; expected.underline = true; expected.strikeout = false;
+    expected.pitch_and_family = 34;
     expected.scale_override = true;
     expect(font == expected && codec::encode_font(font) ==
-               "{8,0,575,110,0,0,0,700,0,1,0,0,0,0,0,0,\"Arial\",1,100,0}" &&
+               "{8,0,575,110,0,0,0,700,0,1,0,0,0,0,0,34,\"Arial\",1,100,0}" &&
                codec::decode_font(codec::encode_font(font)) == expected,
-        "native Font959 must preserve named semantics while normalizing zero overrides and pitch/family hints");
+        "native Font959 must preserve named semantics while normalizing zero override flags");
     for (const auto& [invalid, field] : {
              std::pair{"{8,0,959,110,0,1,0,700,0,1,0,0,0,0,0,34,\"Arial\",1,100,0}", "escapement"},
              {"{8,0,959,110,0,0,0,700,0,1,0,0,0,0,0,34,\"Arial\",1,100,1}", "lineHeight"},
-             {"{8,0,959,110,0,0,0,700,0,1,0,0,0,0,0,256,\"Arial\",1,100,0}", "pitch and family"}}) {
+             {"{8,0,959,110,0,0,0,700,0,1,0,0,0,0,0,256,\"Arial\",1,100,0}", "PitchAndFamily"}}) {
         bool rejected = false;
         try { (void)codec::decode_font(invalid); }
         catch (const std::runtime_error& error) { rejected = std::string_view(error.what()).find(field) != std::string_view::npos; }
         expect(rejected, "Font must identify unsupported escapement/lineHeight or overflowing pitch/family precisely");
     }
+}
+
+void test_absolute_font_values_without_explicit_flags() {
+    const std::string raw = "{8,0,0,110,0,0,0,700,1,1,1,204,3,2,1,34,\"Synthetic\",1,100,0}";
+    const auto font = codec::decode_font(raw);
+    expect(font.face_name == std::optional<std::string>{"Synthetic"} && !font.face_name_explicit &&
+               font.height == std::optional<double>{11.0} && !font.height_explicit &&
+               font.bold == std::optional<bool>{true} && !font.bold_explicit &&
+               font.italic == std::optional<bool>{true} && !font.italic_explicit &&
+               font.underline == std::optional<bool>{true} && !font.underline_explicit &&
+               font.strikeout == std::optional<bool>{true} && !font.strikeout_explicit &&
+               codec::encode_font(font) == raw,
+        "absolute Font values survive independently from all six explicit flags");
+    auto explicit_font = font;
+    explicit_font.face_name_explicit = true;
+    explicit_font.height_explicit = true;
+    explicit_font.bold_explicit = true;
+    explicit_font.italic_explicit = true;
+    explicit_font.underline_explicit = true;
+    explicit_font.strikeout_explicit = true;
+    expect(codec::encode_font(explicit_font) ==
+               "{8,0,63,110,0,0,0,700,1,1,1,204,3,2,1,34,\"Synthetic\",1,100,0}" &&
+               codec::decode_font(codec::encode_font(explicit_font)) == explicit_font,
+        "all six explicit flags rebuild without altering their LOGFONT values");
+    auto invalid = font;
+    invalid.height = 0.0;
+    expect_rejected([&] { (void)codec::encode_font(invalid); },
+        "nonexplicit default Height must be canonicalized as absence");
+    model::FontValue automatic;
+    automatic.bold = true;
+    automatic.bold_explicit = false;
+    expect_rejected([&] { (void)codec::encode_font(automatic); },
+        "nonabsolute Font cannot carry independent explicit flags");
 }
 
 void test_platform_date_codec() {
@@ -1135,6 +1171,7 @@ int main() {
         test_spreadsheet_format_enums();
         test_spreadsheet_format_rejections();
         test_native_absolute_font_hints();
+        test_absolute_font_values_without_explicit_flags();
         test_platform_date_codec();
         test_canonical_decimal();
         test_compact_platform_decimal();

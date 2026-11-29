@@ -1024,8 +1024,9 @@ constexpr std::array<std::string_view, 5> windows_font_names{
 
 model::FontValue parse_font(xmlNodePtr node) {
     static constexpr std::string_view allowed_attributes[] = {
-        "kind", "styleName", "styleObjectId", "styleUuid", "faceName", "height",
-        "bold", "italic", "underline", "strikeout", "scale", "scaleOverride", "windowsFont", "autoCharSet"};
+        "kind", "styleName", "styleObjectId", "styleUuid", "faceName", "faceNameExplicit", "height", "heightExplicit",
+        "bold", "boldExplicit", "italic", "italicExplicit", "underline", "underlineExplicit", "strikeout", "strikeoutExplicit", "scale", "scaleOverride", "windowsFont", "autoCharSet",
+        "charSet", "outPrecision", "clipPrecision", "quality", "pitchAndFamily"};
     for (xmlAttrPtr attribute = node->properties; attribute != nullptr; attribute = attribute->next) {
         const std::string_view name(reinterpret_cast<const char*>(attribute->name));
         if (std::ranges::find(allowed_attributes, name) == std::end(allowed_attributes)) {
@@ -1045,18 +1046,30 @@ model::FontValue parse_font(xmlNodePtr node) {
     if (auto face_name = optional_attribute(node, "faceName")) {
         value.face_name = std::move(*face_name);
     }
+    if (auto explicit_name = optional_attribute(node, "faceNameExplicit"))
+        value.face_name_explicit = parse_boolean(*explicit_name, node, "faceNameExplicit");
+    if (auto explicit_value = optional_attribute(node, "heightExplicit"))
+        value.height_explicit = parse_boolean(*explicit_value, node, "heightExplicit");
     if (auto height = optional_attribute(node, "height")) {
         value.height = parse_double(*height, node, "height", {});
     }
+    if (auto explicit_value = optional_attribute(node, "boldExplicit"))
+        value.bold_explicit = parse_boolean(*explicit_value, node, "boldExplicit");
     if (auto bold = optional_attribute(node, "bold")) {
         value.bold = parse_boolean(*bold, node, "bold");
     }
+    if (auto explicit_value = optional_attribute(node, "italicExplicit"))
+        value.italic_explicit = parse_boolean(*explicit_value, node, "italicExplicit");
     if (auto italic = optional_attribute(node, "italic")) {
         value.italic = parse_boolean(*italic, node, "italic");
     }
+    if (auto explicit_value = optional_attribute(node, "underlineExplicit"))
+        value.underline_explicit = parse_boolean(*explicit_value, node, "underlineExplicit");
     if (auto underline = optional_attribute(node, "underline")) {
         value.underline = parse_boolean(*underline, node, "underline");
     }
+    if (auto explicit_value = optional_attribute(node, "strikeoutExplicit"))
+        value.strikeout_explicit = parse_boolean(*explicit_value, node, "strikeoutExplicit");
     if (auto strikeout = optional_attribute(node, "strikeout")) {
         value.strikeout = parse_boolean(*strikeout, node, "strikeout");
     }
@@ -1069,6 +1082,19 @@ model::FontValue parse_font(xmlNodePtr node) {
     if (auto auto_char_set = optional_attribute(node, "autoCharSet")) {
         value.auto_char_set = parse_boolean(*auto_char_set, node, "autoCharSet");
     }
+    const auto parse_byte = [&](std::string_view name) {
+        const auto attribute = optional_attribute(node, name);
+        if (!attribute) return std::uint8_t{};
+        const auto number = parse_integer<std::uint16_t>(*attribute, node, name);
+        if (number > 255U)
+            fail("OOF2003", node, {}, std::string(name), "unsigned byte", *attribute, "Font byte property exceeds its range");
+        return static_cast<std::uint8_t>(number);
+    };
+    value.char_set = parse_byte("charSet");
+    value.out_precision = parse_byte("outPrecision");
+    value.clip_precision = parse_byte("clipPrecision");
+    value.quality = parse_byte("quality");
+    value.pitch_and_family = parse_byte("pitchAndFamily");
     const bool has_style = !std::holds_alternative<std::monostate>(value.style);
     if ((value.kind == model::FontKind::windows_font) != value.windows_font.has_value())
         fail("OOF2003", node, {}, "windowsFont", "selector required only for Windows font", "invalid selector", "Windows font selector is inconsistent");
@@ -2816,16 +2842,16 @@ private:
                         std::string_view allowed;
                         switch (property->value_codec) {
                             case mm::ValueCodec::color: allowed = "|kind|red|green|blue|alpha|styleName|styleObjectId|styleUuid|"; break;
-                            case mm::ValueCodec::font: allowed = "|kind|styleName|styleObjectId|styleUuid|faceName|height|bold|italic|underline|strikeout|scale|scaleOverride|windowsFont|autoCharSet|"; break;
                             case mm::ValueCodec::line: allowed = "|type|member|width|gap|"; break;
                             case mm::ValueCodec::border: allowed = "|kind|borderType|width|styleName|styleObjectId|styleUuid|"; break;
                             case mm::ValueCodec::enumeration: allowed = "|type|member|"; break;
                             case mm::ValueCodec::picture: allowed = "|standardName|commonPicture|transparent|transparentX|transparentY|"; break;
                             default: break;
                         }
+                        const bool font = property->value_codec == mm::ValueCodec::font;
                         for (xmlAttrPtr attribute = property_node->properties; attribute; attribute = attribute->next) {
                             const std::string attribute_name(reinterpret_cast<const char*>(attribute->name));
-                            if (attribute->ns != nullptr || allowed.find("|" + attribute_name + "|") == std::string_view::npos)
+                            if (attribute->ns != nullptr || (!font && allowed.find("|" + attribute_name + "|") == std::string_view::npos))
                                 fail("OOF2003", property_node, id_text, name, "named property attributes", attribute_name, "Unsupported spreadsheet format attribute");
                         }
                         const bool nested = property->value_codec == mm::ValueCodec::localized_string ||
@@ -2841,7 +2867,7 @@ private:
                                         fail("OOF2003", item, id_text, name, "plain localized text", "nested content", "Unsupported localized spreadsheet format content");
                                 }
                         } else if (!element_children(property_node).empty() ||
-                            (!allowed.empty() && property->value_codec != mm::ValueCodec::picture && !trim_ascii(node_text(property_node)).empty()))
+                            ((font || !allowed.empty()) && property->value_codec != mm::ValueCodec::picture && !trim_ascii(node_text(property_node)).empty()))
                             fail("OOF2003", property_node, id_text, name, "typed property content", "nested or mixed content", "Unsupported spreadsheet format content");
                         format.properties.set_explicit(property->id,
                             parse_property_value(property_node, property->value_codec, id_text, typed_budget_));
@@ -2849,16 +2875,20 @@ private:
                     return format;
                 };
                 std::set<std::pair<std::uint32_t, std::uint32_t>> coordinates;
-                std::set<std::uint32_t> row_indices, column_indices;
+                std::set<std::uint32_t> row_indices, column_indices, binding_rows;
+                std::set<std::string> column_set_ids;
                 bool language_settings_seen = false;
                 bool default_format_seen = false, default_column_format_seen = false;
                 unsigned document_stage = 0;
                 for (xmlNodePtr cell_node : element_children(child)) {
                     const auto item_name = node_name(cell_node);
                     const unsigned item_stage = item_name == "LanguageSettings" ? 0 : item_name == "DefaultFormat" ? 1 :
-                        item_name == "DefaultColumnFormat" ? 2 : item_name == "Row" ? 3 : item_name == "Column" ? 4 : item_name == "Cell" ? 5 : 6;
-                    if (item_stage == 6 || item_stage < document_stage)
-                        fail("OOF2003", cell_node, id_text, item_name, "LanguageSettings, DefaultFormat, DefaultColumnFormat, Row, Column, Cell sequence", "unknown or out of order", "Invalid spreadsheet Document item");
+                        item_name == "DefaultColumnFormat" ? 2 : item_name == "Row" ? 3 : item_name == "Column" ? 4 :
+                        item_name == "ColumnSet" ? 5 : item_name == "RowColumnSetRef" ? 6 :
+                        item_name == "VerticalPageBreak" ? 7 : item_name == "HorizontalPageBreak" ? 8 :
+                        item_name == "Cell" ? 9 : 10;
+                    if (item_stage == 10 || item_stage < document_stage)
+                        fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
                     document_stage = item_stage;
                     if (item_name == "LanguageSettings") {
                         if (language_settings_seen)
@@ -2916,6 +2946,84 @@ private:
                         auto format = parse_format(children.front());
                         if (item_name == "Row") spreadsheet.rows.push_back({index, std::move(format)});
                         else spreadsheet.columns.push_back({index, std::move(format)});
+                        continue;
+                    }
+                    if (item_name == "ColumnSet") {
+                        for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                            if (attribute->ns != nullptr || (name != "uuid" && name != "width"))
+                                fail("OOF2003", cell_node, id_text, item_name, "uuid and width attributes", std::string(name),
+                                    "Unsupported Spreadsheet ColumnSet attribute");
+                        }
+                        const auto uuid = canonical_uuid(required_attribute(cell_node, "uuid", id_text));
+                        const auto set_width = parse_integer<std::uint32_t>(required_attribute(cell_node, "width", id_text), cell_node, "width", id_text);
+                        if (!nonzero_uuid(uuid) || !column_set_ids.insert(uuid).second)
+                            fail("OOF2003", cell_node, id_text, item_name, "unique nonzero UUID", "invalid", "Invalid Spreadsheet ColumnSet identity");
+                        model::SpreadsheetDocumentColumnSet set{model::UuidValue{uuid}, set_width, {}, {}};
+                        bool default_seen = false;
+                        std::set<std::uint32_t> indices;
+                        for (xmlNodePtr entry : element_children(cell_node)) {
+                            const auto entry_name = node_name(entry);
+                            if (entry_name == "DefaultColumnFormat" && !default_seen && set.columns.empty()) {
+                                set.default_column_format = parse_format(entry);
+                                default_seen = true;
+                            } else if (entry_name == "Column" && default_seen) {
+                                require_typed_container(entry, id_text, "index");
+                                const auto index = parse_integer<std::uint32_t>(required_attribute(entry, "index", id_text), entry, "index", id_text);
+                                if (index == 0 || !indices.insert(index).second)
+                                    fail("OOF2003", entry, id_text, "index", "unique positive column index", "invalid", "Invalid ColumnSet column index");
+                                const auto children = element_children(entry);
+                                if (children.size() != 1 || node_name(children.front()) != "Format")
+                                    fail("OOF2003", entry, id_text, entry_name, "one Format child", "invalid", "ColumnSet Column requires Format");
+                                set.columns.push_back({index, parse_format(children.front())});
+                            } else fail("OOF2003", entry, id_text, entry_name, "DefaultColumnFormat followed by Column", "unknown or out of order", "Invalid ColumnSet item");
+                        }
+                        if (!default_seen)
+                            fail("OOF2003", cell_node, id_text, item_name, "DefaultColumnFormat", "missing", "ColumnSet requires DefaultColumnFormat");
+                        std::ranges::sort(set.columns, {}, &model::SpreadsheetDocumentColumn::index);
+                        spreadsheet.column_sets.push_back(std::move(set));
+                        continue;
+                    }
+                    if (item_name == "RowColumnSetRef") {
+                        for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                            if (attribute->ns != nullptr || (name != "row" && name != "columnSetUuid"))
+                                fail("OOF2003", cell_node, id_text, item_name, "row and columnSetUuid attributes", std::string(name),
+                                    "Unsupported Spreadsheet RowColumnSetRef attribute");
+                        }
+                        if (!element_children(cell_node).empty() || !trim_ascii(node_text(cell_node)).empty())
+                            fail("OOF2003", cell_node, id_text, item_name, "attributes only", "content", "RowColumnSetRef cannot contain content");
+                        const auto row = parse_integer<std::uint32_t>(required_attribute(cell_node, "row", id_text), cell_node, "row", id_text);
+                        const auto uuid = canonical_uuid(required_attribute(cell_node, "columnSetUuid", id_text));
+                        if (row == 0 || !binding_rows.insert(row).second || !column_set_ids.contains(uuid))
+                            fail("OOF2003", cell_node, id_text, item_name, "unique positive row and existing ColumnSet UUID", "invalid", "Invalid RowColumnSetRef");
+                        spreadsheet.row_column_set_refs.push_back({row, model::UuidValue{uuid}});
+                        continue;
+                    }
+                    if (item_name == "HorizontalPageBreak" || item_name == "VerticalPageBreak") {
+                        const bool horizontal = item_name == "HorizontalPageBreak";
+                        for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                            if (attribute->ns || (name != "position" && (!horizontal || name != "columnSetUuid")))
+                                fail("OOF2003", cell_node, id_text, item_name, "named page break attributes", std::string(name),
+                                    "Unsupported Spreadsheet page break attribute");
+                        }
+                        if (!element_children(cell_node).empty() || !trim_ascii(node_text(cell_node)).empty())
+                            fail("OOF2003", cell_node, id_text, item_name, "attributes only", "content", "Page break cannot contain content");
+                        const auto position = parse_integer<std::int32_t>(required_attribute(cell_node, "position", id_text),
+                            cell_node, "position", id_text);
+                        if (!horizontal) {
+                            spreadsheet.vertical_page_breaks.push_back(position);
+                        } else {
+                            std::optional<model::UuidValue> uuid;
+                            if (const auto reference = optional_attribute(cell_node, "columnSetUuid")) {
+                                uuid = model::UuidValue{canonical_uuid(*reference)};
+                                if (!column_set_ids.contains(uuid->canonical))
+                                    fail("OOF2003", cell_node, id_text, item_name, "existing ColumnSet UUID", "unknown reference",
+                                        "HorizontalPageBreak references an unknown column set");
+                            }
+                            spreadsheet.horizontal_page_breaks.push_back({position, std::move(uuid)});
+                        }
                         continue;
                     }
                     for (xmlAttrPtr attr = cell_node->properties; attr != nullptr; attr = attr->next) {
@@ -3093,6 +3201,7 @@ private:
                 }
                 std::ranges::sort(spreadsheet.rows, {}, &model::SpreadsheetDocumentRow::index);
                 std::ranges::sort(spreadsheet.columns, {}, &model::SpreadsheetDocumentColumn::index);
+                std::ranges::sort(spreadsheet.row_column_set_refs, {}, &model::SpreadsheetDocumentRowColumnSetRef::row);
                 std::sort(cells.begin(), cells.end(), [](const auto& left, const auto& right) {
                     return std::tie(left.row, left.column) < std::tie(right.row, right.column);
                 });
@@ -4508,6 +4617,12 @@ private:
         try { (void)storage::value_codec::encode_font(value); }
         catch (const std::exception& error) { serialization_fail(std::string(object_id), std::string(name), "supported Font", {}, error.what()); }
         if (value.face_name) attributes.emplace_back("faceName", *value.face_name);
+        if (!value.face_name_explicit) attributes.emplace_back("faceNameExplicit", "false");
+        if (!value.height_explicit) attributes.emplace_back("heightExplicit", "false");
+        if (!value.bold_explicit) attributes.emplace_back("boldExplicit", "false");
+        if (!value.italic_explicit) attributes.emplace_back("italicExplicit", "false");
+        if (!value.underline_explicit) attributes.emplace_back("underlineExplicit", "false");
+        if (!value.strikeout_explicit) attributes.emplace_back("strikeoutExplicit", "false");
         if (value.height) {
             if (!std::isfinite(*value.height)) {
                 serialization_fail(std::string(object_id), std::string(name), "finite height", "non-finite", "Font height is not finite");
@@ -4526,6 +4641,11 @@ private:
         }
         if (value.scale_override) attributes.emplace_back("scaleOverride", "true");
         if (!value.auto_char_set) attributes.emplace_back("autoCharSet", "false");
+        if (value.char_set) attributes.emplace_back("charSet", std::to_string(value.char_set));
+        if (value.out_precision) attributes.emplace_back("outPrecision", std::to_string(value.out_precision));
+        if (value.clip_precision) attributes.emplace_back("clipPrecision", std::to_string(value.clip_precision));
+        if (value.quality) attributes.emplace_back("quality", std::to_string(value.quality));
+        if (value.pitch_and_family) attributes.emplace_back("pitchAndFamily", std::to_string(value.pitch_and_family));
         writer_.empty(name, attributes);
     }
 
@@ -5787,7 +5907,9 @@ private:
         write_position(control.position, id);
         if (const auto* spreadsheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload);
             spreadsheet != nullptr && (!spreadsheet->cells.empty() || !spreadsheet->rows.empty() ||
-                !spreadsheet->columns.empty() || spreadsheet->default_format.properties.size() != 0 ||
+                !spreadsheet->columns.empty() || !spreadsheet->column_sets.empty() ||
+                !spreadsheet->row_column_set_refs.empty() || !spreadsheet->horizontal_page_breaks.empty() ||
+                !spreadsheet->vertical_page_breaks.empty() || spreadsheet->default_format.properties.size() != 0 ||
                 spreadsheet->default_column_format.properties.size() != 0 || spreadsheet->height || spreadsheet->width ||
                 spreadsheet->language_settings != model::SpreadsheetLanguageSettings{})) {
             const auto write_format = [&](std::string_view name, const model::SpreadsheetDocumentFormat& format) {
@@ -5827,6 +5949,23 @@ private:
             };
             write_indexed_formats("Row", spreadsheet->rows);
             write_indexed_formats("Column", spreadsheet->columns);
+            for (const auto& set : spreadsheet->column_sets) {
+                writer_.open("ColumnSet", {{"uuid", canonical_uuid(set.uuid.canonical)}, {"width", std::to_string(set.width)}});
+                write_format("DefaultColumnFormat", set.default_column_format);
+                write_indexed_formats("Column", set.columns);
+                writer_.close("ColumnSet");
+            }
+            for (const auto& binding : spreadsheet->row_column_set_refs)
+                writer_.empty("RowColumnSetRef", {{"row", std::to_string(binding.row)},
+                    {"columnSetUuid", canonical_uuid(binding.column_set_uuid.canonical)}});
+            for (const auto position : spreadsheet->vertical_page_breaks)
+                writer_.empty("VerticalPageBreak", {{"position", std::to_string(position)}});
+            for (const auto& page_break : spreadsheet->horizontal_page_breaks) {
+                XmlAttributes break_attributes{{"position", std::to_string(page_break.position)}};
+                if (page_break.column_set_uuid)
+                    break_attributes.emplace_back("columnSetUuid", canonical_uuid(page_break.column_set_uuid->canonical));
+                writer_.empty("HorizontalPageBreak", break_attributes);
+            }
             for (const auto& cell : spreadsheet->cells) {
                 writer_.open("Cell", {{"row", std::to_string(cell.row)}, {"column", std::to_string(cell.column)}});
                 if (!cell.typed_value.has_value() && cell.text_present) {

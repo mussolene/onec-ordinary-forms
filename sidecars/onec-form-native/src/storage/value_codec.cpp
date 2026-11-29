@@ -126,12 +126,13 @@ struct FontLayout {
     std::uint32_t version;
     bool has_scale;
     bool scale_override_allowed;
+    bool has_line_height;
 };
 
 constexpr std::array font_layouts{
-    FontLayout{6, false, false},
-    FontLayout{7, true, false},
-    FontLayout{8, true, true},
+    FontLayout{6, false, false, false},
+    FontLayout{7, true, false, false},
+    FontLayout{8, true, true, true},
 };
 
 constexpr std::uint32_t localized_string_version = 1;
@@ -721,6 +722,21 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
     const std::uint32_t kind = font_kind_code(value.kind);
     if (value.kind != model::FontKind::windows_font && value.windows_font)
         throw std::runtime_error("Windows font selector belongs only to Windows fonts");
+    if (value.kind != model::FontKind::absolute &&
+        (value.char_set || value.out_precision || value.clip_precision || value.quality || value.pitch_and_family))
+        throw std::runtime_error("LOGFONT byte properties belong only to absolute Fonts");
+    if (value.kind != model::FontKind::absolute &&
+        (!value.face_name_explicit || !value.height_explicit || !value.bold_explicit ||
+         !value.italic_explicit || !value.underline_explicit || !value.strikeout_explicit))
+        throw std::runtime_error("Font explicit flags belong only to absolute Fonts");
+    if (value.kind == model::FontKind::absolute &&
+        ((!value.face_name_explicit && (!value.face_name || value.face_name->empty())) ||
+         (!value.height_explicit && (!value.height || *value.height == 0.0)) ||
+         (!value.bold_explicit && (!value.bold || !*value.bold)) ||
+         (!value.italic_explicit && (!value.italic || !*value.italic)) ||
+         (!value.underline_explicit && (!value.underline || !*value.underline)) ||
+         (!value.strikeout_explicit && (!value.strikeout || !*value.strikeout))))
+        throw std::runtime_error("Font nonexplicit override requires a nondefault absolute value");
     const auto scaled_integer = [](std::optional<double> number, double factor, std::string_view field) {
         if (!number) return std::uint32_t{};
         if (!std::isfinite(*number) || *number < 0 || *number * factor > std::numeric_limits<std::int32_t>::max())
@@ -732,12 +748,12 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
         return static_cast<std::uint32_t>(rounded);
     };
     std::uint32_t flags = 0;
-    if (value.face_name) flags |= 1U;
-    if (value.height) flags |= 2U;
-    if (value.bold) flags |= 4U;
-    if (value.italic) flags |= 8U;
-    if (value.underline) flags |= 16U;
-    if (value.strikeout) flags |= 32U;
+    if (value.face_name && (value.kind != model::FontKind::absolute || value.face_name_explicit)) flags |= 1U;
+    if (value.height && value.height_explicit) flags |= 2U;
+    if (value.bold && value.bold_explicit) flags |= 4U;
+    if (value.italic && value.italic_explicit) flags |= 8U;
+    if (value.underline && value.underline_explicit) flags |= 16U;
+    if (value.strikeout && value.strikeout_explicit) flags |= 32U;
     if (value.scale_override) flags |= 512U;
     const auto height = scaled_integer(value.height, 10.0, "height");
     const auto scale = scaled_integer(value.scale, 1.0, "scale");
@@ -785,10 +801,6 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
     if (has_style) {
         throw std::runtime_error("absolute Font cannot carry a style reference");
     }
-    if (!value.face_name || value.face_name->empty()) {
-        throw std::runtime_error("absolute Font requires a non-empty faceName");
-    }
-
     out.begin_list();
     out.write_uint32(8); out.write_uint32(kind); out.write_uint32(flags); out.write_uint32(height);
     out.write_uint32(0); out.write_uint32(0); out.write_uint32(0);
@@ -796,7 +808,9 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
     out.write_bool(value.italic.value_or(false));
     out.write_bool(value.underline.value_or(false));
     out.write_bool(value.strikeout.value_or(false));
-    out.write_uint32(0); out.write_uint32(0); out.write_uint32(0); out.write_uint32(0); out.write_uint32(0);
+    out.write_uint32(value.char_set); out.write_uint32(value.out_precision);
+    out.write_uint32(value.clip_precision); out.write_uint32(value.quality);
+    out.write_uint32(value.pitch_and_family);
     out.write_string(value.face_name.value_or(std::string{}));
     out.write_bool(value.auto_char_set); out.write_uint32(scale); out.write_uint32(0);
     out.end_list();
@@ -874,33 +888,52 @@ model::FontValue read_font(list_stream::ListInStream& in) {
     const bool italic = in.read_bool();
     const bool underline = in.read_bool();
     const bool strikeout = in.read_bool();
-    for (int i = 0; i < 4; ++i) if (in.read_uint32() != 0) throw std::runtime_error("Font reserved field is nonzero");
-    // Absolute Font equality excludes the LOGFONT pitch/family selection hint.
-    if (in.read_uint32() > 255U) throw std::runtime_error("Font pitch and family exceeds its byte storage range");
+    const auto read_byte = [&](std::string_view name) {
+        const auto number = in.read_uint32();
+        if (number > 255U) throw std::runtime_error("Font " + std::string(name) + " exceeds byte storage range");
+        return static_cast<std::uint8_t>(number);
+    };
+    value.char_set = read_byte("CharSet");
+    value.out_precision = read_byte("OutPrecision");
+    value.clip_precision = read_byte("ClipPrecision");
+    value.quality = read_byte("Quality");
+    value.pitch_and_family = read_byte("PitchAndFamily");
     const auto face_name = in.read_string();
     value.auto_char_set = in.read_bool();
     const auto scale = layout->has_scale ? in.read_uint32() : 100U;
     if (scale > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
         throw std::runtime_error("Font scale exceeds the supported signed 32-bit storage range");
     }
-    if (in.read_uint32() != 0) throw std::runtime_error("Font nonzero lineHeight is unsupported");
+    // Versions 6 and 7 omit line height. Also accept the zero trailer of
+    // an absolute font saved with an older marker and the default height.
+    if ((layout->has_line_height || in.has_next()) && in.read_uint32() != 0)
+        throw std::runtime_error("Font nonzero lineHeight is unsupported");
     if (in.has_next()) throw std::runtime_error("Font trailer is unsupported");
-    if ((flags & 1U) == 0 || face_name.empty()) {
-        throw std::runtime_error("absolute Font requires a non-empty faceName and its presence flag");
+    if ((flags & 1U) != 0 || !face_name.empty()) {
+        value.face_name = face_name;
+        value.face_name_explicit = (flags & 1U) != 0;
     }
-    value.face_name = face_name;
-    if ((flags & 2U) != 0) value.height = static_cast<double>(height) / 10.0;
-    else if (height != 0) throw std::runtime_error("Font height is present without its flag");
-    if ((flags & 4U) != 0) {
-        if (weight != 400 && weight != 700) throw std::runtime_error("Font weight is unsupported");
+    if ((flags & 2U) != 0 || height != 0) {
+        value.height = static_cast<double>(height) / 10.0;
+        value.height_explicit = (flags & 2U) != 0;
+    }
+    if (weight != 400 && weight != 700) throw std::runtime_error("Font weight is unsupported");
+    if ((flags & 4U) != 0 || weight != 400) {
         value.bold = weight == 700;
-    } else if (weight != 400) throw std::runtime_error("Font weight is present without its flag");
-    if ((flags & 8U) != 0) value.italic = italic;
-    else if (italic) throw std::runtime_error("Font italic is present without its flag");
-    if ((flags & 16U) != 0) value.underline = underline;
-    else if (underline) throw std::runtime_error("Font underline is present without its flag");
-    if ((flags & 32U) != 0) value.strikeout = strikeout;
-    else if (strikeout) throw std::runtime_error("Font strikeout is present without its flag");
+        value.bold_explicit = (flags & 4U) != 0;
+    }
+    if ((flags & 8U) != 0 || italic) {
+        value.italic = italic;
+        value.italic_explicit = (flags & 8U) != 0;
+    }
+    if ((flags & 16U) != 0 || underline) {
+        value.underline = underline;
+        value.underline_explicit = (flags & 16U) != 0;
+    }
+    if ((flags & 32U) != 0 || strikeout) {
+        value.strikeout = strikeout;
+        value.strikeout_explicit = (flags & 32U) != 0;
+    }
     value.scale = scale;
     value.scale_override = (flags & 512U) != 0;
     in.end_list();

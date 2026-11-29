@@ -1936,6 +1936,32 @@ void test_control_font_xml_round_trip() {
     expect(parsed_font && std::get<model::FontValue>(parsed_font->value) == font,
         "absolute CheckBox Font XML must round-trip as FontValue");
 
+    auto implicit_font = font;
+    implicit_font.face_name = "Synthetic";
+    implicit_font.height = 11;
+    implicit_font.italic = true;
+    implicit_font.underline = true;
+    implicit_font.strikeout = true;
+    implicit_font.face_name_explicit = false;
+    implicit_font.height_explicit = false;
+    implicit_font.bold_explicit = false;
+    implicit_font.italic_explicit = false;
+    implicit_font.underline_explicit = false;
+    implicit_font.strikeout_explicit = false;
+    const auto implicit_xml = source::serialize_form_xml(make_document(implicit_font));
+    expect(implicit_xml.ok() && implicit_xml.value().find("faceNameExplicit=\"false\"") != std::string::npos &&
+               implicit_xml.value().find("heightExplicit=\"false\"") != std::string::npos &&
+               implicit_xml.value().find("boldExplicit=\"false\"") != std::string::npos &&
+               implicit_xml.value().find("italicExplicit=\"false\"") != std::string::npos &&
+               implicit_xml.value().find("underlineExplicit=\"false\"") != std::string::npos &&
+               implicit_xml.value().find("strikeoutExplicit=\"false\"") != std::string::npos,
+        "absolute Font XML must expose all six named explicit states");
+    const auto implicit_parsed = implicit_xml.ok() ? source::parse_form_xml(implicit_xml.value()) : source::parse_form_xml("");
+    const auto* implicit_control = implicit_parsed.ok() ? implicit_parsed.value().find_control(model::ObjectId{2}) : nullptr;
+    const auto* implicit_property = implicit_control ? implicit_control->properties().find(model::PropertyId::from_name("Font")) : nullptr;
+    expect(implicit_property && std::get<model::FontValue>(implicit_property->value) == implicit_font,
+        "six absolute Font values and explicit states must survive named XML parse");
+
     model::FontValue composite_font;
     composite_font.kind = model::FontKind::style_reference;
     composite_font.style = model::CompositeIdValue{0,
