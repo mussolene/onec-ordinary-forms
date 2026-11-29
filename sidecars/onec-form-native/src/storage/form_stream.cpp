@@ -1942,8 +1942,34 @@ std::uint64_t default_selected_owner_id(const model::OrdinaryFormDocument& docum
 }
 
 std::uint64_t command_bar_collection_id(const model::OrdinaryFormDocument& document, std::uint64_t control_id) {
-    if (control_id != 4) return control_id;
-    std::uint64_t candidate = 5;
+    constexpr std::uint64_t form_command_collection_id = 4;
+    const auto addresses_bar = [control_id](const std::optional<model::StandardMenuAction>& action) {
+        return action && action->context == model::StandardMenuActionContext::command_bar &&
+            action->command_bar.id().value() == control_id;
+    };
+    const auto menu_addresses_bar = [&](const auto& self, const auto& items) -> bool {
+        return std::ranges::any_of(items, [&](const auto& item) {
+            return addresses_bar(item.standard_action) || self(self, item.buttons);
+        });
+    };
+    const auto& objects = document.collections();
+    const bool explicitly_addressed =
+        std::ranges::any_of(objects.events, [&](const auto& event) { return addresses_bar(event.standard_action); }) ||
+        std::ranges::any_of(objects.controls, [&](const auto& control) {
+            if (const auto* button = std::get_if<model::ButtonPayload>(&control.payload))
+                return menu_addresses_bar(menu_addresses_bar, button->buttons);
+            if (const auto* bar = std::get_if<model::CommandBarPayload>(&control.payload))
+                return menu_addresses_bar(menu_addresses_bar, bar->buttons) ||
+                    std::ranges::any_of(bar->command_sources, [&](const auto& source) {
+                        return menu_addresses_bar(menu_addresses_bar, source.buttons);
+                    });
+            return false;
+        });
+    // Designer uses the form command collection to populate automatic actions.
+    // A separate identity is needed only for individually addressed bars.
+    if (!explicitly_addressed) return form_command_collection_id;
+    if (control_id != form_command_collection_id) return control_id;
+    std::uint64_t candidate = form_command_collection_id + 1;
     while (document.find_control(model::ObjectId{candidate}) != nullptr) ++candidate;
     return candidate;
 }

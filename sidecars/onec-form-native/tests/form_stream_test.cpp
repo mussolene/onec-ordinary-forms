@@ -6457,7 +6457,7 @@ void test_command_bar_owner_pair_and_strict_profile() {
     document.add_control(std::move(command_bar));
 
     const auto encoded = form_stream::encode_document(document);
-    expect(encoded.ok(), encoded ? "CommandBar with owner and submenu ID 1 must encode" :
+    expect(encoded.ok(), encoded ? "CommandBar with a form command collection must encode" :
         encoded.diagnostics().front().message);
     const auto decoded = form_stream::decode_document(encoded.value(), "CommandBarOwnerPair");
     expect(decoded.ok(), decoded ? "CommandBar root pair and submenu pair must decode" :
@@ -6466,7 +6466,7 @@ void test_command_bar_owner_pair_and_strict_profile() {
     expect(control != nullptr && control->kind() == model::ControlKind::command_bar &&
         std::get<model::CommandBarPayload>(control->payload).buttons ==
             std::get<model::CommandBarPayload>(document.find_control(model::ObjectId{1})->payload).buttons,
-        "root (marker,1) and submenu (header owner,1) must remain separate groups");
+        "the form command collection and the submenu collection must remain separate");
     expect(!std::get<bool>(control->properties().find(model::PropertyId::from_name("Enabled"))->value) &&
         std::get<std::string>(control->properties().find(model::PropertyId::from_name("ToolTip"))->value) == "Run tools",
         "CommandBar named Enabled and ToolTip values must round-trip independently of Buttons");
@@ -6492,6 +6492,8 @@ void test_command_bar_owner_pair_and_strict_profile() {
     auto namespaced = encoded.value();
     auto& namespaced_properties = namespaced.items[1].items[2].items[2].items[1].items[2].items[1].items;
     auto& namespaced_menu = namespaced_properties[7].items;
+    expect(namespaced_properties[9].atom == "4",
+        "an ordinary CommandBar must use the native form command collection regardless of its control ID");
     auto& root = namespaced_menu[6 + std::stoul(namespaced_menu[4].atom)].items;
     expect(root[1].atom == namespaced_properties[8].atom && root[2].atom == namespaced_properties[9].atom,
         "the fixture must expose the complete referenced root collection pair");
@@ -24047,10 +24049,11 @@ void test_context_menu_named_reference_roundtrip() {
     auto separate_root = encoded.value();
     auto* bar_record = find_record_with_guid(separate_root, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
     auto& bar_properties = bar_record->items[2].items[1];
+    const auto original_collection_id = bar_properties.items[9].atom;
     bar_properties.items[9] = list_stream::ListValue::raw_atom("777");
     std::function<void(list_stream::ListValue&)> rename_root = [&](auto& value) {
         if (value.is_list && value.items.size() >= 5 && value.items[0].atom == "5" &&
-            value.items[1].atom == "b78f2e80-ec68-11d4-9dcf-0050bae2bc79" && value.items[2].atom == "2")
+            value.items[1].atom == "b78f2e80-ec68-11d4-9dcf-0050bae2bc79" && value.items[2].atom == original_collection_id)
             value.items[2] = list_stream::ListValue::raw_atom("777");
         for (auto& item : value.items) rename_root(item);
     };
