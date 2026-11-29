@@ -446,6 +446,16 @@ void test_unknown_logical_file_is_rejected() {
     const auto decoded = oof::load_form_bin(formbin::serialize_container(container));
     expect(!decoded, "unknown logical file must fail closed");
     expect(decoded.diagnostics().front().code == "OOF1202", "unknown logical file diagnostic mismatch");
+
+    for (auto& file : container.files) {
+        if (file.name == "module") file.payload = {0xff};
+        if (file.name == "form") file.payload = {'{'};
+    }
+    const auto report = oof::load_form_bin(formbin::serialize_container(container));
+    expect(!report && report.diagnostics().size() == 3 &&
+        report.diagnostics()[0].code == "OOF1202" && report.diagnostics()[1].code == "OOF1204" &&
+        report.diagnostics()[2].code == "OOF1203",
+        "container, module and form diagnostics must appear in one report");
 }
 
 void test_module_newlines_are_canonical_at_container_boundary() {

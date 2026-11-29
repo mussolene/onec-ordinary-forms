@@ -59,7 +59,7 @@ void expect_failure(
     std::string_view path,
     std::string_view message) {
     expect(!result, message);
-    expect(result.diagnostics().size() == 1, "storage failure must have one local diagnostic");
+    expect(!result.diagnostics().empty(), "storage failure must include the local diagnostic");
     if (result.diagnostics()[0].code != code) {
         throw std::runtime_error(
             "storage diagnostic code mismatch: expected " + std::string(code) +
@@ -3842,6 +3842,30 @@ void test_multiple_top_level_buttons_round_trip() {
         "OOF1114",
         "$/1/2/2/2/3/19",
         "Button geometry with an incorrect sibling index must be rejected");
+
+    auto multiple_problems = wrong_sibling_index;
+    auto& controls_with_problems = multiple_problems.items[1].items[2].items[2].items;
+    controls_with_problems[1].items[2].items[1].items[1] = list_stream::ListValue::raw_atom("99");
+    controls_with_problems[3].items[2].items[1].items[1] = list_stream::ListValue::raw_atom("98");
+    const auto rejected = form_stream::decode_document(multiple_problems, "Main");
+    expect(!rejected && rejected.diagnostics().size() == 3 &&
+        rejected.diagnostics()[0].path == "$/1/2/2/2/3/19" &&
+        rejected.diagnostics()[1].path == "$/1/2/2/1/2/1/1" &&
+        rejected.diagnostics()[2].path == "$/1/2/2/3/2/1/1",
+        "a bad position and two unsupported controls must be reported together");
+
+    auto damaged_header = encoded.value();
+    damaged_header.items[0] = list_stream::ListValue::raw_atom("0");
+    damaged_header.items[2] = list_stream::ListValue::raw_atom("0");
+    damaged_header.items[4] = list_stream::ListValue::raw_atom("0");
+    damaged_header.items[1].items[2].items[2].items[1].items[3] = list_stream::ListValue::raw_atom("0");
+    const auto header_report = form_stream::decode_document(damaged_header, "Main");
+    expect(!header_report && header_report.diagnostics().size() == 4 &&
+        header_report.diagnostics()[0].path == "$/0" &&
+        header_report.diagnostics()[1].path == "$/2" &&
+        header_report.diagnostics()[2].path == "$/4" &&
+        header_report.diagnostics()[3].path == "$/1/2/2/1/3",
+        "an unsupported header must leave independent sections and controls available for diagnosis");
 }
 
 void test_shared_action_metadata_policies_and_rejections() {

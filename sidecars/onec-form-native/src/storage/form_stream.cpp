@@ -7408,6 +7408,23 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     return {std::move(control), std::nullopt, geometry.incoming, std::nullopt, {}, std::move(named_events)};
 }
 
+struct CommandBarDefaultAction {
+    std::string owner;
+    std::uint64_t id;
+};
+
+constexpr std::string_view absent_command_bar_action = "9d0a2e40-b978-11d4-84b6-008048da06df";
+
+CommandBarDefaultAction decode_command_bar_default_action(const LV& properties, std::string_view path, bool secondary) {
+    const auto owner = uuid_atom(at(properties, 10, path), child_path(path, 10)).canonical;
+    const auto id = integer_atom<std::uint64_t>(at(properties, 11, path), child_path(path, 11));
+    if ((id == 0) != (owner == absent_command_bar_action) ||
+        (id != 0 && (secondary || owner == null_uuid)))
+        fail("OOF1122", std::string(path), "consistent default Action reference on primary CommandBar",
+            "inconsistent reference", "Unsupported DefaultButton context");
+    return {owner, id};
+}
+
 DecodedControl decode_command_bar(const LV& record, std::string_view path, const GeometryContext& context, model::ObjectId form_id,
     std::uint32_t selected_owner_id,
     Diagnostics& warnings, bool& reconstruction_complete) {
@@ -7476,13 +7493,9 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     require_raw_constant(properties.items[8], command_bar_root_marker, child_path(properties_path, 8));
     const auto root_group_id = integer_atom<std::uint64_t>(properties.items[9], child_path(properties_path, 9));
     const bool secondary = bool_atom(properties.items[5], child_path(properties_path, 5));
-    const auto default_owner = uuid_atom(properties.items[10], child_path(properties_path, 10)).canonical;
-    const auto default_id = integer_atom<std::uint64_t>(properties.items[11], child_path(properties_path, 11));
-    if ((default_id == 0) != (default_owner == "9d0a2e40-b978-11d4-84b6-008048da06df") ||
-        (default_id != 0 && (secondary || default_owner == null_uuid)))
-        fail("OOF1122", properties_path, "consistent default Action reference on primary CommandBar", "inconsistent reference", "Unsupported DefaultButton context");
+    const auto default_action = decode_command_bar_default_action(properties, properties_path, secondary);
     auto menu = decode_button_menu(properties.items[7], child_path(properties_path, 7), name, warnings, reconstruction_complete,
-        command_bar_root_marker, root_group_id, default_id, default_owner, model::ObjectId{raw_id});
+        command_bar_root_marker, root_group_id, default_action.id, default_action.owner, model::ObjectId{raw_id});
     // Платформа может оставить выбор действия панели после назначения другой кнопки.
     // Активный владелец определяется заголовком формы, а не сохраненной ссылкой панели.
     if (raw_id != selected_owner_id) {
@@ -7498,7 +7511,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     normalized.items[9] = raw(std::to_string(canonical_collection_id));
     // Designer relocates the selected action source UUID on load. The public model owns
     // the named action selection, not the transient source identity.
-    normalized.items[10] = raw("9d0a2e40-b978-11d4-84b6-008048da06df");
+    normalized.items[10] = raw(std::string(absent_command_bar_action));
     normalized.items[11] = raw("0");
     const auto expected = canonical_command_bar_properties(canonical_command_bar_base(common), {}, empty_document, raw_id,
         secondary, auto_fill, orientation, buttons_alignment);
@@ -15652,14 +15665,110 @@ Result<list_stream::ListValue> encode_attributes(const AttributesRecord& record)
     });
 }
 
+namespace {
+
+void append_storage_diagnostics(Diagnostics& target, const Diagnostics& source) {
+    for (const auto& item : source) {
+        if (std::ranges::none_of(target, [&](const auto& existing) {
+                return existing.code == item.code && existing.severity == item.severity &&
+                    existing.path == item.path && existing.object_id == item.object_id &&
+                    existing.property == item.property && existing.expected == item.expected &&
+                    existing.actual == item.actual && existing.message == item.message;
+            })) target.push_back(item);
+    }
+}
+
+void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
+    const auto inspect = [&](const auto& operation) {
+        const auto checked = capture_decode_failure<bool>([&] {
+            operation();
+            return true;
+        });
+        append_storage_diagnostics(diagnostics, checked.diagnostics());
+    };
+    inspect([&] {
+        append_storage_diagnostics(diagnostics, decode_attributes(at(payload, 2, "$")).diagnostics());
+    });
+    inspect([&] { (void)decode_form_events(at(payload, 4, "$"), "$/4"); });
+
+    const auto inspect_controls = [&](const auto& visit, const LV& table, std::string_view path,
+                                      const GeometryOwner& owner) -> void {
+        require_list(table, path);
+        for (std::size_t index = 1; index < table.items.size(); ++index) {
+            const auto& record = table.items[index];
+            const auto record_path = child_path(path, index);
+            inspect([&] {
+                const auto guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
+                const auto descriptors = model::metamodel::control_descriptors();
+                const auto descriptor = std::ranges::find(descriptors, guid, &model::metamodel::ControlDescriptor::guid);
+                if (descriptor == descriptors.end())
+                    fail("OOF1122", record_path, "supported leaf controls or Panel", guid, "Control payload is unsupported");
+                using Kind = model::ControlKind;
+                std::optional<GeometryContext> context;
+                inspect([&] {
+                    const auto slot = control_geometry_slot(guid);
+                    const auto geometry_path = child_path(record_path, slot);
+                    const auto& geometry = at(record, slot, record_path);
+                    std::size_t ordinal_slot = 0;
+                    const auto position = geometry_page_ordinal(geometry, geometry_path, ordinal_slot);
+                    context = GeometryContext{owner, position.page, position.ordinal};
+                    (void)decode_geometry(geometry, geometry_path, *context);
+                });
+                if (descriptor->kind == Kind::panel) {
+                    const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
+                    visit(visit, at(record, 5, record_path), child_path(record_path, 5),
+                        GeometryOwner{model::ControlRef{model::ObjectId{id}}});
+                } else if (descriptor->kind == Kind::command_bar) {
+                    const auto& info = at(record, 2, record_path);
+                    const auto properties_path = record_path + "/2/1";
+                    const auto& properties = at(info, 1, record_path + "/2");
+                    inspect([&] {
+                        require_raw_constant(at(properties, 8, properties_path), command_bar_root_marker,
+                            child_path(properties_path, 8));
+                    });
+                    inspect([&] {
+                        const auto secondary = bool_atom(at(properties, 5, properties_path), child_path(properties_path, 5));
+                        (void)decode_command_bar_default_action(properties, properties_path, secondary);
+                    });
+                    inspect([&] {
+                        Diagnostics warnings;
+                        bool complete = true;
+                        const auto root_id = integer_atom<std::uint64_t>(at(properties, 9, properties_path),
+                            child_path(properties_path, 9));
+                        const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
+                        const auto& metadata = at(record, 4, record_path);
+                        const auto name = string_atom(at(metadata, 1, record_path + "/4"), record_path + "/4/1");
+                        (void)decode_button_menu(at(properties, 7, properties_path), child_path(properties_path, 7),
+                            name, warnings, complete, command_bar_root_marker, root_id, 0, {}, model::ObjectId{id});
+                        append_storage_diagnostics(diagnostics, warnings);
+                    });
+                } else if (descriptor->kind == Kind::spreadsheet_document_field && context) {
+                    Diagnostics warnings;
+                    bool complete = true;
+                    (void)decode_spreadsheet_document_field(record, record_path, *context, warnings, complete);
+                    append_storage_diagnostics(diagnostics, warnings);
+                }
+            });
+        }
+    };
+    inspect([&] {
+        const auto& form = at(payload, 1, "$");
+        const auto& panel = at(form, 2, "$/1");
+        inspect_controls(inspect_controls, at(panel, 2, "$/1/2"), "$/1/2/2", FormGeometryOwner{});
+    });
+}
+
+}  // namespace
+
 Result<model::OrdinaryFormDocument> decode_document(
     const list_stream::ListValue& payload,
     std::string_view form_name,
     std::shared_ptr<const MetadataContext> metadata_context) {
     Diagnostics warnings;
+    Diagnostics control_errors;
     bool reconstruction_complete = true;
     auto decoded = capture_decode_failure<model::OrdinaryFormDocument>(
-        [&payload, form_name, &warnings, &reconstruction_complete, &metadata_context] {
+        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context] {
         std::size_t decoded_chart_collection_items = 0;
         const auto layout = probe_layout(payload);
         if (!layout) {
@@ -16068,285 +16177,296 @@ Result<model::OrdinaryFormDocument> decode_document(
         decode_child_table = [&](const LV& child_table, std::vector<model::Page>& pages,
                                  GeometryOwner owner,
                                  const std::vector<std::uint32_t>& default_controls, std::string_view path) {
+            const auto errors_at_entry = control_errors.size();
             require_list(child_table, path);
             if (child_table.items.empty()) fail("OOF1103", child_path(path, 0), "control count", "missing", "Control table has no count");
-            const auto count = integer_atom<std::uint32_t>(child_table.items[0], child_path(path, 0));
-            if (child_table.items.size() != static_cast<std::size_t>(count) + 1) {
-                fail("OOF1102", std::string(path), "control count matching records", describe(child_table), "Control table count does not match its records");
+            const auto count = child_table.items.size() - 1;
+            try {
+                if (integer_atom<std::uint32_t>(child_table.items[0], child_path(path, 0)) != count) {
+                    fail("OOF1102", std::string(path), "control count matching records", describe(child_table),
+                        "Control table count does not match its records");
+                }
+            } catch (const DecodeFailure& error) {
+                control_errors.push_back(error.diagnostic());
             }
             struct RecordSlot { const LV* record; std::string path; std::uint32_t ordinal; };
             std::vector<std::vector<std::optional<RecordSlot>>> ordered(pages.size());
-            for (std::uint32_t index = 0; index < count; ++index) {
-                const auto record_path = child_path(path, static_cast<std::size_t>(index) + 1);
-                const auto& record = child_table.items[index + 1];
-                require_list(record, record_path);
-                static_cast<void>(raw_atom(at(record, 1, record_path), child_path(record_path, 1)));
-                const std::string child_guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
-                const std::size_t geometry_slot = control_geometry_slot(child_guid);
-                const auto geometry_path = child_path(record_path, geometry_slot);
-                const auto& geometry = at(record, geometry_slot, record_path);
-                std::size_t ordinal_slot = 0;
-                const auto page_ordinal = geometry_page_ordinal(geometry, geometry_path, ordinal_slot);
-                if (page_ordinal.page >= pages.size()) {
-                    fail("OOF1114", child_path(geometry_path, ordinal_slot - 1), "owner Page index below Page count",
-                        std::to_string(page_ordinal.page), "Control geometry references a missing Page");
+            std::vector<std::size_t> page_counts(pages.size());
+            for (std::size_t index = 0; index < count; ++index) {
+                try {
+                    const auto record_path = child_path(path, index + 1);
+                    const auto& record = child_table.items[index + 1];
+                    require_list(record, record_path);
+                    static_cast<void>(raw_atom(at(record, 1, record_path), child_path(record_path, 1)));
+                    const std::string child_guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
+                    const std::size_t geometry_slot = control_geometry_slot(child_guid);
+                    const auto geometry_path = child_path(record_path, geometry_slot);
+                    const auto& geometry = at(record, geometry_slot, record_path);
+                    std::size_t ordinal_slot = 0;
+                    const auto page_ordinal = geometry_page_ordinal(geometry, geometry_path, ordinal_slot);
+                    if (page_ordinal.page >= pages.size()) {
+                        fail("OOF1114", child_path(geometry_path, ordinal_slot - 1), "owner Page index below Page count",
+                            std::to_string(page_ordinal.page), "Control geometry references a missing Page");
+                    }
+                    if (page_ordinal.ordinal >= count) {
+                        fail("OOF1114", child_path(geometry_path, ordinal_slot), "page-local ordinal below control count",
+                            std::to_string(page_ordinal.ordinal), "Control geometry ordinal is outside its Page range");
+                    }
+                    auto& page_records = ordered[page_ordinal.page];
+                    if (page_records.size() <= page_ordinal.ordinal) page_records.resize(static_cast<std::size_t>(page_ordinal.ordinal) + 1);
+                    if (page_records[page_ordinal.ordinal]) {
+                        fail("OOF1114", child_path(geometry_path, ordinal_slot), "unique page-local ordinal",
+                            std::to_string(page_ordinal.ordinal), "Control geometry ordinal is duplicated");
+                    }
+                    page_records[page_ordinal.ordinal] = RecordSlot{&record, record_path, page_ordinal.ordinal};
+                    ++page_counts[page_ordinal.page];
+                } catch (const DecodeFailure& error) {
+                    control_errors.push_back(error.diagnostic());
                 }
-                if (page_ordinal.ordinal >= count) {
-                    fail("OOF1114", child_path(geometry_path, ordinal_slot), "page-local ordinal below control count",
-                        std::to_string(page_ordinal.ordinal), "Control geometry ordinal is outside its Page range");
-                }
-                auto& page_records = ordered[page_ordinal.page];
-                if (page_records.size() <= page_ordinal.ordinal) page_records.resize(static_cast<std::size_t>(page_ordinal.ordinal) + 1);
-                if (page_records[page_ordinal.ordinal]) {
-                    fail("OOF1114", child_path(geometry_path, ordinal_slot), "unique page-local ordinal",
-                        std::to_string(page_ordinal.ordinal), "Control geometry ordinal is duplicated");
-                }
-                page_records[page_ordinal.ordinal] = RecordSlot{&record, record_path, page_ordinal.ordinal};
             }
-            for (std::size_t page_index = 0; page_index < ordered.size(); ++page_index) {
-                auto& page_records = ordered[page_index];
-                const auto record_count = static_cast<std::size_t>(std::count_if(
-                    child_table.items.begin() + 1, child_table.items.end(), [&](const LV& record) {
-                        std::size_t ordinal_slot = 0;
-                        const auto guid = raw_atom(at(record, 0, path), child_path(path, 0));
-                        const auto slot = control_geometry_slot(guid);
-                        const auto page_ordinal = geometry_page_ordinal(at(record, slot, path), path, ordinal_slot);
-                        return page_ordinal.page == page_index;
-                    }));
-                if (page_records.size() != record_count) {
-                    fail("OOF1114", std::string(path), "contiguous page-local ChildItems ordinals",
-                        std::to_string(page_index), "Page child ordinals do not form a permutation");
-                }
-                for (std::size_t ordinal = 0; ordinal < page_records.size(); ++ordinal) {
-                    if (!page_records[ordinal]) fail("OOF1114", std::string(path), "page-local ordinal permutation",
-                        std::to_string(ordinal), "Page child ordinals do not cover every position");
+            if (control_errors.size() == errors_at_entry) {
+                for (std::size_t page_index = 0; page_index < ordered.size(); ++page_index) {
+                    if (ordered[page_index].size() != page_counts[page_index]) {
+                        control_errors.push_back({"OOF1114", DiagnosticSeverity::error, {}, std::string(path), {},
+                            "contiguous page-local ChildItems ordinals", std::to_string(page_index),
+                            "Page child ordinals do not form a permutation"});
+                    }
                 }
             }
             std::vector<std::vector<DecodedControl>> decoded(ordered.size());
             std::vector<bool> found_default(default_controls.size(), false);
             std::unordered_set<std::uint64_t> owner_child_ids;
             std::unordered_map<std::uint64_t, std::string> child_record_paths;
+            const auto decode_child = [&](const RecordSlot& slot, std::size_t page_index) {
+                const auto& record = *slot.record;
+                const auto& record_path = slot.path;
+                const GeometryContext context{owner, static_cast<std::uint32_t>(page_index), slot.ordinal};
+                const std::string guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
+                DecodedControl child;
+                if (guid == model::metamodel::descriptor_for(model::ControlKind::chart).guid) child = decode_chart(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
+                else if (guid == button_descriptor.guid) child = decode_button(record, record_path, context, document.form().id, warnings, reconstruction_complete);
+                else if (guid == command_bar_descriptor.guid) child = decode_command_bar(record, record_path, context, document.form().id, default_owner_id, warnings, reconstruction_complete);
+                else if (guid == model::metamodel::descriptor_for(model::ControlKind::usual_group).guid)
+                    child = decode_usual_group(record, record_path, context, warnings, reconstruction_complete);
+
+                else if (guid == model::metamodel::descriptor_for(model::ControlKind::html_document_field).guid)
+                    child = decode_html_document_field(record, record_path, context);
+                else if (guid == picture_descriptor.guid) child = decode_picture_decoration(record, record_path, context, warnings, reconstruction_complete);
+                else if (guid == model::metamodel::descriptor_for(model::ControlKind::splitter).guid)
+                    child = decode_splitter(record, record_path, context, warnings, reconstruction_complete);
+                else if (guid == dendrogram_descriptor.guid) {
+                    const auto candidate_id = integer_atom<std::uint64_t>(at(record, 1, record_path),
+                        child_path(record_path, 1));
+                    if (candidate_id <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) &&
+                        links_by_control.contains(static_cast<std::int64_t>(candidate_id))) {
+                        fail("OOF1122", "$/2/3", "no DataPath link for Dendrogram",
+                            std::to_string(candidate_id), "Dendrogram DataPath storage is unsupported");
+                    }
+                    child = decode_dendrogram(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
+                }
+                else if (guid == spreadsheet_descriptor.guid)
+                    child = decode_spreadsheet_document_field(record, record_path, context, warnings, reconstruction_complete);
+                else if (guid == text_document_descriptor.guid)
+                    child = decode_text_document_field(record, record_path, context, warnings, reconstruction_complete);
+                else if (guid == model::metamodel::descriptor_for(model::ControlKind::pivot_chart).guid)
+                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::pivot_chart, warnings, reconstruction_complete);
+                else if (guid == model::metamodel::descriptor_for(model::ControlKind::graphical_schema_field).guid)
+                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::graphical_schema_field, warnings, reconstruction_complete);
+                else if (guid == model::metamodel::descriptor_for(model::ControlKind::geographical_schema_field).guid)
+                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::geographical_schema_field, warnings, reconstruction_complete);
+                else if (guid == input_descriptor.guid || guid == checkbox_descriptor.guid ||
+                         guid == model::metamodel::descriptor_for(model::ControlKind::choice_field).guid ||
+                         guid == progress_bar_descriptor.guid || guid == list_box_descriptor.guid ||
+                         guid == model::metamodel::descriptor_for(model::ControlKind::radio_button).guid ||
+                         guid == model::metamodel::descriptor_for(model::ControlKind::table).guid ||
+                         guid == calendar_descriptor.guid || guid == track_bar_descriptor.guid ||
+                         guid == label_descriptor.guid) {
+                    const auto candidate_id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
+                    if (candidate_id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+                        fail("OOF1122", child_path(record_path, 1), "linked control ID representable in int64", std::to_string(candidate_id),
+                            "Control ID cannot be resolved through the attribute-link table");
+                    }
+                    const auto candidate_key = static_cast<std::int64_t>(candidate_id);
+                    const auto link_it = links_by_control.find(candidate_key);
+                    const bool choice_field_guid =
+                        guid == model::metamodel::descriptor_for(model::ControlKind::choice_field).guid;
+                    const bool radio_button_guid =
+                        guid == model::metamodel::descriptor_for(model::ControlKind::radio_button).guid;
+                    const bool calendar_field_guid = guid == calendar_descriptor.guid;
+                    const bool track_bar_guid = guid == track_bar_descriptor.guid;
+                    const bool required_link = guid != progress_bar_descriptor.guid && !choice_field_guid &&
+                        !radio_button_guid && !calendar_field_guid && !track_bar_guid && guid != label_descriptor.guid &&
+                        guid != input_descriptor.guid;
+                    if (link_it == links_by_control.end() && required_link) fail("OOF1122", "$/2/3",
+                        "DataPath link for each required linked control", std::to_string(candidate_id),
+                        "Linked control has no attribute link");
+                    std::optional<ResolvedBinding> binding;
+                    const ResolvedBinding* linked_attribute = nullptr;
+                    if (link_it != links_by_control.end()) {
+                        if (!consumed_link_ids.insert(candidate_key).second) fail("OOF1122", "$/2/3",
+                            "one DataPath link per linked control", std::to_string(candidate_id),
+                            "Attribute link was consumed more than once");
+                        const auto& link = *link_it->second;
+                        if (!link.attribute_id.is_null || link.attribute_id.uuid.canonical != null_uuid) {
+                            fail("OOF1122", "$/2/3", "null-UUID attribute link", describe(record),
+                                "Control DataPath link uses an unsupported target");
+                        }
+                        const auto attribute_it = attributes_by_id.find(link.attribute_id.object_id);
+                        if (attribute_it == attributes_by_id.end()) fail("OOF1122", "$/2/3",
+                            "link to an existing Attribute", std::to_string(link.attribute_id.object_id),
+                            "DataPath target is unresolved");
+                        const auto& root = *attribute_it->second;
+                        binding.emplace(ResolvedBinding{root.name, root.type,
+                            model::DataPath{model::AttributeRef{model::ObjectId{
+                                static_cast<std::uint64_t>(root.id.object_id)}}, {}}});
+                        if (!link.member_keys.empty()) {
+                            std::optional<MetadataPath> resolved;
+                            if (metadata_context && std::ranges::all_of(link.member_keys,
+                                [](const auto& key) { return std::holds_alternative<model::UuidValue>(key); })) {
+                                const auto result = metadata_context->resolve_keys(root.type, link.member_keys);
+                                if (!result) throw DecodeFailure(result.diagnostics().front());
+                                resolved = result.value();
+                            }
+                            binding->type.reset();
+                            auto standard_members = standard_binding_members(document.form(), binding->data_path);
+                            for (std::size_t index = 0; index < link.member_keys.size(); ++index) {
+                                const auto* uuid = std::get_if<model::UuidValue>(&link.member_keys[index]);
+                                std::string name;
+                                if (uuid) {
+                                    if (resolved) name = resolved->members.at(index);
+                                    standard_members = {};
+                                } else {
+                                    const auto key = std::get<std::int64_t>(link.member_keys[index]);
+                                    const auto standard = std::ranges::find(standard_members, key,
+                                        &StandardMemberDescriptor::storage_identity);
+                                    if (standard == standard_members.end())
+                                        fail("OOF1123", "$/2/3", "known standard member for this object", "unsupported numeric member key",
+                                            "Numeric metadata member has no supported named descriptor");
+                                    name = standard->name;
+                                    if (!standard->can_continue && index + 1 != link.member_keys.size())
+                                        fail("OOF1123", "$/2/3", "terminal standard member or CatalogItem.Parent", name,
+                                            "Only CatalogItem.Parent can precede another standard member");
+                                }
+                                binding->data_path.members.emplace_back(name,
+                                    uuid ? std::optional<model::UuidValue>{*uuid} : std::nullopt);
+                                if (!name.empty()) binding->name += "." + name;
+                            }
+                            if (guid == input_descriptor.guid || radio_button_guid ||
+                                guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
+                                const auto info_path = child_path(record_path, 2);
+                                binding->type = type_domain(at(at(record, 2, record_path), 1, info_path),
+                                    child_path(info_path, 1));
+                            } else if (guid == checkbox_descriptor.guid || calendar_field_guid ||
+                                       track_bar_guid || guid == list_box_descriptor.guid) {
+                                model::TypeDomainEntry entry;
+                                if (guid == checkbox_descriptor.guid) entry.term = model::TypeDomainTerm::boolean;
+                                else if (calendar_field_guid) {
+                                    entry.term = model::TypeDomainTerm::date;
+                                    entry.date = model::DateQualifiers{true, true};
+                                } else if (track_bar_guid) {
+                                    entry.term = model::TypeDomainTerm::numeric;
+                                    entry.numeric = model::NumericQualifiers{10, 0, true};
+                                } else entry.term = model::TypeDomainTerm::value_list;
+                                binding->type = model::TypeDomainPatternValue{{entry}};
+                            }
+                            if (resolved && resolved->leaf_type) {
+                                if (binding->type && *binding->type != *resolved->leaf_type)
+                                    fail("OOF1123", "$/2/3", "member type matching metadata context", "type mismatch",
+                                        "Stored control type disagrees with the supplied metadata descriptor");
+                                binding->type = resolved->leaf_type;
+                            }
+                            binding->data_path.members.back().type = binding->type;
+                        }
+                        linked_attribute = &*binding;
+                    }
+                    if (guid == label_descriptor.guid) {
+                        child = decode_label(record, record_path, context, warnings, reconstruction_complete);
+                    } else if (calendar_field_guid) {
+                        child = decode_calendar_field(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                    } else if (track_bar_guid) {
+                        child = decode_track_bar(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                    } else if (choice_field_guid) {
+                        child = decode_choice_field(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                    } else if (radio_button_guid) {
+                        child = decode_radio_button(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                    } else if (guid == input_descriptor.guid) {
+                        child = decode_input_field(record, record_path, linked_attribute, context, document, warnings, reconstruction_complete);
+                    } else if (guid == checkbox_descriptor.guid) {
+                        child = decode_check_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
+                    } else if (guid == list_box_descriptor.guid) {
+                        child = decode_list_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
+                    } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
+                        child = decode_table(record, record_path, *linked_attribute, context, document,
+                            warnings, reconstruction_complete);
+                    } else {
+                        child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
+                    }
+                    if (binding) child.control.data_path = binding->data_path;
+                } else if (guid == model::metamodel::descriptor_for(model::ControlKind::gantt_chart).guid) {
+                    child = decode_gantt_chart(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
+                } else if (guid == panel_descriptor.guid) {
+                    require_arity(record, 6, record_path);
+                    const auto raw_id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
+                    if (raw_id == 0) fail("OOF1105", child_path(record_path, 1), "positive Panel ID", "0", "Panel ID is invalid");
+                    auto geometry = decode_geometry(at(record, 3, record_path), child_path(record_path, 3), context);
+                    const auto& info = at(record, 4, record_path);
+                    require_arity(info, 6, child_path(record_path, 4));
+                    require_raw_constant(info.items[0], "14", child_path(child_path(record_path, 4), 0));
+                    const auto name = string_atom(info.items[1], child_path(child_path(record_path, 4), 1));
+                    if (name.empty()) fail("OOF1115", child_path(child_path(record_path, 4), 1), "non-empty Panel Name", "empty", "Panel Name is required");
+
+                    const model::ControlRef panel_ref{model::ObjectId{raw_id}};
+                    auto panel_owner = decode_owner_pages(at(record, 2, record_path), layout.value(), next_page_id, panel_ref, true,
+                        raw_id, warnings, reconstruction_complete, child_path(record_path, 2));
+                    auto named_events = decode_control_event_collection(record.items[2].items[2],
+                        child_path(child_path(record_path, 2), 2), model::ControlKind::panel);
+                    model::ControlNode panel{panel_ref.id(), name, model::PanelPayload{}};
+                    decode_control_metadata(info, child_path(record_path, 4), panel);
+                    panel.position = std::move(geometry.position);
+                    panel.payload = std::move(panel_owner.panel);
+                    for (const auto& page : panel_owner.pages) panel.children.push_back(model::PageRef{page.id});
+                    decode_child_table(at(record, 5, record_path), panel_owner.pages, GeometryOwner{panel_ref},
+                        panel_owner.default_controls, child_path(record_path, 5));
+                    for (auto& page : panel_owner.pages) nested_pages.push_back(std::move(page));
+                    const auto picture = decode_button_picture(*panel_owner.picture, child_path(record_path, 2) + "/Picture");
+                    if (picture && picture->reference)
+                        panel.properties().set_explicit(model::PropertyId::from_name("Picture"), *picture->reference);
+                    child = DecodedControl{std::move(panel), std::nullopt, std::move(geometry.incoming), std::nullopt, {}, std::move(named_events)};
+                    if (picture && !picture->reference)
+                        child.picture_property_assets.push_back({"Picture", model::PictureAsset{{}, "Items/" + name + "/Picture." + std::string(picture_format_extension(picture->format)), picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
+                } else {
+                    fail("OOF1122", record_path, "supported leaf controls or Panel", guid, "Control payload is unsupported");
+                }
+                const auto child_id = child.control.id.value();
+                if (!owner_child_ids.insert(child_id).second) fail("OOF1122", std::string(path), "unique immediate child Control IDs",
+                    std::to_string(child_id), "Owner child table contains a duplicate Control ID");
+                child_record_paths.emplace(child_id, record_path);
+                if (guid == command_bar_descriptor.guid) {
+                    const auto& properties = record.items[2].items[1];
+                    const auto collection_id = integer_atom<std::uint64_t>(properties.items[9],
+                        child_path(child_path(child_path(record_path, 2), 1), 9));
+                    command_bar_contexts[collection_id].push_back(model::ObjectId{child_id});
+                }
+                const auto focus_group = default_controls.size() == 1 ? std::size_t{0} : page_index;
+                if (child_id == default_controls.at(focus_group)) {
+                    child.control.position.default_control.set(true);
+                    found_default[focus_group] = true;
+                }
+                actual_max_id = std::max(actual_max_id, child_id);
+                pages[page_index].children.push_back(model::ControlRef{child.control.id});
+                decoded[page_index].push_back(std::move(child));
+            };
             for (std::size_t page_index = 0; page_index < ordered.size(); ++page_index) {
                 for (const auto& slot : ordered[page_index]) {
-                    const auto& record = *slot->record;
-                    const auto& record_path = slot->path;
-                    const GeometryContext context{owner, static_cast<std::uint32_t>(page_index), slot->ordinal};
-                    const std::string guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
-                    DecodedControl child;
-                    if (guid == model::metamodel::descriptor_for(model::ControlKind::chart).guid) child = decode_chart(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
-                    else if (guid == button_descriptor.guid) child = decode_button(record, record_path, context, document.form().id, warnings, reconstruction_complete);
-                    else if (guid == command_bar_descriptor.guid) child = decode_command_bar(record, record_path, context, document.form().id, default_owner_id, warnings, reconstruction_complete);
-                    else if (guid == model::metamodel::descriptor_for(model::ControlKind::usual_group).guid)
-                        child = decode_usual_group(record, record_path, context, warnings, reconstruction_complete);
-
-                    else if (guid == model::metamodel::descriptor_for(model::ControlKind::html_document_field).guid)
-                        child = decode_html_document_field(record, record_path, context);
-                    else if (guid == picture_descriptor.guid) child = decode_picture_decoration(record, record_path, context, warnings, reconstruction_complete);
-                    else if (guid == model::metamodel::descriptor_for(model::ControlKind::splitter).guid)
-                        child = decode_splitter(record, record_path, context, warnings, reconstruction_complete);
-                    else if (guid == dendrogram_descriptor.guid) {
-                        const auto candidate_id = integer_atom<std::uint64_t>(at(record, 1, record_path),
-                            child_path(record_path, 1));
-                        if (candidate_id <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) &&
-                            links_by_control.contains(static_cast<std::int64_t>(candidate_id))) {
-                            fail("OOF1122", "$/2/3", "no DataPath link for Dendrogram",
-                                std::to_string(candidate_id), "Dendrogram DataPath storage is unsupported");
-                        }
-                        child = decode_dendrogram(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
+                    if (!slot) continue;
+                    try {
+                        decode_child(*slot, page_index);
+                    } catch (const DecodeFailure& error) {
+                        control_errors.push_back(error.diagnostic());
                     }
-                    else if (guid == spreadsheet_descriptor.guid)
-                        child = decode_spreadsheet_document_field(record, record_path, context, warnings, reconstruction_complete);
-                    else if (guid == text_document_descriptor.guid)
-                        child = decode_text_document_field(record, record_path, context, warnings, reconstruction_complete);
-                    else if (guid == model::metamodel::descriptor_for(model::ControlKind::pivot_chart).guid)
-                        child = decode_default_complex_control(record, record_path, context, model::ControlKind::pivot_chart, warnings, reconstruction_complete);
-                    else if (guid == model::metamodel::descriptor_for(model::ControlKind::graphical_schema_field).guid)
-                        child = decode_default_complex_control(record, record_path, context, model::ControlKind::graphical_schema_field, warnings, reconstruction_complete);
-                    else if (guid == model::metamodel::descriptor_for(model::ControlKind::geographical_schema_field).guid)
-                        child = decode_default_complex_control(record, record_path, context, model::ControlKind::geographical_schema_field, warnings, reconstruction_complete);
-                    else if (guid == input_descriptor.guid || guid == checkbox_descriptor.guid ||
-                             guid == model::metamodel::descriptor_for(model::ControlKind::choice_field).guid ||
-                             guid == progress_bar_descriptor.guid || guid == list_box_descriptor.guid ||
-                             guid == model::metamodel::descriptor_for(model::ControlKind::radio_button).guid ||
-                             guid == model::metamodel::descriptor_for(model::ControlKind::table).guid ||
-                             guid == calendar_descriptor.guid || guid == track_bar_descriptor.guid ||
-                             guid == label_descriptor.guid) {
-                        const auto candidate_id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
-                        if (candidate_id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-                            fail("OOF1122", child_path(record_path, 1), "linked control ID representable in int64", std::to_string(candidate_id),
-                                "Control ID cannot be resolved through the attribute-link table");
-                        }
-                        const auto candidate_key = static_cast<std::int64_t>(candidate_id);
-                        const auto link_it = links_by_control.find(candidate_key);
-                        const bool choice_field_guid =
-                            guid == model::metamodel::descriptor_for(model::ControlKind::choice_field).guid;
-                        const bool radio_button_guid =
-                            guid == model::metamodel::descriptor_for(model::ControlKind::radio_button).guid;
-                        const bool calendar_field_guid = guid == calendar_descriptor.guid;
-                        const bool track_bar_guid = guid == track_bar_descriptor.guid;
-                        const bool required_link = guid != progress_bar_descriptor.guid && !choice_field_guid &&
-                            !radio_button_guid && !calendar_field_guid && !track_bar_guid && guid != label_descriptor.guid &&
-                            guid != input_descriptor.guid;
-                        if (link_it == links_by_control.end() && required_link) fail("OOF1122", "$/2/3",
-                            "DataPath link for each required linked control", std::to_string(candidate_id),
-                            "Linked control has no attribute link");
-                        std::optional<ResolvedBinding> binding;
-                        const ResolvedBinding* linked_attribute = nullptr;
-                        if (link_it != links_by_control.end()) {
-                            if (!consumed_link_ids.insert(candidate_key).second) fail("OOF1122", "$/2/3",
-                                "one DataPath link per linked control", std::to_string(candidate_id),
-                                "Attribute link was consumed more than once");
-                            const auto& link = *link_it->second;
-                            if (!link.attribute_id.is_null || link.attribute_id.uuid.canonical != null_uuid) {
-                                fail("OOF1122", "$/2/3", "null-UUID attribute link", describe(record),
-                                    "Control DataPath link uses an unsupported target");
-                            }
-                            const auto attribute_it = attributes_by_id.find(link.attribute_id.object_id);
-                            if (attribute_it == attributes_by_id.end()) fail("OOF1122", "$/2/3",
-                                "link to an existing Attribute", std::to_string(link.attribute_id.object_id),
-                                "DataPath target is unresolved");
-                            const auto& root = *attribute_it->second;
-                            binding.emplace(ResolvedBinding{root.name, root.type,
-                                model::DataPath{model::AttributeRef{model::ObjectId{
-                                    static_cast<std::uint64_t>(root.id.object_id)}}, {}}});
-                            if (!link.member_keys.empty()) {
-                                std::optional<MetadataPath> resolved;
-                                if (metadata_context && std::ranges::all_of(link.member_keys,
-                                    [](const auto& key) { return std::holds_alternative<model::UuidValue>(key); })) {
-                                    const auto result = metadata_context->resolve_keys(root.type, link.member_keys);
-                                    if (!result) throw DecodeFailure(result.diagnostics().front());
-                                    resolved = result.value();
-                                }
-                                binding->type.reset();
-                                auto standard_members = standard_binding_members(document.form(), binding->data_path);
-                                for (std::size_t index = 0; index < link.member_keys.size(); ++index) {
-                                    const auto* uuid = std::get_if<model::UuidValue>(&link.member_keys[index]);
-                                    std::string name;
-                                    if (uuid) {
-                                        if (resolved) name = resolved->members.at(index);
-                                        standard_members = {};
-                                    } else {
-                                        const auto key = std::get<std::int64_t>(link.member_keys[index]);
-                                        const auto standard = std::ranges::find(standard_members, key,
-                                            &StandardMemberDescriptor::storage_identity);
-                                        if (standard == standard_members.end())
-                                            fail("OOF1123", "$/2/3", "known standard member for this object", "unsupported numeric member key",
-                                                "Numeric metadata member has no supported named descriptor");
-                                        name = standard->name;
-                                        if (!standard->can_continue && index + 1 != link.member_keys.size())
-                                            fail("OOF1123", "$/2/3", "terminal standard member or CatalogItem.Parent", name,
-                                                "Only CatalogItem.Parent can precede another standard member");
-                                    }
-                                    binding->data_path.members.emplace_back(name,
-                                        uuid ? std::optional<model::UuidValue>{*uuid} : std::nullopt);
-                                    if (!name.empty()) binding->name += "." + name;
-                                }
-                                if (guid == input_descriptor.guid || radio_button_guid ||
-                                    guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
-                                    const auto info_path = child_path(record_path, 2);
-                                    binding->type = type_domain(at(at(record, 2, record_path), 1, info_path),
-                                        child_path(info_path, 1));
-                                } else if (guid == checkbox_descriptor.guid || calendar_field_guid ||
-                                           track_bar_guid || guid == list_box_descriptor.guid) {
-                                    model::TypeDomainEntry entry;
-                                    if (guid == checkbox_descriptor.guid) entry.term = model::TypeDomainTerm::boolean;
-                                    else if (calendar_field_guid) {
-                                        entry.term = model::TypeDomainTerm::date;
-                                        entry.date = model::DateQualifiers{true, true};
-                                    } else if (track_bar_guid) {
-                                        entry.term = model::TypeDomainTerm::numeric;
-                                        entry.numeric = model::NumericQualifiers{10, 0, true};
-                                    } else entry.term = model::TypeDomainTerm::value_list;
-                                    binding->type = model::TypeDomainPatternValue{{entry}};
-                                }
-                                if (resolved && resolved->leaf_type) {
-                                    if (binding->type && *binding->type != *resolved->leaf_type)
-                                        fail("OOF1123", "$/2/3", "member type matching metadata context", "type mismatch",
-                                            "Stored control type disagrees with the supplied metadata descriptor");
-                                    binding->type = resolved->leaf_type;
-                                }
-                                binding->data_path.members.back().type = binding->type;
-                            }
-                            linked_attribute = &*binding;
-                        }
-                        if (guid == label_descriptor.guid) {
-                            child = decode_label(record, record_path, context, warnings, reconstruction_complete);
-                        } else if (calendar_field_guid) {
-                            child = decode_calendar_field(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
-                        } else if (track_bar_guid) {
-                            child = decode_track_bar(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
-                        } else if (choice_field_guid) {
-                            child = decode_choice_field(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
-                        } else if (radio_button_guid) {
-                            child = decode_radio_button(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
-                        } else if (guid == input_descriptor.guid) {
-                            child = decode_input_field(record, record_path, linked_attribute, context, document, warnings, reconstruction_complete);
-                        } else if (guid == checkbox_descriptor.guid) {
-                            child = decode_check_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
-                        } else if (guid == list_box_descriptor.guid) {
-                            child = decode_list_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
-                        } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
-                            child = decode_table(record, record_path, *linked_attribute, context, document,
-                                warnings, reconstruction_complete);
-                        } else {
-                            child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
-                        }
-                        if (binding) child.control.data_path = binding->data_path;
-                    } else if (guid == model::metamodel::descriptor_for(model::ControlKind::gantt_chart).guid) {
-                        child = decode_gantt_chart(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
-                    } else if (guid == panel_descriptor.guid) {
-                        require_arity(record, 6, record_path);
-                        const auto raw_id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
-                        if (raw_id == 0) fail("OOF1105", child_path(record_path, 1), "positive Panel ID", "0", "Panel ID is invalid");
-                        auto geometry = decode_geometry(at(record, 3, record_path), child_path(record_path, 3), context);
-                        const auto& info = at(record, 4, record_path);
-                        require_arity(info, 6, child_path(record_path, 4));
-                        require_raw_constant(info.items[0], "14", child_path(child_path(record_path, 4), 0));
-                        const auto name = string_atom(info.items[1], child_path(child_path(record_path, 4), 1));
-                        if (name.empty()) fail("OOF1115", child_path(child_path(record_path, 4), 1), "non-empty Panel Name", "empty", "Panel Name is required");
-
-                        const model::ControlRef panel_ref{model::ObjectId{raw_id}};
-                        auto panel_owner = decode_owner_pages(at(record, 2, record_path), layout.value(), next_page_id, panel_ref, true,
-                            raw_id, warnings, reconstruction_complete, child_path(record_path, 2));
-                        auto named_events = decode_control_event_collection(record.items[2].items[2],
-                            child_path(child_path(record_path, 2), 2), model::ControlKind::panel);
-                        model::ControlNode panel{panel_ref.id(), name, model::PanelPayload{}};
-                        decode_control_metadata(info, child_path(record_path, 4), panel);
-                        panel.position = std::move(geometry.position);
-                        panel.payload = std::move(panel_owner.panel);
-                        for (const auto& page : panel_owner.pages) panel.children.push_back(model::PageRef{page.id});
-                        decode_child_table(at(record, 5, record_path), panel_owner.pages, GeometryOwner{panel_ref},
-                            panel_owner.default_controls, child_path(record_path, 5));
-                        for (auto& page : panel_owner.pages) nested_pages.push_back(std::move(page));
-                        const auto picture = decode_button_picture(*panel_owner.picture, child_path(record_path, 2) + "/Picture");
-                        if (picture && picture->reference)
-                            panel.properties().set_explicit(model::PropertyId::from_name("Picture"), *picture->reference);
-                        child = DecodedControl{std::move(panel), std::nullopt, std::move(geometry.incoming), std::nullopt, {}, std::move(named_events)};
-                        if (picture && !picture->reference)
-                            child.picture_property_assets.push_back({"Picture", model::PictureAsset{{}, "Items/" + name + "/Picture." + std::string(picture_format_extension(picture->format)), picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
-                    } else {
-                        fail("OOF1122", record_path, "supported leaf controls or Panel", guid, "Control payload is unsupported");
-                    }
-                    const auto child_id = child.control.id.value();
-                    if (!owner_child_ids.insert(child_id).second) fail("OOF1122", std::string(path), "unique immediate child Control IDs",
-                        std::to_string(child_id), "Owner child table contains a duplicate Control ID");
-                    child_record_paths.emplace(child_id, record_path);
-                    if (guid == command_bar_descriptor.guid) {
-                        const auto& properties = record.items[2].items[1];
-                        const auto collection_id = integer_atom<std::uint64_t>(properties.items[9],
-                            child_path(child_path(child_path(record_path, 2), 1), 9));
-                        command_bar_contexts[collection_id].push_back(model::ObjectId{child_id});
-                    }
-                    const auto focus_group = default_controls.size() == 1 ? std::size_t{0} : page_index;
-                    if (child_id == default_controls.at(focus_group)) {
-                        child.control.position.default_control.set(true);
-                        found_default[focus_group] = true;
-                    }
-                    actual_max_id = std::max(actual_max_id, child_id);
-                    pages[page_index].children.push_back(model::ControlRef{child.control.id});
-                    decoded[page_index].push_back(std::move(child));
                 }
             }
+            if (control_errors.size() != errors_at_entry) return;
             for (std::size_t index = 0; index < default_controls.size(); ++index)
                 if (default_controls[index] != std::numeric_limits<std::uint32_t>::max() && !found_default[index])
                     fail("OOF1114", std::string(path), "DefaultControl in its immediate owner page", std::to_string(default_controls[index]), "DefaultControl reference is missing or belongs to another page");
@@ -16399,6 +16519,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             }
         };
         decode_child_table(root_panel.items[2], root_pages, GeometryOwner{FormGeometryOwner{}}, root_owner.default_controls, "$/1/2/2");
+        if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
         if (consumed_link_ids.size() != links_by_control.size()) {
             fail("OOF1122", "$/2/3", "one matching link per decoded DataPath control", std::to_string(links_by_control.size() - consumed_link_ids.size()), "Attribute-link table contains unconsumed links");
         }
@@ -16690,7 +16811,13 @@ Result<model::OrdinaryFormDocument> decode_document(
         document.set_reconstruction_complete(reconstruction_complete);
         return document;
     });
-    if (!decoded) return decoded;
+    if (!decoded) {
+        auto diagnostics = decoded.diagnostics();
+        append_storage_diagnostics(diagnostics, control_errors);
+        append_storage_diagnostics(diagnostics, warnings);
+        inspect_readable_sections(payload, diagnostics);
+        return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
+    }
     return Result<model::OrdinaryFormDocument>::success(
         decoded.take_value(), std::move(warnings));
 }

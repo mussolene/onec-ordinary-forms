@@ -102,58 +102,64 @@ Result<model::OrdinaryFormDocument> load_form_bin(
             storage::formbin::parse_container({bytes.begin(), bytes.end()});
         const storage::formbin::OneCContainerFile* form_file = nullptr;
         const storage::formbin::OneCContainerFile* module_file = nullptr;
+        Diagnostics diagnostics;
         for (const auto& file : container.files) {
             const auto** target = file.name == "form"
                                       ? &form_file
                                       : file.name == "module" ? &module_file : nullptr;
             if (target == nullptr) {
-                return Result<model::OrdinaryFormDocument>::failure({diagnostic(
+                diagnostics.push_back(diagnostic(
                     "OOF1202",
                     "Form.bin/" + file.name,
                     "logical file form or module",
                     file.name,
-                    "Form.bin contains an unsupported logical file")});
+                    "Form.bin contains an unsupported logical file"));
+                continue;
             }
             if (*target != nullptr) {
-                return Result<model::OrdinaryFormDocument>::failure({diagnostic(
+                diagnostics.push_back(diagnostic(
                     "OOF1202",
                     "Form.bin/" + file.name,
                     "one logical file",
                     "duplicate",
-                    "Form.bin contains a duplicate logical file")});
+                    "Form.bin contains a duplicate logical file"));
+                continue;
             }
             *target = &file;
         }
-        if (form_file == nullptr || module_file == nullptr || container.files.size() != 2) {
-            return Result<model::OrdinaryFormDocument>::failure({diagnostic(
+        if (form_file == nullptr || module_file == nullptr) {
+            diagnostics.push_back(diagnostic(
                 "OOF1201",
                 "Form.bin",
                 "exactly form and module logical files",
                 std::to_string(container.files.size()) + " files",
-                "Form.bin does not contain the product storage pair")});
+                "Form.bin does not contain the product storage pair"));
         }
 
-        const std::string module_text = utf8_payload(module_file->payload);
+        const std::string module_text = module_file ? utf8_payload(module_file->payload) : std::string{};
         if (!valid_module_utf8(module_text)) {
-            return Result<model::OrdinaryFormDocument>::failure({diagnostic(
+            diagnostics.push_back(diagnostic(
                 "OOF1204", "Form.bin/module", "UTF-8 module text", "invalid UTF-8",
-                "Form.bin module contains invalid UTF-8")});
+                "Form.bin module contains invalid UTF-8"));
         }
+        if (form_file == nullptr) return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
 
         storage::list_stream::ListValue payload;
         try {
             payload = storage::list_stream::parse(utf8_payload(form_file->payload));
         } catch (const std::exception& error) {
-            return Result<model::OrdinaryFormDocument>::failure({diagnostic(
+            diagnostics.push_back(diagnostic(
                 "OOF1203",
                 "Form.bin/form",
                 "ordinary-form list stream",
                 {},
-                error.what())});
+                error.what()));
+            return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
         }
         auto decoded = storage::form_stream::decode_document(payload, form_name, std::move(metadata_context));
-        if (!decoded) {
-            return Result<model::OrdinaryFormDocument>::failure(decoded.diagnostics());
+        if (!decoded || !diagnostics.empty()) {
+            diagnostics.insert(diagnostics.end(), decoded.diagnostics().begin(), decoded.diagnostics().end());
+            return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
         }
         auto document = decoded.take_value();
         document.set_module(model::FormModule{
