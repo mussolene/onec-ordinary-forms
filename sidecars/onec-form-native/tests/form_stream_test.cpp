@@ -27091,18 +27091,28 @@ void test_data_processor_form_extension_named_round_trip_and_guards() {
     const auto plain_rebuilt = form_stream::encode_document(plain_model.value());
     expect(plain_rebuilt.ok() && list_stream::dump_compact(plain_rebuilt.value()) == list_stream::dump_compact(unsupported),
         "Отсутствующее расширение нельзя выводить автоматически из типа основного реквизита");
-    for (const auto bad_type : {R"({"Pattern",{"S",10,1}})",
-             R"({"Pattern",{"T",00000000-0000-0000-0000-000000000000}})"}) {
-        auto invalid = unsupported;
-        invalid.items[2].items[2].items[1].items[5] = list_stream::parse(bad_type);
-        expect(!form_stream::decode_document(invalid, "Processor"),
-            "Основной реквизит без расширения должен иметь конкретный объектный тип");
-    }
-    for (const auto flag : {1U, 2U}) {
-        auto invalid = unsupported;
-        invalid.items[2].items[2].items[1].items[flag] = list_stream::ListValue::raw_atom("1");
-        expect(!form_stream::decode_document(invalid, "Processor"),
-            "Основной объект без расширения должен проверять флаги реквизита");
+    for (const auto& variant : {
+             list_stream::parse(R"({"Pattern",{"S",10,1},{"N",12,2,0}})"),
+             list_stream::parse(R"({"Pattern",{"T",acf6192e-81ca-46ef-93a6-5a6968b78663}})"),
+             list_stream::parse(R"({"Pattern"})")}) {
+        auto plain = unsupported;
+        auto& attribute = plain.items[2].items[2].items[1];
+        attribute.items[1] = list_stream::ListValue::raw_atom("1");
+        attribute.items[2] = list_stream::ListValue::raw_atom("1");
+        attribute.items[5] = variant;
+        const auto decoded_plain = form_stream::decode_document(plain, "Processor");
+        expect(decoded_plain.ok(), "Основной реквизит обычной формы допускает разные типы и флаги");
+        if (!decoded_plain) continue;
+        const auto named = source::serialize_form_xml(decoded_plain.value());
+        expect(named.ok(), "Основной реквизит и его флаги должны сохраняться в именованном XML");
+        if (!named) continue;
+        const auto authored = source::parse_form_xml(named.value());
+        expect(authored.ok(), "Именованный XML основного реквизита должен читаться без BIN");
+        if (!authored) continue;
+        const auto rebuilt_plain = form_stream::encode_document(authored.value());
+        expect(rebuilt_plain.ok() &&
+                   list_stream::dump_compact(rebuilt_plain.value()) == list_stream::dump_compact(plain),
+            "Тип, флаги и ссылка основного реквизита должны восстанавливаться без расширения");
     }
     for (const auto flag : {1u, 2u}) {
         unsupported = encoded.value();

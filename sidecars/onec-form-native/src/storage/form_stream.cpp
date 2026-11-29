@@ -15014,14 +15014,14 @@ std::size_t form_extension_ordinal(model::FormExtensionKind kind,
 }
 
 void validate_form_extension_context(const model::OrdinaryFormDocument& document, std::string_view path) {
-    if (!document.form().extension && !document.form().main_attribute.has_value()) return;
-    if (document.form().extension &&
-        (*document.form().extension == model::FormExtensionKind::data_processor ||
-         *document.form().extension == model::FormExtensionKind::report)) {
-        if (!document.form().main_attribute.has_value())
+    const auto& form = document.form();
+    if (!form.extension) return;
+    if (*form.extension == model::FormExtensionKind::data_processor ||
+        *form.extension == model::FormExtensionKind::report) {
+        if (!form.main_attribute.has_value())
             fail("OOF1122", std::string(path), "selected MainAttribute reference", "absent",
                 "Report/DataProcessor extension requires an explicit object context");
-        const auto* main = document.find_attribute(document.form().main_attribute.id());
+        const auto* main = document.find_attribute(form.main_attribute.id());
         if (!main || main->type.entries.size() != 1 ||
             main->type.entries.front().term != model::TypeDomainTerm::object ||
             !main->type.entries.front().type_uuid)
@@ -15032,17 +15032,15 @@ void validate_form_extension_context(const model::OrdinaryFormDocument& document
                 "nondefault flags", "Report/DataProcessor main Attribute flags are not supported");
         return;
     }
-    if (document.form().extension) {
-        const auto extension_descriptor = std::ranges::find(model::metamodel::form_extensions,
-            *document.form().extension, &model::metamodel::FormExtensionDescriptor::kind);
-        if (extension_descriptor == model::metamodel::form_extensions.end())
-            fail("OOF1122", std::string(path), "declared ordinary-form extension", "unknown extension kind",
-                "Form extension kind is unsupported by the storage codec");
-    }
-    if (!document.form().main_attribute.has_value())
+    const auto extension_descriptor = std::ranges::find(model::metamodel::form_extensions,
+        *form.extension, &model::metamodel::FormExtensionDescriptor::kind);
+    if (extension_descriptor == model::metamodel::form_extensions.end())
+        fail("OOF1122", std::string(path), "declared ordinary-form extension", "unknown extension kind",
+            "Form extension kind is unsupported by the storage codec");
+    if (!form.main_attribute.has_value())
         fail("OOF1122", std::string(path), "selected MainAttribute reference", "absent",
             "Metadata form extension requires an explicit object context");
-    const auto* main = document.find_attribute(document.form().main_attribute.id());
+    const auto* main = document.find_attribute(form.main_attribute.id());
     if (!main || main->type.entries.size() != 1 ||
         main->type.entries.front().term != model::TypeDomainTerm::object ||
         !main->type.entries.front().type_uuid ||
