@@ -5154,17 +5154,18 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     expect_failure(form_stream::encode_document(unsupported_property), "OOF1123", "$",
         "unknown ChoiceField properties must fail model validation before storage encoding");
 
-    auto wrong_type = make_document(std::nullopt, true, true);
-    expect_failure(form_stream::encode_document(wrong_type), "OOF1122", "$/ChoiceField/DataPath",
-        "ChoiceField must reject non-string DataPath attributes");
-    auto wrong_type_unbound = form_stream::encode_document(make_document(std::nullopt, true, true, false));
-    expect(wrong_type_unbound.ok(), "unbound ChoiceField can coexist with an unrelated Boolean Attribute");
-    auto wrong_type_bound_stream = wrong_type_unbound.value();
-    wrong_type_bound_stream.items[2].items[3] = default_encoded.value().items[2].items[3];
-    const auto wrong_type_bound = form_stream::decode_document(wrong_type_bound_stream, "ChoiceFieldBooleanLink");
-    expect(!wrong_type_bound && wrong_type_bound.diagnostics().front().code == "OOF1122" &&
-               wrong_type_bound.diagnostics().front().path == "$/2/3",
-        "a linked ChoiceField must reject an independently encoded non-String Attribute link");
+    const auto boolean_bound = form_stream::encode_document(make_document(std::nullopt, true, true));
+    expect(boolean_bound.ok(), "a ChoiceField must preserve a Boolean binding without a stored ChoiceList");
+    auto boolean_unbound = form_stream::encode_document(make_document(std::nullopt, true, true, false));
+    expect(boolean_unbound.ok(), "unbound ChoiceField can coexist with an unrelated Boolean Attribute");
+    auto boolean_link_stream = boolean_unbound.take_value();
+    boolean_link_stream.items[2].items[3] = default_encoded.value().items[2].items[3];
+    const auto boolean_from_link = form_stream::decode_document(boolean_link_stream, "ChoiceFieldBooleanLink");
+    expect(boolean_from_link && boolean_from_link.value().reconstruction_complete(),
+        "ChoiceField takes its ValueType from the bound Attribute");
+    const auto linked_roundtrip = form_stream::encode_document(boolean_from_link.value());
+    expect(linked_roundtrip && list_stream::dump_compact(linked_roundtrip.value()) ==
+        list_stream::dump_compact(boolean_bound.value()), "ChoiceField must preserve the original Boolean link");
 
     auto malformed = encoded.value();
     malformed.items[1].items[2].items[2].items[1].items[2].items[1].items[0].items[15] =

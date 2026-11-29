@@ -11697,16 +11697,9 @@ DecodedControl decode_choice_field(
         info_properties.items.erase(info_properties.items.begin() + 26);
         info_properties.items[25] = raw("0");
     }
-    if (linked_attribute && linked_attribute->type) {
-        const auto& type = *linked_attribute->type;
-        if (!type.entries.empty() && !is_single_string_type_domain(type) &&
-            !(choices && (is_single_boolean_type_domain(type) || is_single_numeric_type_domain(type))))
-            fail("OOF1122", "$/2/3", "empty or String attribute, or Boolean or Number with a ChoiceList", linked_attribute->name,
-                "ChoiceField DataPath type is unsupported");
-    }
     const auto version = read_editor_properties(info_properties, model::ControlKind::choice_field, info_properties_path);
     if (version == "30" && (linked_attribute == nullptr || !linked_attribute->type))
-        fail("OOF1122", info_properties_path, "bound ChoiceField with empty or String TypeDomain", {},
+        fail("OOF1122", info_properties_path, "bound ChoiceField with a resolved TypeDomain", {},
             "ChoiceField version 30 requires a resolved attribute type");
     auto base_properties = info_properties.items[0];
     const auto base_path = child_path(info_properties_path, 0);
@@ -14829,20 +14822,9 @@ LV encode_choice_field(
     }
     require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture"}, "$/ChoiceField");
     const auto& choices = std::get<model::ChoiceFieldPayload>(control.payload).choices;
-    if (control.data_path) {
-        const auto attribute = resolve_attribute_reference(document, *control.data_path);
-        if (!attribute) {
-            fail("OOF1123", "$/ChoiceField/DataPath", "existing linked Attribute",
-                std::to_string(control.data_path->attribute.id().value()), "ChoiceField DataPath does not resolve");
-        }
-        if (attribute->type) {
-            const auto& type = *attribute->type;
-            if (!type.entries.empty() && !is_single_string_type_domain(type) &&
-                !(choices && (is_single_boolean_type_domain(type) || is_single_numeric_type_domain(type))))
-                fail("OOF1122", "$/ChoiceField/DataPath", "empty or String attribute, or Boolean or Number with a ChoiceList",
-                    attribute->name, "ChoiceField DataPath type is unsupported");
-        }
-    }
+    if (control.data_path && !resolve_attribute_reference(document, *control.data_path))
+        fail("OOF1123", "$/ChoiceField/DataPath", "existing linked Attribute",
+            std::to_string(control.data_path->attribute.id().value()), "ChoiceField DataPath does not resolve");
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ChoiceField");
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/ChoiceField");

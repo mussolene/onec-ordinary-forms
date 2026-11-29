@@ -1812,6 +1812,29 @@ void test_choice_field_xml_and_runtime_lists() {
     expect(reparsed.ok() && reparsed.value().find_control(model::ObjectId{2}) != nullptr,
         "ChoiceField named static XML must round-trip");
 
+    constexpr std::array bound_types{
+        R"XML(<Entry term="boolean"/>)XML",
+        R"XML(<Entry term="numeric" length="10" precision="2"/>)XML",
+        R"XML(<Entry term="date" date="true" time="false"/>)XML",
+        R"XML(<Entry term="object" typeUuid="4652c4ec-1d1d-4af4-b835-e33fcb43af8c"/>)XML",
+        R"XML(<Entry term="string" length="64" variable="false"/><Entry term="boolean"/>)XML",
+    };
+    for (std::string_view type : bound_types) {
+        std::string input(xml);
+        const auto begin = input.find("<TypeDomain>") + std::string_view("<TypeDomain>").size();
+        input.replace(begin, input.find("</TypeDomain>") - begin, type);
+        const auto source_model = source::parse_form_xml(input);
+        expect(source_model.ok(), source_model ? "" : source_model.diagnostics().front().message);
+        const auto projected = source::serialize_form_xml(source_model.value());
+        expect(projected.ok(), projected ? "" : projected.diagnostics().front().message);
+        const auto native = oof::storage::form_stream::encode_document(source_model.value());
+        expect(native.ok(), native ? "" : native.diagnostics().front().message);
+        const auto decoded = oof::storage::form_stream::decode_document(native.value(), "ChoiceField");
+        expect(decoded && decoded.value().reconstruction_complete() &&
+            source::serialize_form_xml(decoded.value()).value() == projected.value(),
+            "ChoiceField must persist the bound attribute type independently of the choice list");
+    }
+
     auto runtime = parsed.value();
     const auto list_property = model::PropertyId::from_name("ChoiceList");
     const model::OrdinaryFormDocument::ObjectKey owner{model::ObjectCategory::control, model::ObjectId{2}};
