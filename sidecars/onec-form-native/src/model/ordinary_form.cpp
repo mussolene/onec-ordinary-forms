@@ -4629,7 +4629,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         } else if (entry.term == TypeDomainTerm::date) {
                             supported = !entry.type_uuid.has_value() && entry.numeric == NumericQualifiers{} &&
                                 entry.string == LengthQualifiers{} && entry.binary == LengthQualifiers{} &&
-                                entry.date.date &&
+                                (entry.date.date || entry.date.time) &&
                                 std::holds_alternative<DateValue>(typed.value);
                         }
                     }

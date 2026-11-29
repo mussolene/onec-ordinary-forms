@@ -17321,11 +17321,11 @@ void test_button_label_input_field_round_trip() {
         "$/1/2/2/3/2/1",
         "InputField type must match its linked Attribute");
 
-    expect_failure(
-        form_stream::encode_document(make_input_document(10, true, false, true)),
-        "OOF1122",
-        "$/InputField/DataPath",
-        "mixed InputField attribute types must remain unsupported");
+    const auto mixed_type = form_stream::encode_document(make_input_document(10, true, false, true));
+    expect(mixed_type.ok(), "compound scalar InputField attribute types must encode");
+    const auto mixed_type_decoded = form_stream::decode_document(mixed_type.value(), "Main");
+    expect(mixed_type_decoded.ok() && mixed_type_decoded.value().reconstruction_complete(),
+        "compound scalar InputField attribute types must decode completely");
 
     auto unsupported_leaf = encoded.value();
     auto& input_record = unsupported_leaf.items[1].items[2].items[2].items[3];
@@ -17443,8 +17443,9 @@ void test_input_field_date_type_domain_round_trip() {
     const auto& date_time_payload = date_time_info.items[2].items[0];
     expect(list_stream::dump_compact(date_time_info.items[1]) == value_codec::encode_type_domain(date_time) &&
                date_time_payload.items[14].atom == "0" && date_time_payload.items[15].atom == "0" &&
+               date_time_payload.items[22].atom == "0" && date_time_payload.items[30].atom == "2" &&
                list_stream::dump_compact(date_time_info.items[3]) == list_stream::dump_compact(input_info.items[3]),
-        "DateTime InputField must use the same scalar context and zero payload qualifiers as Date-only");
+        "DateTime InputField must keep its scalar context and encode the date and time mode");
     const auto date_time_decoded = form_stream::decode_document(date_time_encoded.value(), "DateTimeInput");
     expect(date_time_decoded.ok() && date_time_decoded.value().reconstruction_complete() &&
                date_time_decoded.value().find_attribute(model::ObjectId{3})->type == date_time,
@@ -17463,15 +17464,29 @@ void test_input_field_date_type_domain_round_trip() {
     expect_failure(form_stream::decode_document(nonzero_date_time_payload, "DateTimeInput"), "OOF1114",
         "$/1/2/2/1/2/2/0", "DateTime InputField reader must require payload slot 15 to be zero");
 
-    std::vector<model::TypeDomainPatternValue> unsupported_types{
+    const std::array additional_types{
         make_type(model::TypeDomainTerm::date, {false, true}),
         model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::date,
             .date = {true, false}}, model::TypeDomainEntry{.term = model::TypeDomainTerm::string,
             .string = {10, true}}}},
     };
+    for (const auto& type : additional_types) {
+        const auto bytes = form_stream::encode_document(make_document(type));
+        expect(bytes.ok(), bytes ? "" : bytes.diagnostics().front().message);
+        const auto restored = form_stream::decode_document(bytes.value(), "InputField");
+        expect(restored.ok() && restored.value().reconstruction_complete() &&
+            restored.value().find_attribute(model::ObjectId{3})->type == type,
+            "Time-only and compound scalar domains must round-trip through the named InputField");
+    }
+
+    std::vector<model::TypeDomainPatternValue> unsupported_types{
+        make_type(model::TypeDomainTerm::date, {false, false}),
+        model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::date,
+            .date = {true, false}}, model::TypeDomainEntry{.term = model::TypeDomainTerm::value_tree}}},
+    };
     for (const auto& unsupported_type : unsupported_types) {
         expect_failure(form_stream::encode_document(make_document(unsupported_type)), "OOF1122",
-            "$/InputField/DataPath", "InputField must reject time-only and mixed domains");
+            "$/InputField/DataPath", "InputField must reject invalid and unsupported domains");
 
         auto unsupported_stream = encoded.value();
         const auto serialized_type = list_stream::parse(value_codec::encode_type_domain(unsupported_type));
@@ -17712,8 +17727,16 @@ void test_input_field_numeric_type_domain_round_trip() {
         expect(encoded.ok(), "numeric InputField must encode: " + (encoded.diagnostics().empty() ? std::string{} : encoded.diagnostics().front().message));
         const auto& info = encoded.value().items[1].items[2].items[2].items[1].items[2];
         expect(info.items[2].items[0].items[14].atom == std::to_string(qualifiers.length) &&
-            info.items[2].items[0].items[15].atom == std::to_string(qualifiers.length == 0 ? 0 : qualifiers.precision),
+            info.items[2].items[0].items[15].atom == std::to_string(qualifiers.length == 0 ? 0 : qualifiers.precision) &&
+            info.items[2].items[0].items[22].atom == "0",
             "numeric InputField cached qualifiers must match its type");
+        auto runtime = encoded.value();
+        runtime.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[22] =
+            list_stream::ListValue::raw_atom("1");
+        const auto runtime_decoded = form_stream::decode_document(runtime, "NumericInput");
+        expect(runtime_decoded.ok() && runtime_decoded.value().reconstruction_complete() &&
+            runtime_decoded.value().find_attribute(model::ObjectId{3})->type == type,
+            "Runtime numeric mode must preserve the same named numeric type");
         const auto decoded = form_stream::decode_document(encoded.value(), "NumericInput");
         expect(decoded.ok() && decoded.value().reconstruction_complete(), "numeric InputField must decode completely");
         const auto* attribute = decoded.value().find_attribute(model::ObjectId{3});
@@ -19639,10 +19662,9 @@ void test_canonical_unbound_input_fields_round_trip() {
     expect_failure(form_stream::encode_document(conflicting), "OOF1122", "$/InputField/ValueType",
         "a local type must not override a bound Attribute type");
     for (const auto& unsupported : {model::TypeDomainPatternValue{},
-            model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}},
-            model::TypeDomainPatternValue{{make_type(0).entries.front(), make_type(1).entries.front()}}}) {
+            model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::value_table}}}}) {
         expect(!form_stream::encode_document(make_standalone(unsupported)),
-            "unbound InputField must retain the existing supported-domain boundary");
+            "unbound InputField must reject an empty domain or a collection type");
         auto unsupported_stream = standalone.value();
         unsupported_stream.items[1].items[2].items[2].items[1].items[2].items[1] =
             list_stream::parse(value_codec::encode_type_domain(unsupported));

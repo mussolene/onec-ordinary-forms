@@ -2634,11 +2634,6 @@ bool is_supported_input_numeric_type_domain(const model::TypeDomainPatternValue&
     return numeric.length <= 64 && (numeric.length == 0 || numeric.precision <= numeric.length);
 }
 
-bool is_single_date_only_type_domain(const model::TypeDomainPatternValue& value) {
-    return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::date &&
-        value.entries.front().date == model::DateQualifiers{true, false};
-}
-
 bool is_single_date_time_type_domain(const model::TypeDomainPatternValue& value) {
     model::TypeDomainEntry expected;
     expected.term = model::TypeDomainTerm::date;
@@ -2647,7 +2642,25 @@ bool is_single_date_time_type_domain(const model::TypeDomainPatternValue& value)
 }
 
 bool is_supported_input_date_type_domain(const model::TypeDomainPatternValue& value) {
-    return is_single_date_only_type_domain(value) || is_single_date_time_type_domain(value);
+    return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::date &&
+        (value.entries.front().date.date || value.entries.front().date.time);
+}
+
+bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& value) {
+    return !value.entries.empty() && std::ranges::all_of(value.entries, [](const auto& entry) {
+        switch (entry.term) {
+            case model::TypeDomainTerm::string:
+            case model::TypeDomainTerm::boolean:
+                return true;
+            case model::TypeDomainTerm::numeric:
+                return entry.numeric.length <= 64 &&
+                    (entry.numeric.length == 0 || entry.numeric.precision <= entry.numeric.length);
+            case model::TypeDomainTerm::date:
+                return entry.date.date || entry.date.time;
+            default:
+                return false;
+        }
+    });
 }
 
 bool is_single_track_bar_type_domain(const model::TypeDomainPatternValue& value) {
@@ -2813,26 +2826,91 @@ InputFieldFlagValues decode_input_field_flags(
     return flags;
 }
 
-// Временный редактор пересоздается из настроек поля и активного контекста.
-// В режиме выбора его длина не является квалификатором сохраняемого ValueType.
-void normalize_input_field_runtime_state(LV& info, const LV& expected,
-    const model::TypeDomainPatternValue& type, std::string_view path) {
-    auto& payload = info.items[2].items[0];
-    const auto payload_path = child_path(child_path(path, 2), 0);
-    static_cast<void>(bool_atom(payload.items[12], child_path(payload_path, 12)));
-    payload.items[12] = expected.items[2].items[0].items[12];
+enum class InputFieldOwner { form, table_column, spreadsheet_cell };
+
+constexpr std::size_t input_field_length_slot = 14;
+constexpr std::size_t input_field_precision_slot = 15;
+constexpr std::size_t input_field_sign_slot = 16;
+constexpr std::size_t input_field_mode_slot = 22;
+constexpr std::size_t input_field_date_parts_slot = 30;
+
+void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatternValue& type,
+    InputFieldOwner owner, bool has_mask) {
+    unsigned length = 0;
+    unsigned precision = 0;
+    bool non_negative = false;
+    unsigned mode = 0;
+    unsigned date_parts = 0;
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
-        const bool qualifier = bool_atom(payload.items[16], child_path(payload_path, 16));
-        // Квалификатор сохраняется в типе. Старые настройки редактора могут
-        // хранить его копию для неотрицательного числа или строки фиксированной длины.
+        switch (entry.term) {
+            case model::TypeDomainTerm::string:
+                length = has_mask ? 0 : entry.string.length;
+                break;
+            case model::TypeDomainTerm::numeric:
+                length = entry.numeric.length;
+                if (length == 0 && owner == InputFieldOwner::spreadsheet_cell) length = 10;
+                precision = entry.numeric.length == 0 ? 0 : entry.numeric.precision;
+                non_negative = entry.numeric.non_negative;
+                mode = owner == InputFieldOwner::spreadsheet_cell ? 1 : 0;
+                break;
+            case model::TypeDomainTerm::date:
+                mode = owner == InputFieldOwner::spreadsheet_cell ? 2 : 0;
+                date_parts = entry.date.time ? (entry.date.date ? 2 : 1) : 0;
+                break;
+            default:
+                break;
+        }
+    }
+    payload.items[input_field_length_slot] = raw(std::to_string(length));
+    payload.items[input_field_precision_slot] = raw(std::to_string(precision));
+    payload.items[input_field_sign_slot] = raw(non_negative ? "1" : "0");
+    payload.items[input_field_mode_slot] = raw(std::to_string(mode));
+    payload.items[input_field_date_parts_slot] = raw(std::to_string(date_parts));
+}
+
+// Designer сохраняет режим 0 у поля формы и колонки. В рабочем объекте
+// тот же тип выставляет режим числа или даты, как у редактора ячейки.
+void normalize_input_field_runtime_state(LV& info, const LV& expected,
+    const model::TypeDomainPatternValue& type, std::string_view path, InputFieldOwner owner) {
+    auto& payload = info.items[2].items[0];
+    const auto& canonical = expected.items[2].items[0];
+    const auto payload_path = child_path(child_path(path, 2), 0);
+    static_cast<void>(bool_atom(payload.items[12], child_path(payload_path, 12)));
+    payload.items[12] = canonical.items[12];
+    if (type.entries.size() == 1) {
+        const auto& entry = type.entries.front();
+        const auto term = entry.term;
+        const bool qualifier = bool_atom(payload.items[input_field_sign_slot], child_path(payload_path, input_field_sign_slot));
         if ((entry.term == model::TypeDomainTerm::numeric && entry.numeric.non_negative) ||
             (entry.term == model::TypeDomainTerm::string && !entry.string.variable && qualifier))
-            payload.items[16] = expected.items[2].items[0].items[16];
+            payload.items[input_field_sign_slot] = canonical.items[input_field_sign_slot];
+        auto& mode = payload.items[input_field_mode_slot];
+        auto& date_parts = payload.items[input_field_date_parts_slot];
+        auto& length = payload.items[input_field_length_slot];
+        auto& precision = payload.items[input_field_precision_slot];
+        if (owner != InputFieldOwner::spreadsheet_cell &&
+            (term == model::TypeDomainTerm::numeric || term == model::TypeDomainTerm::date)) {
+            if (same_list_value(mode, raw("0"))) {
+                if (term == model::TypeDomainTerm::date && same_list_value(date_parts, raw("0")))
+                    date_parts = canonical.items[input_field_date_parts_slot];
+                if (term == model::TypeDomainTerm::numeric && owner == InputFieldOwner::table_column &&
+                    same_list_value(length, raw("0")) && same_list_value(precision, raw("0"))) {
+                    length = canonical.items[input_field_length_slot];
+                    precision = canonical.items[input_field_precision_slot];
+                }
+            } else if (same_list_value(mode, raw(term == model::TypeDomainTerm::numeric ? "1" : "2"))) {
+                mode = canonical.items[input_field_mode_slot];
+            }
+        }
+        if (owner == InputFieldOwner::spreadsheet_cell && term == model::TypeDomainTerm::numeric &&
+            entry.numeric.length == 0 && same_list_value(length, raw("0")))
+            length = canonical.items[input_field_length_slot];
     }
     if (bool_atom(info.items[9], child_path(path, 9))) {
-        static_cast<void>(integer_atom<std::uint32_t>(payload.items[14], child_path(payload_path, 14)));
-        payload.items[14] = expected.items[2].items[0].items[14];
+        static_cast<void>(integer_atom<std::uint32_t>(payload.items[input_field_length_slot],
+            child_path(payload_path, input_field_length_slot)));
+        payload.items[input_field_length_slot] = canonical.items[input_field_length_slot];
     }
 }
 
@@ -2847,7 +2925,7 @@ LV canonical_input_field_info(
     const model::ColorValue* border_color = nullptr,
     const model::ShortcutValue& shortcut = {},
     std::optional<model::InputFieldExtensionKind> extension = {},
-    CatalogInputFieldSettings catalog_settings = {}) {
+    CatalogInputFieldSettings catalog_settings = {}, InputFieldOwner owner = InputFieldOwner::form) {
     auto value = parse_constant(R"OOF(
 {9,{"Pattern",{"S",10,1}},{{{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},{3,1,{-18},0,0,0},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}},31,0,0,1,0,0,0,0,0,0,1,0,0,10,0,0,4,0,{"U"},{"U"},"",0,1,0,0,0,0,{4,0,{0},"",-1,-1,1,0,""},{4,0,{0},"",-1,-1,1,0,""},0,0,0,{0,0,0},{1,0},0,0,0,0,0,0,0,16777215,2,0,0}},{0},{0},0,1,0,{1,0},0}
 )OOF");
@@ -2860,7 +2938,7 @@ LV canonical_input_field_info(
     const bool list_choice_mode = flags[static_cast<std::size_t>(list_mode_flag - input_field_flag_mappings.begin())];
     const bool generic_reference = model::input_field_reference_type_compatible(type);
     if ((extension && list_choice_mode) ||
-        (generic_reference && !extension && !list_choice_mode))
+        (owner == InputFieldOwner::form && generic_reference && !extension && !list_choice_mode))
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
             "Reference extension is inapplicable in list-choice mode");
     const bool composite_reference = type.entries.size() == 2 && generic_reference;
@@ -2897,19 +2975,7 @@ LV canonical_input_field_info(
     value.items[2].items[0].items[31] = raw(std::to_string(layout_values.choice_list_height));
     value.items[2].items[0].items[32] = raw(std::to_string(layout_values.choice_list_width));
     value.items[2].items[0].items[37] = raw(std::to_string(layout_values.incomplete_choice_mode));
-    if (type.entries.empty()) {
-        value.items[2].items[0].items[14] = raw("0");
-    } else if (type.entries.size() == 1 && type.entries.front().term == model::TypeDomainTerm::string) {
-        value.items[2].items[0].items[14] = raw(std::to_string(type.entries.front().string.length));
-    } else if (is_supported_input_numeric_type_domain(type)) {
-        value.items[2].items[0].items[14] = raw(std::to_string(type.entries.front().numeric.length));
-        value.items[2].items[0].items[15] = raw(std::to_string(type.entries.front().numeric.length == 0 ? 0 : type.entries.front().numeric.precision));
-        value.items[2].items[0].items[16] = raw(type.entries.front().numeric.non_negative ? "1" : "0");
-    } else if (is_supported_input_date_type_domain(type) || generic_reference || extension) {
-        value.items[2].items[0].items[14] = raw("0");
-    } else {
-        throw std::logic_error("canonical InputField profile requires an empty, supported scalar, or concrete nominal reference TypeDomain");
-    }
+    encode_input_field_type_settings(value.items[2].items[0], type, owner, !text_values.mask.empty());
     for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
         const auto& mapping = input_field_flag_mappings[index];
         const bool encoded = flags[index] != mapping.inverted;
@@ -2919,7 +2985,6 @@ LV canonical_input_field_info(
             input_field_flag_value(value, mapping) = raw("0");
     }
     if (!text_values.mask.empty()) {
-        value.items[2].items[0].items[14] = raw("0");
         value.items[2].items[0].items[21] = string_value(text_values.mask);
     }
     if (bool_atom(value.items[9], "$/InputField/ListChoiceMode")) {
@@ -4672,38 +4737,17 @@ LV spreadsheet_cell_editor_info(const model::TypeDomainPatternValue& type,
     }
     const auto font = explicit_control_font(properties, std::string(path) + "/Font");
     const auto border_color = explicit_control_color(properties, "BorderColor");
-    auto info = canonical_input_field_info(model::TypeDomainPatternValue{},
+    auto info = canonical_input_field_info(type,
         explicit_bool(properties, "Enabled", true), explicit_bool(properties, "ReadOnly", false), flags,
         InputFieldTextValues{.tool_tip = explicit_localized_text(properties, "ToolTip", path), .format = {}},
-        explicit_input_field_layout(properties, path), &font, &border_color);
-    info.items[1] = encoded_type_domain(type, path);
+        explicit_input_field_layout(properties, path), &font, &border_color, {}, {}, {}, InputFieldOwner::spreadsheet_cell);
     auto& editor = info.items[2].items[0];
     if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
         editor.items[34] = encoded_localized_text(format->value, path);
     encode_named_control_border(editor.items[0], model::ControlKind::input_field, properties, path);
-    const auto& entry = type.entries.front();
-    switch (entry.term) {
-        case model::TypeDomainTerm::string:
-            editor.items[14] = raw(std::to_string(entry.string.length));
-            break;
-        case model::TypeDomainTerm::numeric:
-            editor.items[14] = raw(std::to_string(entry.numeric.length));
-            editor.items[15] = raw(std::to_string(entry.numeric.precision));
-            editor.items[16] = raw(entry.numeric.non_negative ? "1" : "0");
-            editor.items[22] = raw("1");
-            break;
-        case model::TypeDomainTerm::boolean:
-            break;
-        case model::TypeDomainTerm::date:
-            if (!entry.date.date)
-                fail("OOF1114", std::string(path), "Date or DateTime Cell editor", {}, "Cell editor date qualifiers are unsupported");
-            editor.items[22] = raw("2");
-            editor.items[30] = raw(entry.date.time ? "2" : "0");
-            break;
-        default:
-            fail("OOF1114", std::string(path), "String, Number, Boolean, or Date or DateTime Cell editor", {},
-                "Cell editor type is unsupported");
-    }
+    if (!is_scalar_input_field_type_domain(type))
+        fail("OOF1114", std::string(path), "String, Number, Boolean, or Date Cell editor", {},
+            "Cell editor type is unsupported");
     std::vector<std::pair<std::uint32_t, LV>> actions;
     const auto descriptors = model::metamodel::event_descriptors(model::ControlKind::input_field);
     for (const auto& event : control.events) {
@@ -4818,7 +4862,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     for (auto& event : decode_control_event_collection(info.items[4], path, kind))
         control.events.push_back({std::move(event.name), std::move(event.handler), std::move(event.action_metadata)});
     auto expected = spreadsheet_cell_editor_info(type, control, path);
-    normalize_input_field_runtime_state(info, expected, type, path);
+    normalize_input_field_runtime_state(info, expected, type, path, InputFieldOwner::spreadsheet_cell);
     if (type_domain(info.items[1], path) == type) info.items[1] = expected.items[1];
     info.items[4] = expected.items[4];
     require_exact(info, expected, path,
@@ -4982,23 +5026,13 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         }
         const model::TypeDomainPatternValue empty_type;
         const auto& value_type = control.value_type.value_or(empty_type);
-        if (!value_type.entries.empty() && !control.extension) {
-            if (value_type.entries.size() != 1) {
-                fail("OOF1122", std::string(path) + "/ValueType",
-                    "single scalar, ValueList, or nominal TypeDomain",
-                    std::to_string(value_type.entries.size()) + " entries",
-                    "Table Column InputField ValueType is outside the proven typed profile");
-            }
+        if (!value_type.entries.empty() && !control.extension && !is_scalar_input_field_type_domain(value_type)) {
             const auto term = value_type.entries.front().term;
             const bool nominal = (term == model::TypeDomainTerm::object || term == model::TypeDomainTerm::reference) &&
                 value_type.entries.front().type_uuid.has_value();
-            const bool supported = nominal || term == model::TypeDomainTerm::string ||
-                term == model::TypeDomainTerm::numeric || term == model::TypeDomainTerm::boolean ||
-                term == model::TypeDomainTerm::value_list || is_single_date_only_type_domain(value_type) ||
-                is_single_date_time_type_domain(value_type);
-            if (!supported) {
+            if (value_type.entries.size() != 1 || (!nominal && term != model::TypeDomainTerm::value_list)) {
                 fail("OOF1122", std::string(path) + "/ValueType",
-                    "single scalar, ValueList, or nominal TypeDomain",
+                    "scalar, ValueList, or nominal TypeDomain",
                     std::to_string(static_cast<unsigned>(term)),
                     "Table Column InputField ValueType is outside the proven typed profile");
             }
@@ -5012,22 +5046,13 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             explicit_localized_text(control.properties, "ToolTip", path),
             explicit_string(control.properties, "Format")};
         LV info = canonical_input_field_info(
-            control.extension ? value_type : empty_type, enabled, read_only, flags, text,
-            layout, &font, &border_color, {}, control.extension, catalog_settings);
+            value_type, enabled, read_only, flags, text,
+            layout, &font, &border_color, {}, control.extension, catalog_settings, InputFieldOwner::table_column);
         encode_named_control_border(info.items[2].items[0].items[0], control.kind, control.properties, path);
         if (control.links.type_link) {
             if (!document) fail("OOF1123", std::string(path), "document for TypeLink", {}, "Editor link context is missing");
             info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*control.links.type_link, *document, path)});
         }
-        info.items[1] = encoded_type_domain(value_type, std::string(path) + "/ValueType");
-        if (!value_type.entries.empty() && value_type.entries.size() == 1 &&
-            value_type.entries.front().term == model::TypeDomainTerm::string) {
-            info.items[2].items[0].items[14] = raw(std::to_string(value_type.entries.front().string.length));
-        } else {
-            info.items[2].items[0].items[14] = raw("0");
-        }
-        if (is_single_numeric_type_domain(value_type))
-            info.items[2].items[0].items[16] = raw(value_type.entries.front().numeric.non_negative ? "1" : "0");
         if (!explicit_bool(control.properties, "ListChoiceMode", false)) {
             if (value_type.entries.size() == 1 &&
                 value_type.entries.front().term == model::TypeDomainTerm::value_list) {
@@ -13590,8 +13615,7 @@ DecodedControl decode_input_field(
         }
     }
     const bool reference_type = model::input_field_reference_type_compatible(control_type, input_extension);
-    const bool supported_type = is_single_string_type_domain(control_type) || is_supported_input_numeric_type_domain(control_type) ||
-        is_supported_input_date_type_domain(control_type) ||
+    const bool supported_type = is_scalar_input_field_type_domain(control_type) ||
         ((input_extension || list_choice_mode) && reference_type);
     if ((input_extension && !reference_type) ||
         !supported_type || (linked_attribute != nullptr && control_type != linked_attribute->required_type())) {
@@ -13747,7 +13771,7 @@ DecodedControl decode_input_field(
     const auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
         input_extension, catalog_settings);
-    normalize_input_field_runtime_state(normalized_info, expected_info, control_type, info_path);
+    normalize_input_field_runtime_state(normalized_info, expected_info, control_type, info_path, InputFieldOwner::form);
     if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(expected_info))
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "InputField");
 
@@ -14029,11 +14053,7 @@ model::TableColumn decode_table_column(
                     require_exact(editor_info.items[3], canonical_table_value_list_type_pair(
                         child_path(editor_path, 1)), paired_path,
                         "Table Column ValueList editor type restriction is unsupported");
-                } else if (embedded_type.entries.size() == 1 &&
-                    (embedded_type.entries.front().term == model::TypeDomainTerm::string ||
-                     embedded_type.entries.front().term == model::TypeDomainTerm::numeric ||
-                     embedded_type.entries.front().term == model::TypeDomainTerm::boolean ||
-                     is_single_date_only_type_domain(embedded_type) || is_single_date_time_type_domain(embedded_type))) {
+                } else if (is_scalar_input_field_type_domain(embedded_type)) {
                     InputFieldFlagValues defaults{};
                     for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
                         defaults[index] = input_field_flag_mappings[index].default_value;
@@ -14119,7 +14139,8 @@ model::TableColumn decode_table_column(
                     "Table Column outer link disagrees with its InputField link");
         }
         if (editor_kind == model::ControlKind::input_field)
-            normalize_input_field_runtime_state(editor_info, canonical_editor, column_type, editor_path);
+            normalize_input_field_runtime_state(editor_info, canonical_editor, column_type, editor_path,
+                InputFieldOwner::table_column);
         LV shape_editor = editor_info;
         if (input_field_pair_absent) shape_editor.items[3] = canonical_editor.items[3];
         require_list_stream_shape(shape_editor, canonical_editor, editor_path,
@@ -15530,8 +15551,7 @@ LV encode_input_field(
     const bool list_choice_mode = explicit_bool(control.properties(), "ListChoiceMode", false);
     const bool reference_type = model::input_field_reference_type_compatible(*effective_type, input_extension);
     if ((input_extension && (list_choice_mode || !reference_type)) ||
-        (!is_single_string_type_domain(*effective_type) && !is_supported_input_numeric_type_domain(*effective_type) &&
-        !is_supported_input_date_type_domain(*effective_type) &&
+        (!is_scalar_input_field_type_domain(*effective_type) &&
         !((input_extension || list_choice_mode) && reference_type))) {
         fail("OOF1122", attribute.has_value() ? "$/InputField/DataPath" : "$/InputField/ValueType",
             "supported scalar or concrete nominal reference TypeDomainPattern", {},
