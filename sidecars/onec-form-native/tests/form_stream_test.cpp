@@ -18698,12 +18698,17 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     auto& qualified_cells = std::get<model::SpreadsheetDocumentFieldPayload>(qualified_field.payload).document.cells;
     qualified_cells[0].typed_value->type.entries.front().string = {37, true};
     qualified_cells[1].typed_value->type.entries.front().numeric = {12, 4, false};
+    auto& editor = *qualified_cells[0].control;
+    editor.properties.set_explicit(model::PropertyId::from_name("ChoiceButton"), true);
+    editor.properties.set_explicit(model::PropertyId::from_name("Format"),
+        model::LocalizedStringValue{{{"#", "ЧДЦ=2"}}});
+    editor.events.push_back({"OnChange", "ИзменениеЯчейки", std::nullopt});
     qualified.add_control(qualified_field);
     const auto qualified_encoded = form_stream::encode_document(qualified);
     expect(qualified_encoded.ok(), "Cell.Control must derive qualifiers without a hardcoded String100 restriction");
     const auto qualified_decoded = form_stream::decode_document(qualified_encoded.value(), "Cells");
     expect(qualified_decoded.ok() && std::get<model::SpreadsheetDocumentFieldPayload>(qualified_decoded.value().find_control(model::ObjectId{2})->payload).document.cells == qualified_cells,
-        "Named Cell.Control must round-trip supported String and Number qualifiers");
+        "Named Cell.Control must round-trip supported qualifiers, settings, and actions");
     model::OrdinaryFormDocument unsupported(document.form());
     auto unsupported_field = *document.find_control(model::ObjectId{2});
     std::get<model::SpreadsheetDocumentFieldPayload>(unsupported_field.payload).document.cells[0].control->kind = model::ControlKind::check_box;

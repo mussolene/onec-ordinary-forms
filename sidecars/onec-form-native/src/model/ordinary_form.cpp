@@ -3564,8 +3564,22 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 check_composite_value(cell.text);
                 check_format(cell.format);
                 if (cell.typed_value) check_typed_value(cell.typed_value->value);
-                if (cell.control) check_property_values(cell.control->properties,
-                    [&](PropertyId id) { return metamodel::find_property(cell.control->kind, id); });
+                if (cell.control) {
+                    const auto properties = metamodel::spreadsheet_cell_editor_properties();
+                    check_property_values(cell.control->properties, [&](PropertyId id) -> const metamodel::PropertyDescriptor* {
+                        const auto descriptor = std::ranges::find(properties, id, &metamodel::PropertyDescriptor::id);
+                        return descriptor == properties.end() ? nullptr : &*descriptor;
+                    });
+                    for (const auto& event : cell.control->events) {
+                        check_typed_value(event.handler);
+                        if (event.action_metadata) {
+                            check_typed_value(event.action_metadata->name);
+                            check_composite_value(event.action_metadata->text);
+                            check_composite_value(event.action_metadata->tooltip);
+                            check_composite_value(event.action_metadata->description);
+                        }
+                    }
+                }
             }
         } else if (const auto* table = std::get_if<TablePayload>(&control.payload)) {
             for (const auto& column : table->columns) {
@@ -4615,7 +4629,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         } else if (entry.term == TypeDomainTerm::date) {
                             supported = !entry.type_uuid.has_value() && entry.numeric == NumericQualifiers{} &&
                                 entry.string == LengthQualifiers{} && entry.binary == LengthQualifiers{} &&
-                                entry.date == DateQualifiers{true, true} &&
+                                entry.date.date &&
                                 std::holds_alternative<DateValue>(typed.value);
                         }
                     }
@@ -4633,13 +4647,29 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (cell.control.has_value()) {
                     bool supported = cell.typed_value.has_value() &&
                         cell.control->kind == ControlKind::input_field;
+                    const auto properties = metamodel::spreadsheet_cell_editor_properties();
                     cell.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
-                        if (entry.id != PropertyId::from_name("ReadOnly") ||
-                            !std::holds_alternative<bool>(entry.value)) supported = false;
+                        const auto property = std::ranges::find(properties, entry.id, &metamodel::PropertyDescriptor::id);
+                        if (property == properties.end() || !property_value_matches(*property, entry.value)) supported = false;
                     });
+                    const auto events = metamodel::event_descriptors(ControlKind::input_field);
+                    std::set<std::string> event_names;
+                    for (const auto& event : cell.control->events) {
+                        const auto descriptor = std::ranges::find(events, event.name, &metamodel::EventDescriptor::api_name);
+                        if (descriptor == events.end() || !descriptor->storage_event_id ||
+                            descriptor->persistence != metamodel::PersistenceClass::persisted_editable ||
+                            descriptor->storage_codec != metamodel::StorageCodec::event_record ||
+                            event.handler.empty() || !event_names.insert(event.name).second)
+                            supported = false;
+                        if (event.action_metadata) {
+                            for (const auto* text : {&event.action_metadata->text, &event.action_metadata->tooltip,
+                                    &event.action_metadata->description})
+                                if (!valid_localized_string(*text)) supported = false;
+                        }
+                    }
                     if (!supported) {
                         add_violation(report, InvariantCode::invalid_property, control.id, control.id,
-                            "Spreadsheet Cell.Control requires a typed cell, InputField, and Boolean ReadOnly only");
+                            "Spreadsheet Cell.Control requires a typed cell and valid InputField properties and events");
                         break;
                     }
                 }

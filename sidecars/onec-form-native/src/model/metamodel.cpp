@@ -164,7 +164,7 @@ constexpr std::array choice_field_layouts{
     StorageRecordLayout{"31", 46}, StorageRecordLayout{"31", 47},
 };
 constexpr std::array input_field_layouts{
-    StorageRecordLayout{"21", 39}, StorageRecordLayout{"29", 43}, StorageRecordLayout{"30", 44},
+    StorageRecordLayout{"19", 38}, StorageRecordLayout{"21", 39}, StorageRecordLayout{"29", 43}, StorageRecordLayout{"30", 44},
     StorageRecordLayout{"30", 45}, StorageRecordLayout{"31", 46},
 };
 constexpr std::array usual_group_layouts{StorageRecordLayout{"7", 4}, StorageRecordLayout{"8", 5}};
@@ -2201,6 +2201,19 @@ void apply_proven_storage_overrides(
 }
 
 }  // namespace
+
+std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties() {
+    static const auto properties = [] {
+        std::vector<PropertyDescriptor> result;
+        for (const auto name : table_column_input_properties) {
+            auto descriptor = *find_property(ControlKind::input_field, name);
+            if (name == "Format") descriptor.value_codec = ValueCodec::localized_text;
+            result.push_back(std::move(descriptor));
+        }
+        return result;
+    }();
+    return properties;
+}
 
 std::span<const PropertyDescriptor> spreadsheet_format_properties() {
     static constexpr std::array<std::string_view, 5> HorizontalAlign_members{"Auto", "Center", "Justify", "Left", "Right"};

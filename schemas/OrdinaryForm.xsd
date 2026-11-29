@@ -1709,7 +1709,49 @@
 
   <xs:simpleType name="SpreadsheetCoordinateType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="4294967295"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="SpreadsheetDocumentCellControlKindType"><xs:restriction base="xs:string"><xs:enumeration value="InputField"/></xs:restriction></xs:simpleType>
-  <xs:complexType name="SpreadsheetDocumentCellControlType"><xs:sequence><xs:element name="ReadOnly" type="xs:boolean" minOccurs="0"/></xs:sequence><xs:attribute name="type" type="SpreadsheetDocumentCellControlKindType" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetCellEditorEventType" mixed="true"><xs:sequence><xs:element name="Action" type="EventActionMetadataType" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="SpreadsheetCellEditorEventsType"><xs:sequence>
+    <xs:element name="AutoCompleteText" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+    <xs:element name="StartChoice" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+    <xs:element name="StartListChoice" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+    <xs:element name="ChoiceProcessing" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+    <xs:element name="TextEditEnd" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+    <xs:element name="Opening" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+    <xs:element name="Clearing" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+    <xs:element name="OnChange" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+    <xs:element name="Tuning" type="SpreadsheetCellEditorEventType" minOccurs="0"/>
+  </xs:sequence></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentCellControlType"><xs:sequence>
+    <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ReadOnly" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Wrap" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChooseType" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChoiceButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="OpenButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ClearButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="SpinButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChoiceListButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="MarkNegatives" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="AutoMarkIncomplete" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="AutoChoiceIncomplete" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ListChoiceMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="MultiLine" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ExtendedEdit" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="PasswordMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="TextEdit" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="HorizontalAlign" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="VerticalAlign" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChoiceListHeight" type="xs:int" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChoiceListWidth" type="xs:int" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="IncompleteChoiceMode" type="InputIncompleteChoiceModeValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Format" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Events" type="SpreadsheetCellEditorEventsType" minOccurs="0"/>
+  </xs:sequence><xs:attribute name="type" type="SpreadsheetDocumentCellControlKindType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentFormatPictureType"><xs:simpleContent><xs:extension base="PictureReferenceValueType"><xs:attribute name="empty" type="xs:boolean" fixed="true"/></xs:extension></xs:simpleContent></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentFormatType"><xs:sequence>
     <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>

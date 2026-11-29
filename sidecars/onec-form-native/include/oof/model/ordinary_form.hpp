@@ -1459,13 +1459,22 @@ struct SpreadsheetDocumentCellValue final {
 
     friend bool operator==(const SpreadsheetDocumentCellValue&, const SpreadsheetDocumentCellValue&) = default;
 };
+struct SpreadsheetCellEditorEvent final {
+    std::string name;
+    std::string handler;
+    std::optional<EventActionMetadata> action_metadata;
+    friend bool operator==(const SpreadsheetCellEditorEvent&, const SpreadsheetCellEditorEvent&) = default;
+};
+
 struct SpreadsheetDocumentCellControl final {
     ControlKind kind = ControlKind::input_field;
     PropertySet properties;
+    std::vector<SpreadsheetCellEditorEvent> events;
 
     friend bool operator==(const SpreadsheetDocumentCellControl& left,
                            const SpreadsheetDocumentCellControl& right) {
-        if (left.kind != right.kind || left.properties.size() != right.properties.size()) return false;
+        if (left.kind != right.kind || left.properties.size() != right.properties.size() ||
+            left.events != right.events) return false;
         bool equal = true;
         left.properties.for_each_explicit([&](const PropertyEntry& entry) {
             const auto* other = right.properties.find(entry.id);

@@ -650,6 +650,7 @@ struct TableColumnEnumerationMember {
 
 // Один именованный контракт для форматирования документа, строк, колонок и ячеек.
 [[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_format_properties();
+[[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties();
 struct SpreadsheetDrawingDescriptor {
     SpreadsheetDrawingKind kind;
     std::string_view name;

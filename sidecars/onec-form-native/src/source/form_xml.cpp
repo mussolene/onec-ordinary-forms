@@ -3206,15 +3206,30 @@ private:
                     if (required_attribute(value_node, "type", id_text) != "InputField")
                         fail("OOF2003", value_node, id_text, name, "InputField", "unsupported type", "Unsupported Cell.Control kind");
                     cell_control.emplace();
-                    bool read_only_seen = false;
-                    for (xmlNodePtr property_node : element_children(value_node)) {
-                        if (node_name(property_node) != "ReadOnly" || read_only_seen || property_node->properties != nullptr ||
-                            !element_children(property_node).empty())
-                            fail("OOF2003", property_node, id_text, "ReadOnly", "one plain Boolean ReadOnly", "unsupported property", "Unsupported Cell.Control property");
-                        const auto* property = metamodel_.property(model::ControlKind::input_field, "ReadOnly");
+                    const auto descriptors = mm::spreadsheet_cell_editor_properties();
+                    const auto events = metamodel_.events_for(model::ControlKind::input_field);
+                    for (auto* property_node : element_children(value_node)) {
+                        const auto property_name = node_name(property_node);
+                        if (property_name == "Events") {
+                            for (auto* event_node : element_children(property_node)) {
+                                const auto event_name = node_name(event_node);
+                                const auto found = std::ranges::find(events, event_name, &mm::EventDescriptor::xml_name);
+                                if (found == events.end())
+                                    fail("OOF2003", event_node, id_text, event_name, "InputField event", event_name,
+                                        "Unsupported Cell.Control event");
+                                auto [handler, metadata, standard] = parse_event_content(event_node);
+                                if (standard) fail("OOF2003", event_node, id_text, event_name, "named handler",
+                                    "StandardAction", "Cell editor events require a handler");
+                                cell_control->events.push_back({std::string(found->api_name), std::move(handler), std::move(metadata)});
+                            }
+                            continue;
+                        }
+                        const auto property = std::ranges::find(descriptors, property_name, &mm::PropertyDescriptor::xml_name);
+                        if (property == descriptors.end() || cell_control->properties.contains(property->id))
+                            fail("OOF2003", property_node, id_text, property_name, "named InputField property",
+                                property_name, "Unsupported or repeated Cell.Control property");
                         cell_control->properties.set_explicit(property->id,
                             parse_property_value(property_node, property->value_codec, id_text, typed_budget_));
-                        read_only_seen = true;
                     }
                     content_stage = 5;
                     continue;
@@ -5410,6 +5425,29 @@ private:
         } else writer_.empty("StandardAction", attributes);
     }
 
+    void write_event_handler(std::string_view name, std::string_view handler,
+        const std::optional<model::EventActionMetadata>& metadata, const XmlAttributes& attributes,
+        std::string_view owner_id) {
+        if (!metadata) {
+            writer_.text(name, handler, attributes);
+            return;
+        }
+        const auto& action = *metadata;
+        for (const auto* value : {&action.text, &action.tooltip, &action.description}) {
+            if (value->items.size() > model::max_localized_text_items) {
+                serialization_fail(std::string(owner_id), "Action", "at most 65536 translations",
+                    "too many translations", "Event action exceeds the translation limit");
+            }
+        }
+        writer_.open_mixed(name, handler, attributes);
+        writer_.open("Action", {{"name", action.name}});
+        write_localized("Text", action.text, owner_id);
+        write_localized("ToolTip", action.tooltip, owner_id);
+        write_localized("Description", action.description, owner_id);
+        writer_.close("Action");
+        writer_.close_mixed(name);
+    }
+
     void write_events(
         std::string_view container_name,
         const std::vector<model::EventRef>& references,
@@ -5437,24 +5475,8 @@ private:
                 writer_.close(descriptor->xml_name);
                 continue;
             }
-            if (!event->action_metadata) {
-                writer_.text(descriptor->xml_name, event->handler, {{"id", object_id_text(event->id)}});
-                continue;
-            }
-            const auto& action = *event->action_metadata;
-            for (const auto* value : {&action.text, &action.tooltip, &action.description}) {
-                if (value->items.size() > model::max_localized_text_items) {
-                    serialization_fail(std::string(owner_id), "Action", "at most 65536 translations",
-                        "too many translations", "Event action exceeds the translation limit");
-                }
-            }
-            writer_.open_mixed(descriptor->xml_name, event->handler, {{"id", object_id_text(event->id)}});
-            writer_.open("Action", {{"name", action.name}});
-            write_localized("Text", action.text, owner_id);
-            write_localized("ToolTip", action.tooltip, owner_id);
-            write_localized("Description", action.description, owner_id);
-            writer_.close("Action");
-            writer_.close_mixed(descriptor->xml_name);
+            write_event_handler(descriptor->xml_name, event->handler, event->action_metadata,
+                {{"id", object_id_text(event->id)}}, owner_id);
         }
         writer_.close(container_name);
     }
@@ -6220,8 +6242,21 @@ private:
             }
             if (cell.control.has_value()) {
                 writer_.open("Control", {{"type", "InputField"}});
-                const auto* read_only = cell.control->properties.find(model::PropertyId::from_name("ReadOnly"));
-                writer_.text("ReadOnly", read_only != nullptr && std::get<bool>(read_only->value) ? "true" : "false");
+                for (const auto& property : mm::spreadsheet_cell_editor_properties()) {
+                    if (const auto* value = cell.control->properties.find(property.id))
+                        write_property(property, value->value, id);
+                    else if (property.api_name == "ReadOnly") writer_.text("ReadOnly", "false");
+                }
+                if (!cell.control->events.empty()) {
+                    writer_.open("Events");
+                    for (const auto& descriptor : metamodel_.events_for(model::ControlKind::input_field)) {
+                        const auto event = std::ranges::find(cell.control->events,
+                            descriptor.api_name, &model::SpreadsheetCellEditorEvent::name);
+                        if (event != cell.control->events.end())
+                            write_event_handler(descriptor.xml_name, event->handler, event->action_metadata, {}, id);
+                    }
+                    writer_.close("Events");
+                }
                 writer_.close("Control");
             }
             if (cell.detail_parameter) writer_.text("DetailParameter", *cell.detail_parameter);

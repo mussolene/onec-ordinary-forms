@@ -1416,7 +1416,22 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
 
     output += R"XSD(  <xs:simpleType name="SpreadsheetCoordinateType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="4294967295"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="SpreadsheetDocumentCellControlKindType"><xs:restriction base="xs:string"><xs:enumeration value="InputField"/></xs:restriction></xs:simpleType>
-  <xs:complexType name="SpreadsheetDocumentCellControlType"><xs:sequence><xs:element name="ReadOnly" type="xs:boolean" minOccurs="0"/></xs:sequence><xs:attribute name="type" type="SpreadsheetDocumentCellControlKindType" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetCellEditorEventType" mixed="true"><xs:sequence><xs:element name="Action" type="EventActionMetadataType" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="SpreadsheetCellEditorEventsType"><xs:sequence>
+)XSD";
+    for (const auto& event : model::metamodel::event_descriptors(model::ControlKind::input_field)) {
+        if (event.persistence != model::metamodel::PersistenceClass::persisted_editable || event.storage_codec != model::metamodel::StorageCodec::event_record ||
+            !event.storage_event_id || event.storage_tag.empty()) continue;
+        output += "    <xs:element name=\"" + std::string(event.xml_name) +
+            "\" type=\"SpreadsheetCellEditorEventType\" minOccurs=\"0\"/>\n";
+    }
+    output += R"XSD(  </xs:sequence></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentCellControlType"><xs:sequence>
+)XSD";
+    for (const auto& property : model::metamodel::spreadsheet_cell_editor_properties())
+        append_property_element(output, property, "    ");
+    output += R"XSD(    <xs:element name="Events" type="SpreadsheetCellEditorEventsType" minOccurs="0"/>
+  </xs:sequence><xs:attribute name="type" type="SpreadsheetDocumentCellControlKindType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentFormatPictureType"><xs:simpleContent><xs:extension base="PictureReferenceValueType"><xs:attribute name="empty" type="xs:boolean" fixed="true"/></xs:extension></xs:simpleContent></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentFormatType"><xs:sequence>
 )XSD";
@@ -2286,8 +2301,9 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "          <Property name=\"Text\" russianName=\"Текст\"/><Property name=\"Picture\" russianName=\"Картинка\"/>\n"
         "          <Property name=\"pictureSize\" russianName=\"РазмерКартинки\"/><Property name=\"autoSize\" russianName=\"АвтоРазмер\"/>\n"
         "        </Properties></NamedConcept>\n"
-        "        <NamedConcept name=\"SpreadsheetDocumentCellControl\" russianName=\"ЭлементУправленияЯчейкиТабличногоДокумента\"><Properties>\n"
-        "          <Property name=\"ReadOnly\" russianName=\"ТолькоПросмотр\"/>\n"
+        "        <NamedConcept name=\"SpreadsheetDocumentCellControl\" russianName=\"ЭлементУправленияЯчейкиТабличногоДокумента\"><Properties>\n";
+    append_palette_properties(output, model::metamodel::spreadsheet_cell_editor_properties(), "          ");
+    output +=
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"TableColumnControl\" russianName=\"ЭлементУправленияКолонкиТабличногоПоля\"><Properties>\n"
         "          <Property name=\"Type\" russianName=\"ВидРедактора\"/><Property name=\"ValueType\" russianName=\"ТипЗначения\"/>\n";

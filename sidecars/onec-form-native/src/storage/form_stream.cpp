@@ -4650,43 +4650,76 @@ std::vector<std::uint8_t> decode_table_column_editor_packet(
     return editor;
 }
 
-// Cell editors use a BOM-prefixed textual stream, independently of Table Column compression.
-LV spreadsheet_cell_editor_info(const model::TypeDomainPatternValue& type, bool read_only,
-                                std::string_view path) {
+// The Moxel envelope is distinct from the compressed Table Column packet.
+// Both delegate properties and actions to the InputField codecs.
+std::string_view read_editor_properties(LV& payload, model::ControlKind kind, std::string_view path);
+
+bool spreadsheet_editor_flag_default(const InputFieldFlagMapping& mapping, model::TypeDomainTerm term) {
+    return mapping.default_value && (mapping.name != "Wrap" ||
+        (term != model::TypeDomainTerm::numeric && term != model::TypeDomainTerm::date));
+}
+
+LV spreadsheet_cell_editor_info(const model::TypeDomainPatternValue& type,
+    const model::SpreadsheetDocumentCellControl& control, std::string_view path) {
     if (type.entries.size() != 1)
         fail("OOF1114", std::string(path), "one scalar Cell.ValueType", {}, "Cell editor requires one scalar type");
+    const auto term = type.entries.front().term;
+    const auto& properties = control.properties;
     InputFieldFlagValues flags{};
-    for (std::size_t index = 0; index < flags.size(); ++index)
-        flags[index] = input_field_flag_mappings[index].default_value;
-    // Keep the standalone InputField qualifier guard intact. Cell-specific adaptation is explicit here.
-    auto info = canonical_input_field_info(model::TypeDomainPatternValue{}, true, read_only, flags,
-        InputFieldTextValues{}, InputFieldLayoutValues{});
+    for (std::size_t index = 0; index < flags.size(); ++index) {
+        const auto& mapping = input_field_flag_mappings[index];
+        flags[index] = explicit_bool(properties, mapping.name, spreadsheet_editor_flag_default(mapping, term));
+    }
+    const auto font = explicit_control_font(properties, std::string(path) + "/Font");
+    const auto border_color = explicit_control_color(properties, "BorderColor");
+    auto info = canonical_input_field_info(model::TypeDomainPatternValue{},
+        explicit_bool(properties, "Enabled", true), explicit_bool(properties, "ReadOnly", false), flags,
+        InputFieldTextValues{.tool_tip = explicit_localized_text(properties, "ToolTip", path), .format = {}},
+        explicit_input_field_layout(properties, path), &font, &border_color);
     info.items[1] = encoded_type_domain(type, path);
     auto& editor = info.items[2].items[0];
+    if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
+        editor.items[34] = encoded_localized_text(format->value, path);
+    encode_named_control_border(editor.items[0], model::ControlKind::input_field, properties, path);
     const auto& entry = type.entries.front();
     switch (entry.term) {
         case model::TypeDomainTerm::string:
             editor.items[14] = raw(std::to_string(entry.string.length));
             break;
         case model::TypeDomainTerm::numeric:
-            editor.items[4] = raw("0");
             editor.items[14] = raw(std::to_string(entry.numeric.length));
             editor.items[15] = raw(std::to_string(entry.numeric.precision));
+            editor.items[16] = raw(entry.numeric.non_negative ? "1" : "0");
             editor.items[22] = raw("1");
             break;
         case model::TypeDomainTerm::boolean:
             break;
         case model::TypeDomainTerm::date:
-            if (entry.date != model::DateQualifiers{true, true})
-                fail("OOF1114", std::string(path), "DateTime Cell editor", {}, "Cell editor date qualifiers are unsupported");
-            editor.items[4] = raw("0");
+            if (!entry.date.date)
+                fail("OOF1114", std::string(path), "Date or DateTime Cell editor", {}, "Cell editor date qualifiers are unsupported");
             editor.items[22] = raw("2");
-            editor.items[30] = raw("2");
+            editor.items[30] = raw(entry.date.time ? "2" : "0");
             break;
         default:
-            fail("OOF1114", std::string(path), "String, Number, Boolean, or DateTime Cell editor", {},
+            fail("OOF1114", std::string(path), "String, Number, Boolean, or Date or DateTime Cell editor", {},
                 "Cell editor type is unsupported");
     }
+    std::vector<std::pair<std::uint32_t, LV>> actions;
+    const auto descriptors = model::metamodel::event_descriptors(model::ControlKind::input_field);
+    for (const auto& event : control.events) {
+        const auto found = std::ranges::find(descriptors, event.name, &model::metamodel::EventDescriptor::api_name);
+        if (found == descriptors.end() || !found->storage_event_id ||
+            found->persistence != model::metamodel::PersistenceClass::persisted_editable ||
+            found->storage_codec != model::metamodel::StorageCodec::event_record || found->storage_tag.empty())
+            fail("OOF1114", std::string(path), "named InputField event", event.name, "Cell editor event is unsupported");
+        model::Event action{.name = event.name, .handler = event.handler, .action_metadata = event.action_metadata};
+        actions.emplace_back(*found->storage_event_id, list({raw(std::to_string(*found->storage_event_id)),
+            raw(std::string(found->storage_tag)), encode_event_action(action, path)}));
+    }
+    std::ranges::sort(actions, {}, [](const auto& action) { return action.first; });
+    std::vector<LV> events{raw(std::to_string(actions.size()))};
+    for (auto& action : actions) events.push_back(std::move(action.second));
+    info.items[4] = list(std::move(events));
     return info;
 }
 
@@ -4694,14 +4727,8 @@ LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, 
     const auto& control = *cell.control;
     if (control.kind != model::ControlKind::input_field || !cell.typed_value.has_value())
         fail("OOF1114", std::string(path), "InputField on a typed Cell", {}, "Cell editor owner or kind is unsupported");
-    bool read_only = false;
-    control.properties.for_each_explicit([&](const model::PropertyEntry& entry) {
-        if (entry.id != model::PropertyId::from_name("ReadOnly") || !std::holds_alternative<bool>(entry.value))
-            fail("OOF1114", std::string(path), "Boolean ReadOnly only", {}, "Cell editor property is unsupported");
-        read_only = std::get<bool>(entry.value);
-    });
     const auto envelope = list({raw("2"), raw("1"), raw("381ed624-9217-4e63-85db-c4c3cb87daae"),
-        list({spreadsheet_cell_editor_info(cell.typed_value->type, read_only, path)}), raw("0")});
+        list({spreadsheet_cell_editor_info(cell.typed_value->type, control, path)}), raw("0")});
     const auto wrapped = list_stream::dump_listout(envelope);
     const std::string text = std::string("\xef\xbb\xbf") + wrapped.substr(1, wrapped.size() - 2);
     const auto encoded = encode_base64(std::span<const std::uint8_t>(
@@ -4713,7 +4740,8 @@ LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, 
 }
 
 model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
-    const LV& packet, const model::TypeDomainPatternValue& type, std::string_view path) {
+    const LV& packet, const model::TypeDomainPatternValue& type, std::string_view path,
+    Diagnostics& warnings, std::uint64_t owner_id) {
     require_list(packet, path);
     constexpr std::size_t max_encoded_size = 1024 * 1024;
     if (packet.items.empty() || packet.items.size() > (max_encoded_size + 63) / 64)
@@ -4739,21 +4767,62 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     catch (const std::exception&) {
         fail("OOF1114", std::string(path), "complete textual Cell editor stream", {}, "Cell editor stream is malformed");
     }
-    require_arity(envelope, 5, path);
-    require_raw_constant(envelope.items[0], "2", path);
+    const auto envelope_version = integer_atom<unsigned>(at(envelope, 0, path), path);
+    if (envelope_version != 1 && envelope_version != 2)
+        fail("OOF1114", std::string(path), "Cell editor envelope 1 or 2", {}, "Cell editor envelope generation is unsupported");
+    require_arity(envelope, envelope_version == 1 ? 4 : 5, path);
     require_raw_constant(envelope.items[1], "1", path);
-    require_raw_constant(envelope.items[2], "381ed624-9217-4e63-85db-c4c3cb87daae", path);
-    require_raw_constant(envelope.items[4], "0", path);
+    if (uuid_atom(envelope.items[2], path).canonical != "381ed624-9217-4e63-85db-c4c3cb87daae")
+        fail("OOF1114", std::string(path), "InputField cell editor GUID", {}, "Cell editor type is unsupported");
+    if (envelope_version == 2) require_raw_constant(envelope.items[4], "0", path);
     require_arity(envelope.items[3], 1, path);
-    const auto& info = envelope.items[3].items[0];
+    auto& info = envelope.items[3].items[0];
     require_arity(info, 10, path);
     require_arity(info.items[2], 1, path);
-    require_arity(info.items[2].items[0], 46, path);
-    const bool read_only = bool_atom(info.items[2].items[0].items[13], path);
-    require_exact(info, spreadsheet_cell_editor_info(type, read_only, path), path,
-        "Cell editor contains an unsupported kind, property, qualifier, or type mismatch");
+    auto& payload = info.items[2].items[0];
+    const auto generation = read_editor_properties(payload, model::ControlKind::input_field, path);
+    if (generation == "19") {
+        auto& context = info.items[3];
+        require_arity(context, 2, path);
+        require_arity(context.items[1], 2, path);
+        auto& scalar = context.items[1].items[1];
+        require_arity(scalar, 6, path);
+        require_raw_constant(scalar.items[0], "3", path);
+        if (uuid_atom(context.items[1].items[0], path).canonical != "9a7643d2-19e9-45e2-8893-280bc9195a97")
+            fail("OOF1114", std::string(path), "scalar InputField context", {}, "Legacy Cell editor context is unsupported");
+        context.items[1].items[0] = raw("9a7643d2-19e9-45e2-8893-280bc9195a97");
+        scalar.items[0] = raw("4");
+        scalar.items.push_back(raw("0"));
+    }
     model::SpreadsheetDocumentCellControl control;
-    control.properties.set_explicit(model::PropertyId::from_name("ReadOnly"), read_only);
+    auto& base = payload.items[0];
+    constexpr auto kind = model::ControlKind::input_field;
+    read_common_control_base(base, path, [&] {
+        return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
+    }, {warnings, owner_id, "Cell.InputField", CommonControlBaseStatePolicy::strict_default_layouts});
+    apply_common_control_base(control.properties, decode_common_control_base(base, path,
+        CommonControlBaseCapabilities{true, true, {}, kind}));
+    base.items[11] = encode_control_border(decode_control_border(base.items[11], path, kind), path, kind);
+    apply_input_field_layout(control.properties, decode_input_field_layout(payload, path));
+    control.properties.set_explicit(model::PropertyId::from_name("ReadOnly"), bool_atom(payload.items[13], path));
+    const auto format = decoded_localized_text(payload.items[34], path);
+    if (format != model::PropertyValue{std::string{}})
+        control.properties.set_explicit(model::PropertyId::from_name("Format"), format);
+    payload.items[34] = encoded_localized_text(format, path);
+    const auto flags = decode_input_field_flags(info, path, InputFieldPairMode::payload_only);
+    for (std::size_t i = 0; i < flags.size(); ++i) {
+        const auto& mapping = input_field_flag_mappings[i];
+        if (flags[i] != spreadsheet_editor_flag_default(mapping, type.entries.front().term))
+            control.properties.set_explicit(model::PropertyId::from_name(mapping.name), flags[i]);
+    }
+    for (auto& event : decode_control_event_collection(info.items[4], path, kind))
+        control.events.push_back({std::move(event.name), std::move(event.handler), std::move(event.action_metadata)});
+    auto expected = spreadsheet_cell_editor_info(type, control, path);
+    normalize_input_field_runtime_state(info, expected, type, path);
+    if (type_domain(info.items[1], path) == type) info.items[1] = expected.items[1];
+    info.items[4] = expected.items[4];
+    require_exact(info, expected, path,
+        "Cell editor contains an unsupported property, qualifier, or type mismatch");
     return control;
 }
 
@@ -13209,7 +13278,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
                 else fail("OOF1114", document_path, "supported default typed value", {}, "Spreadsheet typed cell default is unsupported");
             }
             if (cell_flags[i] & 1) cell.control = decoded_spreadsheet_cell_control(
-                document_info.items[cell_record_indices[i]].items[3], cell.typed_value->type, document_path);
+                document_info.items[cell_record_indices[i]].items[3], cell.typed_value->type, document_path, warnings, raw_id);
             for (const auto name : {"ContainsValue", "ValueType", "ControlType"}) {
                 const auto id = model::PropertyId::from_name(name);
                 const auto* entry = cell.format.properties.find(id);
