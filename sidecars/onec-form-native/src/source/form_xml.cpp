@@ -3588,10 +3588,9 @@ private:
                     "Table Column stored type cannot have two owners");
             }
             if (column.value_type && column.value_type->entries.empty()) column.value_type.reset();
-            if ((!column.source && (!data_path_seen || column.data_path.empty())) ||
-                (column.source && data_path_seen) || !header_seen || (!column.source && column.header.items.empty())) {
+            if (column.source.has_value() == data_path_seen || !header_seen) {
                 fail("OOF2003", column_node, std::string(owner), "Column fields",
-                    "DataPath and localized Header", "incomplete", "Table Column is incomplete");
+                    "DataPath or Source, and Header", "inconsistent", "Table Column fields are inconsistent");
             }
             columns.push_back(std::move(column));
         }

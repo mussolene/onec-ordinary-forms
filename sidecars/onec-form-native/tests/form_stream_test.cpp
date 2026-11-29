@@ -28251,6 +28251,44 @@ void test_document_form_extension_named_round_trip_and_guards() {
     expect(!form_stream::encode_document(null_uuid), "DocumentFormExtension must reject a null MainAttribute object UUID");
 }
 
+void test_standard_members_of_main_form_objects() {
+    struct Sample {
+        std::string_view extension;
+        std::string_view member;
+        std::int64_t key;
+    };
+    constexpr std::array samples{
+        Sample{"CatalogItemFormExtension", "Owner", -5},
+        Sample{"ExchangePlanNodeFormExtension", "SentNo", -9},
+        Sample{"ExchangePlanNodeFormExtension", "ReceivedNo", -10},
+        Sample{"BusinessProcessFormExtension", "Number", -2},
+        Sample{"CharacteristicTypeItemFormExtension", "Description", -9},
+        Sample{"TaskFormExtension", "Description", -9},
+        Sample{"InformationRegisterRecordFormExtension", "Period", -2},
+    };
+    for (const auto& sample : samples) {
+        const auto xml = std::string(R"XML(<Form id="1" name="StandardMembers" ordinaryFormVersion="2.1">
+          <MainAttribute attributeId="0"/>)XML") + "<" + std::string(sample.extension) + R"XML(/>
+          <Attributes><Attribute id="0" name="Object"><TypeDomain>
+            <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
+          </TypeDomain></Attribute></Attributes>
+          <ChildItems><InputField id="2" name="LinkedField"><DataPath attributeId="0"><Member name=")XML" +
+          std::string(sample.member) + R"XML("><TypeDomain><Entry term="string"/></TypeDomain></Member></DataPath>
+          <Position/></InputField></ChildItems></Form>)XML";
+        const auto doc = source::parse_form_xml(xml);
+        expect(doc.ok(), "standard member fixture must parse");
+        const auto stored = form_stream::encode_document(doc.value());
+        expect(stored.ok(), stored ? "" : stored.diagnostics().front().message);
+        const auto links = form_stream::decode_attributes(stored.value().items[2]);
+        expect(links.ok() && links.value().links.front().member_keys ==
+            std::vector<oof::MetadataMemberKey>{sample.key}, "standard member must use the identity of its form owner");
+        const auto reopened = form_stream::decode_document(stored.value(), "StandardMembers");
+        expect(reopened.ok() && reopened.value().reconstruction_complete() &&
+            reopened.value().find_control(model::ObjectId{2})->data_path->members.front().name == sample.member,
+            "standard member must read back by its named identity");
+    }
+}
+
 void test_empty_form_extensions_named_round_trip_and_guards() {
     for (const auto& extension : model::metamodel::form_extensions) {
         if (extension.storage != model::metamodel::FormExtensionStorageKind::empty) continue;
@@ -29007,6 +29045,7 @@ int main() {
         test_saved_values_and_report_form_extension_round_trip_and_guards();
         test_catalog_item_form_extension_named_round_trip_and_guards();
         test_document_form_extension_named_round_trip_and_guards();
+        test_standard_members_of_main_form_objects();
         test_empty_form_extensions_named_round_trip_and_guards();
         test_shared_form_extension_settings_roundtrip();
         test_input_field_reference_extensions_round_trip_and_guards();

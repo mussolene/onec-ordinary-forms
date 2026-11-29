@@ -128,50 +128,63 @@ struct ResolvedBinding {
     }
 };
 
-using StandardMemberDescriptor = std::pair<std::string_view, std::int64_t>;
+struct StandardMemberDescriptor {
+    std::string_view name;
+    std::int64_t storage_identity;
+    bool can_continue = false;
+};
 
-// A numeric member identity depends on the main object's form extension.
-constexpr std::array<StandardMemberDescriptor, 3> catalog_standard_members{{
-    {"Code", -2}, {"Description", -3}, {"Parent", -4},
-}};
-constexpr std::array<StandardMemberDescriptor, 2> document_standard_members{{
-    {"Number", -2}, {"Date", -3},
-}};
-
-bool catalog_member_root(const model::Form& form, const model::DataPath& path) {
-    return form.extension == model::FormExtensionKind::catalog_item &&
-        form.main_attribute.has_value() && path.attribute == form.main_attribute;
-}
-
-bool document_member_root(const model::Form& form, const model::DataPath& path) {
-    return form.extension == model::FormExtensionKind::document &&
-        form.main_attribute.has_value() && path.attribute == form.main_attribute;
+std::span<const StandardMemberDescriptor> standard_binding_members(
+    const model::Form& form, const model::DataPath& path) {
+    if (!form.extension || !form.main_attribute || path.attribute != form.main_attribute) return {};
+    static constexpr StandardMemberDescriptor catalog[]{
+        {"Code", -2}, {"Description", -3}, {"Parent", -4, true}, {"Owner", -5},
+    };
+    static constexpr StandardMemberDescriptor document[]{
+        {"Number", -2}, {"Date", -3},
+    };
+    static constexpr StandardMemberDescriptor exchange_plan[]{
+        {"Code", -2}, {"Description", -3}, {"SentNo", -9}, {"ReceivedNo", -10},
+    };
+    static constexpr StandardMemberDescriptor characteristic_type[]{
+        {"Parent", -6}, {"Code", -8}, {"Description", -9}, {"ValueType", -11},
+    };
+    static constexpr StandardMemberDescriptor task[]{
+        {"Date", -3}, {"Description", -9}, {"Executed", -10},
+    };
+    static constexpr StandardMemberDescriptor register_record[]{
+        {"Period", -2},
+    };
+    switch (*form.extension) {
+        case model::FormExtensionKind::catalog_item: return catalog;
+        case model::FormExtensionKind::document:
+        case model::FormExtensionKind::business_process: return document;
+        case model::FormExtensionKind::exchange_plan_node: return exchange_plan;
+        case model::FormExtensionKind::characteristic_item: return characteristic_type;
+        case model::FormExtensionKind::task: return task;
+        case model::FormExtensionKind::information_register_record: return register_record;
+        default: return {};
+    }
 }
 
 std::vector<MetadataMemberKey> encode_binding_members(
     const model::Form& form, const model::DataPath& path) {
     std::vector<MetadataMemberKey> keys;
-    bool catalog_family = catalog_member_root(form, path);
-    bool document_family = document_member_root(form, path);
+    auto standard_members = standard_binding_members(form, path);
     for (std::size_t index = 0; index < path.members.size(); ++index) {
         const auto& member = path.members[index];
         if (member.uuid) {
             keys.emplace_back(*member.uuid);
-            catalog_family = false;
-            document_family = false;
+            standard_members = {};
             continue;
         }
-        const std::span<const StandardMemberDescriptor> standard_members = catalog_family
-            ? std::span<const StandardMemberDescriptor>{catalog_standard_members}
-            : document_family ? std::span<const StandardMemberDescriptor>{document_standard_members}
-                              : std::span<const StandardMemberDescriptor>{};
         const auto standard = std::ranges::find(standard_members, member.name,
-            &StandardMemberDescriptor::first);
+            &StandardMemberDescriptor::name);
         if (standard == standard_members.end())
             fail("OOF1123", "$/DataPath/Member", "metadata member UUID or known standard member for this object",
                 member.name, "Named metadata member has no supported serialized identity");
-        keys.emplace_back(standard->second);
-        if (!(catalog_family && member.name == "Parent") && index + 1 != path.members.size())
+        keys.emplace_back(standard->storage_identity);
+        if (!standard->can_continue && index + 1 != path.members.size())
             fail("OOF1123", "$/DataPath/Member", "terminal standard member or CatalogItem.Parent", member.name,
                 "Only CatalogItem.Parent can precede another standard member");
     }
@@ -2335,29 +2348,24 @@ model::InputFieldLink decode_input_field_link(const LV& record,
         fail("OOF1122", std::string(path), "bounded link members", {}, "InputField link path depth is unsupported");
     const auto attr = model::AttributeRef{model::ObjectId{table ? 0U : static_cast<std::uint64_t>(root.object_id)}};
     const model::DataPath root_path{attr, {}};
-    bool catalog_family = !table && catalog_member_root(document.form(), root_path);
-    bool document_family = !table && document_member_root(document.form(), root_path);
+    auto standard_members = table ? std::span<const StandardMemberDescriptor>{}
+                                  : standard_binding_members(document.form(), root_path);
     std::vector<MetadataMemberKey> keys;
     for (; index < value.items.size(); ++index) {
         const auto key = composite_id(value.items[index], path);
         if (!key.is_null && key.object_id == 0 && key.uuid.canonical != null_uuid) {
             members.emplace_back("", key.uuid);
             keys.emplace_back(key.uuid);
-            catalog_family = false;
-            document_family = false;
+            standard_members = {};
             continue;
         }
-        const std::span<const StandardMemberDescriptor> standard = catalog_family
-            ? std::span<const StandardMemberDescriptor>{catalog_standard_members}
-            : document_family ? std::span<const StandardMemberDescriptor>{document_standard_members}
-                              : std::span<const StandardMemberDescriptor>{};
-        const auto found = std::ranges::find(standard, key.object_id, &StandardMemberDescriptor::second);
-        if (!key.is_null || found == standard.end())
+        const auto found = std::ranges::find(standard_members, key.object_id, &StandardMemberDescriptor::storage_identity);
+        if (!key.is_null || found == standard_members.end())
             fail("OOF1123", std::string(path), "known member or metadata UUID", {}, "InputField link member is unsupported");
-        if (!(catalog_family && found->first == "Parent") && index + 1 != value.items.size())
+        if (!found->can_continue && index + 1 != value.items.size())
             fail("OOF1123", std::string(path), "terminal standard member or CatalogItem.Parent", {},
                 "Only CatalogItem.Parent can precede another metadata member");
-        members.emplace_back(std::string(found->first));
+        members.emplace_back(std::string(found->name));
     }
     if (table) return model::TableDataPath{model::ControlRef{table_id}, std::move(members)};
     if (!keys.empty() && keys.size() == members.size() && document.metadata_context()) {
@@ -5142,19 +5150,19 @@ model::TableSourceBinding resolve_table_source_binding(const PendingTableSourceB
             if (!value) throw DecodeFailure(value.diagnostics().front());
             resolved = value.value();
         }
-        bool catalog_family = catalog_member_root(document.form(), result);
+        auto standard_members = standard_binding_members(document.form(), result);
         for (std::size_t index = 0; index < target->members.size(); ++index) {
             const auto& key = target->members[index];
             if (const auto* uuid = std::get_if<model::UuidValue>(&key)) {
                 result.members.emplace_back(resolved ? resolved->members.at(index) : std::string{}, *uuid);
-                catalog_family = false;
+                standard_members = {};
             } else {
-                const auto standard = std::ranges::find(catalog_standard_members, std::get<std::int64_t>(key),
-                    &decltype(catalog_standard_members)::value_type::second);
-                if (!catalog_family || standard == catalog_standard_members.end() || index + 1 != target->members.size())
+                const auto standard = std::ranges::find(standard_members, std::get<std::int64_t>(key),
+                    &StandardMemberDescriptor::storage_identity);
+                if (standard == standard_members.end() || index + 1 != target->members.size())
                     fail("OOF1123", std::string(path), "known standard metadata member", "unsupported member",
                         "Table source DataPath standard member is unsupported");
-                result.members.emplace_back(std::string(standard->first));
+                result.members.emplace_back(std::string(standard->name));
             }
         }
         return {binding.role, std::move(result)};
@@ -16093,28 +16101,22 @@ Result<model::OrdinaryFormDocument> decode_document(
                                     resolved = result.value();
                                 }
                                 binding->type.reset();
-                                bool catalog_family = catalog_member_root(document.form(), binding->data_path);
-                                bool document_family = document_member_root(document.form(), binding->data_path);
+                                auto standard_members = standard_binding_members(document.form(), binding->data_path);
                                 for (std::size_t index = 0; index < link.member_keys.size(); ++index) {
                                     const auto* uuid = std::get_if<model::UuidValue>(&link.member_keys[index]);
                                     std::string name;
                                     if (uuid) {
                                         if (resolved) name = resolved->members.at(index);
-                                        catalog_family = false;
-                                        document_family = false;
+                                        standard_members = {};
                                     } else {
                                         const auto key = std::get<std::int64_t>(link.member_keys[index]);
-                                        const std::span<const StandardMemberDescriptor> standard_members = catalog_family
-                                            ? std::span<const StandardMemberDescriptor>{catalog_standard_members}
-                                            : document_family ? std::span<const StandardMemberDescriptor>{document_standard_members}
-                                                              : std::span<const StandardMemberDescriptor>{};
                                         const auto standard = std::ranges::find(standard_members, key,
-                                            &StandardMemberDescriptor::second);
+                                            &StandardMemberDescriptor::storage_identity);
                                         if (standard == standard_members.end())
                                             fail("OOF1123", "$/2/3", "known standard member for this object", "unsupported numeric member key",
                                                 "Numeric metadata member has no supported named descriptor");
-                                        name = standard->first;
-                                        if (!(catalog_family && name == "Parent") && index + 1 != link.member_keys.size())
+                                        name = standard->name;
+                                        if (!standard->can_continue && index + 1 != link.member_keys.size())
                                             fail("OOF1123", "$/2/3", "terminal standard member or CatalogItem.Parent", name,
                                                 "Only CatalogItem.Parent can precede another standard member");
                                     }

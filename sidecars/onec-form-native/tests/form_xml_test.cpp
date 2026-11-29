@@ -2446,6 +2446,21 @@ void test_table_column_visible_and_empty_tree_xml() {
     expect(!source::parse_form_xml(xml("valueTable", column_xml("<Visible>unknown</Visible>"))).ok(),
         "Column Visible must reject a non-Boolean value");
 
+    const auto unbound_column = source::parse_form_xml(xml("valueTable",
+        R"XML(<Columns><Column name="Unbound"><DataPath/><Header/></Column></Columns>)XML"));
+    expect(unbound_column.ok(), "a column must accept explicitly empty DataPath and Header");
+    const auto unbound_stream = oof::storage::form_stream::encode_document(unbound_column.value());
+    expect(unbound_stream.ok(), "an unbound column must encode without a baseline");
+    const auto unbound_readback = oof::storage::form_stream::decode_document(unbound_stream.value(), "ColumnVisibility");
+    expect(unbound_readback.ok() && unbound_readback.value().reconstruction_complete(),
+        "the native stream must retain the empty column fields");
+    const auto unbound_xml = source::serialize_form_xml(unbound_readback.value());
+    expect(unbound_xml.ok() && unbound_xml.value() == source::serialize_form_xml(unbound_column.value()).value(),
+        "empty column fields must survive the named round trip");
+    expect(!source::parse_form_xml(xml("valueTable",
+        R"XML(<Columns><Column name="Incomplete"><Header/></Column></Columns>)XML")),
+        "a column must still declare DataPath or Source");
+
     auto empty_tree = source::parse_form_xml(xml("valueTree", "<Columns/>"));
     expect(empty_tree.ok(), "ValueTree Table must accept a named empty Columns collection");
     const auto* tree = empty_tree.value().find_control(model::ObjectId{3});

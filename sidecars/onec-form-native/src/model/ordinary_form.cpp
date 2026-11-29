@@ -4673,9 +4673,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (metadata_source && !column.source) invalid_table("Metadata Table columns require a named source");
                 if (!metadata_source && column.source) invalid_table("Table column source requires its named metadata source extension");
                 if (column.source && !column.data_path.empty()) invalid_table("Table column DataPath must be empty when a named source is present");
-                if (!column.source && column.data_path.empty()) {
-                    invalid_table("Table Column DataPath must be non-empty");
-                }
                 if (column.source) {
                     std::visit([&](const TableMetadataColumnField& source) {
                         const auto valid_field = [&](const DataPathMember& member) {
@@ -4698,9 +4695,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         if (source.field != DataPathMember{}) valid_field(source.field);
                         if (source.check_data) valid_field(*source.check_data);
                     }, *column.source);
-                }
-                if (!column.source && column.header.items.empty()) {
-                    invalid_table("Table Column Header must contain localized text");
                 }
                 for (const auto* localized : {&column.header, &column.header_tool_tip, &column.format}) {
                     std::set<std::string> languages;
