@@ -1571,6 +1571,8 @@ constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::check_box, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::check_box, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::check_box, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::check_box, "ButtonBackColor", 9, ControlColorDefault::button_back},
+    {model::ControlKind::check_box, "ButtonTextColor", 10, ControlColorDefault::button_text},
     {model::ControlKind::command_bar, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::command_bar, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::command_bar, "FieldBackColor", 7, ControlColorDefault::automatic},
@@ -1582,6 +1584,8 @@ constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::choice_field, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::choice_field, "ButtonBackColor", 9, ControlColorDefault::button_back},
     {model::ControlKind::choice_field, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::choice_field, "BackColor", 2, ControlColorDefault::automatic},
+    {model::ControlKind::choice_field, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::usual_group, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::usual_group, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::input_field, "ButtonTextColor", 10, ControlColorDefault::button_text},
@@ -1920,6 +1924,21 @@ void encode_named_control_border(
 void normalize_named_control_border(LV& base, model::ControlKind control, std::string_view path) {
     static_cast<void>(decode_control_border(base.items[11], child_path(path, 11), control));
     base.items[11] = encode_control_border(control_border_default(control), child_path(path, 11), control);
+}
+
+void encode_embedded_editor_appearance(LV& base, model::ControlKind kind,
+    const model::PropertySet& properties, std::string_view path) {
+    encode_named_control_border(base, kind, properties, path);
+    encode_named_control_colors(base, kind, properties, path);
+}
+
+void decode_embedded_editor_base(LV& base, model::ControlKind kind,
+    model::PropertySet& properties, std::string_view path) {
+    const auto common = decode_common_control_base(base, path, {true, true, kind, kind});
+    apply_common_control_base(properties, common);
+    base.items[11] = encode_control_border(*common.border, child_path(path, 11), kind);
+    base.items[control_base_tool_tip.slot] = encoded_localized_text(common.tool_tip,
+        child_path(path, control_base_tool_tip.slot));
 }
 
 model::BorderValue explicit_control_border(
@@ -4744,7 +4763,7 @@ LV spreadsheet_cell_editor_info(const model::TypeDomainPatternValue& type,
     auto& editor = info.items[2].items[0];
     if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
         editor.items[34] = encoded_localized_text(format->value, path);
-    encode_named_control_border(editor.items[0], model::ControlKind::input_field, properties, path);
+    encode_embedded_editor_appearance(editor.items[0], model::ControlKind::input_field, properties, path);
     if (!is_scalar_input_field_type_domain(type))
         fail("OOF1114", std::string(path), "String, Number, Boolean, or Date Cell editor", {},
             "Cell editor type is unsupported");
@@ -4844,9 +4863,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     read_common_control_base(base, path, [&] {
         return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
     }, {warnings, owner_id, "Cell.InputField", CommonControlBaseStatePolicy::strict_default_layouts});
-    apply_common_control_base(control.properties, decode_common_control_base(base, path,
-        CommonControlBaseCapabilities{true, true, {}, kind}));
-    base.items[11] = encode_control_border(decode_control_border(base.items[11], path, kind), path, kind);
+    decode_embedded_editor_base(base, kind, control.properties, path);
     apply_input_field_layout(control.properties, decode_input_field_layout(payload, path));
     control.properties.set_explicit(model::PropertyId::from_name("ReadOnly"), bool_atom(payload.items[13], path));
     const auto format = decoded_localized_text(payload.items[34], path);
@@ -5048,7 +5065,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         LV info = canonical_input_field_info(
             value_type, enabled, read_only, flags, text,
             layout, &font, &border_color, {}, control.extension, catalog_settings, InputFieldOwner::table_column);
-        encode_named_control_border(info.items[2].items[0].items[0], control.kind, control.properties, path);
+        encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
         if (control.links.type_link) {
             if (!document) fail("OOF1123", std::string(path), "document for TypeLink", {}, "Editor link context is missing");
             info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*control.links.type_link, *document, path)});
@@ -5067,28 +5084,22 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             model::metamodel::event_descriptors(control.kind), "$/Table/Columns/Column/Control/Events");
         return info;
     }
-    if (control.kind == model::ControlKind::choice_field) {
-        require_allowed_properties(control.properties, {"Enabled", "ToolTip"}, path);
+    if (control.kind == model::ControlKind::choice_field || control.kind == model::ControlKind::check_box) {
+        const auto names = model::metamodel::table_column_editor_property_names(control.kind);
+        require_allowed_properties(control.properties, names, path);
         const bool enabled = explicit_bool(control.properties, "Enabled", true);
-        const std::string tool_tip = explicit_string(control.properties, "ToolTip");
-        if (!enabled || !tool_tip.empty()) {
-            fail("OOF1122", std::string(path), "Enabled=true and empty ToolTip",
-                enabled ? "ToolTip is non-empty" : "Enabled=false",
-                "Table Column ChoiceField is outside the observed default profile");
-        }
-        return canonical_choice_field_info(enabled, tool_tip, button_color_default("BorderColor"));
-    }
-    if (control.kind == model::ControlKind::check_box) {
-        require_allowed_properties(control.properties, {"Enabled", "Caption", "ToolTip", "Font"}, path);
-        const bool enabled = explicit_bool(control.properties, "Enabled", true);
-        const std::string caption = explicit_string(control.properties, "Caption");
-        const std::string tool_tip = explicit_string(control.properties, "ToolTip");
+        const auto tool_tip = explicit_localized_text(control.properties, "ToolTip", path);
         const auto font = explicit_control_font(control.properties, std::string(path) + "/Font");
-        if (!enabled || !caption.empty() || !tool_tip.empty() || font != model::FontValue{}) {
-            fail("OOF1122", std::string(path), "default CheckBox properties",
-                "nondefault property", "Table Column CheckBox is outside its candidate default profile");
+        const auto border_color = explicit_control_color(control.properties, "BorderColor");
+        if (control.kind == model::ControlKind::choice_field) {
+            auto info = canonical_choice_field_info(enabled, tool_tip, border_color, &font);
+            encode_embedded_editor_appearance(info.items[1].items[0], control.kind, control.properties, path);
+            return info;
         }
-        return canonical_check_box_info(enabled, caption, tool_tip, &font);
+        auto info = canonical_check_box_info(enabled, explicit_localized_text(control.properties, "Caption", path),
+            tool_tip, &font, &border_color);
+        encode_embedded_editor_appearance(info.items[1].items[0].items[0], control.kind, control.properties, path);
+        return info;
     }
     fail("OOF1122", std::string(path), "InputField, ChoiceField, or CheckBox", "unsupported kind",
         "Table Column editor kind is unsupported");
@@ -13984,22 +13995,7 @@ model::TableColumn decode_table_column(
             read_common_control_base(base, base_path, [&] {
                 return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
             }, {warnings, table_id, "TableColumn.InputField", CommonControlBaseStatePolicy::strict_default_layouts});
-            const auto font = decode_control_font(base.items[4], child_path(base_path, 4));
-            if (font != model::FontValue{})
-                column.control->properties.set_explicit(model::PropertyId::from_name("Font"), font);
-            const auto border_color = decode_control_color(base.items[6], child_path(base_path, 6));
-            if (border_color != model::ColorValue{})
-                column.control->properties.set_explicit(model::PropertyId::from_name("BorderColor"), border_color);
-            const auto border_path = child_path(base_path, 11);
-            const auto border = decode_control_border(base.items[11], border_path, editor_kind);
-            if (border != control_border_default(editor_kind))
-                column.control->properties.set_explicit(model::PropertyId::from_name("Border"), border);
-            base.items[11] = encode_control_border(border, border_path, editor_kind);
-            const auto tool_tip_path = child_path(base_path, control_base_tool_tip.slot);
-            const auto tool_tip = decoded_localized_text(base.items[control_base_tool_tip.slot], tool_tip_path);
-            if (tool_tip != model::PropertyValue{std::string{}})
-                column.control->properties.set_explicit(model::PropertyId::from_name("ToolTip"), tool_tip);
-            base.items[control_base_tool_tip.slot] = encoded_localized_text(tool_tip, tool_tip_path);
+            decode_embedded_editor_base(base, editor_kind, column.control->properties, base_path);
             const auto format = decoded_single_language_text(payload.items[34], child_path(payload_path, 34));
             if (!format.empty())
                 column.control->properties.set_explicit(model::PropertyId::from_name("Format"), format);
@@ -14089,45 +14085,39 @@ model::TableColumn decode_table_column(
                 column_events.push_back({column.name, std::move(event)});
             editor_info.items[4] = list({raw("0")});
             if (!embedded_type.entries.empty()) column.control->value_type = std::move(embedded_type);
-            const bool enabled = bool_atom(editor_info.items[2].items[0].items[0].items[1], editor_path);
             const bool read_only = bool_atom(editor_info.items[2].items[0].items[13], editor_path);
-            if (!enabled) column.control->properties.set_explicit(model::PropertyId::from_name("Enabled"), false);
             if (read_only) column.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
         } else {
             if (!column_type.entries.empty()) column.value_type = column_type;
             const auto embedded_payload_path = child_path(editor_path, 1);
-            const LV* enabled_atom = nullptr;
+            require_arity(editor_info, 3, editor_path);
+            require_exact(editor_info.items[2], list({raw("0")}), child_path(editor_path, 2),
+                "Table Column editor cannot contain storage children");
+            auto& payload = editor_info.items[1];
             if (editor_kind == model::ControlKind::choice_field) {
-                require_arity(editor_info, 3, editor_path);
                 require_raw_constant(editor_info.items[0], "2", child_path(editor_path, 0));
-                require_arity(editor_info.items[1], 46, embedded_payload_path);
-                require_raw_constant(editor_info.items[1].items[1], "31", child_path(embedded_payload_path, 1));
+                read_editor_properties(payload, editor_kind, embedded_payload_path);
                 const auto base_path = child_path(embedded_payload_path, 0);
-                read_common_control_base(editor_info.items[1].items[0], base_path, [&] {
+                read_common_control_base(payload.items[0], base_path, [&] {
                     return canonical_choice_field_info(true, std::string{}, {}).items[1].items[0];
                 }, {warnings, table_id, "TableColumn.ChoiceField", CommonControlBaseStatePolicy::strict_default_layouts});
-                require_exact(editor_info.items[2], list({raw("0")}), child_path(editor_path, 2),
-                    "Table Column ChoiceField cannot contain storage children");
-                enabled_atom = &editor_info.items[1].items[0].items[1];
+                decode_embedded_editor_base(payload.items[0], editor_kind, column.control->properties, base_path);
             } else {
-                require_arity(editor_info, 3, editor_path);
-                require_raw_constant(editor_info.items[0], "1", child_path(editor_path, 0));
-                require_arity(editor_info.items[1], 7, embedded_payload_path);
-                require_arity(editor_info.items[1].items[0], 9, child_path(embedded_payload_path, 0));
-                require_raw_constant(editor_info.items[1].items[0].items[1], "7",
-                    child_path(child_path(embedded_payload_path, 0), 1));
-                const auto base_path = child_path(child_path(embedded_payload_path, 0), 0);
-                read_common_control_base(editor_info.items[1].items[0].items[0], base_path, [&] {
+                require_arity(payload, 7, embedded_payload_path);
+                auto& properties = payload.items[0];
+                const auto properties_path = child_path(embedded_payload_path, 0);
+                require_arity(properties, 9, properties_path);
+                require_raw_constant(properties.items[1], "7", child_path(properties_path, 1));
+                const auto base_path = child_path(properties_path, 0);
+                read_common_control_base(properties.items[0], base_path, [&] {
                     return canonical_check_box_info(true, std::string{}, std::string{}).items[1].items[0].items[0];
                 }, {warnings, table_id, "TableColumn.CheckBox", CommonControlBaseStatePolicy::strict_default_layouts});
-                require_exact(editor_info.items[2], list({raw("0")}), child_path(editor_path, 2),
-                    "Table Column CheckBox cannot contain storage children");
-                enabled_atom = &editor_info.items[1].items[0].items[0].items[1];
-            }
-            const bool enabled = bool_atom(*enabled_atom, editor_path);
-            if (!enabled) {
-                fail("OOF1122", editor_path, "Enabled=true for non-InputField editor", "Enabled=false",
-                    "Table Column ChoiceField and CheckBox Enabled=false is outside the proven profile");
+                decode_embedded_editor_base(properties.items[0], editor_kind, column.control->properties, base_path);
+                const auto caption_path = child_path(properties_path, 2);
+                const auto caption = decoded_localized_text(properties.items[2], caption_path);
+                if (caption != model::PropertyValue{std::string{}})
+                    column.control->properties.set_explicit(model::PropertyId::from_name("Caption"), caption);
+                properties.items[2] = encoded_localized_text(caption, caption_path);
             }
         }
         const LV canonical_editor = canonical_table_column_editor_info(*column.control, &document,
@@ -15088,7 +15078,7 @@ LV encode_check_box(
         fail("OOF1122", "$/CheckBox", "named CheckBox with resolved DataPath and plain Position", control.name,
             "CheckBox uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox");
+    require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "ButtonBackColor", "ButtonTextColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox");
     const auto attribute = resolve_attribute_reference(document, *control.data_path);
     if (!attribute) {
         fail("OOF1123", "$/CheckBox/DataPath", "existing linked Attribute",
@@ -15145,7 +15135,7 @@ LV encode_choice_field(
         fail("OOF1122", "$/ChoiceField", "named ChoiceField with optional resolved DataPath and plain Position", control.name,
             "ChoiceField uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture"}, "$/ChoiceField");
+    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture"}, "$/ChoiceField");
     const auto& choices = std::get<model::ChoiceFieldPayload>(control.payload).choices;
     if (control.data_path && !resolve_attribute_reference(document, *control.data_path))
         fail("OOF1123", "$/ChoiceField/DataPath", "existing linked Attribute",

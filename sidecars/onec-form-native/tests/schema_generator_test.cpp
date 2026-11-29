@@ -1293,7 +1293,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     xmlNodePtr type = schema_component(schema, "complexType", "TableColumnControlType");
     expect(type != nullptr, "Table Column Control must have its named type");
     const auto elements = direct_children(direct_child(type, "sequence"), "element");
-    const std::array<std::pair<std::string_view, std::string_view>, 32> expected{{
+    const std::array<std::pair<std::string_view, std::string_view>, 38> expected{{
         {"ValueType", "TypeDomainValueType"}, {"TypeLink", "InputFieldLinkType"}, {"Enabled", "xs:boolean"},
         {"ReadOnly", "xs:boolean"}, {"Wrap", "xs:boolean"}, {"ChooseType", "xs:boolean"},
         {"ChoiceButton", "xs:boolean"}, {"OpenButton", "xs:boolean"}, {"ClearButton", "xs:boolean"},
@@ -1304,7 +1304,10 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         {"BorderColor", "ColorValueType"}, {"Border", "BorderValueType"}, {"HorizontalAlign", "EnumerationValueType"},
         {"VerticalAlign", "EnumerationValueType"}, {"ChoiceListHeight", "xs:int"},
         {"ChoiceListWidth", "xs:int"}, {"IncompleteChoiceMode", "InputIncompleteChoiceModeValueType"},
-        {"Format", "xs:string"}, {"Caption", "xs:string"},
+        {"Format", "xs:string"}, {"BackColor", "ColorValueType"}, {"TextColor", "ColorValueType"},
+        {"FieldBackColor", "ColorValueType"}, {"FieldTextColor", "ColorValueType"},
+        {"ButtonBackColor", "ColorValueType"}, {"ButtonTextColor", "ColorValueType"},
+        {"Caption", "LocalizedTextValueType"},
         {"ToolTip", "LocalizedTextValueType"}, {"Font", "FontValueType"}, {"Events", "InputFieldEventsType"},
     }};
     expect(elements.size() == expected.size(), "Table Column Control must expose only named properties");

@@ -929,20 +929,23 @@ void apply_proven_storage_overrides(
     std::vector<PropertyDescriptor>& panel_placement_properties,
     std::vector<PropertyDescriptor>& form_properties,
     std::array<std::vector<EventDescriptor>, control_kind_count>& events) {
-    // Native window properties inherited by these controls are absent from the extracted help member lists.
-    const auto& window_properties = properties[static_cast<std::size_t>(ControlKind::label_decoration)];
-    for (const auto kind : {ControlKind::button, ControlKind::input_field}) {
+    // These inherited colors are exposed by the platform even if the help omits them.
+    const auto inherit_colors = [&](ControlKind kind, ControlKind source, std::initializer_list<std::string_view> names) {
         auto& target = properties[static_cast<std::size_t>(kind)];
-        for (const auto name : {"BackColor", "TextColor"}) {
+        const auto& source_properties = properties[static_cast<std::size_t>(source)];
+        for (const auto name : names) {
             if (std::ranges::find(target, name, &PropertyDescriptor::api_name) != target.end()) continue;
-            const auto inherited = std::ranges::find(window_properties, name, &PropertyDescriptor::api_name);
-            if (inherited == window_properties.end()) throw std::logic_error("missing inherited window color descriptor");
+            const auto inherited = std::ranges::find(source_properties, name, &PropertyDescriptor::api_name);
+            if (inherited == source_properties.end()) throw std::logic_error("missing inherited control color descriptor");
             auto descriptor = *inherited;
             descriptor.control_kind = kind;
             descriptor.order = target.size();
             target.push_back(descriptor);
         }
-    }
+    };
+    for (const auto kind : {ControlKind::button, ControlKind::input_field, ControlKind::choice_field})
+        inherit_colors(kind, ControlKind::label_decoration, {"BackColor", "TextColor"});
+    inherit_colors(ControlKind::check_box, ControlKind::input_field, {"ButtonBackColor", "ButtonTextColor"});
     const auto classify_shared_control_property = [&](std::string_view name,
                                                       StorageCodec storage_codec,
                                                       DefaultKind default_kind,
@@ -1114,13 +1117,13 @@ void apply_proven_storage_overrides(
             ControlKind::html_document_field, ControlKind::geographical_schema_field,
             ControlKind::graphical_schema_field});
     classify_shared_control_property("TextColor", StorageCodec::control_base, DefaultKind::color,
-        "automatic", {ControlKind::button, ControlKind::input_field, ControlKind::check_box, ControlKind::usual_group, ControlKind::label_decoration,
+        "automatic", {ControlKind::button, ControlKind::input_field, ControlKind::check_box, ControlKind::choice_field, ControlKind::usual_group, ControlKind::label_decoration,
             ControlKind::picture_decoration, ControlKind::radio_button, ControlKind::track_bar});
     classify_shared_control_property("FieldTextColor", StorageCodec::control_base, DefaultKind::color,
         "automatic", {ControlKind::check_box, ControlKind::choice_field, ControlKind::input_field,
             ControlKind::list_box, ControlKind::radio_button, ControlKind::calendar_field});
     classify_shared_control_property("BackColor", StorageCodec::control_base, DefaultKind::color,
-        "automatic", {ControlKind::button, ControlKind::input_field, ControlKind::check_box, ControlKind::usual_group, ControlKind::label_decoration,
+        "automatic", {ControlKind::button, ControlKind::input_field, ControlKind::check_box, ControlKind::choice_field, ControlKind::usual_group, ControlKind::label_decoration,
             ControlKind::picture_decoration, ControlKind::progress_bar, ControlKind::radio_button,
             ControlKind::track_bar});
     classify_shared_control_property("BackColor", StorageCodec::control_base, DefaultKind::color,
@@ -1130,10 +1133,10 @@ void apply_proven_storage_overrides(
         "automatic", {ControlKind::check_box, ControlKind::choice_field, ControlKind::input_field,
             ControlKind::list_box, ControlKind::radio_button, ControlKind::calendar_field, ControlKind::table});
     classify_shared_control_property("ButtonTextColor", StorageCodec::control_base, DefaultKind::color,
-        "StyleColors.ButtonTextColor", {ControlKind::choice_field, ControlKind::input_field,
+        "StyleColors.ButtonTextColor", {ControlKind::choice_field, ControlKind::check_box, ControlKind::input_field,
             ControlKind::calendar_field});
     classify_shared_control_property("ButtonBackColor", StorageCodec::control_base, DefaultKind::color,
-        "StyleColors.ButtonBackColor", {ControlKind::choice_field, ControlKind::input_field,
+        "StyleColors.ButtonBackColor", {ControlKind::choice_field, ControlKind::check_box, ControlKind::input_field,
             ControlKind::track_bar, ControlKind::calendar_field});
     classify_shared_control_property("Font", StorageCodec::control_base, DefaultKind::font, "automatic", {
         ControlKind::button, ControlKind::check_box, ControlKind::text_document_field,

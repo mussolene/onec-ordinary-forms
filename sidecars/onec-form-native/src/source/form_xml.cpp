@@ -1745,31 +1745,6 @@ bool equals_descriptor_default(
     return false;
 }
 
-bool valid_table_column_editor_property(
-    model::ControlKind kind,
-    const mm::PropertyDescriptor& descriptor,
-    const model::PropertyValue& value) {
-    if (descriptor.api_name == "Enabled") {
-        return std::holds_alternative<bool>(value) &&
-            (kind == model::ControlKind::input_field || std::get<bool>(value));
-    }
-    if (kind == model::ControlKind::input_field &&
-        std::ranges::find(mm::table_column_input_properties, descriptor.api_name) !=
-            mm::table_column_input_properties.end()) {
-        if (descriptor.api_name == "BorderColor") return std::holds_alternative<model::ColorValue>(value);
-        if (descriptor.api_name == "Border") return std::holds_alternative<model::BorderValue>(value);
-        if (descriptor.api_name == "Font") return std::holds_alternative<model::FontValue>(value);
-        if (descriptor.api_name == "Format") return std::holds_alternative<std::string>(value);
-        if (descriptor.api_name == "ToolTip")
-            return std::holds_alternative<std::string>(value) || std::holds_alternative<model::LocalizedStringValue>(value);
-        if (descriptor.value_codec == mm::ValueCodec::integer32) return std::holds_alternative<std::int64_t>(value);
-        if (descriptor.value_codec == mm::ValueCodec::enumeration) return std::holds_alternative<model::EnumerationValue>(value);
-        return std::holds_alternative<bool>(value);
-    }
-    if (kind == model::ControlKind::input_field) return false;
-    return equals_descriptor_default(descriptor, value);
-}
-
 model::ControlPayload make_payload(model::ControlKind kind) {
     switch (kind) {
         case model::ControlKind::panel: return model::PanelPayload{};
@@ -3832,18 +3807,11 @@ private:
                             if (!value_type.entries.empty()) column.control->value_type = std::move(value_type);
                             continue;
                         }
-                        const bool supported_property =
-                            (column.control->kind == model::ControlKind::input_field &&
-                                (std::ranges::find(mm::table_column_input_properties, property_name) !=
-                                    mm::table_column_input_properties.end())) ||
-                            (column.control->kind == model::ControlKind::choice_field &&
-                                (property_name == "Enabled" || property_name == "ToolTip")) ||
-                            (column.control->kind == model::ControlKind::check_box &&
-                                (property_name == "Enabled" || property_name == "Caption" ||
-                                    property_name == "ToolTip" || property_name == "Font"));
-                        if (!control_properties.insert(property_name).second || !supported_property) {
+                        const auto names = mm::table_column_editor_property_names(column.control->kind);
+                        if (!control_properties.insert(property_name).second ||
+                            std::ranges::find(names, property_name) == names.end()) {
                             fail("OOF2003", property_node, std::string(owner), property_name,
-                                "a compatible named default property, at most once", property_name,
+                                "a compatible named property, at most once", property_name,
                                 "Unsupported Table Column editor property");
                         }
                         const auto* descriptor = metamodel_.property(column.control->kind, property_name);
@@ -3854,11 +3822,6 @@ private:
                         }
                         const model::PropertyValue value = parse_property_value(
                             property_node, descriptor->value_codec, owner, typed_budget_);
-                        if (!valid_table_column_editor_property(column.control->kind, *descriptor, value)) {
-                            fail("OOF2003", property_node, std::string(owner), property_name,
-                                "a supported typed property value", node_text(property_node),
-                                "Table Column editor property value is unsupported");
-                        }
                         if (!equals_descriptor_default(*descriptor, value)) {
                             column.control->properties.set_explicit(descriptor->id, value);
                         }
@@ -6547,16 +6510,8 @@ private:
                         }
                     }
                     const auto* descriptor = metamodel_.property(column.control->kind, entry.id);
-                    const bool supported = descriptor != nullptr &&
-                        ((column.control->kind == model::ControlKind::input_field &&
-                            (std::ranges::find(mm::table_column_input_properties, descriptor->api_name) !=
-                                mm::table_column_input_properties.end())) ||
-                         (column.control->kind == model::ControlKind::choice_field &&
-                            (descriptor->api_name == "Enabled" || descriptor->api_name == "ToolTip")) ||
-                         (column.control->kind == model::ControlKind::check_box &&
-                            (descriptor->api_name == "Enabled" || descriptor->api_name == "Caption" ||
-                                descriptor->api_name == "ToolTip" || descriptor->api_name == "Font")));
-                    if (!supported || !valid_table_column_editor_property(column.control->kind, *descriptor, entry.value)) {
+                    const auto names = mm::table_column_editor_property_names(column.control->kind);
+                    if (!descriptor || std::ranges::find(names, descriptor->api_name) == names.end()) {
                         serialization_fail(std::string(owner), "Column/Control/" +
                             (descriptor == nullptr ? std::string("unknown") : std::string(descriptor->xml_name)),
                             "compatible typed property", "unsupported value",
@@ -6626,24 +6581,10 @@ private:
                     if (descriptor == nullptr) return;
                     const auto* entry = column.control->properties.find(descriptor->id);
                     if (entry == nullptr || equals_descriptor_default(*descriptor, entry->value)) return;
-                    if (!valid_table_column_editor_property(column.control->kind, *descriptor, entry->value)) {
-                        serialization_fail(std::string(owner), "Column/Control/" + std::string(descriptor->xml_name),
-                            "supported typed property value", "unsupported value",
-                            "Table Column editor property value is unsupported");
-                    }
                     write_property(*descriptor, entry->value, owner);
                 };
-                if (column.control->kind == model::ControlKind::input_field) {
-                    for (const auto name : mm::table_column_input_properties) write_editor_property(name);
-                } else if (column.control->kind == model::ControlKind::choice_field) {
-                    write_editor_property("Enabled");
-                    write_editor_property("ToolTip");
-                } else {
-                    write_editor_property("Enabled");
-                    write_editor_property("Caption");
-                    write_editor_property("ToolTip");
-                    write_editor_property("Font");
-                }
+                for (const auto name : mm::table_column_editor_property_names(column.control->kind))
+                    write_editor_property(name);
                 write_events("Events", column.control->events, mm::event_descriptors(column.control->kind), owner);
                 writer_.close("Control");
             }

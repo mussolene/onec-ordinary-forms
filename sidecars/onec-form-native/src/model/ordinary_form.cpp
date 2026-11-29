@@ -825,56 +825,6 @@ std::optional<PropertyValue> materialize_default(
     return std::nullopt;
 }
 
-bool table_column_editor_property_allowed(ControlKind kind, std::string_view name) {
-    switch (kind) {
-        case ControlKind::input_field:
-            return std::ranges::find(metamodel::table_column_input_properties, name) !=
-                metamodel::table_column_input_properties.end();
-        case ControlKind::choice_field:
-            return name == "Enabled" || name == "ToolTip";
-        case ControlKind::check_box:
-            return name == "Enabled" || name == "Caption" || name == "ToolTip" || name == "Font";
-        default:
-            return false;
-    }
-}
-
-bool table_column_editor_property_value_supported(
-    ControlKind kind, const metamodel::PropertyDescriptor& property, const PropertyValue& value) {
-    const auto name = property.api_name;
-    if (name == "Enabled") {
-        return std::holds_alternative<bool>(value) &&
-            (kind == ControlKind::input_field || std::get<bool>(value));
-    }
-    if (kind == ControlKind::input_field && name == "BorderColor")
-        return std::holds_alternative<ColorValue>(value);
-    if (kind == ControlKind::input_field && name == "Border")
-        return std::holds_alternative<BorderValue>(value);
-    if (kind == ControlKind::input_field && name == "Font")
-        return std::holds_alternative<FontValue>(value);
-    if (kind == ControlKind::input_field && name == "Format")
-        return std::holds_alternative<std::string>(value);
-    if (kind == ControlKind::input_field && name == "ToolTip")
-        return std::holds_alternative<std::string>(value) || std::holds_alternative<LocalizedStringValue>(value);
-    if (kind == ControlKind::input_field && table_column_editor_property_allowed(kind, name)) {
-        if (property.value_codec == metamodel::ValueCodec::integer32) {
-            const auto* integer = std::get_if<std::int64_t>(&value);
-            return integer && *integer >= std::numeric_limits<std::int32_t>::min() &&
-                *integer <= std::numeric_limits<std::int32_t>::max();
-        }
-        if (property.value_codec == metamodel::ValueCodec::enumeration)
-            return std::holds_alternative<EnumerationValue>(value);
-        return std::holds_alternative<bool>(value);
-    }
-    if (name == "Caption" || name == "ToolTip") {
-        return std::holds_alternative<std::string>(value) && std::get<std::string>(value).empty();
-    }
-    if (name == "Font") {
-        return std::holds_alternative<FontValue>(value) && std::get<FontValue>(value) == FontValue{};
-    }
-    return false;
-}
-
 bool canonical_chart_decimal(std::string_view value) {
     if (value.empty()) return false;
     if (value.front() == '-') value.remove_prefix(1);
@@ -5055,11 +5005,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         }
                     }
                     const auto* property = metamodel::find_property(column.control->kind, entry.id);
-                    if (!table_column_editor_property_allowed(column.control->kind,
-                            property == nullptr ? std::string_view{} : property->api_name) ||
-                        !property_value_matches(*property, entry.value) ||
-                        !table_column_editor_property_value_supported(column.control->kind, *property, entry.value)) {
-                        invalid_table("Table Column editor has an incompatible, unsupported, or nondefault property");
+                    const auto names = metamodel::table_column_editor_property_names(column.control->kind);
+                    if (!property || std::ranges::find(names, property->api_name) == names.end() ||
+                        !property_value_matches(*property, entry.value)) {
+                        invalid_table("Table Column editor has an incompatible property");
                         return;
                     }
                 });

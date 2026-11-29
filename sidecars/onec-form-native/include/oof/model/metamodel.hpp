@@ -983,15 +983,32 @@ inline constexpr std::initializer_list<std::string_view> table_column_input_bool
     "ListChoiceMode", "MultiLine", "ExtendedEdit", "PasswordMode", "TextEdit"};
 
 inline constexpr auto table_column_input_properties = [] {
-    constexpr std::array<std::string_view, 10> other_properties{
+    constexpr std::array<std::string_view, 16> other_properties{
         "BorderColor", "Border", "HorizontalAlign", "VerticalAlign", "ChoiceListHeight", "ChoiceListWidth",
-        "IncompleteChoiceMode", "Format", "ToolTip", "Font"};
+        "IncompleteChoiceMode", "Format", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
+        "ButtonBackColor", "ButtonTextColor", "ToolTip", "Font"};
     std::array<std::string_view, table_column_input_boolean_properties.size() + other_properties.size()> names{};
     std::size_t index = 0;
     for (const auto name : table_column_input_boolean_properties) names[index++] = name;
     for (const auto name : other_properties) names[index++] = name;
     return names;
 }();
+
+inline constexpr std::array<std::string_view, 12> table_column_check_box_properties{
+    "Enabled", "BorderColor", "Border", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
+    "ButtonBackColor", "ButtonTextColor", "Caption", "ToolTip", "Font"};
+inline constexpr std::array<std::string_view, 11> table_column_choice_field_properties{
+    "Enabled", "BorderColor", "Border", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
+    "ButtonBackColor", "ButtonTextColor", "ToolTip", "Font"};
+
+[[nodiscard]] constexpr std::span<const std::string_view> table_column_editor_property_names(ControlKind kind) noexcept {
+    switch (kind) {
+        case ControlKind::input_field: return table_column_input_properties;
+        case ControlKind::check_box: return table_column_check_box_properties;
+        case ControlKind::choice_field: return table_column_choice_field_properties;
+        default: return {};
+    }
+}
 
 [[nodiscard]] std::span<const TableColumnBooleanDescriptor> table_column_boolean_descriptors() noexcept;
 [[nodiscard]] std::span<const TableColumnEnumerationDescriptor> table_column_enumeration_descriptors() noexcept;

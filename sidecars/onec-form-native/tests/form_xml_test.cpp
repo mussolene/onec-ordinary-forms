@@ -2757,11 +2757,25 @@ void test_table_columns_named_profile() {
         "Table editor ValueType must remain restricted to the proven InputField owner");
 
     std::string choice_disabled(valid);
-    const auto choice_enabled_pos = choice_disabled.find("<Control type=\"ChoiceField\">");
-    choice_disabled.insert(choice_enabled_pos + std::string("<Control type=\"ChoiceField\">").size(),
-        "<Enabled>false</Enabled>");
-    expect(!source::parse_form_xml(choice_disabled).ok(),
-        "Table ChoiceField Enabled=false must remain unsupported until separately proven");
+    const std::string choice_default = "<Control type=\"ChoiceField\"><Enabled>true</Enabled><ToolTip/></Control>";
+    choice_disabled.replace(choice_disabled.find(choice_default), choice_default.size(), R"XML(
+      <Control type="ChoiceField"><Enabled>false</Enabled>
+        <BackColor kind="absolute" red="31" green="63" blue="95"/>
+        <FieldTextColor kind="styleReference" styleName="StyleColors.FieldTextColor"/>
+        <ToolTip><Item language="ru">Подсказка</Item></ToolTip>
+        <Font kind="absolute" faceName="Arial" height="11"/>
+      </Control>)XML");
+    const auto appearance = source::parse_form_xml(choice_disabled);
+    expect(appearance.ok(), appearance.ok() ? "" : appearance.diagnostics().front().message);
+    const auto wire = oof::storage::form_stream::encode_document(appearance.value());
+    expect(wire.ok(), wire.ok() ? "" : wire.diagnostics().front().message);
+    const auto restored = oof::storage::form_stream::decode_document(wire.value(), "RowsForm");
+    expect(restored.ok() && restored.value().reconstruction_complete(),
+        "Table ChoiceField appearance must survive through the common base codec");
+    const auto named = source::serialize_form_xml(restored.value());
+    const auto expected = source::serialize_form_xml(appearance.value());
+    expect(named.ok() && expected.ok() && named.value() == expected.value(),
+        "Table ChoiceField must preserve its named colors, style, font, tooltip and Enabled");
 
     std::string wrong_source(valid);
     const auto type_pos = wrong_source.find("term=\"valueTable\"");

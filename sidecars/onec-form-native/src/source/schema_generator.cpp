@@ -1650,7 +1650,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         append_property_element(output, *descriptor, "      ");
     }
     output +=
-        "      <xs:element name=\"Caption\" type=\"xs:string\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"Caption\" type=\"LocalizedTextValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"ToolTip\" type=\"LocalizedTextValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Font\" type=\"FontValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Events\" type=\"InputFieldEventsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"

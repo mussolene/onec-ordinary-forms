@@ -1824,8 +1824,11 @@ void test_table_column_choice_and_check_box_profiles() {
     std::get<model::TablePayload>(localized_editor_table->payload).columns[1].control->properties.set_explicit(
         model::PropertyId::from_name("ToolTip"),
         model::LocalizedStringValue{{{"ru", "Подсказка"}, {"en", "Hint"}}});
-    expect(!form_stream::encode_document(localized_editor_tooltip).ok(),
-        "multilingual standalone ChoiceField ToolTip must not expand TableColumnEditor profiles");
+    const auto tooltip_encoded = form_stream::encode_document(localized_editor_tooltip);
+    expect(tooltip_encoded.ok(), "Table ChoiceField must encode localized ToolTip");
+    const auto tooltip_decoded = form_stream::decode_document(tooltip_encoded.value(), "Rows");
+    expect(tooltip_decoded.ok() && tooltip_decoded.value().reconstruction_complete(),
+        "Table ChoiceField must decode localized ToolTip completely");
     auto three_state_editor = make_document();
     auto* three_state_table = const_cast<model::ControlNode*>(
         three_state_editor.find_control(model::ObjectId{3}));
