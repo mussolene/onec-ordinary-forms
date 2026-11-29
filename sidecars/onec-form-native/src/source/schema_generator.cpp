@@ -1437,6 +1437,14 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     append_child_item_type(output, "ControlChildItemsType", controls, false);
     append_child_item_type(output, "PanelChildItemsType", controls, true);
 
+    output += R"XSD(  <xs:complexType name="LevelLinesType"><xs:sequence>
+    <xs:element name="LevelLine" minOccurs="1" maxOccurs="unbounded"><xs:complexType>
+      <xs:attribute name="orientation" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Horizontal"/><xs:enumeration value="Vertical"/></xs:restriction></xs:simpleType></xs:attribute>
+      <xs:attribute name="coordinate" type="xs:int" use="required"/>
+    </xs:complexType></xs:element>
+  </xs:sequence></xs:complexType>
+
+)XSD";
     output +=
         "  <xs:complexType name=\"PageType\">\n"
         "    <xs:sequence>\n"
@@ -1445,6 +1453,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
 
         "      <xs:element name=\"Enabled\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Position\" type=\"PositionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"LevelLines\" type=\"LevelLinesType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"ChildItems\" type=\"ControlChildItemsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "    </xs:sequence>\n"
         "    <xs:attribute name=\"name\" type=\"xs:string\" use=\"required\"/>\n"
@@ -1461,6 +1470,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
 
     output += "  <xs:complexType name=\"FormPanelType\"><xs:sequence>\n";
     append_property_elements(output, metamodel.root_panel_properties());
+    output += "      <xs:element name=\"LevelLines\" type=\"LevelLinesType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
     output += "  </xs:sequence></xs:complexType>\n";
     output += "  <xs:complexType name=\"FormType\">\n    <xs:sequence>\n";
     append_property_elements(output, metamodel.form_properties(), "      ", false);
@@ -1765,6 +1775,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
                 output += " minOccurs=\"0\" maxOccurs=\"1\"/>\n";
             }
         }
+        if (control.kind == model::ControlKind::panel)
+            output += "      <xs:element name=\"LevelLines\" type=\"LevelLinesType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         output += "      <xs:element name=\"Events\" type=\"";
         append_xml_escaped(output, control.public_name);
         output += "EventsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";

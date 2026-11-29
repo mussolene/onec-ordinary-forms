@@ -26129,15 +26129,18 @@ void test_page_boundary_position_codec() {
     model::Form form;
     form.id = model::ObjectId{1};
     form.name = "PageBoundary";
+    form.panel.level_lines.push_back({model::LevelLineOrientation::horizontal, 80});
     form.children.emplace_back(owner);
     model::OrdinaryFormDocument document(std::move(form));
     model::ControlNode panel{owner.id(), "Tabs", model::PanelPayload{}};
+    std::get<model::PanelPayload>(panel.payload).level_lines.push_back({model::LevelLineOrientation::vertical, 210});
     panel.children.emplace_back(model::PageRef{model::ObjectId{1}});
     document.add_control(std::move(panel));
     model::Page page;
     page.id = model::ObjectId{1};
     page.name = "First";
     page.position.set(position);
+    page.level_lines.push_back({model::LevelLineOrientation::vertical, 48});
     document.add_page(std::move(page));
     auto xml = oof::source::serialize_form_xml(document);
     expect(xml.ok(), "named Page boundary model must serialize as public XML");
@@ -26147,6 +26150,13 @@ void test_page_boundary_position_codec() {
         reparsed.value().find_page(model::ObjectId{1})->position.value(), 0, owner);
     expect(xml_rebuilt.ok() && list_stream::dump_compact(xml_rebuilt.value()) == list_stream::dump_compact(boundaries),
         "Page boundaries must survive model -> XML -> model -> codec without source storage");
+    const auto packed = form_stream::encode_document(reparsed.value());
+    expect(packed.ok(), packed ? "write owner geometry" : packed.diagnostics().front().message);
+    const auto unpacked = form_stream::decode_document(packed.value(), "PageBoundary");
+    expect(unpacked.ok() && unpacked.value().reconstruction_complete(), "read owner level lines and rectangle");
+    const auto roundtrip_xml = source::serialize_form_xml(unpacked.value());
+    expect(roundtrip_xml.ok() && roundtrip_xml.value() == xml.value(),
+        "local and global level lines must preserve their scope and coordinates independently of Page boundaries");
     const std::string original_offset = "offset=\"-40\"";
     const auto offset_at = xml.value().find(original_offset);
     expect(offset_at != std::string::npos, "Page runtime constraint must be a named editable XML offset");

@@ -257,6 +257,21 @@ Integer parse_integer(
     return value;
 }
 
+std::vector<model::LevelLine> parse_level_lines(xmlNodePtr node, std::string_view owner_id) {
+    std::vector<model::LevelLine> lines;
+    for (auto* child : element_children(node)) {
+        const auto orientation = required_attribute(child, "orientation", owner_id);
+        if (orientation != "Horizontal" && orientation != "Vertical")
+            fail("OOF2003", child, std::string(owner_id), "orientation", "Horizontal or Vertical",
+                orientation, "Invalid level line orientation");
+        const auto coordinate = parse_integer<std::int32_t>(required_attribute(child, "coordinate", owner_id),
+            child, "coordinate", owner_id);
+        lines.push_back({orientation == "Vertical" ? model::LevelLineOrientation::vertical :
+            model::LevelLineOrientation::horizontal, coordinate});
+    }
+    return lines;
+}
+
 bool parse_boolean(
     std::string_view text,
     xmlNodePtr node,
@@ -1955,6 +1970,10 @@ public:
             } else if (name == "Panel") {
                 for (xmlNodePtr property : element_children(child)) {
                     const auto property_name = node_name(property);
+                    if (property_name == "LevelLines") {
+                        form.panel.level_lines = parse_level_lines(property, form_id);
+                        continue;
+                    }
                     const auto* descriptor = metamodel_.root_panel_property(property_name);
                     if (descriptor == nullptr || descriptor->surface != mm::PropertySurface::control_payload ||
                         descriptor->persistence != mm::PersistenceClass::persisted_editable)
@@ -2424,6 +2443,8 @@ private:
                 if (!parse_boolean(node_text(child), child, "Enabled", id)) page.enabled.set(false);
             } else if (node_name(child) == "Position") {
                 page.position.set(parse_position(child, id));
+            } else if (node_name(child) == "LevelLines") {
+                page.level_lines = parse_level_lines(child, id);
             } else if (node_name(child) == "ChildItems") {
                 page.children = parse_child_items(child);
             }
@@ -2748,6 +2769,10 @@ private:
         bool spreadsheet_document_seen = false;
         for (xmlNodePtr child : element_children(node)) {
             const std::string name = node_name(child);
+            if (name == "LevelLines" && descriptor->kind == model::ControlKind::panel) {
+                std::get<model::PanelPayload>(control.payload).level_lines = parse_level_lines(child, id_text);
+                continue;
+            }
             if (auto* chart = std::get_if<model::ChartPayload>(&control.payload);
                 chart && parse_chart_content_item(child, *chart, id_text, chart_state)) continue;
             if (name == "Chart" && (descriptor->kind == model::ControlKind::gantt_chart || dendrogram != nullptr)) {
@@ -4976,8 +5001,9 @@ private:
                 continue;
             }
             if (descriptor.value_codec == mm::ValueCodec::owned_panel) {
-                const auto& properties = document_.form().panel.properties;
-                bool explicit_panel = false;
+                const auto& panel = document_.form().panel;
+                const auto& properties = panel.properties;
+                bool explicit_panel = !panel.level_lines.empty();
                 properties.for_each_explicit([&](const model::PropertyEntry& entry) {
                     const auto* property = metamodel_.root_panel_property(entry.id);
                     if (property == nullptr)
@@ -4989,6 +5015,7 @@ private:
                 if (explicit_panel) {
                     writer_.open(descriptor.xml_name);
                     write_property_set(properties, metamodel_.root_panel_properties(), object_id);
+                    write_level_lines(panel.level_lines);
                     writer_.close(descriptor.xml_name);
                 }
                 continue;
@@ -5271,6 +5298,17 @@ private:
         writer_.close("Position");
     }
 
+    void write_level_lines(const std::vector<model::LevelLine>& lines) {
+        if (lines.empty()) return;
+        writer_.open("LevelLines");
+        for (const auto& line : lines) {
+            writer_.empty("LevelLine", {{"orientation",
+                line.orientation == model::LevelLineOrientation::vertical ? "Vertical" : "Horizontal"},
+                {"coordinate", std::to_string(line.coordinate)}});
+        }
+        writer_.close("LevelLines");
+    }
+
     void write_page(const model::Page& page) {
         const std::string id = object_id_text(page.id);
         writer_.open("Page", {{"name", page.name}});
@@ -5280,6 +5318,7 @@ private:
         if (!page.visible.value()) writer_.text("Visible", "false");
         if (!page.enabled.value()) writer_.text("Enabled", "false");
         if (page.position.is_explicit()) write_position(page.position.value(), id);
+        write_level_lines(page.level_lines);
         write_child_items(page.children);
         writer_.close("Page");
     }
@@ -5927,6 +5966,7 @@ private:
             write_events("Events", source_events, descriptors, id);
             writer_.close(extension->xml_name);
         }
+        if (const auto* panel = std::get_if<model::PanelPayload>(&control.payload)) write_level_lines(panel->level_lines);
         write_events("Events", common_events, metamodel_.events_for(control.kind()), id);
         write_child_items(control.children);
         writer_.close(descriptor.public_name);

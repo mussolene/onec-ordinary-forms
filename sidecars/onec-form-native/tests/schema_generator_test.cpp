@@ -929,7 +929,7 @@ void test_document_package_types(
 
     const auto page_elements =
         direct_children(sequence_for_type(schema, "PageType"), "element");
-    expect(page_elements.size() == 5, "PageType surface drift");
+    expect(page_elements.size() == 6, "PageType surface drift");
     expect_element_shape(
         page_elements[0], "Title", "LocalizedStringValueType", "0", "1");
     expect_element_shape(
@@ -939,7 +939,9 @@ void test_document_package_types(
     expect_element_shape(
         page_elements[3], "Position", "PositionType", "0", "1");
     expect_element_shape(
-        page_elements[4], "ChildItems", "ControlChildItemsType", "0", "1");
+        page_elements[4], "LevelLines", "LevelLinesType", "0", "1");
+    expect_element_shape(
+        page_elements[5], "ChildItems", "ControlChildItemsType", "0", "1");
     expect_type_attribute(schema, "PageType", "name", "xs:string", "required");
 }
 
@@ -1217,6 +1219,8 @@ void test_control_surfaces_and_property_order(
             for (const auto& extension : oof::model::metamodel::table_source_extension_descriptors())
                 expect_element_shape(elements[cursor++], extension.xml_name, std::string(extension.xml_name) + "Type", "0", "1");
         }
+        if (control.kind == oof::model::ControlKind::panel)
+            expect_element_shape(elements[cursor++], "LevelLines", "LevelLinesType", "0", "1");
         expect_element_shape(
             elements[cursor++],
             "Events",

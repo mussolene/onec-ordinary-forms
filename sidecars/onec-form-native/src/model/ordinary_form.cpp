@@ -3984,6 +3984,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 form_.extension && descriptor.extension_kind == form_.extension;
         });
 
+    const auto validate_level_lines = [&](ObjectId owner, const std::vector<LevelLine>& lines) {
+        if (std::ranges::any_of(lines, [](const auto& line) {
+                return line.orientation != LevelLineOrientation::horizontal &&
+                    line.orientation != LevelLineOrientation::vertical;
+            }))
+            add_violation(report, InvariantCode::invalid_property, owner, {},
+                "LevelLines requires Horizontal or Vertical orientation");
+    };
+    validate_level_lines(form_.id, form_.panel.level_lines);
     validate_property_set(form_.id, form_.panel.properties,
         [](PropertyId id) -> const metamodel::PropertyDescriptor* {
             return metamodel::Metamodel::instance().root_panel_property(id);
@@ -4080,6 +4089,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
 
     std::size_t default_button_count = 0;
     for (const auto& control : collections_.controls) {
+        if (const auto* panel = std::get_if<PanelPayload>(&control.payload))
+            validate_level_lines(control.id, panel->level_lines);
         if (control.kind() == ControlKind::button) {
             const auto* selected = control.extension_properties.find(PropertyId::from_name("DefaultButton"));
             if (selected != nullptr && std::holds_alternative<bool>(selected->value) &&
@@ -4997,6 +5008,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
 
     for (const auto& page : collections_.pages) {
         validate_position(page.id, page.position.value());
+        validate_level_lines(page.id, page.level_lines);
         for (const ChildItemRef& child : page.children) {
             require_child(page.id, child);
             if (std::holds_alternative<PageRef>(child)) {

@@ -1812,12 +1812,20 @@
     </xs:choice>
   </xs:complexType>
 
+  <xs:complexType name="LevelLinesType"><xs:sequence>
+    <xs:element name="LevelLine" minOccurs="1" maxOccurs="unbounded"><xs:complexType>
+      <xs:attribute name="orientation" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Horizontal"/><xs:enumeration value="Vertical"/></xs:restriction></xs:simpleType></xs:attribute>
+      <xs:attribute name="coordinate" type="xs:int" use="required"/>
+    </xs:complexType></xs:element>
+  </xs:sequence></xs:complexType>
+
   <xs:complexType name="PageType">
     <xs:sequence>
       <xs:element name="Title" type="LocalizedStringValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Visible" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Position" type="PositionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="LevelLines" type="LevelLinesType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChildItems" type="ControlChildItemsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -2062,6 +2070,7 @@
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AutoLink" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="UseOnlyVisibleArea" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="LevelLines" type="LevelLinesType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
   <xs:complexType name="FormType">
     <xs:sequence>
@@ -2424,6 +2433,7 @@
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AutoLink" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="UseOnlyVisibleArea" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="LevelLines" type="LevelLinesType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="PanelEventsType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChildItems" type="PanelChildItemsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>

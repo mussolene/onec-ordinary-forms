@@ -3236,43 +3236,69 @@ DecodedOwnerPages decode_owner_pages(
     const auto count = pages.size();
     const bool separate_by_page = bool_atom(at(normalized, 4, path), child_path(path, 4));
     const auto boundary_page_count = separate_by_page ? count : 1;
-    if (integer_atom<std::uint32_t>(at(normalized, 9, path), child_path(path, 9)) != boundary_page_count * 4) {
-        fail("OOF1114", child_path(path, 9), std::to_string(boundary_page_count * 4), describe(at(normalized, 9, path)),
-            "Owner boundary count does not match its page distribution mode");
+    const auto row_count = integer_atom<std::uint32_t>(at(normalized, 9, path), child_path(path, 9));
+    if (row_count > normalized.items.size() - 10) {
+        fail("OOF1102", child_path(path, 9), "complete boundary and level line records",
+            std::to_string(row_count), "Owner Page geometry table is truncated");
     }
-    if (normalized.items.size() < 10 + boundary_page_count * 4) {
-        fail("OOF1102", std::string(path), "four boundary rows per stored Page area", describe(normalized),
-            "Owner Page boundary table is truncated");
-    }
-    std::vector<LV> boundaries_by_page(boundary_page_count);
-    std::vector<bool> seen_boundary_page(boundary_page_count, false);
-    for (std::size_t block = 0; block < boundary_page_count; ++block) {
-        const auto offset = 10 + block * 4;
-        LV boundaries = list(std::vector<LV>(
-            normalized.items.begin() + static_cast<std::ptrdiff_t>(offset),
-            normalized.items.begin() + static_cast<std::ptrdiff_t>(offset + 4)));
-        const auto first_row_path = child_path(path, offset);
-        const auto index = integer_atom<std::uint32_t>(at(boundaries.items[0], 5, first_row_path), child_path(first_row_path, 5));
-        if (index >= boundary_page_count || seen_boundary_page[index]) {
-            fail("OOF1114", child_path(first_row_path, 5), "unique Page boundary index within the owner",
-                std::to_string(index), "Owner Page boundary index is duplicate or out of range");
+    std::vector<std::array<const LV*, 4>> boundaries_by_page(boundary_page_count);
+    std::vector<model::LevelLine> global_level_lines;
+    constexpr auto global_line_page = std::numeric_limits<std::int32_t>::max();
+    for (std::size_t i = 0; i < row_count; ++i) {
+        const auto offset = 10 + i;
+        const auto& row = normalized.items[offset];
+        const auto row_path = child_path(path, offset);
+        const auto edge = integer_atom<std::uint32_t>(at(row, 4, row_path), child_path(row_path, 4));
+        const auto index = integer_atom<std::uint32_t>(at(row, 5, row_path), child_path(row_path, 5));
+        if (edge != 0) {
+            if (edge > 4 || index >= boundary_page_count || boundaries_by_page[index][edge - 1]) {
+                fail("OOF1114", row_path, "unique Left, Top, Right, or Bottom per Page area",
+                    describe(row), "Owner Page boundary edge is duplicate or out of range");
+            }
+            boundaries_by_page[index][edge - 1] = &row;
+            continue;
         }
-        seen_boundary_page[index] = true;
-        boundaries_by_page[index] = std::move(boundaries);
+        require_arity(row, 9, row_path);
+        require_raw_constant(row.items[0], "2", child_path(row_path, 0));
+        require_raw_constant(row.items[3], "1", child_path(row_path, 3));
+        require_raw_constant(row.items[6], "0", child_path(row_path, 6));
+        require_raw_constant(row.items[7], "0", child_path(row_path, 7));
+        const bool global = bool_atom(row.items[8], child_path(row_path, 8));
+        if (global ? index != global_line_page : index >= pages.size())
+            fail("OOF1114", row_path, "level line assigned to its Page or to all pages",
+                describe(row), "Owner level line scope is invalid");
+        const bool vertical = bool_atom(row.items[2], child_path(row_path, 2));
+        auto& lines = global ? global_level_lines : pages[index].level_lines;
+        lines.push_back({vertical ? model::LevelLineOrientation::vertical : model::LevelLineOrientation::horizontal,
+            integer_atom<std::int32_t>(row.items[1], child_path(row_path, 1))});
+    }
+    std::vector<LV> canonical_rows;
+    std::vector<model::Position> positions;
+    for (std::size_t index = 0; index < boundary_page_count; ++index) {
+        const auto& boundaries = boundaries_by_page[index];
+        std::vector<LV> rows;
+        for (const auto* row : boundaries) {
+            if (!row) fail("OOF1114", child_path(path, 9), "four boundary edges per Page area",
+                std::to_string(index), "Owner Page boundary edge is missing");
+            rows.push_back(*row);
+        }
+        const auto page_index = static_cast<std::uint32_t>(index);
+        auto position = decode_page_position(list(std::move(rows)), page_index, owner);
+        if (!position) throw DecodeFailure(position.diagnostics().front());
+        auto canonical = encode_page_position(position.value(), page_index, owner);
+        if (!canonical) throw DecodeFailure(canonical.diagnostics().front());
+        auto& canonical_edges = canonical.value().items;
+        canonical_rows.insert(canonical_rows.end(), std::make_move_iterator(canonical_edges.begin()),
+            std::make_move_iterator(canonical_edges.end()));
+        positions.push_back(position.take_value());
     }
     for (std::size_t page_index = 0; page_index < count; ++page_index) {
-        const auto boundary_index = separate_by_page ? page_index : 0;
-        auto position = decode_page_position(boundaries_by_page[boundary_index], static_cast<std::uint32_t>(boundary_index), owner);
-        if (!position) throw DecodeFailure(position.diagnostics().front());
-        auto canonical_boundaries = encode_page_position(position.value(), static_cast<std::uint32_t>(boundary_index), owner);
-        if (!canonical_boundaries) throw DecodeFailure(canonical_boundaries.diagnostics().front());
-        boundaries_by_page[boundary_index] = std::move(canonical_boundaries.value());
-        pages[page_index].position.set(std::move(position.value()));
+        pages[page_index].position.set(positions[separate_by_page ? page_index : 0]);
     }
-    for (std::size_t index = 0; index < boundary_page_count; ++index) {
-        for (std::size_t edge = 0; edge < 4; ++edge)
-            normalized.items[10 + index * 4 + edge] = boundaries_by_page[index].items[edge];
-    }
+    normalized.items.erase(normalized.items.begin() + 10, normalized.items.begin() + 10 + row_count);
+    normalized.items.insert(normalized.items.begin() + 10, std::make_move_iterator(canonical_rows.begin()),
+        std::make_move_iterator(canonical_rows.end()));
+    normalized.items[9] = raw(std::to_string(boundary_page_count * 4));
     auto expected = panel ? canonical_panel_payload(pages, *owner, separate_by_page) :
         canonical_root_panel_payload(8, 8, pages, owner, separate_by_page);
     expected.items[1].items.erase(expected.items[1].items.begin() + 2,
@@ -3413,6 +3439,7 @@ DecodedOwnerPages decode_owner_pages(
         child_path(child_path(path, 1), endless_layout_slot + incoming_end - 2));
     expected.items[1].items[endless_layout_slot] = raw(endless_layout ? "1" : "0");
     model::PanelPayload decoded_panel;
+    decoded_panel.level_lines = std::move(global_level_lines);
     std::optional<LV> panel_picture;
     if (!auto_tab_order) decoded_panel.properties.set_explicit(model::PropertyId::from_name("AutoTabOrder"), false);
     if (!separate_by_page)
@@ -3564,11 +3591,12 @@ LV encode_owner_pages(
     const model::OrdinaryFormDocument& document,
     const std::vector<model::Page>& pages,
     const IncomingAnchorLists& incoming,
+    const model::PanelPayload& settings,
     bool panel,
     std::optional<model::ControlRef> owner = std::nullopt,
     std::int32_t width = 8,
-    std::int32_t height = 8,
-    const model::PropertySet& properties = {}) {
+    std::int32_t height = 8) {
+    const auto& properties = settings.properties;
     const bool scroll = panel && explicit_bool(properties, "ScrollPageMode", false);
     const bool separate = explicit_bool(properties, "SeparateByPage", true);
     if (scroll && (!separate || properties.contains(model::PropertyId::from_name("ShowTabs"))))
@@ -3641,6 +3669,28 @@ LV encode_owner_pages(
             }
         }
         envelope.items[1].items.at(focus_start + group) = raw(std::to_string(selected));
+    }
+    std::vector<LV> line_rows;
+    constexpr auto global_line_page = std::numeric_limits<std::int32_t>::max();
+    const auto append_lines = [&](const auto& lines, std::size_t page_index) {
+        for (const auto& line : lines) {
+            if (line.orientation != model::LevelLineOrientation::vertical &&
+                line.orientation != model::LevelLineOrientation::horizontal)
+                fail("OOF1122", "$/LevelLines", "Horizontal or Vertical line", {}, "Level line orientation is invalid");
+            line_rows.push_back(list({raw("2"), raw(std::to_string(line.coordinate)),
+                raw(line.orientation == model::LevelLineOrientation::vertical ? "1" : "0"),
+                raw("1"), raw("0"), raw(std::to_string(page_index)), raw("0"), raw("0"),
+                raw(page_index == global_line_page ? "1" : "0")}));
+        }
+    };
+    for (std::size_t index = 0; index < pages.size(); ++index)
+        append_lines(pages[index].level_lines, index);
+    append_lines(settings.level_lines, global_line_page);
+    if (!line_rows.empty()) {
+        auto& owner_payload = envelope.items[1].items;
+        owner_payload.insert(owner_payload.begin() + static_cast<std::ptrdiff_t>(focus_start - 1),
+            std::make_move_iterator(line_rows.begin()), std::make_move_iterator(line_rows.end()));
+        owner_payload[15] = raw(std::to_string(focus_count * 4 + line_rows.size()));
     }
     insert_incoming_anchor_lists(envelope.items[1], incoming, 2);
     return envelope;
@@ -15737,7 +15787,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             1, warnings, reconstruction_complete, "$/1/2/1");
         auto root_pages = std::move(root_owner.pages);
         const model::LocalizedStringValue canonical_page_title{{{"ru", "Страница1"}}};
-        bool implicit_default_page = root_pages.size() == 1 && root_pages[0].name == "Страница1" &&
+        bool implicit_default_page = root_pages.size() == 1 && root_pages[0].level_lines.empty() && root_pages[0].name == "Страница1" &&
             root_pages[0].title.value() == canonical_page_title && root_pages[0].visible.value() &&
             root_pages[0].enabled.value();
         if (implicit_default_page) {
@@ -16805,8 +16855,8 @@ Result<list_stream::ListValue> encode_document(
                     const model::ControlRef panel_ref{control->id};
                     auto panel_owner = encode_owner(control->children, GeometryOwner{panel_ref}, true,
                         child_path(path, ordinal) + "/Panel/ChildItems");
-                    auto panel_properties = encode_owner_pages(document, panel_owner.pages, panel_owner.incoming, true, panel_ref, 8, 8,
-                        control->properties());
+                    auto panel_properties = encode_owner_pages(document, panel_owner.pages, panel_owner.incoming,
+                        std::get<model::PanelPayload>(control->payload), true, panel_ref);
                     std::size_t picture_cursor = 2;
                     static_cast<void>(decode_incoming_anchor_lists(panel_properties.items[1], picture_cursor, child_path(path, ordinal)));
                     panel_properties.items[1].items[picture_cursor].items[2] = encode_named_control_picture(document, *control, "Picture", child_path(path, ordinal) + "/Panel/Picture");
@@ -16957,8 +17007,8 @@ Result<list_stream::ListValue> encode_document(
             throw DecodeFailure(encoded_attributes_result.diagnostics().front());
         }
 
-        auto root_panel_payload = encode_owner_pages(document, root_pages, form_incoming, false, std::nullopt, width, height,
-            document.form().panel.properties);
+        auto root_panel_payload = encode_owner_pages(document, root_pages, form_incoming, document.form().panel,
+            false, std::nullopt, width, height);
         const auto root_control_count = child_records.items.size() - 1;
         const auto root_panel = list({
             raw(std::string(root_panel_guid)),

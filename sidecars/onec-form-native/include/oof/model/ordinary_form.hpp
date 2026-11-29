@@ -1059,8 +1059,16 @@ struct TypedControlPayload {
     PropertySet properties;
 };
 
+enum class LevelLineOrientation : std::uint8_t { horizontal, vertical };
+
+struct LevelLine {
+    LevelLineOrientation orientation = LevelLineOrientation::horizontal;
+    std::int32_t coordinate = 0;
+};
+
 struct PanelPayload final : TypedControlPayload<ControlKind::panel> {
     std::optional<PageRef> current_page;
+    std::vector<LevelLine> level_lines;
 };
 struct CommandBarPayload final : TypedControlPayload<ControlKind::command_bar> {
     std::vector<CommandBarButton> buttons;
@@ -1507,6 +1515,7 @@ struct Page {
     Property<bool> enabled{true};
     Property<Position> position{Position{}};
     std::vector<ChildItemRef> children;
+    std::vector<LevelLine> level_lines;
 };
 
 enum class FormExtensionKind : std::uint8_t {
