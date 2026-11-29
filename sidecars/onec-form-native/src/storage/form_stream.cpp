@@ -891,7 +891,7 @@ std::uint32_t picture_style_version(const LV& value) {
     return marker == "10" ? 10 : 0;
 }
 
-LV normalize_empty_picture_style(const LV& value) {
+LV normalize_empty_picture_style(const LV& value, bool page_title = false) {
     auto normalized = value;
     const auto version = picture_style_version(value);
     if (version == 3 && value.items.size() == 3) {
@@ -904,9 +904,13 @@ LV normalize_empty_picture_style(const LV& value) {
             all_empty = all_empty && empty;
             if (empty) normalized.items[slot] = canonical_button_picture();
         }
-        // The native renderer skips these flags before loading them for an empty image.
-        if (version >= 6 && all_empty && same_list_value(value.items[6], raw("2")))
-            normalized.items[6] = raw("0");
+        if (version >= 6 && all_empty) {
+            const auto& mode = value.items[6];
+            // Designer loads modes 0 and 1 with identical Page properties
+            // when all three title pictures are empty.
+            if (same_list_value(mode, raw("2")) || (page_title && same_list_value(mode, raw("1"))))
+                normalized.items[6] = raw("0");
+        }
     }
     return normalized;
 }
@@ -998,7 +1002,7 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
         fail("OOF1108", child_path(path, 1), "LocalizedString record", describe(row.items[1]), error.what());
     }
     validate_localized_languages(title, child_path(path, 1));
-    const auto style = normalize_empty_picture_style(row.items[2]);
+    const auto style = normalize_empty_picture_style(row.items[2], true);
     const auto style_version = picture_style_version(style);
     if (style_version == 3) {
         require_exact(style,

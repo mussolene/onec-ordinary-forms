@@ -26558,11 +26558,24 @@ void test_page_table_codec() {
     };
     for (const auto& malformed_picture : malformed_empty_pictures) {
         auto malformed_empty_style = expected;
+        malformed_empty_style.items[2].items[2].items[6] = list_stream::ListValue::raw_atom("1");
         for (const auto slot : {2U, 3U, 4U}) malformed_empty_style.items[2].items[2].items[slot] = malformed_picture;
         expect_failure(form_stream::decode_page_table(malformed_empty_style, 40), "OOF1114", "$/Pages/2/2",
             "Page style must reject every malformed or nonempty picture descriptor variant");
     }
-    for (const auto flag : {"1", "3", "C0"}) {
+    for (unsigned version = 6; version <= 10; ++version) {
+        auto empty_style = expected;
+        auto& style = empty_style.items[2].items[2].items;
+        style[0] = list_stream::ListValue::raw_atom(std::to_string(version));
+        style.resize(version + 1);
+        style[6] = list_stream::ListValue::raw_atom("1");
+        const auto decoded_page = form_stream::decode_page_table(empty_style, 40);
+        expect(decoded_page.ok(), "Page style mode 1 with empty title pictures must decode across generations");
+        const auto rebuilt = form_stream::encode_page_table(decoded_page.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(expected),
+            "Empty title picture mode must rebuild as the canonical Page style");
+    }
+    for (const auto flag : {"3", "C0"}) {
         auto unsupported_flag = expected;
         unsupported_flag.items[2].items[2].items[6] = list_stream::ListValue::raw_atom(flag);
         expect_failure(form_stream::decode_page_table(unsupported_flag, 40), "OOF1114", "$/Pages/2/2",
