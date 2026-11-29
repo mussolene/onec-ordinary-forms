@@ -12434,13 +12434,9 @@ LV normalize_spreadsheet_view(LV view, std::string_view path) {
     return view;
 }
 
-LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload& payload,
-    bool fresh_add_default = false, std::span<const model::PictureAsset> assets = {},
-    SpreadsheetSections* sections = nullptr) {
-    LV info = list_stream::parse(R"LS({18,0,0,0,0,5,5,1,1,{4,4,{0},4},{3,1,{-18},0,0,0},{8,1,12,{"ru","ru",1,1,"ru","Русский","Русский",1},{128,72},{0},0,{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},0,2,0,{0,0,00000000-0000-0000-0000-000000000000,0},0,0,0,0,0,0,0,0,0,{0},{0},{0},{0},"",{{0,6,6,{"N",1000},7,{"N",1000},8,{"N",1000},9,{"N",1000},10,{"N",1000},11,{"N",1000}}},{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000},0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,2,{4,3,{-1},3},{4,3,{-3},3},0,0,0,"",0,{3,0,0,100,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0},{0},0,0,0,1,0,0,0},0,1,{3,0,0,100,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"ru",0,0,0,0,0,0,0},1,1,{0},0,0,0,0,0,1,0,1,1,0,0,0,0,1,1})LS");
-
-    auto& document_info = info.items.at(11);
-    auto& view_info = info.items.at(14);
+LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
+    std::span<const model::PictureAsset> assets, SpreadsheetSections* sections) {
+    LV document_info = list_stream::parse(R"LS({8,1,12,{"ru","ru",1,1,"ru","Русский","Русский",1},{128,72},{0},0,{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},0,2,0,{0,0,00000000-0000-0000-0000-000000000000,0},0,0,0,0,0,0,0,0,0,{0},{0},{0},{0},"",{{0,6,6,{"N",1000},7,{"N",1000},8,{"N",1000},9,{"N",1000},10,{"N",1000},11,{"N",1000}}},{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000},0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,2,{4,3,{-1},3},{4,3,{-3},3},0,0,0,"",0,{3,0,0,100,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0},{0},0,0,0,1,0,0,0})LS");
     const auto& language = payload.language_settings;
     std::vector<LV> language_info{string_value(language.current_language), string_value(language.default_language),
         raw("1"), raw(std::to_string(language.languages.size()))};
@@ -12451,21 +12447,6 @@ LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload
     }
     language_info.push_back(raw("1"));
     document_info.items[3] = list(std::move(language_info));
-    switch (payload.serialization_version) {
-        case model::SpreadsheetDocumentFieldSerializationVersion::v14:
-            info.items.resize(29);
-            break;
-        case model::SpreadsheetDocumentFieldSerializationVersion::v16:
-            info.items.resize(30);
-            break;
-        case model::SpreadsheetDocumentFieldSerializationVersion::v18:
-            break;
-        default:
-            fail("OOF1122", "$/SpreadsheetDocumentField/@serializationVersion", "14, 16 or 18", {},
-                "Версия сериализации SpreadsheetDocumentField не поддерживается");
-    }
-    info.items[0] = raw(std::to_string(static_cast<unsigned>(payload.serialization_version)));
-
     value_codec::SpreadsheetFormatResources resources;
     resources.colors = {decode_control_color(parse_constant("{4,3,{-1},3}"), "$"),
         decode_control_color(parse_constant("{4,3,{-3},3}"), "$")};
@@ -12622,6 +12603,30 @@ LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload
     }
     document_info.items[5] = list(std::move(lines));
     if (sections) *sections = {tail, formats_start, pictures_end, masks_end};
+    return document_info;
+}
+
+LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload& payload,
+    bool fresh_add_default, std::span<const model::PictureAsset> assets,
+    SpreadsheetSections* sections) {
+    LV info = list_stream::parse(R"LS({18,0,0,0,0,5,5,1,1,{4,4,{0},4},{3,1,{-18},0,0,0},{},0,1,{3,0,0,100,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"ru",0,0,0,0,0,0,0},1,1,{0},0,0,0,0,0,1,0,1,1,0,0,0,0,1,1})LS");
+    switch (payload.serialization_version) {
+        case model::SpreadsheetDocumentFieldSerializationVersion::v14:
+            info.items.resize(29);
+            break;
+        case model::SpreadsheetDocumentFieldSerializationVersion::v16:
+            info.items.resize(30);
+            break;
+        case model::SpreadsheetDocumentFieldSerializationVersion::v18:
+            break;
+        default:
+            fail("OOF1122", "$/SpreadsheetDocumentField/@serializationVersion", "14, 16 or 18", {},
+                "Версия сериализации SpreadsheetDocumentField не поддерживается");
+    }
+    info.items[0] = raw(std::to_string(static_cast<unsigned>(payload.serialization_version)));
+
+    info.items[11] = canonical_spreadsheet_document(payload.document, assets, sections);
+    auto& view_info = info.items[14];
     if (fresh_add_default) {
         view_info.items[1] = raw("0");
         view_info.items[2] = raw("0");
@@ -12636,29 +12641,15 @@ LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload
     return info;
 }
 
-DecodedControl decode_spreadsheet_document_field(
-    const LV& record,
-    std::string_view path,
-    const GeometryContext& context,
-    Diagnostics& warnings, bool& reconstruction_complete) {
-    require_arity(record, 6, path);
-    const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::spreadsheet_document_field);
-    require_raw_constant(record.items[0], descriptor.guid, child_path(path, 0));
-    const auto raw_id = integer_atom<std::uint64_t>(record.items[1], child_path(path, 1));
-    if (raw_id == 0 || raw_id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-        fail("OOF1122", child_path(path, 1), "positive int64 SpreadsheetDocumentField ID", std::to_string(raw_id), "Control ID is invalid");
+struct DecodedSpreadsheetDocument final {
+    model::SpreadsheetDocument value;
+    std::vector<model::PictureAsset> assets;
+    LV normalized;
+    SpreadsheetSections sections;
+};
 
-    const auto& info = record.items[2];
-    const auto info_path = child_path(path, 2);
-    const auto serialization_version = integer_atom<std::uint32_t>(at(info, 0, info_path), child_path(info_path, 0));
-    const auto supported_layouts = descriptor.property_generations;
-    const auto layout = std::ranges::find(supported_layouts, std::to_string(serialization_version), &RecordLayout::version);
-    if (layout == supported_layouts.end())
-        fail("OOF1106", child_path(info_path, 0), "14, 16 or 18", std::to_string(serialization_version),
-            "SpreadsheetDocumentField serialization generation is unsupported");
-    require_arity(info, layout->arity, info_path);
-    LV document_info = at(info, 11, info_path);
-    const auto document_path = child_path(info_path, 11);
+DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const std::string& document_path,
+    std::string_view control_name, std::uint64_t raw_id, Diagnostics& warnings, bool& reconstruction_complete) {
     require_list(document_info, document_path);
     if (document_info.items.size() < 16) fail("OOF1102", document_path, "complete SpreadsheetDocumentField header", describe(document_info), "Document info is incomplete");
     require_raw_constant(document_info.items[0], "8", child_path(document_path, 0));
@@ -12668,8 +12659,7 @@ DecodedControl decode_spreadsheet_document_field(
         "Spreadsheet document version is unsupported");
     require_raw_constant(document_info.items[14], "2", child_path(document_path, 14));
     const auto row_count = integer_atom<std::uint32_t>(document_info.items[15], child_path(document_path, 15));
-    model::SpreadsheetDocumentFieldPayload payload;
-    payload.serialization_version = static_cast<model::SpreadsheetDocumentFieldSerializationVersion>(serialization_version);
+    model::SpreadsheetDocument payload;
     const auto& language_info = document_info.items[3];
     const auto language_path = child_path(document_path, 3);
     const auto language_count = integer_atom<std::uint32_t>(at(language_info, 3, language_path), language_path);
@@ -12890,7 +12880,7 @@ DecodedControl decode_spreadsheet_document_field(
         if (!picture) return model::PictureRef{};
         if (picture->reference) return *picture->reference;
         const auto asset_id = model::ObjectId{format_assets.size() + 1};
-        format_assets.push_back({asset_id, "Items/" + string_atom(record.items[4].items[1], document_path) + "/Document/Picture" + std::to_string(asset_id.value()) + "/Picture." + std::string(picture_format_extension(picture->format)), picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid});
+        format_assets.push_back({asset_id, "Items/" + std::string(control_name) + "/Document/Picture" + std::to_string(asset_id.value()) + "/Picture." + std::string(picture_format_extension(picture->format)), picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid});
         return model::PictureRef{model::PictureAssetRef{asset_id}};
     }, "Picture");
     const auto pictures_end = cursor;
@@ -12899,11 +12889,10 @@ DecodedControl decode_spreadsheet_document_field(
     if (save_view) fail("OOF1114", document_path, "named saved spreadsheet view", {},
         "Spreadsheet saved view is unsupported");
     SpreadsheetSections factory_sections;
-    const auto factory = canonical_spreadsheet_field_info(model::SpreadsheetDocumentFieldPayload{}, false, {}, &factory_sections);
-    const auto& factory_document = factory.items[11].items;
+    const auto factory_document = canonical_spreadsheet_document(model::SpreadsheetDocument{}, {}, &factory_sections);
     // Sheet.Load relocates the default view in 8.1.4; absent sections retain constructor defaults.
     LV view_flag = raw("0");
-    LV view = factory_document[factory_sections.pictures_end + 4];
+    LV view = factory_document.items[factory_sections.pictures_end + 4];
     if (document_version == 3) { view_flag = take(); view = take(); }
     const auto objects = take();
     require_raw_constant(objects, "0", document_path);
@@ -13005,6 +12994,38 @@ DecodedControl decode_spreadsheet_document_field(
     }
     if (height != derived_height) payload.height = height;
     if (width != derived_width) payload.width = width;
+    return {std::move(payload), std::move(format_assets), std::move(document_info),
+        {tail_start, formats_start, pictures_end, masks_end}};
+}
+
+DecodedControl decode_spreadsheet_document_field(
+    const LV& record,
+    std::string_view path,
+    const GeometryContext& context,
+    Diagnostics& warnings, bool& reconstruction_complete) {
+    require_arity(record, 6, path);
+    const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::spreadsheet_document_field);
+    require_raw_constant(record.items[0], descriptor.guid, child_path(path, 0));
+    const auto raw_id = integer_atom<std::uint64_t>(record.items[1], child_path(path, 1));
+    if (raw_id == 0 || raw_id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+        fail("OOF1122", child_path(path, 1), "positive int64 SpreadsheetDocumentField ID", std::to_string(raw_id), "Control ID is invalid");
+
+    const auto& info = record.items[2];
+    const auto info_path = child_path(path, 2);
+    const auto serialization_version = integer_atom<std::uint32_t>(at(info, 0, info_path), child_path(info_path, 0));
+    const auto supported_layouts = descriptor.property_generations;
+    const auto layout = std::ranges::find(supported_layouts, std::to_string(serialization_version), &RecordLayout::version);
+    if (layout == supported_layouts.end())
+        fail("OOF1106", child_path(info_path, 0), "14, 16 or 18", std::to_string(serialization_version),
+            "SpreadsheetDocumentField serialization generation is unsupported");
+    require_arity(info, layout->arity, info_path);
+    const auto document_path = child_path(info_path, 11);
+    auto document = decode_spreadsheet_document(at(info, 11, info_path), document_path,
+        string_atom(at(record.items[4], 1, document_path), document_path), raw_id, warnings, reconstruction_complete);
+    model::SpreadsheetDocumentFieldPayload payload;
+    payload.serialization_version = static_cast<model::SpreadsheetDocumentFieldSerializationVersion>(serialization_version);
+    payload.document = std::move(document.value);
+    const auto [tail_start, formats_start, pictures_end, masks_end] = document.sections;
     const auto view_path = child_path(info_path, 14);
     const auto view_info = normalize_spreadsheet_view(at(info, 14, info_path), view_path);
     if (view_info.items.size() != 29 && view_info.items.size() != 30)
@@ -13063,9 +13084,9 @@ DecodedControl decode_spreadsheet_document_field(
     auto named_events = decode_control_event_collection(info.items.at(17), child_path(info_path, 17),
         model::ControlKind::spreadsheet_document_field);
     SpreadsheetSections expected_sections;
-    const LV expected_info = canonical_spreadsheet_field_info(payload, fresh_add_default, format_assets, &expected_sections);
+    const LV expected_info = canonical_spreadsheet_field_info(payload, fresh_add_default, document.assets, &expected_sections);
     LV normalized_info = info;
-    normalized_info.items[11] = document_info;
+    normalized_info.items[11] = std::move(document.normalized);
     normalized_info.items[14] = view_info;
     // Load applies the design ReadOnly after both Sheet and the earlier runtime copy.
     // The final value is represented once by the control property.
@@ -13149,7 +13170,7 @@ DecodedControl decode_spreadsheet_document_field(
     control.properties() = std::move(sheet_properties);
     control.position = std::move(geometry.position);
     DecodedControl decoded{std::move(control), std::nullopt, std::move(geometry.incoming), std::nullopt, {}, std::move(named_events)};
-    decoded.format_assets = std::move(format_assets);
+    decoded.format_assets = std::move(document.assets);
     return decoded;
 }
 
@@ -17226,7 +17247,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     decoded_picture_assets.push_back(std::move(asset));
                 }
                 auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(decoded_control.control.payload);
-                visit_spreadsheet_formats(sheet, [&](auto& format) {
+                visit_spreadsheet_formats(sheet.document, [&](auto& format) {
                     auto* entry = format.properties.find(model::PropertyId::from_name("Picture"));
                     if (!entry) return;
                     auto& picture = std::get<model::PictureRef>(entry->value);
@@ -17415,7 +17436,7 @@ Result<list_stream::ListValue> encode_document(
         }
         for (const auto& control : document.collections().controls) {
             if (const auto* sheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload))
-                visit_spreadsheet_formats(*sheet, [&](const auto& format) {
+                visit_spreadsheet_formats(sheet->document, [&](const auto& format) {
                     if (const auto* entry = format.properties.find(model::PropertyId::from_name("Picture"))) {
                         const auto& picture = std::get<model::PictureRef>(entry->value);
                         if (picture.asset.id()) referenced_picture_ids.insert(picture.asset.id().value());

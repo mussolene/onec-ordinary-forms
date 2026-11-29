@@ -24,7 +24,7 @@
 
 namespace oof::model {
 
-const PropertyEntry* SpreadsheetDocumentFieldPayload::inherited_cell_property(
+const PropertyEntry* SpreadsheetDocument::inherited_cell_property(
     const SpreadsheetDocumentCell& cell, PropertyId id) const {
     for (const auto& row : rows) if (row.index == cell.row)
         if (const auto* entry = row.format.properties.find(id)) return entry;
@@ -3529,7 +3529,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     scale->properties.for_each_explicit([&](const PropertyEntry& entry) { check_composite_value(entry.value); });
                 }
             }
-        } else if (const auto* spreadsheet = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
+        } else if (const auto* field = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
+            const auto* spreadsheet = &field->document;
             check_typed_value(spreadsheet->language_settings.current_language);
             check_typed_value(spreadsheet->language_settings.default_language);
             for (const auto& language : spreadsheet->language_settings.languages) {
@@ -4424,10 +4425,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 validate_input_field_link(control.id, *input->links.choice_by_owner, false);
             }
         }
-        if (const auto* spreadsheet = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
-            if (spreadsheet->serialization_version != SpreadsheetDocumentFieldSerializationVersion::v14 &&
-                spreadsheet->serialization_version != SpreadsheetDocumentFieldSerializationVersion::v16 &&
-                spreadsheet->serialization_version != SpreadsheetDocumentFieldSerializationVersion::v18)
+        if (const auto* field = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
+            const auto* spreadsheet = &field->document;
+            if (field->serialization_version != SpreadsheetDocumentFieldSerializationVersion::v14 &&
+                field->serialization_version != SpreadsheetDocumentFieldSerializationVersion::v16 &&
+                field->serialization_version != SpreadsheetDocumentFieldSerializationVersion::v18)
                 add_violation(report, InvariantCode::invalid_property, control.id, control.id,
                     "Версия сериализации SpreadsheetDocumentField должна быть 14, 16 или 18");
             const auto valid_language_text = [](std::string_view text) {
@@ -5529,7 +5531,8 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
     };
     for (const auto& control : collections_.controls) {
         if (has_picture(control.properties()) || has_picture(control.extension_properties)) return;
-        if (const auto* spreadsheet = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
+        if (const auto* field = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
+            const auto* spreadsheet = &field->document;
             if (has_picture(spreadsheet->default_format.properties) || has_picture(spreadsheet->default_column_format.properties)) return;
             for (const auto& row : spreadsheet->rows) if (has_picture(row.format.properties)) return;
             for (const auto& column : spreadsheet->columns) if (has_picture(column.format.properties)) return;

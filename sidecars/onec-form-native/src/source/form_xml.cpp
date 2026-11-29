@@ -2814,6 +2814,404 @@ private:
         }
     }
 
+    model::SpreadsheetDocument parse_spreadsheet_document(xmlNodePtr child, const std::string& id_text) {
+        model::SpreadsheetDocument spreadsheet;
+        for (xmlAttrPtr attribute = child->properties; attribute; attribute = attribute->next) {
+            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+            if (attribute->ns != nullptr || (name != "height" && name != "width"))
+                fail("OOF2003", child, id_text, "Document", "height and width attributes", std::string(name), "Unsupported Spreadsheet Document attribute");
+        }
+        if (const auto height = optional_attribute(child, "height"))
+            spreadsheet.height = parse_integer<std::uint32_t>(*height, child, "height", id_text);
+        if (const auto width = optional_attribute(child, "width"))
+            spreadsheet.width = parse_integer<std::uint32_t>(*width, child, "width", id_text);
+        auto& cells = spreadsheet.cells;
+        const auto parse_format = [&](xmlNodePtr format_node) {
+            require_typed_container(format_node, id_text);
+            model::SpreadsheetDocumentFormat format;
+            const auto descriptors = mm::spreadsheet_format_properties();
+            for (xmlNodePtr property_node : element_children(format_node)) {
+                const auto name = node_name(property_node);
+                const auto property = std::ranges::find(descriptors, name, &mm::PropertyDescriptor::xml_name);
+                if (property == descriptors.end() || format.properties.find(property->id) != nullptr)
+                    fail("OOF2003", property_node, id_text, name, "unique named spreadsheet format property", "unknown or duplicate", "Unsupported spreadsheet format property");
+                if (property->value_codec == mm::ValueCodec::picture && optional_attribute(property_node, "empty")) {
+                    if (required_attribute(property_node, "empty", id_text) != "true" ||
+                        property_node->properties->next != nullptr || property_node->properties->ns != nullptr ||
+                        !element_children(property_node).empty() || !trim_ascii(node_text(property_node)).empty())
+                        fail("OOF2003", property_node, id_text, name, "empty=true without another target or content", "inconsistent empty picture", "Explicit empty spreadsheet picture cannot contain another reference");
+                    format.properties.set_explicit(property->id, model::PictureRef{});
+                    continue;
+                }
+                std::string_view allowed;
+                switch (property->value_codec) {
+                    case mm::ValueCodec::color: allowed = "|kind|red|green|blue|alpha|styleName|styleObjectId|styleUuid|"; break;
+                    case mm::ValueCodec::line: allowed = "|type|member|width|gap|"; break;
+                    case mm::ValueCodec::border: allowed = "|kind|borderType|width|styleName|styleObjectId|styleUuid|"; break;
+                    case mm::ValueCodec::enumeration: allowed = "|type|member|"; break;
+                    case mm::ValueCodec::picture: allowed = "|standardName|commonPicture|transparent|transparentX|transparentY|"; break;
+                    default: break;
+                }
+                const bool font = property->value_codec == mm::ValueCodec::font;
+                for (xmlAttrPtr attribute = property_node->properties; attribute; attribute = attribute->next) {
+                    const std::string attribute_name(reinterpret_cast<const char*>(attribute->name));
+                    if (attribute->ns != nullptr || (!font && allowed.find("|" + attribute_name + "|") == std::string_view::npos))
+                        fail("OOF2003", property_node, id_text, name, "named property attributes", attribute_name, "Unsupported spreadsheet format attribute");
+                }
+                const bool nested = property->value_codec == mm::ValueCodec::localized_string ||
+                    property->value_codec == mm::ValueCodec::type_domain;
+                if (nested) {
+                    require_typed_container(property_node, id_text);
+                    if (property->value_codec == mm::ValueCodec::localized_string)
+                        for (xmlNodePtr item : element_children(property_node)) {
+                            for (xmlAttrPtr attribute = item->properties; attribute; attribute = attribute->next)
+                                if (attribute->ns != nullptr || std::string_view(reinterpret_cast<const char*>(attribute->name)) != "language")
+                                    fail("OOF2003", item, id_text, name, "language attribute only", "unsupported", "Unsupported localized spreadsheet format attribute");
+                            if (!element_children(item).empty())
+                                fail("OOF2003", item, id_text, name, "plain localized text", "nested content", "Unsupported localized spreadsheet format content");
+                        }
+                } else if (!element_children(property_node).empty() ||
+                    ((font || !allowed.empty()) && property->value_codec != mm::ValueCodec::picture && !trim_ascii(node_text(property_node)).empty()))
+                    fail("OOF2003", property_node, id_text, name, "typed property content", "nested or mixed content", "Unsupported spreadsheet format content");
+                format.properties.set_explicit(property->id,
+                    parse_property_value(property_node, property->value_codec, id_text, typed_budget_));
+            }
+            return format;
+        };
+        std::set<std::pair<std::uint32_t, std::uint32_t>> coordinates;
+        std::set<std::uint32_t> row_indices, column_indices, binding_rows;
+        std::set<std::string> column_set_ids;
+        bool language_settings_seen = false;
+        bool default_format_seen = false, default_column_format_seen = false;
+        unsigned document_stage = 0;
+        for (xmlNodePtr cell_node : element_children(child)) {
+            const auto item_name = node_name(cell_node);
+            const unsigned item_stage = item_name == "LanguageSettings" ? 0 : item_name == "DefaultFormat" ? 1 :
+                item_name == "DefaultColumnFormat" ? 2 : item_name == "Row" ? 3 : item_name == "Column" ? 4 :
+                item_name == "ColumnSet" ? 5 : item_name == "RowColumnSetRef" ? 6 :
+                item_name == "VerticalPageBreak" ? 7 : item_name == "HorizontalPageBreak" ? 8 :
+                item_name == "Cell" ? 9 : 10;
+            if (item_stage == 10 || item_stage < document_stage)
+                fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
+            document_stage = item_stage;
+            if (item_name == "LanguageSettings") {
+                if (language_settings_seen)
+                    fail("OOF2003", cell_node, id_text, item_name, "one LanguageSettings", "duplicate", "Duplicate spreadsheet LanguageSettings");
+                language_settings_seen = true;
+                for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                    const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                    if (attribute->ns != nullptr || (name != "currentLanguage" && name != "defaultLanguage"))
+                        fail("OOF2003", cell_node, id_text, item_name, "currentLanguage and defaultLanguage attributes", std::string(name), "Unsupported spreadsheet LanguageSettings attribute");
+                }
+                model::SpreadsheetLanguageSettings settings;
+                settings.current_language = required_attribute(cell_node, "currentLanguage", id_text);
+                settings.default_language = required_attribute(cell_node, "defaultLanguage", id_text);
+                settings.languages.clear();
+                for (xmlNodePtr entry : element_children(cell_node)) {
+                    const auto name = node_name(entry);
+                    if (name == "Language") {
+                        for (xmlAttrPtr attribute = entry->properties; attribute; attribute = attribute->next) {
+                            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                            if (attribute->ns != nullptr || (name != "id" && name != "code" && name != "description"))
+                                fail("OOF2003", entry, id_text, std::string(name), "id, code and description attributes", "unsupported", "Unsupported spreadsheet Language attribute");
+                        }
+                        if (!element_children(entry).empty() || !trim_ascii(node_text(entry)).empty())
+                            fail("OOF2003", entry, id_text, name, "attributes only", "content", "Spreadsheet Language cannot contain text or children");
+                        settings.languages.push_back({required_attribute(entry, "id", id_text),
+                            required_attribute(entry, "code", id_text), optional_attribute(entry, "description").value_or("")});
+                    } else fail("OOF2003", entry, id_text, name, "Language", "unknown", "Unknown spreadsheet LanguageSettings item");
+                }
+                for (xmlNodePtr text = cell_node->children; text; text = text->next)
+                    if ((text->type == XML_TEXT_NODE || text->type == XML_CDATA_SECTION_NODE) && text->content &&
+                        !trim_ascii(reinterpret_cast<const char*>(text->content)).empty())
+                        fail("OOF2003", cell_node, id_text, item_name, "named language children", "text", "Spreadsheet LanguageSettings cannot contain direct text");
+                spreadsheet.language_settings = std::move(settings);
+                continue;
+            }
+            if (item_name == "DefaultFormat" || item_name == "DefaultColumnFormat") {
+                auto& seen = item_name == "DefaultFormat" ? default_format_seen : default_column_format_seen;
+                if (seen) fail("OOF2003", cell_node, id_text, item_name, "at most one format", "duplicate", "Duplicate spreadsheet default format");
+                seen = true;
+                (item_name == "DefaultFormat" ? spreadsheet.default_format : spreadsheet.default_column_format) = parse_format(cell_node);
+                continue;
+            }
+            if (item_name == "Row" || item_name == "Column") {
+                require_typed_container(cell_node, id_text, "index");
+                for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next)
+                    if (attribute->ns != nullptr || std::string_view(reinterpret_cast<const char*>(attribute->name)) != "index")
+                        fail("OOF2003", cell_node, id_text, item_name, "index attribute only", "unsupported attribute", "Unsupported spreadsheet row or column attribute");
+                const auto index = parse_integer<std::uint32_t>(required_attribute(cell_node, "index", id_text), cell_node, "index", id_text);
+                auto& indices = item_name == "Row" ? row_indices : column_indices;
+                if (index == 0 || !indices.insert(index).second)
+                    fail("OOF2003", cell_node, id_text, "index", "unique positive uint32", "zero or duplicate", "Invalid spreadsheet row or column index");
+                const auto children = element_children(cell_node);
+                if (children.size() != 1 || node_name(children.front()) != "Format")
+                    fail("OOF2003", cell_node, id_text, item_name, "one Format child", "missing or unsupported child", "Spreadsheet row or column requires Format");
+                auto format = parse_format(children.front());
+                if (item_name == "Row") spreadsheet.rows.push_back({index, std::move(format)});
+                else spreadsheet.columns.push_back({index, std::move(format)});
+                continue;
+            }
+            if (item_name == "ColumnSet") {
+                for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                    const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                    if (attribute->ns != nullptr || (name != "uuid" && name != "width"))
+                        fail("OOF2003", cell_node, id_text, item_name, "uuid and width attributes", std::string(name),
+                            "Unsupported Spreadsheet ColumnSet attribute");
+                }
+                const auto uuid = canonical_uuid(required_attribute(cell_node, "uuid", id_text));
+                const auto set_width = parse_integer<std::uint32_t>(required_attribute(cell_node, "width", id_text), cell_node, "width", id_text);
+                if (!nonzero_uuid(uuid) || !column_set_ids.insert(uuid).second)
+                    fail("OOF2003", cell_node, id_text, item_name, "unique nonzero UUID", "invalid", "Invalid Spreadsheet ColumnSet identity");
+                model::SpreadsheetDocumentColumnSet set{model::UuidValue{uuid}, set_width, {}, {}};
+                bool default_seen = false;
+                std::set<std::uint32_t> indices;
+                for (xmlNodePtr entry : element_children(cell_node)) {
+                    const auto entry_name = node_name(entry);
+                    if (entry_name == "DefaultColumnFormat" && !default_seen && set.columns.empty()) {
+                        set.default_column_format = parse_format(entry);
+                        default_seen = true;
+                    } else if (entry_name == "Column" && default_seen) {
+                        require_typed_container(entry, id_text, "index");
+                        const auto index = parse_integer<std::uint32_t>(required_attribute(entry, "index", id_text), entry, "index", id_text);
+                        if (index == 0 || !indices.insert(index).second)
+                            fail("OOF2003", entry, id_text, "index", "unique positive column index", "invalid", "Invalid ColumnSet column index");
+                        const auto children = element_children(entry);
+                        if (children.size() != 1 || node_name(children.front()) != "Format")
+                            fail("OOF2003", entry, id_text, entry_name, "one Format child", "invalid", "ColumnSet Column requires Format");
+                        set.columns.push_back({index, parse_format(children.front())});
+                    } else fail("OOF2003", entry, id_text, entry_name, "DefaultColumnFormat followed by Column", "unknown or out of order", "Invalid ColumnSet item");
+                }
+                if (!default_seen)
+                    fail("OOF2003", cell_node, id_text, item_name, "DefaultColumnFormat", "missing", "ColumnSet requires DefaultColumnFormat");
+                std::ranges::sort(set.columns, {}, &model::SpreadsheetDocumentColumn::index);
+                spreadsheet.column_sets.push_back(std::move(set));
+                continue;
+            }
+            if (item_name == "RowColumnSetRef") {
+                for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                    const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                    if (attribute->ns != nullptr || (name != "row" && name != "columnSetUuid"))
+                        fail("OOF2003", cell_node, id_text, item_name, "row and columnSetUuid attributes", std::string(name),
+                            "Unsupported Spreadsheet RowColumnSetRef attribute");
+                }
+                if (!element_children(cell_node).empty() || !trim_ascii(node_text(cell_node)).empty())
+                    fail("OOF2003", cell_node, id_text, item_name, "attributes only", "content", "RowColumnSetRef cannot contain content");
+                const auto row = parse_integer<std::uint32_t>(required_attribute(cell_node, "row", id_text), cell_node, "row", id_text);
+                const auto uuid = canonical_uuid(required_attribute(cell_node, "columnSetUuid", id_text));
+                if (row == 0 || !binding_rows.insert(row).second || !column_set_ids.contains(uuid))
+                    fail("OOF2003", cell_node, id_text, item_name, "unique positive row and existing ColumnSet UUID", "invalid", "Invalid RowColumnSetRef");
+                spreadsheet.row_column_set_refs.push_back({row, model::UuidValue{uuid}});
+                continue;
+            }
+            if (item_name == "HorizontalPageBreak" || item_name == "VerticalPageBreak") {
+                const bool horizontal = item_name == "HorizontalPageBreak";
+                for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                    const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                    if (attribute->ns || (name != "position" && (!horizontal || name != "columnSetUuid")))
+                        fail("OOF2003", cell_node, id_text, item_name, "named page break attributes", std::string(name),
+                            "Unsupported Spreadsheet page break attribute");
+                }
+                if (!element_children(cell_node).empty() || !trim_ascii(node_text(cell_node)).empty())
+                    fail("OOF2003", cell_node, id_text, item_name, "attributes only", "content", "Page break cannot contain content");
+                const auto position = parse_integer<std::int32_t>(required_attribute(cell_node, "position", id_text),
+                    cell_node, "position", id_text);
+                if (!horizontal) {
+                    spreadsheet.vertical_page_breaks.push_back(position);
+                } else {
+                    std::optional<model::UuidValue> uuid;
+                    if (const auto reference = optional_attribute(cell_node, "columnSetUuid")) {
+                        uuid = model::UuidValue{canonical_uuid(*reference)};
+                        if (!column_set_ids.contains(uuid->canonical))
+                            fail("OOF2003", cell_node, id_text, item_name, "existing ColumnSet UUID", "unknown reference",
+                                "HorizontalPageBreak references an unknown column set");
+                    }
+                    spreadsheet.horizontal_page_breaks.push_back({position, std::move(uuid)});
+                }
+                continue;
+            }
+            for (xmlAttrPtr attr = cell_node->properties; attr != nullptr; attr = attr->next) {
+                const std::string_view attr_name(reinterpret_cast<const char*>(attr->name));
+                if (attr->ns != nullptr || (attr_name != "row" && attr_name != "column"))
+                    fail("OOF2003", cell_node, id_text, std::string(attr_name), "row and column attributes", std::string(attr_name), "Unsupported spreadsheet Cell attribute");
+            }
+            const auto row = parse_integer<std::uint32_t>(required_attribute(cell_node, "row", id_text), cell_node, "row", id_text);
+            const auto column = parse_integer<std::uint32_t>(required_attribute(cell_node, "column", id_text), cell_node, "column", id_text);
+            if (row == 0 || column == 0)
+                fail("OOF2003", cell_node, id_text, "coordinate", "positive uint32 row and column", "zero", "Spreadsheet Cell coordinates are one-based");
+            if (!coordinates.emplace(row, column).second)
+                fail("OOF2003", cell_node, id_text, "coordinate", "unique row and column pair", "duplicate", "Spreadsheet Document contains a duplicate Cell coordinate");
+            bool text_seen = false;
+            bool contains_value_seen = false;
+            bool value_type_seen = false;
+            bool value_seen = false;
+            bool detail_parameter_seen = false;
+            model::PropertyValue text{std::string{}};
+            std::optional<model::TypeDomainPatternValue> value_type;
+            std::optional<model::PropertyValue> typed_value;
+            std::optional<std::string> detail_parameter;
+            std::optional<model::SpreadsheetDocumentCellControl> cell_control;
+            model::SpreadsheetDocumentFormat format;
+            bool format_seen = false;
+            unsigned int content_stage = 0;
+            for (xmlNodePtr value_node : element_children(cell_node)) {
+                const auto name = node_name(value_node);
+                if (name == "Format") {
+                    if (format_seen || (!text_seen && !value_type_seen && !detail_parameter_seen))
+                        fail("OOF2003", value_node, id_text, name, "one Format after cell content", "duplicate or out of order", "Spreadsheet Cell Format must follow its content");
+                    format = parse_format(value_node);
+                    format_seen = true;
+                    content_stage = 6;
+                    continue;
+                }
+                if (name == "Text") {
+                    if (text_seen || content_stage != 0)
+                        fail("OOF2003", value_node, id_text, "Text", "one standalone Text child", "duplicate or mixed content", "Spreadsheet Cell Text cannot be combined with a typed value");
+                    if (value_node->properties != nullptr)
+                        fail("OOF2003", value_node, id_text, "Text", "plain or localized text without attributes", "attributes", "Spreadsheet Cell Text does not accept attributes");
+                    text_seen = true;
+                    content_stage = 1;
+                    text = parse_property_value(value_node, mm::ValueCodec::localized_text, id_text, typed_budget_);
+                    continue;
+                }
+                if (name == "ContainsValue") {
+                    if (contains_value_seen || content_stage != 0)
+                        fail("OOF2003", value_node, id_text, "ContainsValue", "first typed-cell child", "duplicate or out of order", "Spreadsheet Cell typed children are out of order");
+                    if (value_node->properties != nullptr || !element_children(value_node).empty())
+                        fail("OOF2003", value_node, id_text, "ContainsValue", "plain Boolean", "structured content", "Spreadsheet Cell ContainsValue must be plain text");
+                    if (!parse_boolean(node_text(value_node), value_node, "ContainsValue", id_text))
+                        fail("OOF2003", value_node, id_text, "ContainsValue", "true for typed cells", "false", "Text cells omit ContainsValue");
+                    contains_value_seen = true;
+                    content_stage = 2;
+                    continue;
+                }
+                if (name == "ValueType") {
+                    if (!contains_value_seen || value_type_seen || content_stage != 2)
+                        fail("OOF2003", value_node, id_text, "ValueType", "after ContainsValue", "duplicate or out of order", "Spreadsheet Cell typed children are out of order");
+                    if (value_node->properties != nullptr)
+                        fail("OOF2003", value_node, id_text, "ValueType", "no attributes", "present", "Spreadsheet Cell ValueType does not accept attributes");
+                    for (xmlNodePtr entry_node : element_children(value_node)) {
+                        if (node_name(entry_node) != "Entry")
+                            fail("OOF2003", entry_node, id_text, node_name(entry_node), "Entry", node_name(entry_node), "Unknown Spreadsheet Cell ValueType item");
+                        static constexpr std::array<std::string_view, 9> allowed{
+                            "term", "typeUuid", "typeName", "length", "precision", "nonNegative", "variable", "date", "time"};
+                        for (xmlAttrPtr attribute = entry_node->properties; attribute != nullptr; attribute = attribute->next) {
+                            if (std::ranges::find(allowed, std::string_view(reinterpret_cast<const char*>(attribute->name))) == allowed.end())
+                                fail("OOF2003", entry_node, id_text, std::string(reinterpret_cast<const char*>(attribute->name)), "named type qualifier", "unsupported", "Spreadsheet Cell ValueType contains an unsupported qualifier");
+                        }
+                    }
+                    value_type = parse_type_domain(value_node);
+                    value_type_seen = true;
+                    content_stage = 3;
+                    continue;
+                }
+                if (name == "Value") {
+                    if (!contains_value_seen || !value_type_seen || value_seen || content_stage != 3)
+                        fail("OOF2003", value_node, id_text, "Value", "after ContainsValue and ValueType", "duplicate or out of order", "Spreadsheet Cell typed children are out of order");
+                    if (value_node->properties != nullptr || !element_children(value_node).empty())
+                        fail("OOF2003", value_node, id_text, "Value", "plain scalar text", "structured content", "Spreadsheet Cell Value must be plain text");
+                    if (value_type->entries.size() != 1)
+                        fail("OOF2003", value_node, id_text, "ValueType", "one supported type entry", std::to_string(value_type->entries.size()), "Spreadsheet Cell ValueType must contain exactly one type");
+                    const auto term = value_type->entries.front().term;
+                    const auto codec = term == model::TypeDomainTerm::string ? mm::ValueCodec::string :
+                        term == model::TypeDomainTerm::numeric ? mm::ValueCodec::decimal :
+                        term == model::TypeDomainTerm::boolean ? mm::ValueCodec::boolean :
+                        term == model::TypeDomainTerm::date ? mm::ValueCodec::date : mm::ValueCodec::unclassified;
+                    if (codec == mm::ValueCodec::unclassified)
+                        fail("OOF2003", value_node, id_text, "ValueType", "String, Number, Boolean, or Date", "unsupported type entry", "Spreadsheet Cell typed value kind is unsupported");
+                    consume_typed_value_budget(typed_budget_, 0, value_node, id_text);
+                    typed_value = parse_property_value(value_node, codec, id_text, typed_budget_);
+                    if (std::holds_alternative<model::UndefinedValue>(*typed_value))
+                        fail("OOF2003", value_node, id_text, "Value", "defined String, Number, Boolean, or Date", "undefined", "Undefined Spreadsheet Cell values are unsupported");
+                    value_seen = true;
+                    content_stage = 4;
+                    continue;
+                }
+                if (name == "Control") {
+                    if (cell_control.has_value() || !value_type_seen || (content_stage != 3 && content_stage != 4))
+                        fail("OOF2003", value_node, id_text, name, "one Control after typed value", "duplicate or out of order", "Cell.Control requires a typed cell");
+                    for (xmlAttrPtr attr = value_node->properties; attr != nullptr; attr = attr->next) {
+                        if (std::string_view(reinterpret_cast<const char*>(attr->name)) != "type")
+                            fail("OOF2003", value_node, id_text, name, "type attribute only", "unsupported attribute", "Unsupported Cell.Control attribute");
+                    }
+                    if (required_attribute(value_node, "type", id_text) != "InputField")
+                        fail("OOF2003", value_node, id_text, name, "InputField", "unsupported type", "Unsupported Cell.Control kind");
+                    cell_control.emplace();
+                    bool read_only_seen = false;
+                    for (xmlNodePtr property_node : element_children(value_node)) {
+                        if (node_name(property_node) != "ReadOnly" || read_only_seen || property_node->properties != nullptr ||
+                            !element_children(property_node).empty())
+                            fail("OOF2003", property_node, id_text, "ReadOnly", "one plain Boolean ReadOnly", "unsupported property", "Unsupported Cell.Control property");
+                        const auto* property = metamodel_.property(model::ControlKind::input_field, "ReadOnly");
+                        cell_control->properties.set_explicit(property->id,
+                            parse_property_value(property_node, property->value_codec, id_text, typed_budget_));
+                        read_only_seen = true;
+                    }
+                    content_stage = 5;
+                    continue;
+                }
+                if (name == "DetailParameter") {
+                    if (detail_parameter_seen || (content_stage != 0 && content_stage != 1 &&
+                        content_stage != 3 && content_stage != 4 && content_stage != 5) ||
+                        value_node->properties != nullptr || !element_children(value_node).empty())
+                        fail("OOF2003", value_node, id_text, name, "one plain DetailParameter after cell content",
+                            "duplicate or out of order", "Spreadsheet Cell DetailParameter is invalid");
+                    detail_parameter = node_text(value_node);
+                    detail_parameter_seen = true;
+                    content_stage = 7;
+                    continue;
+                }
+                fail("OOF2003", value_node, id_text, name, "Text or typed-cell children", name, "Unknown Spreadsheet Cell item");
+            }
+            std::optional<model::SpreadsheetDocumentCellValue> typed;
+            if (contains_value_seen) {
+                if (!value_type_seen || !value_type.has_value())
+                    fail("OOF2003", cell_node, id_text, "ValueType", "one type after ContainsValue", "missing", "Typed Spreadsheet Cell requires ValueType");
+                if (value_type->entries.size() != 1)
+                    fail("OOF2003", cell_node, id_text, "ValueType", "one supported type entry", std::to_string(value_type->entries.size()), "Spreadsheet Cell ValueType must contain exactly one type");
+                model::PropertyValue effective_value = model::UndefinedValue{};
+                if (value_seen) {
+                    effective_value = std::move(*typed_value);
+                } else {
+                    switch (value_type->entries.front().term) {
+                        case model::TypeDomainTerm::string:
+                            effective_value = std::string{};
+                            break;
+                        case model::TypeDomainTerm::numeric:
+                            effective_value = model::DecimalValue{"0"};
+                            break;
+                        case model::TypeDomainTerm::boolean:
+                            effective_value = false;
+                            break;
+                        case model::TypeDomainTerm::date:
+                            if (value_type->entries.front().date != model::DateQualifiers{true, true})
+                                fail("OOF2003", cell_node, id_text, "Value", "known DateTime default", "unverified date qualifiers", "Spreadsheet Cell omitted Value has an unsupported Date default");
+                            effective_value = model::DateValue{"0001-01-01T00:00:00"};
+                            break;
+                        default:
+                            fail("OOF2003", cell_node, id_text, "Value", "known String, Number, Boolean, or Date default", "unsupported type entry", "Spreadsheet Cell omitted Value has an unsupported default");
+                    }
+                }
+                typed = model::SpreadsheetDocumentCellValue{std::move(*value_type), std::move(effective_value)};
+            } else if (!text_seen && !detail_parameter_seen) {
+                fail("OOF2003", cell_node, id_text, "Text", "Text, typed value, or DetailParameter", "missing",
+                    "Spreadsheet Cell requires named content");
+            }
+            model::SpreadsheetDocumentCell cell{row, column, std::move(text), std::move(typed),
+                std::move(cell_control), std::move(format)};
+            cell.text_present = text_seen || cell.typed_value.has_value();
+            cell.detail_parameter = std::move(detail_parameter);
+            cells.push_back(std::move(cell));
+        }
+        std::ranges::sort(spreadsheet.rows, {}, &model::SpreadsheetDocumentRow::index);
+        std::ranges::sort(spreadsheet.columns, {}, &model::SpreadsheetDocumentColumn::index);
+        std::ranges::sort(spreadsheet.row_column_set_refs, {}, &model::SpreadsheetDocumentRowColumnSetRef::row);
+        std::sort(cells.begin(), cells.end(), [](const auto& left, const auto& right) {
+            return std::tie(left.row, left.column) < std::tie(right.row, right.column);
+        });
+        return spreadsheet;
+    }
+
     model::ControlRef parse_control(xmlNodePtr node) {
         const std::string type_name = node_name(node);
         const mm::ControlDescriptor* descriptor =
@@ -2886,400 +3284,8 @@ private:
                 if (spreadsheet_document_seen)
                     fail("OOF2003", child, id_text, "Document", "at most one Document element", "duplicate", "SpreadsheetDocumentField has duplicate Document elements");
                 spreadsheet_document_seen = true;
-                auto& spreadsheet = std::get<model::SpreadsheetDocumentFieldPayload>(control.payload);
-                for (xmlAttrPtr attribute = child->properties; attribute; attribute = attribute->next) {
-                    const std::string_view name(reinterpret_cast<const char*>(attribute->name));
-                    if (attribute->ns != nullptr || (name != "height" && name != "width"))
-                        fail("OOF2003", child, id_text, "Document", "height and width attributes", std::string(name), "Unsupported Spreadsheet Document attribute");
-                }
-                if (const auto height = optional_attribute(child, "height"))
-                    spreadsheet.height = parse_integer<std::uint32_t>(*height, child, "height", id_text);
-                if (const auto width = optional_attribute(child, "width"))
-                    spreadsheet.width = parse_integer<std::uint32_t>(*width, child, "width", id_text);
-                auto& cells = spreadsheet.cells;
-                const auto parse_format = [&](xmlNodePtr format_node) {
-                    require_typed_container(format_node, id_text);
-                    model::SpreadsheetDocumentFormat format;
-                    const auto descriptors = mm::spreadsheet_format_properties();
-                    for (xmlNodePtr property_node : element_children(format_node)) {
-                        const auto name = node_name(property_node);
-                        const auto property = std::ranges::find(descriptors, name, &mm::PropertyDescriptor::xml_name);
-                        if (property == descriptors.end() || format.properties.find(property->id) != nullptr)
-                            fail("OOF2003", property_node, id_text, name, "unique named spreadsheet format property", "unknown or duplicate", "Unsupported spreadsheet format property");
-                        if (property->value_codec == mm::ValueCodec::picture && optional_attribute(property_node, "empty")) {
-                            if (required_attribute(property_node, "empty", id_text) != "true" ||
-                                property_node->properties->next != nullptr || property_node->properties->ns != nullptr ||
-                                !element_children(property_node).empty() || !trim_ascii(node_text(property_node)).empty())
-                                fail("OOF2003", property_node, id_text, name, "empty=true without another target or content", "inconsistent empty picture", "Explicit empty spreadsheet picture cannot contain another reference");
-                            format.properties.set_explicit(property->id, model::PictureRef{});
-                            continue;
-                        }
-                        std::string_view allowed;
-                        switch (property->value_codec) {
-                            case mm::ValueCodec::color: allowed = "|kind|red|green|blue|alpha|styleName|styleObjectId|styleUuid|"; break;
-                            case mm::ValueCodec::line: allowed = "|type|member|width|gap|"; break;
-                            case mm::ValueCodec::border: allowed = "|kind|borderType|width|styleName|styleObjectId|styleUuid|"; break;
-                            case mm::ValueCodec::enumeration: allowed = "|type|member|"; break;
-                            case mm::ValueCodec::picture: allowed = "|standardName|commonPicture|transparent|transparentX|transparentY|"; break;
-                            default: break;
-                        }
-                        const bool font = property->value_codec == mm::ValueCodec::font;
-                        for (xmlAttrPtr attribute = property_node->properties; attribute; attribute = attribute->next) {
-                            const std::string attribute_name(reinterpret_cast<const char*>(attribute->name));
-                            if (attribute->ns != nullptr || (!font && allowed.find("|" + attribute_name + "|") == std::string_view::npos))
-                                fail("OOF2003", property_node, id_text, name, "named property attributes", attribute_name, "Unsupported spreadsheet format attribute");
-                        }
-                        const bool nested = property->value_codec == mm::ValueCodec::localized_string ||
-                            property->value_codec == mm::ValueCodec::type_domain;
-                        if (nested) {
-                            require_typed_container(property_node, id_text);
-                            if (property->value_codec == mm::ValueCodec::localized_string)
-                                for (xmlNodePtr item : element_children(property_node)) {
-                                    for (xmlAttrPtr attribute = item->properties; attribute; attribute = attribute->next)
-                                        if (attribute->ns != nullptr || std::string_view(reinterpret_cast<const char*>(attribute->name)) != "language")
-                                            fail("OOF2003", item, id_text, name, "language attribute only", "unsupported", "Unsupported localized spreadsheet format attribute");
-                                    if (!element_children(item).empty())
-                                        fail("OOF2003", item, id_text, name, "plain localized text", "nested content", "Unsupported localized spreadsheet format content");
-                                }
-                        } else if (!element_children(property_node).empty() ||
-                            ((font || !allowed.empty()) && property->value_codec != mm::ValueCodec::picture && !trim_ascii(node_text(property_node)).empty()))
-                            fail("OOF2003", property_node, id_text, name, "typed property content", "nested or mixed content", "Unsupported spreadsheet format content");
-                        format.properties.set_explicit(property->id,
-                            parse_property_value(property_node, property->value_codec, id_text, typed_budget_));
-                    }
-                    return format;
-                };
-                std::set<std::pair<std::uint32_t, std::uint32_t>> coordinates;
-                std::set<std::uint32_t> row_indices, column_indices, binding_rows;
-                std::set<std::string> column_set_ids;
-                bool language_settings_seen = false;
-                bool default_format_seen = false, default_column_format_seen = false;
-                unsigned document_stage = 0;
-                for (xmlNodePtr cell_node : element_children(child)) {
-                    const auto item_name = node_name(cell_node);
-                    const unsigned item_stage = item_name == "LanguageSettings" ? 0 : item_name == "DefaultFormat" ? 1 :
-                        item_name == "DefaultColumnFormat" ? 2 : item_name == "Row" ? 3 : item_name == "Column" ? 4 :
-                        item_name == "ColumnSet" ? 5 : item_name == "RowColumnSetRef" ? 6 :
-                        item_name == "VerticalPageBreak" ? 7 : item_name == "HorizontalPageBreak" ? 8 :
-                        item_name == "Cell" ? 9 : 10;
-                    if (item_stage == 10 || item_stage < document_stage)
-                        fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
-                    document_stage = item_stage;
-                    if (item_name == "LanguageSettings") {
-                        if (language_settings_seen)
-                            fail("OOF2003", cell_node, id_text, item_name, "one LanguageSettings", "duplicate", "Duplicate spreadsheet LanguageSettings");
-                        language_settings_seen = true;
-                        for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
-                            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
-                            if (attribute->ns != nullptr || (name != "currentLanguage" && name != "defaultLanguage"))
-                                fail("OOF2003", cell_node, id_text, item_name, "currentLanguage and defaultLanguage attributes", std::string(name), "Unsupported spreadsheet LanguageSettings attribute");
-                        }
-                        model::SpreadsheetLanguageSettings settings;
-                        settings.current_language = required_attribute(cell_node, "currentLanguage", id_text);
-                        settings.default_language = required_attribute(cell_node, "defaultLanguage", id_text);
-                        settings.languages.clear();
-                        for (xmlNodePtr entry : element_children(cell_node)) {
-                            const auto name = node_name(entry);
-                            if (name == "Language") {
-                                for (xmlAttrPtr attribute = entry->properties; attribute; attribute = attribute->next) {
-                                    const std::string_view name(reinterpret_cast<const char*>(attribute->name));
-                                    if (attribute->ns != nullptr || (name != "id" && name != "code" && name != "description"))
-                                        fail("OOF2003", entry, id_text, std::string(name), "id, code and description attributes", "unsupported", "Unsupported spreadsheet Language attribute");
-                                }
-                                if (!element_children(entry).empty() || !trim_ascii(node_text(entry)).empty())
-                                    fail("OOF2003", entry, id_text, name, "attributes only", "content", "Spreadsheet Language cannot contain text or children");
-                                settings.languages.push_back({required_attribute(entry, "id", id_text),
-                                    required_attribute(entry, "code", id_text), optional_attribute(entry, "description").value_or("")});
-                            } else fail("OOF2003", entry, id_text, name, "Language", "unknown", "Unknown spreadsheet LanguageSettings item");
-                        }
-                        for (xmlNodePtr text = cell_node->children; text; text = text->next)
-                            if ((text->type == XML_TEXT_NODE || text->type == XML_CDATA_SECTION_NODE) && text->content &&
-                                !trim_ascii(reinterpret_cast<const char*>(text->content)).empty())
-                                fail("OOF2003", cell_node, id_text, item_name, "named language children", "text", "Spreadsheet LanguageSettings cannot contain direct text");
-                        spreadsheet.language_settings = std::move(settings);
-                        continue;
-                    }
-                    if (item_name == "DefaultFormat" || item_name == "DefaultColumnFormat") {
-                        auto& seen = item_name == "DefaultFormat" ? default_format_seen : default_column_format_seen;
-                        if (seen) fail("OOF2003", cell_node, id_text, item_name, "at most one format", "duplicate", "Duplicate spreadsheet default format");
-                        seen = true;
-                        (item_name == "DefaultFormat" ? spreadsheet.default_format : spreadsheet.default_column_format) = parse_format(cell_node);
-                        continue;
-                    }
-                    if (item_name == "Row" || item_name == "Column") {
-                        require_typed_container(cell_node, id_text, "index");
-                        for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next)
-                            if (attribute->ns != nullptr || std::string_view(reinterpret_cast<const char*>(attribute->name)) != "index")
-                                fail("OOF2003", cell_node, id_text, item_name, "index attribute only", "unsupported attribute", "Unsupported spreadsheet row or column attribute");
-                        const auto index = parse_integer<std::uint32_t>(required_attribute(cell_node, "index", id_text), cell_node, "index", id_text);
-                        auto& indices = item_name == "Row" ? row_indices : column_indices;
-                        if (index == 0 || !indices.insert(index).second)
-                            fail("OOF2003", cell_node, id_text, "index", "unique positive uint32", "zero or duplicate", "Invalid spreadsheet row or column index");
-                        const auto children = element_children(cell_node);
-                        if (children.size() != 1 || node_name(children.front()) != "Format")
-                            fail("OOF2003", cell_node, id_text, item_name, "one Format child", "missing or unsupported child", "Spreadsheet row or column requires Format");
-                        auto format = parse_format(children.front());
-                        if (item_name == "Row") spreadsheet.rows.push_back({index, std::move(format)});
-                        else spreadsheet.columns.push_back({index, std::move(format)});
-                        continue;
-                    }
-                    if (item_name == "ColumnSet") {
-                        for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
-                            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
-                            if (attribute->ns != nullptr || (name != "uuid" && name != "width"))
-                                fail("OOF2003", cell_node, id_text, item_name, "uuid and width attributes", std::string(name),
-                                    "Unsupported Spreadsheet ColumnSet attribute");
-                        }
-                        const auto uuid = canonical_uuid(required_attribute(cell_node, "uuid", id_text));
-                        const auto set_width = parse_integer<std::uint32_t>(required_attribute(cell_node, "width", id_text), cell_node, "width", id_text);
-                        if (!nonzero_uuid(uuid) || !column_set_ids.insert(uuid).second)
-                            fail("OOF2003", cell_node, id_text, item_name, "unique nonzero UUID", "invalid", "Invalid Spreadsheet ColumnSet identity");
-                        model::SpreadsheetDocumentColumnSet set{model::UuidValue{uuid}, set_width, {}, {}};
-                        bool default_seen = false;
-                        std::set<std::uint32_t> indices;
-                        for (xmlNodePtr entry : element_children(cell_node)) {
-                            const auto entry_name = node_name(entry);
-                            if (entry_name == "DefaultColumnFormat" && !default_seen && set.columns.empty()) {
-                                set.default_column_format = parse_format(entry);
-                                default_seen = true;
-                            } else if (entry_name == "Column" && default_seen) {
-                                require_typed_container(entry, id_text, "index");
-                                const auto index = parse_integer<std::uint32_t>(required_attribute(entry, "index", id_text), entry, "index", id_text);
-                                if (index == 0 || !indices.insert(index).second)
-                                    fail("OOF2003", entry, id_text, "index", "unique positive column index", "invalid", "Invalid ColumnSet column index");
-                                const auto children = element_children(entry);
-                                if (children.size() != 1 || node_name(children.front()) != "Format")
-                                    fail("OOF2003", entry, id_text, entry_name, "one Format child", "invalid", "ColumnSet Column requires Format");
-                                set.columns.push_back({index, parse_format(children.front())});
-                            } else fail("OOF2003", entry, id_text, entry_name, "DefaultColumnFormat followed by Column", "unknown or out of order", "Invalid ColumnSet item");
-                        }
-                        if (!default_seen)
-                            fail("OOF2003", cell_node, id_text, item_name, "DefaultColumnFormat", "missing", "ColumnSet requires DefaultColumnFormat");
-                        std::ranges::sort(set.columns, {}, &model::SpreadsheetDocumentColumn::index);
-                        spreadsheet.column_sets.push_back(std::move(set));
-                        continue;
-                    }
-                    if (item_name == "RowColumnSetRef") {
-                        for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
-                            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
-                            if (attribute->ns != nullptr || (name != "row" && name != "columnSetUuid"))
-                                fail("OOF2003", cell_node, id_text, item_name, "row and columnSetUuid attributes", std::string(name),
-                                    "Unsupported Spreadsheet RowColumnSetRef attribute");
-                        }
-                        if (!element_children(cell_node).empty() || !trim_ascii(node_text(cell_node)).empty())
-                            fail("OOF2003", cell_node, id_text, item_name, "attributes only", "content", "RowColumnSetRef cannot contain content");
-                        const auto row = parse_integer<std::uint32_t>(required_attribute(cell_node, "row", id_text), cell_node, "row", id_text);
-                        const auto uuid = canonical_uuid(required_attribute(cell_node, "columnSetUuid", id_text));
-                        if (row == 0 || !binding_rows.insert(row).second || !column_set_ids.contains(uuid))
-                            fail("OOF2003", cell_node, id_text, item_name, "unique positive row and existing ColumnSet UUID", "invalid", "Invalid RowColumnSetRef");
-                        spreadsheet.row_column_set_refs.push_back({row, model::UuidValue{uuid}});
-                        continue;
-                    }
-                    if (item_name == "HorizontalPageBreak" || item_name == "VerticalPageBreak") {
-                        const bool horizontal = item_name == "HorizontalPageBreak";
-                        for (xmlAttrPtr attribute = cell_node->properties; attribute; attribute = attribute->next) {
-                            const std::string_view name(reinterpret_cast<const char*>(attribute->name));
-                            if (attribute->ns || (name != "position" && (!horizontal || name != "columnSetUuid")))
-                                fail("OOF2003", cell_node, id_text, item_name, "named page break attributes", std::string(name),
-                                    "Unsupported Spreadsheet page break attribute");
-                        }
-                        if (!element_children(cell_node).empty() || !trim_ascii(node_text(cell_node)).empty())
-                            fail("OOF2003", cell_node, id_text, item_name, "attributes only", "content", "Page break cannot contain content");
-                        const auto position = parse_integer<std::int32_t>(required_attribute(cell_node, "position", id_text),
-                            cell_node, "position", id_text);
-                        if (!horizontal) {
-                            spreadsheet.vertical_page_breaks.push_back(position);
-                        } else {
-                            std::optional<model::UuidValue> uuid;
-                            if (const auto reference = optional_attribute(cell_node, "columnSetUuid")) {
-                                uuid = model::UuidValue{canonical_uuid(*reference)};
-                                if (!column_set_ids.contains(uuid->canonical))
-                                    fail("OOF2003", cell_node, id_text, item_name, "existing ColumnSet UUID", "unknown reference",
-                                        "HorizontalPageBreak references an unknown column set");
-                            }
-                            spreadsheet.horizontal_page_breaks.push_back({position, std::move(uuid)});
-                        }
-                        continue;
-                    }
-                    for (xmlAttrPtr attr = cell_node->properties; attr != nullptr; attr = attr->next) {
-                        const std::string_view attr_name(reinterpret_cast<const char*>(attr->name));
-                        if (attr->ns != nullptr || (attr_name != "row" && attr_name != "column"))
-                            fail("OOF2003", cell_node, id_text, std::string(attr_name), "row and column attributes", std::string(attr_name), "Unsupported spreadsheet Cell attribute");
-                    }
-                    const auto row = parse_integer<std::uint32_t>(required_attribute(cell_node, "row", id_text), cell_node, "row", id_text);
-                    const auto column = parse_integer<std::uint32_t>(required_attribute(cell_node, "column", id_text), cell_node, "column", id_text);
-                    if (row == 0 || column == 0)
-                        fail("OOF2003", cell_node, id_text, "coordinate", "positive uint32 row and column", "zero", "Spreadsheet Cell coordinates are one-based");
-                    if (!coordinates.emplace(row, column).second)
-                        fail("OOF2003", cell_node, id_text, "coordinate", "unique row and column pair", "duplicate", "Spreadsheet Document contains a duplicate Cell coordinate");
-                    bool text_seen = false;
-                    bool contains_value_seen = false;
-                    bool value_type_seen = false;
-                    bool value_seen = false;
-                    bool detail_parameter_seen = false;
-                    model::PropertyValue text{std::string{}};
-                    std::optional<model::TypeDomainPatternValue> value_type;
-                    std::optional<model::PropertyValue> typed_value;
-                    std::optional<std::string> detail_parameter;
-                    std::optional<model::SpreadsheetDocumentCellControl> cell_control;
-                    model::SpreadsheetDocumentFormat format;
-                    bool format_seen = false;
-                    unsigned int content_stage = 0;
-                    for (xmlNodePtr value_node : element_children(cell_node)) {
-                        const auto name = node_name(value_node);
-                        if (name == "Format") {
-                            if (format_seen || (!text_seen && !value_type_seen && !detail_parameter_seen))
-                                fail("OOF2003", value_node, id_text, name, "one Format after cell content", "duplicate or out of order", "Spreadsheet Cell Format must follow its content");
-                            format = parse_format(value_node);
-                            format_seen = true;
-                            content_stage = 6;
-                            continue;
-                        }
-                        if (name == "Text") {
-                            if (text_seen || content_stage != 0)
-                                fail("OOF2003", value_node, id_text, "Text", "one standalone Text child", "duplicate or mixed content", "Spreadsheet Cell Text cannot be combined with a typed value");
-                            if (value_node->properties != nullptr)
-                                fail("OOF2003", value_node, id_text, "Text", "plain or localized text without attributes", "attributes", "Spreadsheet Cell Text does not accept attributes");
-                            text_seen = true;
-                            content_stage = 1;
-                            text = parse_property_value(value_node, mm::ValueCodec::localized_text, id_text, typed_budget_);
-                            continue;
-                        }
-                        if (name == "ContainsValue") {
-                            if (contains_value_seen || content_stage != 0)
-                                fail("OOF2003", value_node, id_text, "ContainsValue", "first typed-cell child", "duplicate or out of order", "Spreadsheet Cell typed children are out of order");
-                            if (value_node->properties != nullptr || !element_children(value_node).empty())
-                                fail("OOF2003", value_node, id_text, "ContainsValue", "plain Boolean", "structured content", "Spreadsheet Cell ContainsValue must be plain text");
-                            if (!parse_boolean(node_text(value_node), value_node, "ContainsValue", id_text))
-                                fail("OOF2003", value_node, id_text, "ContainsValue", "true for typed cells", "false", "Text cells omit ContainsValue");
-                            contains_value_seen = true;
-                            content_stage = 2;
-                            continue;
-                        }
-                        if (name == "ValueType") {
-                            if (!contains_value_seen || value_type_seen || content_stage != 2)
-                                fail("OOF2003", value_node, id_text, "ValueType", "after ContainsValue", "duplicate or out of order", "Spreadsheet Cell typed children are out of order");
-                            if (value_node->properties != nullptr)
-                                fail("OOF2003", value_node, id_text, "ValueType", "no attributes", "present", "Spreadsheet Cell ValueType does not accept attributes");
-                            for (xmlNodePtr entry_node : element_children(value_node)) {
-                                if (node_name(entry_node) != "Entry")
-                                    fail("OOF2003", entry_node, id_text, node_name(entry_node), "Entry", node_name(entry_node), "Unknown Spreadsheet Cell ValueType item");
-                                static constexpr std::array<std::string_view, 9> allowed{
-                                    "term", "typeUuid", "typeName", "length", "precision", "nonNegative", "variable", "date", "time"};
-                                for (xmlAttrPtr attribute = entry_node->properties; attribute != nullptr; attribute = attribute->next) {
-                                    if (std::ranges::find(allowed, std::string_view(reinterpret_cast<const char*>(attribute->name))) == allowed.end())
-                                        fail("OOF2003", entry_node, id_text, std::string(reinterpret_cast<const char*>(attribute->name)), "named type qualifier", "unsupported", "Spreadsheet Cell ValueType contains an unsupported qualifier");
-                                }
-                            }
-                            value_type = parse_type_domain(value_node);
-                            value_type_seen = true;
-                            content_stage = 3;
-                            continue;
-                        }
-                        if (name == "Value") {
-                            if (!contains_value_seen || !value_type_seen || value_seen || content_stage != 3)
-                                fail("OOF2003", value_node, id_text, "Value", "after ContainsValue and ValueType", "duplicate or out of order", "Spreadsheet Cell typed children are out of order");
-                            if (value_node->properties != nullptr || !element_children(value_node).empty())
-                                fail("OOF2003", value_node, id_text, "Value", "plain scalar text", "structured content", "Spreadsheet Cell Value must be plain text");
-                            if (value_type->entries.size() != 1)
-                                fail("OOF2003", value_node, id_text, "ValueType", "one supported type entry", std::to_string(value_type->entries.size()), "Spreadsheet Cell ValueType must contain exactly one type");
-                            const auto term = value_type->entries.front().term;
-                            const auto codec = term == model::TypeDomainTerm::string ? mm::ValueCodec::string :
-                                term == model::TypeDomainTerm::numeric ? mm::ValueCodec::decimal :
-                                term == model::TypeDomainTerm::boolean ? mm::ValueCodec::boolean :
-                                term == model::TypeDomainTerm::date ? mm::ValueCodec::date : mm::ValueCodec::unclassified;
-                            if (codec == mm::ValueCodec::unclassified)
-                                fail("OOF2003", value_node, id_text, "ValueType", "String, Number, Boolean, or Date", "unsupported type entry", "Spreadsheet Cell typed value kind is unsupported");
-                            consume_typed_value_budget(typed_budget_, 0, value_node, id_text);
-                            typed_value = parse_property_value(value_node, codec, id_text, typed_budget_);
-                            if (std::holds_alternative<model::UndefinedValue>(*typed_value))
-                                fail("OOF2003", value_node, id_text, "Value", "defined String, Number, Boolean, or Date", "undefined", "Undefined Spreadsheet Cell values are unsupported");
-                            value_seen = true;
-                            content_stage = 4;
-                            continue;
-                        }
-                        if (name == "Control") {
-                            if (cell_control.has_value() || !value_type_seen || (content_stage != 3 && content_stage != 4))
-                                fail("OOF2003", value_node, id_text, name, "one Control after typed value", "duplicate or out of order", "Cell.Control requires a typed cell");
-                            for (xmlAttrPtr attr = value_node->properties; attr != nullptr; attr = attr->next) {
-                                if (std::string_view(reinterpret_cast<const char*>(attr->name)) != "type")
-                                    fail("OOF2003", value_node, id_text, name, "type attribute only", "unsupported attribute", "Unsupported Cell.Control attribute");
-                            }
-                            if (required_attribute(value_node, "type", id_text) != "InputField")
-                                fail("OOF2003", value_node, id_text, name, "InputField", "unsupported type", "Unsupported Cell.Control kind");
-                            cell_control.emplace();
-                            bool read_only_seen = false;
-                            for (xmlNodePtr property_node : element_children(value_node)) {
-                                if (node_name(property_node) != "ReadOnly" || read_only_seen || property_node->properties != nullptr ||
-                                    !element_children(property_node).empty())
-                                    fail("OOF2003", property_node, id_text, "ReadOnly", "one plain Boolean ReadOnly", "unsupported property", "Unsupported Cell.Control property");
-                                const auto* property = metamodel_.property(model::ControlKind::input_field, "ReadOnly");
-                                cell_control->properties.set_explicit(property->id,
-                                    parse_property_value(property_node, property->value_codec, id_text, typed_budget_));
-                                read_only_seen = true;
-                            }
-                            content_stage = 5;
-                            continue;
-                        }
-                        if (name == "DetailParameter") {
-                            if (detail_parameter_seen || (content_stage != 0 && content_stage != 1 &&
-                                content_stage != 3 && content_stage != 4 && content_stage != 5) ||
-                                value_node->properties != nullptr || !element_children(value_node).empty())
-                                fail("OOF2003", value_node, id_text, name, "one plain DetailParameter after cell content",
-                                    "duplicate or out of order", "Spreadsheet Cell DetailParameter is invalid");
-                            detail_parameter = node_text(value_node);
-                            detail_parameter_seen = true;
-                            content_stage = 7;
-                            continue;
-                        }
-                        fail("OOF2003", value_node, id_text, name, "Text or typed-cell children", name, "Unknown Spreadsheet Cell item");
-                    }
-                    std::optional<model::SpreadsheetDocumentCellValue> typed;
-                    if (contains_value_seen) {
-                        if (!value_type_seen || !value_type.has_value())
-                            fail("OOF2003", cell_node, id_text, "ValueType", "one type after ContainsValue", "missing", "Typed Spreadsheet Cell requires ValueType");
-                        if (value_type->entries.size() != 1)
-                            fail("OOF2003", cell_node, id_text, "ValueType", "one supported type entry", std::to_string(value_type->entries.size()), "Spreadsheet Cell ValueType must contain exactly one type");
-                        model::PropertyValue effective_value = model::UndefinedValue{};
-                        if (value_seen) {
-                            effective_value = std::move(*typed_value);
-                        } else {
-                            switch (value_type->entries.front().term) {
-                                case model::TypeDomainTerm::string:
-                                    effective_value = std::string{};
-                                    break;
-                                case model::TypeDomainTerm::numeric:
-                                    effective_value = model::DecimalValue{"0"};
-                                    break;
-                                case model::TypeDomainTerm::boolean:
-                                    effective_value = false;
-                                    break;
-                                case model::TypeDomainTerm::date:
-                                    if (value_type->entries.front().date != model::DateQualifiers{true, true})
-                                        fail("OOF2003", cell_node, id_text, "Value", "known DateTime default", "unverified date qualifiers", "Spreadsheet Cell omitted Value has an unsupported Date default");
-                                    effective_value = model::DateValue{"0001-01-01T00:00:00"};
-                                    break;
-                                default:
-                                    fail("OOF2003", cell_node, id_text, "Value", "known String, Number, Boolean, or Date default", "unsupported type entry", "Spreadsheet Cell omitted Value has an unsupported default");
-                            }
-                        }
-                        typed = model::SpreadsheetDocumentCellValue{std::move(*value_type), std::move(effective_value)};
-                    } else if (!text_seen && !detail_parameter_seen) {
-                        fail("OOF2003", cell_node, id_text, "Text", "Text, typed value, or DetailParameter", "missing",
-                            "Spreadsheet Cell requires named content");
-                    }
-                    model::SpreadsheetDocumentCell cell{row, column, std::move(text), std::move(typed),
-                        std::move(cell_control), std::move(format)};
-                    cell.text_present = text_seen || cell.typed_value.has_value();
-                    cell.detail_parameter = std::move(detail_parameter);
-                    cells.push_back(std::move(cell));
-                }
-                std::ranges::sort(spreadsheet.rows, {}, &model::SpreadsheetDocumentRow::index);
-                std::ranges::sort(spreadsheet.columns, {}, &model::SpreadsheetDocumentColumn::index);
-                std::ranges::sort(spreadsheet.row_column_set_refs, {}, &model::SpreadsheetDocumentRowColumnSetRef::row);
-                std::sort(cells.begin(), cells.end(), [](const auto& left, const auto& right) {
-                    return std::tie(left.row, left.column) < std::tie(right.row, right.column);
-                });
+                std::get<model::SpreadsheetDocumentFieldPayload>(control.payload).document =
+                    parse_spreadsheet_document(child, id_text);
                 continue;
             }
             else if (name == "Buttons" && (descriptor->kind == model::ControlKind::button || descriptor->kind == model::ControlKind::command_bar)) {
@@ -6043,6 +6049,116 @@ private:
         }
     }
 
+    void write_spreadsheet_document(const model::SpreadsheetDocument& spreadsheet, const std::string& id) {
+        if (spreadsheet.cells.empty() && spreadsheet.rows.empty() && spreadsheet.columns.empty() &&
+            spreadsheet.column_sets.empty() && spreadsheet.row_column_set_refs.empty() &&
+            spreadsheet.horizontal_page_breaks.empty() && spreadsheet.vertical_page_breaks.empty() &&
+            spreadsheet.default_format.properties.empty() && spreadsheet.default_column_format.properties.empty() &&
+            !spreadsheet.height && !spreadsheet.width &&
+            spreadsheet.language_settings == model::SpreadsheetLanguageSettings{}) return;
+        const auto write_format = [&](std::string_view name, const model::SpreadsheetDocumentFormat& format) {
+            writer_.open(name);
+            for (const auto& property : mm::spreadsheet_format_properties()) {
+                if (const auto* entry = format.properties.find(property.id)) {
+                    const auto* picture = std::get_if<model::PictureRef>(&entry->value);
+                    if (property.value_codec == mm::ValueCodec::picture && picture && *picture == model::PictureRef{})
+                        writer_.empty(property.xml_name, {{"empty", "true"}});
+                    else write_property(property, entry->value, id);
+                }
+            }
+            writer_.close(name);
+        };
+        XmlAttributes document_attributes;
+        if (spreadsheet.height) document_attributes.emplace_back("height", std::to_string(*spreadsheet.height));
+        if (spreadsheet.width) document_attributes.emplace_back("width", std::to_string(*spreadsheet.width));
+        writer_.open("Document", document_attributes);
+        if (spreadsheet.language_settings != model::SpreadsheetLanguageSettings{}) {
+            const auto& settings = spreadsheet.language_settings;
+            writer_.open("LanguageSettings", {{"currentLanguage", settings.current_language}, {"defaultLanguage", settings.default_language}});
+            for (const auto& language : settings.languages)
+                writer_.empty("Language", {{"id", language.id}, {"code", language.code}, {"description", language.description}});
+            writer_.close("LanguageSettings");
+        }
+        if (spreadsheet.default_format.properties.size() != 0) write_format("DefaultFormat", spreadsheet.default_format);
+        if (spreadsheet.default_column_format.properties.size() != 0) write_format("DefaultColumnFormat", spreadsheet.default_column_format);
+        const auto write_indexed_formats = [&](std::string_view name, const auto& items) {
+            std::vector<std::size_t> order;
+            for (std::size_t index = 0; index < items.size(); ++index) order.push_back(index);
+            std::ranges::sort(order, {}, [&](std::size_t index) { return items[index].index; });
+            for (const auto index : order) {
+                writer_.open(name, {{"index", std::to_string(items[index].index)}});
+                write_format("Format", items[index].format);
+                writer_.close(name);
+            }
+        };
+        write_indexed_formats("Row", spreadsheet.rows);
+        write_indexed_formats("Column", spreadsheet.columns);
+        for (const auto& set : spreadsheet.column_sets) {
+            writer_.open("ColumnSet", {{"uuid", canonical_uuid(set.uuid.canonical)}, {"width", std::to_string(set.width)}});
+            write_format("DefaultColumnFormat", set.default_column_format);
+            write_indexed_formats("Column", set.columns);
+            writer_.close("ColumnSet");
+        }
+        for (const auto& binding : spreadsheet.row_column_set_refs)
+            writer_.empty("RowColumnSetRef", {{"row", std::to_string(binding.row)},
+                {"columnSetUuid", canonical_uuid(binding.column_set_uuid.canonical)}});
+        for (const auto position : spreadsheet.vertical_page_breaks)
+            writer_.empty("VerticalPageBreak", {{"position", std::to_string(position)}});
+        for (const auto& page_break : spreadsheet.horizontal_page_breaks) {
+            XmlAttributes break_attributes{{"position", std::to_string(page_break.position)}};
+            if (page_break.column_set_uuid)
+                break_attributes.emplace_back("columnSetUuid", canonical_uuid(page_break.column_set_uuid->canonical));
+            writer_.empty("HorizontalPageBreak", break_attributes);
+        }
+        for (const auto& cell : spreadsheet.cells) {
+            writer_.open("Cell", {{"row", std::to_string(cell.row)}, {"column", std::to_string(cell.column)}});
+            if (!cell.typed_value.has_value() && cell.text_present) {
+                const mm::PropertyDescriptor text_descriptor{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text};
+                write_property(text_descriptor, cell.text, id);
+            } else if (cell.typed_value.has_value()) {
+                const auto* text = std::get_if<std::string>(&cell.text);
+                if (!text || !text->empty())
+                    serialization_fail(id, "Document/Cell", "Text-only or typed value", "both", "Spreadsheet Cell cannot persist Text and a typed Value together");
+                const auto& typed = *cell.typed_value;
+                writer_.text("ContainsValue", "true");
+                write_type_domain("ValueType", typed.type, id);
+                {
+                    const auto& type = typed.type.entries.front();
+                    if (const auto* value = std::get_if<std::string>(&typed.value)) {
+                        if (type.term != model::TypeDomainTerm::string)
+                            serialization_fail(id, "Document/Cell/Value", "String matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
+                        writer_.text("Value", *value);
+                    } else if (const auto* value = std::get_if<model::DecimalValue>(&typed.value)) {
+                        if (type.term != model::TypeDomainTerm::numeric)
+                            serialization_fail(id, "Document/Cell/Value", "Number matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
+                        writer_.text("Value", canonical_decimal(value->canonical, nullptr, "Value", id));
+                    } else if (const auto* value = std::get_if<bool>(&typed.value)) {
+                        if (type.term != model::TypeDomainTerm::boolean)
+                            serialization_fail(id, "Document/Cell/Value", "Boolean matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
+                        writer_.text("Value", *value ? "true" : "false");
+                    } else if (const auto* value = std::get_if<model::DateValue>(&typed.value)) {
+                        if (type.term != model::TypeDomainTerm::date)
+                            serialization_fail(id, "Document/Cell/Value", "Date matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
+                        (void)storage::value_codec::date_to_platform(value->canonical);
+                        writer_.text("Value", value->canonical);
+                    } else {
+                        serialization_fail(id, "Document/Cell/Value", "String, Number, Boolean, or Date", "unsupported value", "Spreadsheet Cell Value kind is unsupported");
+                    }
+                }
+            }
+            if (cell.control.has_value()) {
+                writer_.open("Control", {{"type", "InputField"}});
+                const auto* read_only = cell.control->properties.find(model::PropertyId::from_name("ReadOnly"));
+                writer_.text("ReadOnly", read_only != nullptr && std::get<bool>(read_only->value) ? "true" : "false");
+                writer_.close("Control");
+            }
+            if (cell.detail_parameter) writer_.text("DetailParameter", *cell.detail_parameter);
+            if (cell.format.properties.size() != 0) write_format("Format", cell.format);
+            writer_.close("Cell");
+        }
+        writer_.close("Document");
+    }
+
     void write_control(const model::ControlNode& control) {
         const auto& descriptor = metamodel_.control(control.kind());
         const std::string id = object_id_text(control.id);
@@ -6094,115 +6210,8 @@ private:
             }
             writer_.close("ChoiceList");
         }
-        if (const auto* spreadsheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload);
-            spreadsheet != nullptr && (!spreadsheet->cells.empty() || !spreadsheet->rows.empty() ||
-                !spreadsheet->columns.empty() || !spreadsheet->column_sets.empty() ||
-                !spreadsheet->row_column_set_refs.empty() || !spreadsheet->horizontal_page_breaks.empty() ||
-                !spreadsheet->vertical_page_breaks.empty() || spreadsheet->default_format.properties.size() != 0 ||
-                spreadsheet->default_column_format.properties.size() != 0 || spreadsheet->height || spreadsheet->width ||
-                spreadsheet->language_settings != model::SpreadsheetLanguageSettings{})) {
-            const auto write_format = [&](std::string_view name, const model::SpreadsheetDocumentFormat& format) {
-                writer_.open(name);
-                for (const auto& property : mm::spreadsheet_format_properties()) {
-                    if (const auto* entry = format.properties.find(property.id)) {
-                        const auto* picture = std::get_if<model::PictureRef>(&entry->value);
-                        if (property.value_codec == mm::ValueCodec::picture && picture && *picture == model::PictureRef{})
-                            writer_.empty(property.xml_name, {{"empty", "true"}});
-                        else write_property(property, entry->value, id);
-                    }
-                }
-                writer_.close(name);
-            };
-            XmlAttributes document_attributes;
-            if (spreadsheet->height) document_attributes.emplace_back("height", std::to_string(*spreadsheet->height));
-            if (spreadsheet->width) document_attributes.emplace_back("width", std::to_string(*spreadsheet->width));
-            writer_.open("Document", document_attributes);
-            if (spreadsheet->language_settings != model::SpreadsheetLanguageSettings{}) {
-                const auto& settings = spreadsheet->language_settings;
-                writer_.open("LanguageSettings", {{"currentLanguage", settings.current_language}, {"defaultLanguage", settings.default_language}});
-                for (const auto& language : settings.languages)
-                    writer_.empty("Language", {{"id", language.id}, {"code", language.code}, {"description", language.description}});
-                writer_.close("LanguageSettings");
-            }
-            if (spreadsheet->default_format.properties.size() != 0) write_format("DefaultFormat", spreadsheet->default_format);
-            if (spreadsheet->default_column_format.properties.size() != 0) write_format("DefaultColumnFormat", spreadsheet->default_column_format);
-            const auto write_indexed_formats = [&](std::string_view name, const auto& items) {
-                std::vector<std::size_t> order;
-                for (std::size_t index = 0; index < items.size(); ++index) order.push_back(index);
-                std::ranges::sort(order, {}, [&](std::size_t index) { return items[index].index; });
-                for (const auto index : order) {
-                    writer_.open(name, {{"index", std::to_string(items[index].index)}});
-                    write_format("Format", items[index].format);
-                    writer_.close(name);
-                }
-            };
-            write_indexed_formats("Row", spreadsheet->rows);
-            write_indexed_formats("Column", spreadsheet->columns);
-            for (const auto& set : spreadsheet->column_sets) {
-                writer_.open("ColumnSet", {{"uuid", canonical_uuid(set.uuid.canonical)}, {"width", std::to_string(set.width)}});
-                write_format("DefaultColumnFormat", set.default_column_format);
-                write_indexed_formats("Column", set.columns);
-                writer_.close("ColumnSet");
-            }
-            for (const auto& binding : spreadsheet->row_column_set_refs)
-                writer_.empty("RowColumnSetRef", {{"row", std::to_string(binding.row)},
-                    {"columnSetUuid", canonical_uuid(binding.column_set_uuid.canonical)}});
-            for (const auto position : spreadsheet->vertical_page_breaks)
-                writer_.empty("VerticalPageBreak", {{"position", std::to_string(position)}});
-            for (const auto& page_break : spreadsheet->horizontal_page_breaks) {
-                XmlAttributes break_attributes{{"position", std::to_string(page_break.position)}};
-                if (page_break.column_set_uuid)
-                    break_attributes.emplace_back("columnSetUuid", canonical_uuid(page_break.column_set_uuid->canonical));
-                writer_.empty("HorizontalPageBreak", break_attributes);
-            }
-            for (const auto& cell : spreadsheet->cells) {
-                writer_.open("Cell", {{"row", std::to_string(cell.row)}, {"column", std::to_string(cell.column)}});
-                if (!cell.typed_value.has_value() && cell.text_present) {
-                    const mm::PropertyDescriptor text_descriptor{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text};
-                    write_property(text_descriptor, cell.text, id);
-                } else if (cell.typed_value.has_value()) {
-                    const auto* text = std::get_if<std::string>(&cell.text);
-                    if (!text || !text->empty())
-                        serialization_fail(id, "Document/Cell", "Text-only or typed value", "both", "Spreadsheet Cell cannot persist Text and a typed Value together");
-                    const auto& typed = *cell.typed_value;
-                    writer_.text("ContainsValue", "true");
-                    write_type_domain("ValueType", typed.type, id);
-                    {
-                        const auto& type = typed.type.entries.front();
-                        if (const auto* value = std::get_if<std::string>(&typed.value)) {
-                            if (type.term != model::TypeDomainTerm::string)
-                                serialization_fail(id, "Document/Cell/Value", "String matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
-                            writer_.text("Value", *value);
-                        } else if (const auto* value = std::get_if<model::DecimalValue>(&typed.value)) {
-                            if (type.term != model::TypeDomainTerm::numeric)
-                                serialization_fail(id, "Document/Cell/Value", "Number matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
-                            writer_.text("Value", canonical_decimal(value->canonical, nullptr, "Value", id));
-                        } else if (const auto* value = std::get_if<bool>(&typed.value)) {
-                            if (type.term != model::TypeDomainTerm::boolean)
-                                serialization_fail(id, "Document/Cell/Value", "Boolean matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
-                            writer_.text("Value", *value ? "true" : "false");
-                        } else if (const auto* value = std::get_if<model::DateValue>(&typed.value)) {
-                            if (type.term != model::TypeDomainTerm::date)
-                                serialization_fail(id, "Document/Cell/Value", "Date matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
-                            (void)storage::value_codec::date_to_platform(value->canonical);
-                            writer_.text("Value", value->canonical);
-                        } else {
-                            serialization_fail(id, "Document/Cell/Value", "String, Number, Boolean, or Date", "unsupported value", "Spreadsheet Cell Value kind is unsupported");
-                        }
-                    }
-                }
-                if (cell.control.has_value()) {
-                    writer_.open("Control", {{"type", "InputField"}});
-                    const auto* read_only = cell.control->properties.find(model::PropertyId::from_name("ReadOnly"));
-                    writer_.text("ReadOnly", read_only != nullptr && std::get<bool>(read_only->value) ? "true" : "false");
-                    writer_.close("Control");
-                }
-                if (cell.detail_parameter) writer_.text("DetailParameter", *cell.detail_parameter);
-                if (cell.format.properties.size() != 0) write_format("Format", cell.format);
-                writer_.close("Cell");
-            }
-            writer_.close("Document");
-        }
+        if (const auto* spreadsheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload))
+            write_spreadsheet_document(spreadsheet->document, id);
         const std::vector<model::CommandBarButton>* owned_buttons = nullptr;
         const model::CommandBarButtonsState* buttons_state = nullptr;
         if (const auto* button = std::get_if<model::ButtonPayload>(&control.payload)) {

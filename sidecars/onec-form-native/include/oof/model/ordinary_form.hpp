@@ -1544,8 +1544,7 @@ struct SpreadsheetLanguageSettings final {
     friend bool operator==(const SpreadsheetLanguageSettings&, const SpreadsheetLanguageSettings&) = default;
 };
 
-struct SpreadsheetDocumentFieldPayload final
-    : TypedControlPayload<ControlKind::spreadsheet_document_field> {
+struct SpreadsheetDocument final {
     std::vector<SpreadsheetDocumentCell> cells;
     std::vector<SpreadsheetDocumentRow> rows;
     std::vector<SpreadsheetDocumentColumn> columns;
@@ -1560,6 +1559,11 @@ struct SpreadsheetDocumentFieldPayload final
     SpreadsheetLanguageSettings language_settings;
     [[nodiscard]] const PropertyEntry* inherited_cell_property(
         const SpreadsheetDocumentCell& cell, PropertyId id) const;
+};
+
+struct SpreadsheetDocumentFieldPayload final
+    : TypedControlPayload<ControlKind::spreadsheet_document_field> {
+    SpreadsheetDocument document;
     SpreadsheetDocumentFieldSerializationVersion serialization_version =
         SpreadsheetDocumentFieldSerializationVersion::v18;
 };

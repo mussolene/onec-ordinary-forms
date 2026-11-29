@@ -18641,7 +18641,7 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     form.children = {model::ControlRef{model::ObjectId{2}}};
     model::OrdinaryFormDocument document(std::move(form));
     model::ControlNode field{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    auto& cells = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload).cells;
+    auto& cells = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload).document.cells;
     const std::array terms{model::TypeDomainTerm::string, model::TypeDomainTerm::numeric,
         model::TypeDomainTerm::boolean, model::TypeDomainTerm::date};
     const std::array<model::PropertyValue, 4> values{std::string("Unicode Привет 世界 🌍"),
@@ -18686,7 +18686,7 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         }
         const auto decoded = form_stream::decode_document(changed, "Cells");
         expect(decoded.ok(), decoded.ok() ? "" : decoded.diagnostics().front().message);
-        const auto& restored = std::get<model::SpreadsheetDocumentFieldPayload>(decoded.value().find_control(model::ObjectId{2})->payload).cells;
+        const auto& restored = std::get<model::SpreadsheetDocumentFieldPayload>(decoded.value().find_control(model::ObjectId{2})->payload).document.cells;
         for (std::size_t i = 0; i < restored.size(); ++i) {
             expect(restored[i].control.has_value() && restored[i].control->kind == model::ControlKind::input_field &&
                 std::get<bool>(restored[i].control->properties.find(model::PropertyId::from_name("ReadOnly"))->value) == read_only &&
@@ -18695,18 +18695,18 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     }
     model::OrdinaryFormDocument qualified(document.form());
     auto qualified_field = *document.find_control(model::ObjectId{2});
-    auto& qualified_cells = std::get<model::SpreadsheetDocumentFieldPayload>(qualified_field.payload).cells;
+    auto& qualified_cells = std::get<model::SpreadsheetDocumentFieldPayload>(qualified_field.payload).document.cells;
     qualified_cells[0].typed_value->type.entries.front().string = {37, true};
     qualified_cells[1].typed_value->type.entries.front().numeric = {12, 4, false};
     qualified.add_control(qualified_field);
     const auto qualified_encoded = form_stream::encode_document(qualified);
     expect(qualified_encoded.ok(), "Cell.Control must derive qualifiers without a hardcoded String100 restriction");
     const auto qualified_decoded = form_stream::decode_document(qualified_encoded.value(), "Cells");
-    expect(qualified_decoded.ok() && std::get<model::SpreadsheetDocumentFieldPayload>(qualified_decoded.value().find_control(model::ObjectId{2})->payload).cells == qualified_cells,
+    expect(qualified_decoded.ok() && std::get<model::SpreadsheetDocumentFieldPayload>(qualified_decoded.value().find_control(model::ObjectId{2})->payload).document.cells == qualified_cells,
         "Named Cell.Control must round-trip supported String and Number qualifiers");
     model::OrdinaryFormDocument unsupported(document.form());
     auto unsupported_field = *document.find_control(model::ObjectId{2});
-    std::get<model::SpreadsheetDocumentFieldPayload>(unsupported_field.payload).cells[0].control->kind = model::ControlKind::check_box;
+    std::get<model::SpreadsheetDocumentFieldPayload>(unsupported_field.payload).document.cells[0].control->kind = model::ControlKind::check_box;
     unsupported.add_control(std::move(unsupported_field));
     expect(!form_stream::encode_document(unsupported), "Model must reject unsupported Cell editor kinds before serialization");
     for (int mutation = 0; mutation < 12; ++mutation) {
@@ -18754,7 +18754,7 @@ void test_spreadsheet_cell_detail_parameter_batch() {
                 cell.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), false);
             }
         }
-        std::get<model::SpreadsheetDocumentFieldPayload>(field.payload).cells.push_back(std::move(cell));
+        std::get<model::SpreadsheetDocumentFieldPayload>(field.payload).document.cells.push_back(std::move(cell));
         document.add_control(std::move(field));
     }
     const auto encoded = form_stream::encode_document(document);
@@ -18794,7 +18794,7 @@ void test_spreadsheet_cell_detail_parameter_batch() {
         "a noncanonical zero-GUID line must remain unsupported");
     for (std::uint64_t index = 0; index < 12; ++index) {
         const auto* control = parsed.value().find_control(model::ObjectId{index + 2});
-        const auto& cell = std::get<model::SpreadsheetDocumentFieldPayload>(control->payload).cells.front();
+        const auto& cell = std::get<model::SpreadsheetDocumentFieldPayload>(control->payload).document.cells.front();
         expect(cell.detail_parameter.has_value() && cell.text_present == (index % 4 != 0),
             "DetailParameter and Text presence survive XML on every control");
     }
@@ -18820,7 +18820,7 @@ void test_spreadsheet_document_field_serialization_versions() {
         auto& payload = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload);
         payload.serialization_version = versions[index % versions.size()];
         const auto variant = index / versions.size();
-        if (variant % 2) payload.cells.push_back({1, 1, "Текст", std::nullopt});
+        if (variant % 2) payload.document.cells.push_back({1, 1, "Текст", std::nullopt});
         for (std::size_t bit = 0; bit < booleans.size(); ++bit)
             if ((variant + bit) % 3 == 1)
                 field.properties().set_explicit(model::PropertyId::from_name(booleans[bit]), false);
@@ -18910,7 +18910,7 @@ void test_spreadsheet_document_field_named_properties_and_events() {
         form.children = {model::ControlRef{model::ObjectId{2}}};
         model::OrdinaryFormDocument document(std::move(form));
         model::ControlNode field{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-        auto& cells = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload).cells;
+        auto& cells = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload).document.cells;
         cells.push_back({1, 1, "Unicode 世界", std::nullopt});
         model::TypeDomainEntry entry; entry.term = model::TypeDomainTerm::boolean;
         cells.push_back({2, 2, std::string{}, model::SpreadsheetDocumentCellValue{model::TypeDomainPatternValue{{entry}}, true}});
@@ -18956,7 +18956,7 @@ void test_spreadsheet_document_field_named_properties_and_events() {
         expect(decoded.ok() && decoded.value().reconstruction_complete(), "spreadsheet properties must decode completely");
         const auto* field = decoded.value().find_control(model::ObjectId{2});
         expect(field && field->events.size() == (changed ? events.size() : 0), "all events must be retained");
-        const auto& cells = std::get<model::SpreadsheetDocumentFieldPayload>(field->payload).cells;
+        const auto& cells = std::get<model::SpreadsheetDocumentFieldPayload>(field->payload).document.cells;
         expect(cells.size() == 2 && std::get<std::string>(cells[0].text) == "Unicode 世界" && cells[1].typed_value &&
             std::get<bool>(cells[1].typed_value->value), "typed and text cells must survive");
         if (changed) for (const auto& [name, slot] : booleans) {
@@ -18984,7 +18984,7 @@ void test_spreadsheet_document_field_named_properties_and_events() {
         static_cast<void>(slot); const auto* value = fresh_field->properties().find(model::PropertyId::from_name(name));
         expect(value && !std::get<bool>(value->value), "fresh view must retain each named Boolean");
     }
-    const auto& fresh_cells = std::get<model::SpreadsheetDocumentFieldPayload>(fresh_field->payload).cells;
+    const auto& fresh_cells = std::get<model::SpreadsheetDocumentFieldPayload>(fresh_field->payload).document.cells;
     expect(fresh_cells.size() == 2 && std::get<std::string>(fresh_cells[0].text) == "Unicode 世界" && fresh_cells[1].typed_value &&
         std::get<bool>(fresh_cells[1].typed_value->value), "fresh view must retain text and typed cells");
     const auto fresh_rebuilt = form_stream::encode_document(fresh_decoded.value());
@@ -19039,7 +19039,7 @@ void test_spreadsheet_format_owners_and_assets() {
         control.position.top.set(static_cast<std::int32_t>(i * 6));
         control.position.width.set(static_cast<std::int32_t>(100 + i));
         control.position.height.set(static_cast<std::int32_t>(80 + i));
-        auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(control.payload);
+        auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(control.payload).document;
         for (const auto name : {"ReadOnly", "ShowGrid", "ShowHeaders", "ShowGroups", "BlackAndWhiteView"})
             control.properties().set_explicit(model::PropertyId::from_name(name), i % 2 != 0);
         set(sheet.default_format, "Width", model::DecimalValue{"144"});
@@ -19065,7 +19065,7 @@ void test_spreadsheet_format_owners_and_assets() {
         form.children = {model::ControlRef{model::ObjectId{2}}};
         model::OrdinaryFormDocument invalid(std::move(form));
         model::ControlNode control{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-        auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(control.payload);
+        auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(control.payload).document;
         sheet.rows = {{1, {}}}; sheet.columns = {{1, {}}};
         auto& parent = variant % 4 == 0 ? sheet.default_format : variant % 4 == 1 ? sheet.default_column_format :
             variant % 4 == 2 ? sheet.columns[0].format : sheet.rows[0].format;
@@ -19081,7 +19081,7 @@ void test_spreadsheet_format_owners_and_assets() {
         if (encoded) {
             auto restored = oof::load_form_bin(encoded.value(), "InheritedType");
             expect(restored && !std::get<model::SpreadsheetDocumentFieldPayload>(
-                restored.value().find_control(model::ObjectId{2})->payload).cells[0].typed_value,
+                restored.value().find_control(model::ObjectId{2})->payload).document.cells[0].typed_value,
                 "an explicit ContainsValue=false must preserve a text cell");
         }
     }
@@ -19091,7 +19091,7 @@ void test_spreadsheet_format_owners_and_assets() {
     expect(decoded && decoded.value().reconstruction_complete(), "all spreadsheet format owners must decode completely");
     expect(decoded.value().assets().size() == 12, "each sheet picture registry must have a distinct owned asset");
     for (unsigned i = 0; i < 12; ++i) {
-        const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(decoded.value().find_control(model::ObjectId{i + 2})->payload);
+        const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(decoded.value().find_control(model::ObjectId{i + 2})->payload).document;
         expect(sheet.height == 20 && sheet.width == 30 && sheet.rows.size() == 2 && sheet.columns.size() == 2,
             "extents and format-only rows and columns must survive");
         const auto& picture = std::get<model::PictureRef>(sheet.rows[0].format.properties.find(model::PropertyId::from_name("Picture"))->value);
@@ -19101,7 +19101,7 @@ void test_spreadsheet_format_owners_and_assets() {
         }), "picture ownership and bytes must survive remapping across controls");
         expect(std::get<model::PictureRef>(sheet.cells[1].format.properties.find(model::PropertyId::from_name("Picture"))->value) == model::PictureRef{},
             "explicit empty cell picture must remain distinct from inherited row picture");
-        expect(sheet.cells[0].text == std::get<model::SpreadsheetDocumentFieldPayload>(document.find_control(model::ObjectId{i + 2})->payload).cells[0].text,
+        expect(sheet.cells[0].text == std::get<model::SpreadsheetDocumentFieldPayload>(document.find_control(model::ObjectId{i + 2})->payload).document.cells[0].text,
             "plain, empty-language and multilingual text must retain their identity");
     }
     auto xml = source::serialize_form_xml(decoded.value());
@@ -19224,7 +19224,7 @@ void test_spreadsheet_document_field_round_trip() {
     form.children = {model::ControlRef{model::ObjectId{9}}};
     model::OrdinaryFormDocument document(std::move(form));
     model::ControlNode field{model::ObjectId{9}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    auto& field_payload = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload);
+    auto& field_payload = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload).document;
     field_payload.cells = {
         {1, 1, "Документ", std::nullopt}, {2, 1, "", std::nullopt}, {2, 3, " Ω & текст ", std::nullopt}};
     const auto typed_cell = [](std::uint32_t row, std::uint32_t column, model::TypeDomainTerm term,
@@ -19260,19 +19260,19 @@ void test_spreadsheet_document_field_round_trip() {
     const auto* restored_control = decoded.value().find_control(model::ObjectId{9});
     expect(restored_control != nullptr, "SpreadsheetDocumentField must resolve after storage decode");
     const auto* restored = std::get_if<model::SpreadsheetDocumentFieldPayload>(&restored_control->payload);
-    expect(restored && restored->cells.size() == 12 && restored->cells[0].row == 1 &&
-        restored->cells[0].column == 1 && std::get<std::string>(restored->cells[0].text) == "Документ" &&
-        restored->cells[1].row == 2 && restored->cells[1].column == 1 && std::get<std::string>(restored->cells[1].text).empty() &&
-        restored->cells[2].row == 2 && restored->cells[2].column == 3 && std::get<std::string>(restored->cells[2].text) == " Ω & текст ",
+    expect(restored && restored->document.cells.size() == 12 && restored->document.cells[0].row == 1 &&
+        restored->document.cells[0].column == 1 && std::get<std::string>(restored->document.cells[0].text) == "Документ" &&
+        restored->document.cells[1].row == 2 && restored->document.cells[1].column == 1 && std::get<std::string>(restored->document.cells[1].text).empty() &&
+        restored->document.cells[2].row == 2 && restored->document.cells[2].column == 3 && std::get<std::string>(restored->document.cells[2].text) == " Ω & текст ",
         "SpreadsheetDocumentField cells must preserve sparse coordinates, Unicode, whitespace, and empty content");
-    expect(restored && restored->cells[3].typed_value &&
-        std::get<std::string>(restored->cells[3].typed_value->value) == "Unicode Привет 世界" &&
-        restored->cells[3].typed_value->type.entries.front().string.length == 100 &&
-        restored->cells[4].typed_value &&
-        std::get<model::DecimalValue>(restored->cells[4].typed_value->value).canonical == "-12.375" &&
-        restored->cells[5].typed_value && !std::get<bool>(restored->cells[5].typed_value->value) &&
-        restored->cells[6].typed_value &&
-        std::get<model::DateValue>(restored->cells[6].typed_value->value).canonical == "2026-10-04T12:30:45",
+    expect(restored && restored->document.cells[3].typed_value &&
+        std::get<std::string>(restored->document.cells[3].typed_value->value) == "Unicode Привет 世界" &&
+        restored->document.cells[3].typed_value->type.entries.front().string.length == 100 &&
+        restored->document.cells[4].typed_value &&
+        std::get<model::DecimalValue>(restored->document.cells[4].typed_value->value).canonical == "-12.375" &&
+        restored->document.cells[5].typed_value && !std::get<bool>(restored->document.cells[5].typed_value->value) &&
+        restored->document.cells[6].typed_value &&
+        std::get<model::DateValue>(restored->document.cells[6].typed_value->value).canonical == "2026-10-04T12:30:45",
         "SpreadsheetDocumentField must preserve typed String, Number, Boolean, and Date values and qualifiers");
     const auto& document_info = encoded.value().items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(11);
     expect(list_stream::dump_compact(document_info.items.at(32)) ==
@@ -19295,7 +19295,7 @@ void test_spreadsheet_document_field_round_trip() {
     observed_form.children = {model::ControlRef{model::ObjectId{2}}};
     model::OrdinaryFormDocument observed_document(std::move(observed_form));
     model::ControlNode observed_field{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    auto& observed_cells = std::get<model::SpreadsheetDocumentFieldPayload>(observed_field.payload).cells;
+    auto& observed_cells = std::get<model::SpreadsheetDocumentFieldPayload>(observed_field.payload).document.cells;
     observed_cells = {{1, 1, "Первый", std::nullopt}, {1, 3, "", std::nullopt},
         {2, 1, "二", std::nullopt}, {2, 3, "Four", std::nullopt}};
     observed_cells.push_back(typed_cell(4, 1, model::TypeDomainTerm::string, std::string("Unicode Привет 世界 🌍")));
@@ -19319,14 +19319,14 @@ void test_spreadsheet_document_field_round_trip() {
     const auto* observed_control = observed_decoded.value().find_control(model::ObjectId{2});
     const auto* observed_payload = observed_control == nullptr ? nullptr :
         std::get_if<model::SpreadsheetDocumentFieldPayload>(&observed_control->payload);
-    expect(observed_payload && observed_payload->cells.size() == 8 &&
-        observed_payload->cells[4].typed_value &&
-        std::get<std::string>(observed_payload->cells[4].typed_value->value) == "Unicode Привет 世界 🌍" &&
-        observed_payload->cells[5].typed_value &&
-        std::get<model::DecimalValue>(observed_payload->cells[5].typed_value->value).canonical == "-12.375" &&
-        observed_payload->cells[6].typed_value && !std::get<bool>(observed_payload->cells[6].typed_value->value) &&
-        observed_payload->cells[7].typed_value &&
-        std::get<model::DateValue>(observed_payload->cells[7].typed_value->value).canonical == "2026-10-04T12:30:45",
+    expect(observed_payload && observed_payload->document.cells.size() == 8 &&
+        observed_payload->document.cells[4].typed_value &&
+        std::get<std::string>(observed_payload->document.cells[4].typed_value->value) == "Unicode Привет 世界 🌍" &&
+        observed_payload->document.cells[5].typed_value &&
+        std::get<model::DecimalValue>(observed_payload->document.cells[5].typed_value->value).canonical == "-12.375" &&
+        observed_payload->document.cells[6].typed_value && !std::get<bool>(observed_payload->document.cells[6].typed_value->value) &&
+        observed_payload->document.cells[7].typed_value &&
+        std::get<model::DateValue>(observed_payload->document.cells[7].typed_value->value).canonical == "2026-10-04T12:30:45",
         "independent full DocumentInfo must decode into named typed cells and exact values");
 
     model::Form shared_form;
@@ -19335,7 +19335,7 @@ void test_spreadsheet_document_field_round_trip() {
     shared_form.children = {model::ControlRef{model::ObjectId{2}}};
     model::OrdinaryFormDocument shared_document(std::move(shared_form));
     model::ControlNode shared_field{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    std::get<model::SpreadsheetDocumentFieldPayload>(shared_field.payload).cells = {
+    std::get<model::SpreadsheetDocumentFieldPayload>(shared_field.payload).document.cells = {
         typed_cell(1, 1, model::TypeDomainTerm::string, std::string("first")),
         typed_cell(1, 3, model::TypeDomainTerm::string, std::string("second"))};
     shared_document.add_control(std::move(shared_field));
@@ -19351,22 +19351,22 @@ void test_spreadsheet_document_field_round_trip() {
     const auto* shared_control = shared_decoded.value().find_control(model::ObjectId{2});
     const auto* shared_payload = shared_control == nullptr ? nullptr :
         std::get_if<model::SpreadsheetDocumentFieldPayload>(&shared_control->payload);
-    expect(shared_payload && shared_payload->cells.size() == 2 &&
-        std::get<std::string>(shared_payload->cells[0].typed_value->value) == "first" &&
-        std::get<std::string>(shared_payload->cells[1].typed_value->value) == "second" &&
-        shared_payload->cells[0].typed_value->type == shared_payload->cells[1].typed_value->type,
+    expect(shared_payload && shared_payload->document.cells.size() == 2 &&
+        std::get<std::string>(shared_payload->document.cells[0].typed_value->value) == "first" &&
+        std::get<std::string>(shared_payload->document.cells[1].typed_value->value) == "second" &&
+        shared_payload->document.cells[0].typed_value->type == shared_payload->document.cells[1].typed_value->type,
         "typed cells may resolve a shared format and ValueType reference by their table mappings");
-    expect(restored && restored->cells[7].typed_value &&
-        std::get<std::string>(restored->cells[7].typed_value->value).empty() &&
-        restored->cells[8].typed_value &&
-        std::get<model::DecimalValue>(restored->cells[8].typed_value->value).canonical == "0" &&
-        restored->cells[9].typed_value &&
-        std::get<model::DateValue>(restored->cells[9].typed_value->value).canonical == "0001-01-01T00:00:00",
+    expect(restored && restored->document.cells[7].typed_value &&
+        std::get<std::string>(restored->document.cells[7].typed_value->value).empty() &&
+        restored->document.cells[8].typed_value &&
+        std::get<model::DecimalValue>(restored->document.cells[8].typed_value->value).canonical == "0" &&
+        restored->document.cells[9].typed_value &&
+        std::get<model::DateValue>(restored->document.cells[9].typed_value->value).canonical == "0001-01-01T00:00:00",
         "default typed String, Number, and Date values must survive storage normalization");
-    expect(restored && restored->cells[10].typed_value &&
-        restored->cells[10].typed_value->type.entries.front().string.length == 37 &&
-        restored->cells[11].typed_value &&
-        restored->cells[11].typed_value->type.entries.front().numeric == model::NumericQualifiers{12, 4, false},
+    expect(restored && restored->document.cells[10].typed_value &&
+        restored->document.cells[10].typed_value->type.entries.front().string.length == 37 &&
+        restored->document.cells[11].typed_value &&
+        restored->document.cells[11].typed_value->type.entries.front().numeric == model::NumericQualifiers{12, 4, false},
         "non-default String and Number qualifiers must survive typed cell storage");
 
     constexpr std::string_view fresh_add_control = R"LS({236a17b3-7f44-46d9-a907-75f9cdc61ab5,2,{18,0,0,0,0,5,5,1,1,{4,4,{0},4},{3,1,{-18},0,0,0},{8,1,12,{"ru","ru",1,1,"ru","Русский","Русский",1},{128,72},{0},0,{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},0,2,2,0,0,1,0,{16,0,{1,1,{"ru","Первый"}},0},1,0,1,2,{16,0,{1,1,{"ru","Второй"}},0},{3,0,00000000-0000-0000-0000-000000000000,0},2,0,0,0,0,0,0,0,0,{0},{0},{0},{0},"",{{0,6,6,{"N",1000},7,{"N",1000},8,{"N",1000},9,{"N",1000},10,{"N",1000},11,{"N",1000}}},{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000},0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,2,{4,3,{-1},3},{4,3,{-3},3},0,0,0,"",0,{3,0,0,100,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0},{0},0,0,0,1,0,0,0},0,1,{3,0,0,100,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"ru",0,0,0,0,0,0,0},1,1,{0},0,0,0,0,0,1,0,1,1,0,0,0,0,1,1},{8,0,0,0,0,1,{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},0,0,0,0,0,0,0,0,1,0,0},{14,"Sheet",4294967295,0,0,0},{0}})LS";
@@ -19377,7 +19377,7 @@ void test_spreadsheet_document_field_round_trip() {
     platform_form.children = {model::ControlRef{model::ObjectId{2}}};
     model::OrdinaryFormDocument platform_document(std::move(platform_form));
     model::ControlNode platform_field{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    std::get<model::SpreadsheetDocumentFieldPayload>(platform_field.payload).cells = {
+    std::get<model::SpreadsheetDocumentFieldPayload>(platform_field.payload).document.cells = {
         {1, 1, "Первый", std::nullopt}, {2, 3, "Второй", std::nullopt}};
     platform_document.add_control(std::move(platform_field));
     const auto platform_encode = form_stream::encode_document(platform_document);
@@ -19391,9 +19391,9 @@ void test_spreadsheet_document_field_round_trip() {
     expect(fresh_add_control_node != nullptr, "fresh platform Add record must decode to a named control");
     const auto* fresh_add_payload = fresh_add_control_node == nullptr ? nullptr :
         std::get_if<model::SpreadsheetDocumentFieldPayload>(&fresh_add_control_node->payload);
-    expect(fresh_add_payload && fresh_add_payload->cells.size() == 2 &&
-        std::get<std::string>(fresh_add_payload->cells[0].text) == "Первый" && fresh_add_payload->cells[1].row == 2 &&
-        fresh_add_payload->cells[1].column == 3 && std::get<std::string>(fresh_add_payload->cells[1].text) == "Второй",
+    expect(fresh_add_payload && fresh_add_payload->document.cells.size() == 2 &&
+        std::get<std::string>(fresh_add_payload->document.cells[0].text) == "Первый" && fresh_add_payload->document.cells[1].row == 2 &&
+        fresh_add_payload->document.cells[1].column == 3 && std::get<std::string>(fresh_add_payload->document.cells[1].text) == "Второй",
         "independent fresh Add record must normalize its unexposed fresh view envelope");
 
     constexpr std::string_view normalized_default_record = R"LS({236a17b3-7f44-46d9-a907-75f9cdc61ab5,2,{18,0,0,0,0,5,5,1,1,{4,4,{0},4},{3,1,{-18},0,0,0},{8,1,12,{"ru","ru",1,1,"ru","Русский","Русский",1},{128,72},{0},0,{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},0,2,1,0,0,1,0,{16,0,{1,1,{"ru","Текст"}},0},{1,0,00000000-0000-0000-0000-000000000000,0},1,0,0,0,0,0,0,0,0,{0},{0},{0},{0},"",{{0,6,6,{"N",1000},7,{"N",1000},8,{"N",1000},9,{"N",1000},10,{"N",1000},11,{"N",1000}}},{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000},0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,2,{4,3,{-1},3},{4,3,{-3},3},0,0,0,"",0,{3,0,0,100,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0},{0},0,0,0,1,0,0,0},0,1,{3,0,0,100,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"ru",0,1,{3,0,0,0,0,00000000-0000-0000-0000-000000000000},0,0,0,0,0},1,1,{0},0,0,0,0,0,1,0,1,1,0,0,0,0,1,1},{8,0,0,0,0,1,{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},{0,{2,-1,6,0},{2,-1,6,0}},0,0,0,0,0,0,0,0,1,0,0},{14,"Sheet",4294967295,0,0,0},{0}})LS";
@@ -19403,7 +19403,7 @@ void test_spreadsheet_document_field_round_trip() {
     normalized_form.children = {model::ControlRef{model::ObjectId{2}}};
     model::OrdinaryFormDocument normalized_document(std::move(normalized_form));
     model::ControlNode normalized_field{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    std::get<model::SpreadsheetDocumentFieldPayload>(normalized_field.payload).cells = {{1, 1, "Текст", std::nullopt}};
+    std::get<model::SpreadsheetDocumentFieldPayload>(normalized_field.payload).document.cells = {{1, 1, "Текст", std::nullopt}};
     normalized_document.add_control(std::move(normalized_field));
     const auto normalized_encoded = form_stream::encode_document(normalized_document);
     expect(normalized_encoded.ok(), normalized_encoded.ok() ? "" : normalized_encoded.diagnostics().front().message);
@@ -19418,7 +19418,7 @@ void test_spreadsheet_document_field_round_trip() {
     const auto* normalized_control = normalized_decoded.value().find_control(model::ObjectId{2});
     const auto* normalized_payload = normalized_control == nullptr ? nullptr :
         std::get_if<model::SpreadsheetDocumentFieldPayload>(&normalized_control->payload);
-    expect(normalized_payload && normalized_payload->cells == std::vector<model::SpreadsheetDocumentCell>{{1, 1, "Текст", std::nullopt}},
+    expect(normalized_payload && normalized_payload->document.cells == std::vector<model::SpreadsheetDocumentCell>{{1, 1, "Текст", std::nullopt}},
         "independent normalized R1C1 record must decode to the same named cells as fresh Add");
 
     const auto expect_partial_view_profile = [&](const list_stream::ListValue& changed,
@@ -19430,7 +19430,7 @@ void test_spreadsheet_document_field_round_trip() {
         expect(partial.ok() && !partial.value().reconstruction_complete() &&
                    std::any_of(partial.diagnostics().begin(), partial.diagnostics().end(),
                        [](const auto& diagnostic) { return diagnostic.code == "OOF1140"; }) &&
-                   partial_payload != nullptr && partial_payload->cells == restored->cells,
+                   partial_payload != nullptr && partial_payload->document.cells == restored->document.cells,
             explanation);
     };
 
@@ -19476,7 +19476,7 @@ void test_spreadsheet_document_field_round_trip() {
         invalid_form.children = {model::ControlRef{model::ObjectId{2}}};
         model::OrdinaryFormDocument invalid_document(std::move(invalid_form));
         model::ControlNode invalid_field{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-        std::get<model::SpreadsheetDocumentFieldPayload>(invalid_field.payload).cells = {
+        std::get<model::SpreadsheetDocumentFieldPayload>(invalid_field.payload).document.cells = {
             typed_cell(1, 1, model::TypeDomainTerm::numeric, model::DecimalValue{invalid_decimal})};
         invalid_document.add_control(std::move(invalid_field));
         expect(!form_stream::encode_document(invalid_document).ok(),
@@ -29019,7 +29019,7 @@ void test_partial_complex_and_spreadsheet_profiles_reject_build_from_xml() {
     form.children = {model::ControlRef{model::ObjectId{9}}};
     model::OrdinaryFormDocument document(std::move(form));
     model::ControlNode sheet{model::ObjectId{9}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    std::get<model::SpreadsheetDocumentFieldPayload>(sheet.payload).cells = {
+    std::get<model::SpreadsheetDocumentFieldPayload>(sheet.payload).document.cells = {
         {1, 1, "Kept cell", std::nullopt}};
     sheet.position.left.set(18);
     document.add_control(std::move(sheet));
@@ -29034,7 +29034,7 @@ void test_partial_complex_and_spreadsheet_profiles_reject_build_from_xml() {
     expect(partial_sheet.ok() && !partial_sheet.value().reconstruction_complete() &&
                std::any_of(partial_sheet.diagnostics().begin(), partial_sheet.diagnostics().end(),
                    [](const auto& diagnostic) { return diagnostic.code == "OOF1140"; }) &&
-               sheet_payload != nullptr && sheet_payload->cells ==
+               sheet_payload != nullptr && sheet_payload->document.cells ==
                    std::vector<model::SpreadsheetDocumentCell>{{1, 1, "Kept cell", std::nullopt}} &&
                sheet_control->position.left.value() == 18,
         "unknown SpreadsheetDocumentField view profile must warn while retaining known cells and geometry");

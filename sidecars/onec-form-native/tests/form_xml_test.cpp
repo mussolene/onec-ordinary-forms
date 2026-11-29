@@ -1294,7 +1294,7 @@ void test_spreadsheet_document_cells_xml_round_trip() {
     form.children = {model::ControlRef{model::ObjectId{2}}};
     model::OrdinaryFormDocument document(std::move(form));
     model::ControlNode field{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    auto& payload = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload);
+    auto& payload = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload).document;
     auto& cells = payload.cells;
     cells = {{1, 3, " Ω <текст> & \"цитата\" ", std::nullopt}, {2, 1, "", std::nullopt}};
     const auto typed_cell = [](std::uint32_t row, std::uint32_t column, model::TypeDomainTerm term,
@@ -1356,22 +1356,22 @@ void test_spreadsheet_document_cells_xml_round_trip() {
     const auto* restored_control = parsed.value().find_control(model::ObjectId{2});
     expect(restored_control != nullptr, "SpreadsheetDocumentField must resolve after XML parsing");
     const auto* restored = std::get_if<model::SpreadsheetDocumentFieldPayload>(&restored_control->payload);
-    expect(restored && restored->cells.size() == 8 && restored->cells[0].row == 1 &&
-        restored->cells[0].column == 3 && std::get<std::string>(restored->cells[0].text) == " Ω <текст> & \"цитата\" " &&
-        restored->cells[1].row == 2 && restored->cells[1].column == 1 && std::get<std::string>(restored->cells[1].text).empty(),
+    expect(restored && restored->document.cells.size() == 8 && restored->document.cells[0].row == 1 &&
+        restored->document.cells[0].column == 3 && std::get<std::string>(restored->document.cells[0].text) == " Ω <текст> & \"цитата\" " &&
+        restored->document.cells[1].row == 2 && restored->document.cells[1].column == 1 && std::get<std::string>(restored->document.cells[1].text).empty(),
         "named Spreadsheet Document cells and explicit empty text must round-trip");
-    expect(restored && restored->cells[2].typed_value &&
-        std::get<std::string>(restored->cells[2].typed_value->value) == "Unicode Привет 世界" &&
-        restored->cells[2].typed_value->type.entries.front().string.length == 100 &&
-        restored->cells[3].typed_value && std::get<model::DecimalValue>(restored->cells[3].typed_value->value).canonical == "-12.375" &&
-        restored->cells[4].typed_value && !std::get<bool>(restored->cells[4].typed_value->value) &&
-        restored->cells[5].typed_value &&
-        std::get<model::DateValue>(restored->cells[5].typed_value->value).canonical == "2026-10-04T12:30:45",
+    expect(restored && restored->document.cells[2].typed_value &&
+        std::get<std::string>(restored->document.cells[2].typed_value->value) == "Unicode Привет 世界" &&
+        restored->document.cells[2].typed_value->type.entries.front().string.length == 100 &&
+        restored->document.cells[3].typed_value && std::get<model::DecimalValue>(restored->document.cells[3].typed_value->value).canonical == "-12.375" &&
+        restored->document.cells[4].typed_value && !std::get<bool>(restored->document.cells[4].typed_value->value) &&
+        restored->document.cells[5].typed_value &&
+        std::get<model::DateValue>(restored->document.cells[5].typed_value->value).canonical == "2026-10-04T12:30:45",
         "typed Spreadsheet Document values and qualifiers must survive XML round-trip");
-    expect(restored && restored->cells[6].typed_value &&
-        restored->cells[6].typed_value->type.entries.front().string.length == 37 &&
-        restored->cells[7].typed_value &&
-        restored->cells[7].typed_value->type.entries.front().numeric == model::NumericQualifiers{12, 4, false},
+    expect(restored && restored->document.cells[6].typed_value &&
+        restored->document.cells[6].typed_value->type.entries.front().string.length == 37 &&
+        restored->document.cells[7].typed_value &&
+        restored->document.cells[7].typed_value->type.entries.front().numeric == model::NumericQualifiers{12, 4, false},
         "Spreadsheet Document must retain supported non-default String and Number qualifiers");
 
     const auto wrap_cells = [](std::string_view items) {
@@ -1432,7 +1432,7 @@ void test_spreadsheet_document_localized_text_xml_round_trip() {
         "plain XML contract and named neutral text must survive serialization without platform language markers");
     auto restored = source::parse_form_xml(serialized.value());
     expect(restored.ok(), "localized Spreadsheet Cell Text must reparse");
-    const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(restored.value().find_control(model::ObjectId{2})->payload);
+    const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(restored.value().find_control(model::ObjectId{2})->payload).document;
     expect(sheet.cells.size() == 16, "all sixteen plain, neutral, empty-language and multilingual spreadsheet cells must survive");
     for (unsigned index = 0; index < 16; ++index) {
         const auto& text = sheet.cells[index].text;
@@ -1468,7 +1468,7 @@ void test_spreadsheet_document_localized_text_xml_round_trip() {
         form.children = {model::ControlRef{model::ObjectId{2}}};
         model::OrdinaryFormDocument invalid(std::move(form));
         model::ControlNode control{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-        auto& payload = std::get<model::SpreadsheetDocumentFieldPayload>(control.payload);
+        auto& payload = std::get<model::SpreadsheetDocumentFieldPayload>(control.payload).document;
         model::SpreadsheetDocumentCell cell{1, 1, model::DecimalValue{"1"}, std::nullopt};
         if (invalid_kind == 1) {
             cell.text = model::LocalizedStringValue{};
@@ -1543,7 +1543,7 @@ void test_spreadsheet_language_settings_xml_round_trip() {
     auto restored = source::parse_form_xml(output.value());
     expect(restored.ok(), "LanguageSettings must reparse after canonical serialization");
     for (unsigned index = 0; index < 12; ++index) {
-        const auto& settings = std::get<model::SpreadsheetDocumentFieldPayload>(restored.value().find_control(model::ObjectId{index + 2})->payload).language_settings;
+        const auto& settings = std::get<model::SpreadsheetDocumentFieldPayload>(restored.value().find_control(model::ObjectId{index + 2})->payload).document.language_settings;
         expect(settings == expected[index], "all twelve language settings must preserve strings and ordered language triplets");
     }
     auto repeated = source::serialize_form_xml(restored.value());
@@ -1567,7 +1567,7 @@ void test_spreadsheet_language_settings_xml_round_trip() {
     invalid_form.children = {model::ControlRef{model::ObjectId{2}}};
     model::OrdinaryFormDocument invalid(std::move(invalid_form));
     model::ControlNode invalid_control{model::ObjectId{2}, "Sheet", model::SpreadsheetDocumentFieldPayload{}};
-    auto& invalid_settings = std::get<model::SpreadsheetDocumentFieldPayload>(invalid_control.payload).language_settings;
+    auto& invalid_settings = std::get<model::SpreadsheetDocumentFieldPayload>(invalid_control.payload).document.language_settings;
     invalid_settings.languages[0].description = std::string(1, static_cast<char>(1));
     invalid.add_control(std::move(invalid_control));
     expect(!invalid.validate().ok(), "LanguageSettings model must reject strings that cannot be represented in public XML");
@@ -1641,7 +1641,7 @@ void test_spreadsheet_document_formats_xml_round_trip() {
     expect(restored.ok(), restored.ok() ? "named spreadsheet formats must reparse" : restored.diagnostics().front().message);
     for (unsigned owner = 0; owner < 12; ++owner) {
         const auto* control = restored.value().find_control(model::ObjectId{owner + 2});
-        const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(control->payload);
+        const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(control->payload).document;
         expect(sheet.rows.size() == 2 && sheet.columns.size() == 2 && sheet.cells.size() == 3 &&
             sheet.rows[0].index == 2 && sheet.rows[0].format.properties.size() == 0 &&
             sheet.columns[0].index == 3 && sheet.columns[0].format.properties.size() == 0,
@@ -1665,7 +1665,7 @@ void test_spreadsheet_document_formats_xml_round_trip() {
         invalid_form.children = {model::ControlRef{model::ObjectId{2}}};
         model::OrdinaryFormDocument invalid_document(std::move(invalid_form));
         model::ControlNode invalid_control = *restored.value().find_control(model::ObjectId{2});
-        auto& invalid_sheet = std::get<model::SpreadsheetDocumentFieldPayload>(invalid_control.payload);
+        auto& invalid_sheet = std::get<model::SpreadsheetDocumentFieldPayload>(invalid_control.payload).document;
         if (invalid_kind == 0) invalid_sheet.rows[1].index = invalid_sheet.rows[0].index;
         else if (invalid_kind == 1) invalid_sheet.columns[0].index = 0;
         else invalid_sheet.default_format.properties.set_explicit(model::PropertyId::from_name("Font"), false);
@@ -1703,7 +1703,7 @@ void test_spreadsheet_document_formats_xml_round_trip() {
         "<Row index=\"1\"><Format><Picture standardName=\"PictureLib.Write\"/></Format></Row>"
         "<Cell row=\"1\" column=\"1\"><Text>x</Text><Format><Picture empty=\"true\"/></Format></Cell>"));
     expect(cleared.ok(), "cell format must allow an explicit empty picture that clears an inherited row picture");
-    const auto& cleared_sheet = std::get<model::SpreadsheetDocumentFieldPayload>(cleared.value().find_control(model::ObjectId{2})->payload);
+    const auto& cleared_sheet = std::get<model::SpreadsheetDocumentFieldPayload>(cleared.value().find_control(model::ObjectId{2})->payload).document;
     const auto* empty_picture = cleared_sheet.cells[0].format.properties.find(model::PropertyId::from_name("Picture"));
     expect(empty_picture && std::get<model::PictureRef>(empty_picture->value) == model::PictureRef{} &&
         cleared_sheet.rows[0].format.properties.find(model::PropertyId::from_name("Picture")),
