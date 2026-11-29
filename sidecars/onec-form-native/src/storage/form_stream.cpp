@@ -5723,6 +5723,17 @@ LV encode_automatic_menu_context(std::uint64_t collection_id) {
         raw(std::to_string(collection_id)), raw("1")});
 }
 
+std::uint32_t missing_menu_source_id(const model::OrdinaryFormDocument& document) {
+    std::uint32_t id = 2;
+    while (document.find_control(model::ObjectId{id}) || document.find_attribute(model::ObjectId{id})) {
+        if (id == std::numeric_limits<std::int32_t>::max())
+            fail("OOF1120", "$/Buttons/StandardAction", "a free positive int32 object ID", {},
+                "Cannot reserve an ID for the missing standard command source");
+        ++id;
+    }
+    return id;
+}
+
 LV encode_standard_menu_action(const model::StandardMenuAction& action,
                               const model::OrdinaryFormDocument& document, std::string_view path, std::uint64_t submenu_id) {
     const auto* descriptor = model::metamodel::find_standard_menu_command(action.command);
@@ -5732,6 +5743,7 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
     switch (action.source) {
         case model::StandardMenuActionSource::form: source = std::numeric_limits<std::uint32_t>::max(); break;
         case model::StandardMenuActionSource::all_sources: source = 0; break;
+        case model::StandardMenuActionSource::missing_control: source = missing_menu_source_id(document); break;
         case model::StandardMenuActionSource::control: {
             const auto id = action.source_control.id().value();
             if (id == 0 || id > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
@@ -5740,10 +5752,11 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
             source = static_cast<std::uint32_t>(id);
             break;
         }
-        default: fail("OOF1122", std::string(path), "Form, AllSources, or Control", "unknown", "Standard command source is unsupported");
+        default: fail("OOF1122", std::string(path), "named standard command source", "unknown", "Standard command source is unsupported");
     }
     if (action.command != model::StandardMenuCommand::close &&
-        action.context == model::StandardMenuActionContext::default_context) {
+        action.context == model::StandardMenuActionContext::default_context &&
+        action.source != model::StandardMenuActionSource::missing_control) {
         if (action.command_bar.id().value() != 0)
             fail("OOF1123", std::string(path), "Default context without CommandBar reference", "commandBarId", "Standard command context is invalid");
         return list({raw("6"), raw(std::to_string(source)),
@@ -15759,6 +15772,7 @@ Result<model::OrdinaryFormDocument> decode_document(
         const auto& attributes = attributes_result.value();
 
         std::uint64_t declared_id_bound = 1;
+        std::unordered_set<std::uint64_t> declared_control_ids;
         for (const auto& attribute : attributes.attributes)
             if (attribute.id.object_id >= 0)
                 declared_id_bound = std::max(declared_id_bound, static_cast<std::uint64_t>(attribute.id.object_id));
@@ -15774,6 +15788,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                 const auto guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
                 const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
                 declared_id_bound = std::max(declared_id_bound, id);
+                declared_control_ids.insert(id);
                 if (guid == model::metamodel::descriptor_for(model::ControlKind::panel).guid) {
                     require_arity(record, 6, record_path);
                     self(self, record.items[5], child_path(record_path, 5));
@@ -16506,22 +16521,29 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (auto* button = std::get_if<model::ButtonPayload>(&decoded_control.control.payload)) update(button->buttons);
                 else if (auto* command_bar = std::get_if<model::CommandBarPayload>(&decoded_control.control.payload)) update(command_bar->buttons);
             }
-            const auto resolve_standard_contexts = [&](const auto& self, auto& entries) -> void {
+            const auto resolve_standard_actions = [&](const auto& self, auto& entries) -> void {
                 for (auto& entry : entries) {
-                    if (entry.standard_action && entry.standard_action->context == model::StandardMenuActionContext::command_bar) {
-                        const auto found = command_bar_contexts.find(entry.standard_action->command_bar.id().value());
+                    if (auto& standard = entry.standard_action; standard && standard->context == model::StandardMenuActionContext::command_bar) {
+                        const auto found = command_bar_contexts.find(standard->command_bar.id().value());
                         if (found == command_bar_contexts.end() || found->second.size() != 1)
                             fail("OOF1123", "$/Buttons/StandardAction", "unique CommandBar collection context",
                                 "missing or ambiguous", "Standard command context cannot be resolved");
-                        entry.standard_action->command_bar = model::ControlRef{found->second.front()};
+                        standard->command_bar = model::ControlRef{found->second.front()};
+                    } else if (standard && standard->context == model::StandardMenuActionContext::default_context &&
+                        standard->source == model::StandardMenuActionSource::control) {
+                        const auto id = standard->source_control.id().value();
+                        if (id <= std::max(stored_max_id, declared_id_bound) && !declared_control_ids.contains(id)) {
+                            standard->source = model::StandardMenuActionSource::missing_control;
+                            standard->source_control = {};
+                        }
                     }
                     self(self, entry.buttons);
                 }
             };
             if (auto* button = std::get_if<model::ButtonPayload>(&decoded_control.control.payload))
-                resolve_standard_contexts(resolve_standard_contexts, button->buttons);
+                resolve_standard_actions(resolve_standard_actions, button->buttons);
             else if (auto* bar = std::get_if<model::CommandBarPayload>(&decoded_control.control.payload))
-                resolve_standard_contexts(resolve_standard_contexts, bar->buttons);
+                resolve_standard_actions(resolve_standard_actions, bar->buttons);
             document.add_control(std::move(decoded_control.control));
         }
         for (auto& asset : decoded_picture_assets) document.add_asset(std::move(asset));
@@ -16589,6 +16611,19 @@ Result<list_stream::ListValue> encode_document(
                 "Document contains a storage concept without an executable codec");
         }
         validate_form_extension_context(document, "$/MainAttribute");
+        const auto uses_missing_source = [&](const auto& self, const auto& entries) -> bool {
+            return std::ranges::any_of(entries, [&](const auto& item) {
+                return (item.standard_action && item.standard_action->source == model::StandardMenuActionSource::missing_control) ||
+                    self(self, item.buttons);
+            });
+        };
+        const bool reserve_missing_source = std::ranges::any_of(document.collections().controls, [&](const auto& control) {
+            if (const auto* button = std::get_if<model::ButtonPayload>(&control.payload))
+                return uses_missing_source(uses_missing_source, button->buttons);
+            if (const auto* bar = std::get_if<model::CommandBarPayload>(&control.payload))
+                return uses_missing_source(uses_missing_source, bar->buttons);
+            return false;
+        });
         std::unordered_set<std::uint64_t> referenced_picture_ids;
         if (const auto* entry = document.form().properties.find(model::PropertyId::from_name("CaptionPicture"))) {
             const auto* picture = std::get_if<model::PictureRef>(&entry->value);
@@ -17035,7 +17070,7 @@ Result<list_stream::ListValue> encode_document(
             raw("18"),
             list({
                 encoded_localized_text(caption, "$/Form/Caption"),
-                raw(std::to_string(max_id)),
+                raw(std::to_string(reserve_missing_source ? std::max<std::uint64_t>(max_id, missing_menu_source_id(document)) : max_id)),
                 raw(std::to_string(default_selected_owner_id(document))),
             }),
             root_panel,

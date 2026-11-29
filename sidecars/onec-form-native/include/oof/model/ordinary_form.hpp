@@ -586,7 +586,7 @@ enum class StandardMenuCommand : std::uint8_t {
     move_down, move_up, change, delete_item, add, help, copy, select, find_in_list,
     write_and_close, back, write,
 };
-enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control };
+enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control, missing_control };
 enum class StandardMenuActionContext : std::uint8_t { command_bar, default_context, form, submenu };
 
 struct StandardMenuAction {

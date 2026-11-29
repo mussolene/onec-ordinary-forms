@@ -1356,7 +1356,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   <xs:complexType name="CommandBarActionType"><xs:sequence>
     <xs:element name="Text" type="LocalizedStringValueType"/><xs:element name="ToolTip" type="LocalizedStringValueType"/><xs:element name="Description" type="LocalizedStringValueType"/>
   </xs:sequence><xs:attribute name="handler" type="CommandBarActionHandlerType" use="required"/><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
-  <xs:simpleType name="StandardMenuActionSourceType"><xs:restriction base="xs:string"><xs:enumeration value="Form"/><xs:enumeration value="AllSources"/><xs:enumeration value="Control"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="StandardMenuActionSourceType"><xs:restriction base="xs:string"><xs:enumeration value="Form"/><xs:enumeration value="AllSources"/><xs:enumeration value="Control"/><xs:enumeration value="MissingControl"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="StandardMenuActionContextType"><xs:restriction base="xs:string"><xs:enumeration value="Default"/><xs:enumeration value="CommandBar"/><xs:enumeration value="Form"/><xs:enumeration value="Submenu"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="StandardMenuSourceControlIdType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="2147483647"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="TypeLinkItemValueType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="2147483647"/></xs:restriction></xs:simpleType>

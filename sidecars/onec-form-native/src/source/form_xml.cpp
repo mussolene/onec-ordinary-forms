@@ -2063,13 +2063,14 @@ private:
         const auto source_control_id = optional_attribute(child, "sourceControlId");
         if (source == "Form") action.source = model::StandardMenuActionSource::form;
         else if (source == "AllSources") action.source = model::StandardMenuActionSource::all_sources;
+        else if (source == "MissingControl") action.source = model::StandardMenuActionSource::missing_control;
         else if (source == "Control") {
             action.source = model::StandardMenuActionSource::control;
             const auto id = parse_object_id(required_attribute(child, "sourceControlId", owner), child, "sourceControlId", owner);
             if (id.value() == 0 || id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()))
                 fail("OOF2003", child, std::string(owner), "sourceControlId", "positive int32 control reference", std::to_string(id.value()), "Standard action source reference is invalid");
             action.source_control = model::ControlRef{id};
-        } else fail("OOF2003", child, std::string(owner), "source", "Form, AllSources, or Control", source, "Unknown standard menu action source");
+        } else fail("OOF2003", child, std::string(owner), "source", "Form, AllSources, Control, or MissingControl", source, "Unknown standard menu action source");
         if (source != "Control" && source_control_id)
             fail("OOF2003", child, std::string(owner), "sourceControlId", "absent unless source is Control", *source_control_id, "Standard action source attributes are inconsistent");
         return action;
@@ -5043,7 +5044,8 @@ private:
         const char* command = descriptor == nullptr ? nullptr : descriptor->public_name.data();
         const char* source = action.source == model::StandardMenuActionSource::form ? "Form" :
             action.source == model::StandardMenuActionSource::all_sources ? "AllSources" :
-            action.source == model::StandardMenuActionSource::control ? "Control" : nullptr;
+            action.source == model::StandardMenuActionSource::control ? "Control" :
+            action.source == model::StandardMenuActionSource::missing_control ? "MissingControl" : nullptr;
         const char* context = action.context == model::StandardMenuActionContext::default_context ? "Default" :
             action.context == model::StandardMenuActionContext::command_bar ? "CommandBar" :
             action.context == model::StandardMenuActionContext::submenu ? "Submenu" :

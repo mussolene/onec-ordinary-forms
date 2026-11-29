@@ -6906,6 +6906,39 @@ void test_standard_menu_action_default_context_and_control_source() {
         return *std::get<model::CommandBarPayload>(document.find_control(model::ObjectId{4})->payload)
             .buttons.front().standard_action;
     };
+    const auto missing = source::parse_form_xml(make_xml("Default", "MissingControl"));
+    expect(missing.ok(), "named missing control source must parse");
+    const auto missing_wire = form_stream::encode_document(missing.value());
+    expect(missing_wire.ok() && find_action(missing_wire.value()).items.at(1).atom == "2",
+        "missing source must use a free reserved slot");
+    auto native_missing = missing_wire.value();
+    find_action(native_missing).items.at(1) = list_stream::ListValue::raw_atom("3");
+    const auto missing_readback = form_stream::decode_document(native_missing, "StandardDefault");
+    expect(missing_readback.ok() && get_action(missing_readback.value()) == get_action(missing.value()),
+        "a different reserved slot must have the same named missing source");
+    const auto missing_xml = source::serialize_form_xml(missing_readback.value());
+    expect(missing_xml.ok() && missing_xml.value().find("source=\"MissingControl\"") != std::string::npos &&
+        missing_xml.value().find("sourceControlId") == std::string::npos,
+        "the absent control must have a named state without an ID");
+    find_action(native_missing).items.at(1) = list_stream::ListValue::raw_atom("6");
+    expect(!form_stream::decode_document(native_missing, "StandardDefault"),
+        "a missing source outside the allocator range must be rejected");
+    auto added_target = make_xml("Default", "MissingControl");
+    added_target.insert(added_target.find("</ChildItems>"), "<Button id=\"2\" name=\"Added\"><Position/></Button>");
+    const auto added_document = source::parse_form_xml(added_target);
+    const auto added_wire = form_stream::encode_document(added_document.value());
+    expect(added_wire.ok() && find_action(added_wire.value()).items.at(1).atom == "3",
+        "a new control must not become the target of a missing source");
+    const auto compact_xml = R"XML(<Form id="1" name="CompactSource" ordinaryFormVersion="2.1"><ChildItems>
+      <CommandBar id="2" name="Tools"><Position/><Buttons><CommandBarButton type="Action" name="Close">
+        <StandardAction command="Close" context="Default" source="MissingControl"/>
+      </CommandBarButton></Buttons></CommandBar></ChildItems></Form>)XML";
+    const auto compact_document = source::parse_form_xml(compact_xml);
+    const auto compact_wire = form_stream::encode_document(compact_document.value());
+    expect(compact_wire.ok() && compact_wire.value().items.at(1).items.at(1).items.at(1).atom == "3",
+        "the form allocator must reserve the missing ID even when it exceeds all real objects");
+    expect(!source::parse_form_xml(make_xml("Form", "MissingControl")),
+        "missing source is only supported in the confirmed Default context");
     for (const auto context : {"Default", "Form", "CommandBar"}) {
         for (const auto source_name : {"Form", "AllSources", "Control"}) {
             const auto parsed = source::parse_form_xml(make_xml(context, source_name));

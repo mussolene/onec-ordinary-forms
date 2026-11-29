@@ -4189,8 +4189,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 find_control(id) == nullptr)
                                 invalid("StandardAction sourceControlId must be a positive int32 reference to an existing control");
                         } else {
-                            if (standard.source != StandardMenuActionSource::form && standard.source != StandardMenuActionSource::all_sources)
+                            if (standard.source == StandardMenuActionSource::missing_control) {
+                                if (standard.context != StandardMenuActionContext::default_context)
+                                    invalid("StandardAction MissingControl requires Default context");
+                            } else if (standard.source != StandardMenuActionSource::form && standard.source != StandardMenuActionSource::all_sources) {
                                 invalid("unknown StandardAction source");
+                            }
                             if (standard.source_control.id().value() != 0)
                                 invalid("StandardAction sourceControlId requires source Control");
                         }
