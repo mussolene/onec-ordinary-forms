@@ -141,6 +141,58 @@ constexpr std::array<ControlIdentity, control_kind_count> control_identities{{
     {ControlKind::active_x_control, "621e95f1-064f-11d4-9400-008048da11f9", "", all_versions, ClassificationStatus::windows_harness_required, ChildPolicy::forbidden},
 }};
 
+constexpr std::array panel_picture_style_layouts{
+    StorageRecordLayout{"4", 5}, StorageRecordLayout{"7", 8},
+    StorageRecordLayout{"8", 9}, StorageRecordLayout{"10", 11},
+};
+constexpr std::array control_picture_style_layouts{
+    StorageRecordLayout{"3", 3}, StorageRecordLayout{"4", 5}, StorageRecordLayout{"5", 6},
+    StorageRecordLayout{"6", 7}, StorageRecordLayout{"7", 8}, StorageRecordLayout{"8", 9},
+    StorageRecordLayout{"9", 10}, StorageRecordLayout{"10", 11},
+};
+constexpr std::array command_bar_layouts{StorageRecordLayout{"8", 12}, StorageRecordLayout{"9", 14}};
+constexpr std::array button_layouts{StorageRecordLayout{"10", 12}, StorageRecordLayout{"14", 0}};
+constexpr std::array picture_decoration_layouts{
+    StorageRecordLayout{"15", 11}, StorageRecordLayout{"18", 13},
+    StorageRecordLayout{"19", 14}, StorageRecordLayout{"20", 15},
+};
+constexpr std::array check_box_layouts{StorageRecordLayout{"6", 9}, StorageRecordLayout{"7", 9}};
+constexpr std::array choice_field_layouts{
+    StorageRecordLayout{"21", 39}, StorageRecordLayout{"30", 44},
+    StorageRecordLayout{"30", 45}, StorageRecordLayout{"31", 46},
+};
+constexpr std::array input_field_layouts{
+    StorageRecordLayout{"21", 39}, StorageRecordLayout{"30", 44}, StorageRecordLayout{"31", 46},
+};
+constexpr std::array usual_group_layouts{StorageRecordLayout{"7", 4}, StorageRecordLayout{"8", 5}};
+constexpr std::array gantt_chart_layouts{StorageRecordLayout{"19", 0}};
+constexpr std::array table_layouts{
+    StorageRecordLayout{"10", 24}, StorageRecordLayout{"11", 24}, StorageRecordLayout{"12", 25},
+    StorageRecordLayout{"14", 28}, StorageRecordLayout{"15", 28}, StorageRecordLayout{"19", 34},
+    StorageRecordLayout{"23", 39},
+};
+constexpr std::array spreadsheet_field_layouts{
+    StorageRecordLayout{"14", 29}, StorageRecordLayout{"16", 30}, StorageRecordLayout{"18", 33},
+};
+constexpr std::array label_layouts{StorageRecordLayout{"7", 14}, StorageRecordLayout{"11", 21}};
+
+constexpr std::array<std::span<const StorageRecordLayout>, control_kind_count> property_layouts_by_control = [] {
+    std::array<std::span<const StorageRecordLayout>, control_kind_count> layouts{};
+    layouts[static_cast<std::size_t>(ControlKind::command_bar)] = command_bar_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::button)] = button_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::picture_decoration)] = picture_decoration_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::check_box)] = check_box_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::choice_field)] = choice_field_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::radio_button)] = check_box_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::input_field)] = input_field_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::usual_group)] = usual_group_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::gantt_chart)] = gantt_chart_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::table)] = table_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::spreadsheet_document_field)] = spreadsheet_field_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::label_decoration)] = label_layouts;
+    return layouts;
+}();
+
 constexpr std::array<StandardPictureDescriptor, 294> standard_picture_catalog{{
     {"PictureLib.AccountingRegister", u8"РегистрБухгалтерии", "20175a6d-7510-46a8-9077-75a5d0d97802", 0},
     {"PictureLib.AccumulationRegister", u8"РегистрНакопления", "70f51581-87b6-41cb-a21b-c9dcdcc7fa93", 0},
@@ -2159,7 +2211,15 @@ struct Metamodel::Impl {
                 identity.version_mask,
                 identity.classification,
                 identity.child_policy,
+                identity.kind == ControlKind::chart || identity.kind == ControlKind::geographical_schema_field ? 4U : 3U,
+                identity.kind == ControlKind::active_x_control ? std::span<const StorageRecordLayout>{}
+                                                             : std::span<const StorageRecordLayout>{control_geometry_generations},
+                property_layouts_by_control[index],
             };
+            if (identity.kind == ControlKind::panel)
+                controls[index].picture_style_generations = panel_picture_style_layouts;
+            else if (identity.kind == ControlKind::picture_decoration || identity.kind == ControlKind::label_decoration)
+                controls[index].picture_style_generations = control_picture_style_layouts;
         }
         if (!std::ranges::all_of(help_name_seen, [](bool seen) { return seen; })) {
             throw std::logic_error("ordinary-form help catalog does not cover all controls");
@@ -2296,6 +2356,23 @@ struct Metamodel::Impl {
         button_properties.push_back(std::move(button_action_source));
 
         for (std::size_t index = 0; index < control_kind_count; ++index) {
+            const auto& control = controls[index];
+            for (auto& property : properties[index]) {
+                if ((!control.picture_style_generations.empty() && property.api_name == "Picture") ||
+                    (control.kind == ControlKind::panel && property.api_name == "PictureSize")) {
+                    property.storage_record = StorageRecordFamily::picture_style;
+                    property.storage_generations = control.picture_style_generations;
+                } else if (property.storage_codec == StorageCodec::control_base) {
+                    property.storage_record = StorageRecordFamily::common_control_base;
+                    property.storage_generations = common_control_base_generations;
+                } else if (property.storage_codec == StorageCodec::position_record && !control.geometry_generations.empty()) {
+                    property.storage_record = StorageRecordFamily::geometry;
+                    property.storage_generations = control.geometry_generations;
+                } else if (property.storage_codec == StorageCodec::control_info && !control.property_generations.empty()) {
+                    property.storage_record = StorageRecordFamily::control_properties;
+                    property.storage_generations = control.property_generations;
+                }
+            }
             sort_and_validate_order(properties[index], controls[index].public_name);
             sort_and_validate_order(events[index], controls[index].public_name);
         }

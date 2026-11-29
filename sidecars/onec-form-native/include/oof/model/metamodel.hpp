@@ -155,6 +155,26 @@ enum class StorageCodec : std::uint8_t {
     active_x_state,
 };
 
+struct StorageRecordLayout {
+    std::string_view version;
+    // Zero denotes a record whose size depends on its contents.
+    std::size_t arity;
+};
+
+enum class StorageRecordFamily : std::uint8_t {
+    none,
+    common_control_base,
+    control_properties,
+    geometry,
+    picture_style,
+};
+
+inline constexpr std::array common_control_base_generations{
+    StorageRecordLayout{"10", 13}, StorageRecordLayout{"13", 15}, StorageRecordLayout{"15", 17},
+    StorageRecordLayout{"16", 18}, StorageRecordLayout{"19", 21},
+};
+inline constexpr std::array control_geometry_generations{StorageRecordLayout{"8", 0}};
+
 enum class DefaultKind : std::uint8_t {
     unknown,
     none,
@@ -199,6 +219,10 @@ struct ControlDescriptor {
     VersionMask version_mask = VersionMask::none;
     ClassificationStatus classification = ClassificationStatus::corpus_xsd_correlated;
     ChildPolicy child_policy = ChildPolicy::forbidden;
+    std::size_t geometry_slot = 3;
+    std::span<const StorageRecordLayout> geometry_generations{};
+    std::span<const StorageRecordLayout> property_generations{};
+    std::span<const StorageRecordLayout> picture_style_generations{};
 };
 
 enum class FormExtensionStorageKind : std::uint8_t {
@@ -507,6 +531,8 @@ struct PropertyDescriptor {
     std::optional<FormExtensionKind> extension_kind{};
     bool designer_only = false;
     bool allows_undefined = false;
+    StorageRecordFamily storage_record = StorageRecordFamily::none;
+    std::span<const StorageRecordLayout> storage_generations{};
 };
 
 struct TableColumnEnumerationMember {

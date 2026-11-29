@@ -43,6 +43,30 @@ void test_descriptors() {
 
     const auto descriptors = control_descriptors();
     expect(descriptors.size() == 26, "metamodel must contain exactly 26 descriptors");
+    for (const auto& control : descriptors) {
+        if (control.kind == ControlKind::active_x_control) {
+            expect(control.geometry_generations.empty(), "ActiveX geometry must not imply a verified record generation");
+            continue;
+        }
+        expect(control.geometry_generations.data() == control_geometry_generations.data() &&
+            control.geometry_generations.size() == 1 && control.geometry_generations.front().version == "8",
+            "ordinary controls must share the typed geometry record descriptor");
+    }
+    const auto& panel = descriptor_for(ControlKind::panel);
+    const auto* panel_picture = find_property(ControlKind::panel, "Picture");
+    const auto* panel_scale = find_property(ControlKind::panel, "PictureSize");
+    expect(panel_picture && panel_scale && panel_picture->storage_record == StorageRecordFamily::picture_style &&
+        panel_scale->storage_record == StorageRecordFamily::picture_style &&
+        panel_picture->storage_generations.data() == panel.picture_style_generations.data() &&
+        panel_scale->storage_generations.data() == panel.picture_style_generations.data() &&
+        panel.picture_style_generations.size() == 4 && panel.picture_style_generations.back().version == "10",
+        "Panel picture and scale must share the containing style record generations");
+    for (const auto kind : {ControlKind::label_decoration, ControlKind::picture_decoration}) {
+        const auto* picture = find_property(kind, "Picture");
+        expect(picture && picture->storage_record == StorageRecordFamily::picture_style &&
+            picture->storage_generations.data() == descriptor_for(kind).picture_style_generations.data(),
+            "named control pictures must reference the owner's style record generations");
+    }
     for (const auto& [name, default_value] : std::array{
              std::pair{std::string_view{"Transparent"}, std::string_view{"false"}},
              std::pair{std::string_view{"AutoSeriesText"}, std::string_view{"true"}},
@@ -162,7 +186,9 @@ void test_descriptors() {
     const auto* group_enabled = find_property(ControlKind::usual_group, "Enabled");
     for (const auto name : {"Enabled", "ToolTip", "Font", "Transparent"}) {
         const auto* property = find_property(ControlKind::panel, name);
-        expect(property && property->storage_codec == StorageCodec::control_base,
+        expect(property && property->storage_codec == StorageCodec::control_base &&
+                   property->storage_record == StorageRecordFamily::common_control_base &&
+                   property->storage_generations.data() == common_control_base_generations.data(),
             std::string("Panel common property must have a base codec: ") + name);
     }
     const auto* scroll_page_mode = find_property(ControlKind::panel, "ScrollPageMode");

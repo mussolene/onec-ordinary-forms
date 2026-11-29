@@ -20453,13 +20453,32 @@ void test_owned_panel_common_properties_and_page_event() {
                 target->properties().set_explicit(model::PropertyId::from_name("PanelPictureLocation"), model::EnumerationValue{"PanelPictureLocation", locations[index % locations.size()]});
                 const auto stream = form_stream::encode_document(variant);
                 expect(stream.ok(), "Panel picture properties must encode");
-                const auto round_trip = form_stream::decode_document(stream.value(), "PanelPicture");
+                auto legacy = stream.value();
+                auto* legacy_panel = find_record_with_guid(legacy, model::metamodel::descriptor_for(model::ControlKind::panel).guid);
+                expect(legacy_panel != nullptr, "Panel picture fixture must have a Panel record");
+                auto& owner_fields = legacy_panel->items.at(2).items.at(1).items;
+                std::size_t style_index = 2;
+                for (std::size_t edge = 0; edge < 6; ++edge) style_index += 1 + std::stoul(owner_fields.at(style_index).atom);
+                auto& style = owner_fields.at(style_index).items;
+                const auto generation = std::array{4U, 7U, 8U}[index % 3];
+                style[0] = list_stream::ListValue::raw_atom(std::to_string(generation));
+                style.resize(generation + 1);
+                if (generation == 4) {
+                    for (const auto slot : {2U, 3U, 4U}) {
+                        style[slot].items[0] = list_stream::ListValue::raw_atom("3");
+                        style[slot].items.pop_back();
+                    }
+                }
+                const auto round_trip = form_stream::decode_document(legacy, "PanelPicture");
                 expect(round_trip.ok() && round_trip.value().reconstruction_complete(), "Panel picture properties must decode completely");
                 const model::OrdinaryFormDocument::ObjectKey owner{model::ObjectCategory::control, model::ObjectId{2}};
                 expect(round_trip.value().get_prop_val(owner, model::PropertyId::from_name("PictureSize")).value == model::PropertyValue{model::EnumerationValue{"PictureSize", sizes[index % sizes.size()]}}, "Panel PictureSize must survive");
                 expect(round_trip.value().get_prop_val(owner, model::PropertyId::from_name("PanelPictureLocation")).value == model::PropertyValue{model::EnumerationValue{"PanelPictureLocation", locations[index % locations.size()]}}, "Panel picture location must survive");
                 const auto* picture = round_trip.value().find_control(model::ObjectId{2})->properties().find(model::PropertyId::from_name("Picture"));
                 expect((picture != nullptr) == (index % 2 == 0), "Panel picture presence must survive");
+                const auto rebuilt = form_stream::encode_document(round_trip.value());
+                expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(stream.value()),
+                    "legacy Panel picture, size and location must rebuild in the current generation");
             }
         }
         expect(found->events.size() == (nondefault ? 1U : 0U), "Panel event count must round-trip");

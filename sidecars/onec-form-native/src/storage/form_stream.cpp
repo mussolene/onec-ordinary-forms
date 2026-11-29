@@ -1584,18 +1584,22 @@ void normalize_common_base_value_encodings(LV& base, std::string_view path) {
     }
 }
 
-struct RecordLayout {
-    std::string_view version;
-    std::size_t arity;
-};
+using RecordLayout = model::metamodel::StorageRecordLayout;
 
-constexpr std::array common_base_layouts{
-    RecordLayout{"10", 13},
-    RecordLayout{"13", 15},
-    RecordLayout{"15", 17},
-    RecordLayout{"16", 18},
-    RecordLayout{"19", 21},
-};
+std::string_view read_control_property_generation(const LV& properties, std::size_t version_slot,
+    const model::metamodel::ControlDescriptor& control, std::string_view path) {
+    const auto layouts = control.property_generations;
+    const auto version_path = child_path(path, version_slot);
+    const auto version = raw_atom(at(properties, version_slot, path), version_path);
+    const auto first = std::ranges::find(layouts, version, &RecordLayout::version);
+    if (first == layouts.end())
+        fail("OOF1106", version_path, "supported property record generation", version,
+            std::string(control.public_name) + " properties version is unsupported");
+    if (std::ranges::none_of(layouts, [&](const auto& layout) {
+            return layout.version == version && (layout.arity == 0 || layout.arity == properties.items.size());
+        })) require_arity(properties, first->arity, path);
+    return first->version;
+}
 
 enum class CommonControlBaseStatePolicy {
     preserve,
@@ -1628,7 +1632,8 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
     require_list(base, path);
     if (base.items.empty()) require_arity(base, 21, path);
     const auto version = raw_atom(base.items[0], child_path(path, 0));
-    const bool current_version = version == "19";
+    const auto& common_base_layouts = model::metamodel::common_control_base_generations;
+    const bool current_version = version == common_base_layouts.back().version;
     const auto layout = std::ranges::find(common_base_layouts, version, &RecordLayout::version);
     if (layout == common_base_layouts.end())
         fail("OOF1106", child_path(path, 0), "supported common-base version 10, 13, 15, 16, or 19", version,
@@ -2863,7 +2868,7 @@ DecodedGeometry decode_geometry(
         fail("OOF1102", std::string(path), "geometry prefix, six counts, and five tail values", describe(geometry),
             "Geometry record is too short");
     }
-    require_raw_constant(at(geometry, 0, path), "8", child_path(path, 0));
+    require_raw_constant(at(geometry, 0, path), model::metamodel::control_geometry_generations.front().version, child_path(path, 0));
     const auto left = integer_atom<std::int32_t>(geometry.items[1], child_path(path, 1));
     const auto top = integer_atom<std::int32_t>(geometry.items[2], child_path(path, 2));
     const auto right = integer_atom<std::int32_t>(geometry.items[3], child_path(path, 3));
@@ -3467,37 +3472,39 @@ DecodedOwnerPages decode_owner_pages(
         decoded_panel.properties.set_explicit(model::PropertyId::from_name("UseOnlyVisibleArea"), false);
     const auto picture_path = child_path(child_path(path, 1), incoming_end);
     auto& picture_wrapper = normalized.items[2];
-    if (!panel) {
-        const auto generation = picture_style_version(picture_wrapper);
-        if (generation == 4 || generation == 7) {
-            auto default_style = canonical_style_record(generation);
-            default_style.items[1] = expected.items[1].items[2].items[1];
+    if (panel) {
+        const auto styles = model::metamodel::find_property(model::ControlKind::panel, "Picture")->storage_generations;
+        const auto version = raw_atom(at(picture_wrapper, 0, picture_path), child_path(picture_path, 0));
+        const auto layout = std::ranges::find(styles, version, &model::metamodel::StorageRecordLayout::version);
+        if (layout == styles.end()) fail("OOF1106", child_path(picture_path, 0), "supported Panel Picture generation", version,
+            "Panel Picture generation is unsupported");
+        require_arity(picture_wrapper, layout->arity, picture_path);
+        if (layout->version != styles.back().version) {
+            auto legacy_style = normalize_empty_picture_style(picture_wrapper);
+            auto current_style = expected.items[1].items[2];
+            // The saved picture and scale remain properties of the same Panel.
+            for (std::size_t slot = 3; slot < legacy_style.items.size(); ++slot) {
+                const auto& field = slot <= 4 ? legacy_style.items[slot] : picture_wrapper.items[slot];
+                require_exact(field, current_style.items[slot], child_path(picture_path, slot),
+                    "Legacy Panel Picture contains unsupported settings");
+            }
+            current_style.items[1] = std::move(legacy_style.items[1]);
+            current_style.items[2] = std::move(legacy_style.items[2]);
+            picture_wrapper = std::move(current_style);
+        }
+    } else {
+        const auto picture_generation = picture_style_version(picture_wrapper);
+        const auto& current_style = expected.items[1].items[2];
+        if (picture_generation == 4 || picture_generation == 7) {
+            auto default_style = canonical_style_record(picture_generation);
+            default_style.items[1] = current_style.items[1];
             require_exact(normalize_empty_picture_style(picture_wrapper), default_style, picture_path,
                 "Legacy root owner style contains unsupported settings");
-            picture_wrapper = expected.items[1].items[2];
-        }
-    }
-    if (picture_wrapper.is_list && picture_wrapper.items.size() == 9) {
-        if (panel) require_raw_constant(picture_wrapper.items[0], "8", child_path(picture_path, 0));
-        const bool version8 = !picture_wrapper.items[0].is_list &&
-            picture_wrapper.items[0].atom_kind == LV::AtomKind::raw && picture_wrapper.items[0].atom == "8";
-        if (version8) {
-            const auto& current_picture = expected.items[1].items[2];
-            bool canonical_fields = true;
-            for (std::size_t slot = 1; slot < 9; ++slot) {
-                if (!same_list_value(picture_wrapper.items[slot], current_picture.items[slot])) {
-                    if (panel)
-                        fail("OOF1114", child_path(picture_path, slot), "canonical Panel Picture version 8 field",
-                            "unverified legacy field", "Panel Picture version 8 field is unsupported");
-                    canonical_fields = false;
-                }
-            }
-            if (canonical_fields) {
-                // Designer 8.5 preserves the nine legacy fields and appends two zero constructor fields.
-                picture_wrapper.items[0] = raw("10");
-                picture_wrapper.items.push_back(raw("0"));
-                picture_wrapper.items.push_back(raw("0"));
-            }
+            picture_wrapper = current_style;
+        } else if (picture_generation == 8 && picture_wrapper.items.size() == 9 &&
+            std::equal(picture_wrapper.items.begin() + 1, picture_wrapper.items.end(),
+                current_style.items.begin() + 1, same_list_value)) {
+            picture_wrapper = current_style;
         }
     }
     if (panel) {
@@ -4622,9 +4629,9 @@ constexpr std::string_view table_value_list_editor_type_guid = "83a29520-06e8-43
 void read_input_field_payload(LV& payload, std::string_view path) {
     require_list(payload, path);
     const auto source_arity = payload.items.size();
-    const bool legacy21 = source_arity == 39 && raw_atom(payload.items[1], child_path(path, 1)) == "21";
-    const bool legacy30 = source_arity == 44 && raw_atom(payload.items[1], child_path(path, 1)) == "30";
-    if (legacy21 || legacy30) {
+    const auto& input = model::metamodel::descriptor_for(model::ControlKind::input_field);
+    const auto version = read_control_property_generation(payload, 1, input, path);
+    if (version != input.property_generations.back().version) {
         const auto prototype = canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0];
         payload.items[1] = prototype.items[1];
         for (const auto slot : {28U, 29U}) {
@@ -5004,22 +5011,10 @@ LV canonical_table_properties() {
     return properties;
 }
 
-constexpr std::array table_properties_layouts{
-    RecordLayout{"10", 24}, RecordLayout{"11", 24}, RecordLayout{"12", 25},
-    RecordLayout{"14", 28}, RecordLayout{"15", 28}, RecordLayout{"19", 34},
-    RecordLayout{"23", 39},
-};
-
 std::optional<LV> upgrade_table_properties(const LV& properties, std::string_view path) {
-    require_list(properties, path);
-    if (properties.items.empty()) require_arity(properties, 39, path);
-    const auto version = raw_atom(properties.items[0], child_path(path, 0));
-    const auto layout = std::ranges::find(table_properties_layouts, version, &RecordLayout::version);
-    if (layout == table_properties_layouts.end())
-        fail("OOF1106", child_path(path, 0), "supported Table properties generation", version,
-            "Table properties version is unsupported");
-    require_arity(properties, layout->arity, path);
-    if (version == "23") return std::nullopt;
+    const auto& table = model::metamodel::descriptor_for(model::ControlKind::table);
+    const auto version = read_control_property_generation(properties, 0, table, path);
+    if (version == table.property_generations.back().version) return std::nullopt;
     auto current = canonical_table_properties();
     // Before the line-visibility fields were stored, both lines defaulted to false.
     current.items[34] = raw("2");
@@ -6755,8 +6750,8 @@ LV encode_owned_chart(const std::optional<model::ChartPayload>& stored_chart,
 }
 
 std::size_t control_geometry_slot(std::string_view guid) {
-    return guid == model::metamodel::descriptor_for(model::ControlKind::chart).guid ||
-        guid == model::metamodel::descriptor_for(model::ControlKind::geographical_schema_field).guid ? 4 : 3;
+    const auto* control = model::metamodel::find_by_guid(guid);
+    return control ? control->geometry_slot : 3;
 }
 
 LV canonical_graphical_schema_field_info() {
@@ -7304,7 +7299,7 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     const std::string info_path = child_path(path, 2);
     require_list(info, info_path);
     if (info.items.size() < 33) fail("OOF1103", info_path, "at least 33 Gantt info fields", describe(info), "Gantt info record is truncated");
-    require_raw_constant(info.items[0], "19", child_path(info_path, 0));
+    (void)read_control_property_generation(info, 0, descriptor, info_path);
     const auto interval_count = integer_atom<std::uint32_t>(info.items[4], child_path(info_path, 4));
     const auto points = decode_gantt_dimensions(info.items[2], true, child_path(info_path, 2));
     const auto series = decode_gantt_dimensions(info.items[3], false, child_path(info_path, 3));
@@ -7459,14 +7454,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     require_raw_constant(info.items[0], "2", child_path(info_path, 0));
     const auto properties_path = child_path(info_path, 1);
     const auto& source_properties = info.items[1];
-    require_list(source_properties, properties_path);
-    if (source_properties.items.size() < 2) require_arity(source_properties, 14, properties_path);
-    const auto properties_version = raw_atom(source_properties.items[1], child_path(properties_path, 1));
-    if (properties_version == "8") require_arity(source_properties, 12, properties_path);
-    else {
-        require_arity(source_properties, 14, properties_path);
-        require_raw_constant(source_properties.items[1], "9", child_path(properties_path, 1));
-    }
+    const auto properties_version = read_control_property_generation(source_properties, 1, descriptor, properties_path);
     model::Form empty_form;
     empty_form.id = model::ObjectId{1};
     empty_form.name = "CommandBarDefault";
@@ -7604,11 +7592,7 @@ DecodedControl decode_usual_group(const LV& record, std::string_view path, const
     require_raw_constant(info.items[0], "0", child_path(info_path, 0));
     const auto& properties = info.items[1];
     const auto properties_path = child_path(info_path, 1);
-    const bool legacy_v7 = properties.is_list && properties.items.size() == 4 &&
-        !properties.items[1].is_list && properties.items[1].atom_kind == LV::AtomKind::raw &&
-        properties.items[1].atom == "7";
-    require_arity(properties, legacy_v7 ? 4 : 5, properties_path);
-    require_raw_constant(properties.items[1], legacy_v7 ? "7" : "8", child_path(properties_path, 1));
+    const bool legacy_v7 = read_control_property_generation(properties, 1, descriptor, properties_path) == "7";
     auto base = properties.items[0];
     const auto base_path = child_path(properties_path, 0);
     read_common_control_base(base, base_path, [&] {
@@ -7687,7 +7671,7 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
         fail("OOF1102", properties_path, "Button properties including MenuMode", describe(properties),
             "Button property record is too short");
     }
-    if (properties.items.size() == 12 && raw_atom(properties.items[1], child_path(properties_path, 1)) == "10") {
+    if (read_control_property_generation(properties, 1, descriptor, properties_path) == "10") {
         require_raw_constant(properties.items[11], "0", child_path(properties_path, 11));
         const auto prototype = canonical_button_properties(true, std::string{}, 1, 1, 0, 0, 0, false,
             std::string{}, {}, {}, {}, {}, {});
@@ -7903,20 +7887,14 @@ DecodedControl decode_picture_decoration(
     require_raw_constant(info.items[0], "1", child_path(info_path, 0));
     auto picture_properties = info.items[1];
     const std::string properties_path = child_path(info_path, 1);
-    const auto properties_generation = raw_atom(at(picture_properties, 1, properties_path), child_path(properties_path, 1));
-    if (properties_generation == "15" || properties_generation == "18" || properties_generation == "19") {
-        require_arity(picture_properties,
-            properties_generation == "15" ? 11 : properties_generation == "18" ? 13 : 14,
-            properties_path);
+    const auto properties_generation = read_control_property_generation(picture_properties, 1, descriptor, properties_path);
+    if (properties_generation != descriptor.property_generations.back().version) {
         auto current = canonical_picture_properties(true);
         std::copy(picture_properties.items.begin(), picture_properties.items.end(), current.items.begin());
         current.items[1] = raw("20");
         if (properties_generation == "15" || properties_generation == "18")
             current.items[13] = raw("0");
         picture_properties = std::move(current);
-    } else {
-        require_raw_constant(picture_properties.items[1], "20", child_path(properties_path, 1));
-        require_arity(picture_properties, 15, properties_path);
     }
     if (properties_generation == "15") {
         auto& direct_picture = picture_properties.items[4];
@@ -7931,10 +7909,13 @@ DecodedControl decode_picture_decoration(
     }
     const auto& old_style = picture_properties.items[4];
     const auto style_path = child_path(properties_path, 4);
-    const auto generation = picture_style_version(old_style);
-    if (!generation) fail("OOF1106", style_path, "picture style generation 3 through 10", {}, "Unsupported picture style generation");
-    require_arity(old_style, generation == 3 ? 3 : generation + 1, style_path);
-    if (generation != 10) {
+    const auto style_version = raw_atom(at(old_style, 0, style_path), child_path(style_path, 0));
+    const auto styles = descriptor.picture_style_generations;
+    const auto style_layout = std::ranges::find(styles, style_version, &RecordLayout::version);
+    if (style_layout == styles.end()) fail("OOF1106", style_path, "picture style generation 3 through 10", style_version,
+        "Unsupported picture style generation");
+    require_arity(old_style, style_layout->arity, style_path);
+    if (style_version != styles.back().version) {
         auto current_style = canonical_picture_properties(true).items[4];
         std::copy(old_style.items.begin() + 1, old_style.items.end(), current_style.items.begin() + 1);
         for (const auto slot : {2U, 3U, 4U})
@@ -8155,9 +8136,7 @@ DecodedControl decode_radio_button(
     require_arity(control_info, 6, control_info_path);
     const auto& properties = control_info.items[0];
     const auto properties_path = child_path(control_info_path, 0);
-    require_arity(properties, 9, properties_path);
-    if (raw_atom(properties.items[1], child_path(properties_path, 1)) != "6")
-        require_raw_constant(properties.items[1], "7", child_path(properties_path, 1));
+    (void)read_control_property_generation(properties, 1, descriptor, properties_path);
     auto base_properties = properties.items[0];
     const auto base_path = child_path(properties_path, 0);
     read_common_control_base(base_properties, base_path, [] {
@@ -8447,30 +8426,16 @@ DecodedControl decode_html_document_field(
     return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {}, std::move(named_events)};
 }
 
-constexpr std::array label_properties_layouts{
-    RecordLayout{"7", 14}, RecordLayout{"11", 21},
-};
-
-constexpr std::array label_picture_layouts{
-    RecordLayout{"3", 3}, RecordLayout{"4", 5}, RecordLayout{"5", 6}, RecordLayout{"6", 7},
-    RecordLayout{"7", 8}, RecordLayout{"8", 9}, RecordLayout{"9", 10}, RecordLayout{"10", 11},
-};
-
 std::optional<LV> upgrade_label_properties(const LV& properties, std::string_view path) {
-    require_list(properties, path);
-    if (properties.items.size() < 2) require_arity(properties, 21, path);
-    const auto version = raw_atom(properties.items[1], child_path(path, 1));
-    const auto layout = std::ranges::find(label_properties_layouts, version, &RecordLayout::version);
-    if (layout == label_properties_layouts.end())
-        fail("OOF1106", child_path(path, 1), "LabelDecoration properties generation 7 or 11", version,
-            "LabelDecoration properties version is unsupported");
-    require_arity(properties, layout->arity, path);
+    const auto& label = model::metamodel::descriptor_for(model::ControlKind::label_decoration);
+    const auto version = read_control_property_generation(properties, 1, label, path);
 
     const auto& picture = properties.items[12];
     const auto picture_path = child_path(path, 12);
     require_list(picture, picture_path);
     if (picture.items.empty()) require_arity(picture, 11, picture_path);
     const auto picture_version = raw_atom(picture.items[0], child_path(picture_path, 0));
+    const auto label_picture_layouts = label.picture_style_generations;
     const auto picture_layout = std::ranges::find(label_picture_layouts, picture_version, &RecordLayout::version);
     if (picture_layout == label_picture_layouts.end())
         fail("OOF1106", child_path(picture_path, 0), "LabelDecoration picture generation 3 through 10", picture_version,
@@ -10997,9 +10962,7 @@ DecodedControl decode_check_box(
     require_arity(info_payload, 7, payload_path);
     const auto& properties = info_payload.items[0];
     const auto properties_path = child_path(payload_path, 0);
-    require_arity(properties, 9, properties_path);
-    if (raw_atom(properties.items[1], child_path(properties_path, 1)) != "6")
-        require_raw_constant(properties.items[1], "7", child_path(properties_path, 1));
+    (void)read_control_property_generation(properties, 1, descriptor, properties_path);
     auto base_properties = properties.items[0];
     const auto base_path = child_path(properties_path, 0);
     read_common_control_base(base_properties, base_path, [&] {
@@ -11111,19 +11074,15 @@ DecodedControl decode_choice_field(
     require_raw_constant(info.items[0], "2", child_path(info_path, 0));
     auto& info_properties = info.items[1];
     const auto info_properties_path = child_path(info_path, 1);
-    const bool legacy_v21 = info_properties.is_list && info_properties.items.size() == 39 &&
-        !info_properties.items[1].is_list && info_properties.items[1].atom_kind == LV::AtomKind::raw &&
-        info_properties.items[1].atom == "21";
+    const auto version = read_control_property_generation(info_properties, 1, descriptor, info_properties_path);
+    const bool legacy_v21 = version == "21";
     if (legacy_v21) {
         const auto current = canonical_choice_field_info(true, std::string{}, {}).items[1];
         info_properties.items[1] = raw("31");
         info_properties.items.insert(info_properties.items.end(), current.items.begin() + 39,
             current.items.end());
     }
-    const bool legacy_v30 = info_properties.is_list &&
-        (info_properties.items.size() == 44 || info_properties.items.size() == 45) &&
-        !info_properties.items[1].is_list && info_properties.items[1].atom_kind == LV::AtomKind::raw &&
-        info_properties.items[1].atom == "30";
+    const bool legacy_v30 = version == "30";
     if (legacy_v30) {
         if (linked_attribute == nullptr || !linked_attribute->type)
             fail("OOF1122", info_properties_path, "bound ChoiceField with empty or String TypeDomain", {},
@@ -12107,14 +12066,12 @@ DecodedControl decode_spreadsheet_document_field(
     const auto& info = record.items[2];
     const auto info_path = child_path(path, 2);
     const auto serialization_version = integer_atom<std::uint32_t>(at(info, 0, info_path), child_path(info_path, 0));
-    switch (serialization_version) {
-        case 14: require_arity(info, 29, info_path); break;
-        case 16: require_arity(info, 30, info_path); break;
-        case 18: require_arity(info, 33, info_path); break;
-        default:
-            fail("OOF1106", child_path(info_path, 0), "14, 16 or 18", std::to_string(serialization_version),
-                "Версия сериализации SpreadsheetDocumentField не поддерживается");
-    }
+    const auto supported_layouts = descriptor.property_generations;
+    const auto layout = std::ranges::find(supported_layouts, std::to_string(serialization_version), &RecordLayout::version);
+    if (layout == supported_layouts.end())
+        fail("OOF1106", child_path(info_path, 0), "14, 16 or 18", std::to_string(serialization_version),
+            "SpreadsheetDocumentField serialization generation is unsupported");
+    require_arity(info, layout->arity, info_path);
     LV document_info = at(info, 11, info_path);
     const auto document_path = child_path(info_path, 11);
     require_list(document_info, document_path);
