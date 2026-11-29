@@ -533,6 +533,7 @@ struct PropertyDescriptor {
     bool allows_undefined = false;
     StorageRecordFamily storage_record = StorageRecordFamily::none;
     std::span<const StorageRecordLayout> storage_generations{};
+    std::optional<std::uint32_t> authoring_id{};
 };
 
 struct TableColumnEnumerationMember {

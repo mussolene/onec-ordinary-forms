@@ -1847,6 +1847,8 @@ void append_palette_properties(
             append_attribute(output, "surface", "panelPlacement");
         if (property.designer_only)
             append_attribute(output, "designerOnly", "true");
+        if (property.authoring_id)
+            append_attribute(output, "authoringId", std::to_string(*property.authoring_id));
         if (property.extension_kind) {
             const auto extension = std::ranges::find(model::metamodel::form_extensions, *property.extension_kind,
                 &model::metamodel::FormExtensionDescriptor::kind);

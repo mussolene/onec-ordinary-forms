@@ -184,7 +184,8 @@ def compile_commands(source, output):
             for prop in descriptor.iter('Property'):
                 kind = scalar_codecs.get(prop.get('valueCodec'))
                 key = prop.get('name')
-                aliases[key] = prop.get('apiName') or key
+                authoring_id = prop.get('authoringId')
+                aliases[key] = '@Author:' + authoring_id if authoring_id is not None else (prop.get('apiName') or key)
                 if kind:
                     names[key] = kind
                 if prop.get('valueCodec') == 'enumeration':

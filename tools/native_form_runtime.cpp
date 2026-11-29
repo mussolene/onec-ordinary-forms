@@ -230,49 +230,99 @@ bool same_attribute_id(const NativeAttributeId& left, const NativeAttributeId& r
 }
 }
 
-extern "C" void native_read_authoring_root(void* persisted) {
-    auto persist_table = *static_cast<void***>(persisted);
-    auto form = static_cast<char*>(persisted) + reinterpret_cast<std::intptr_t>(persist_table[-2]);
-    auto form_table = *reinterpret_cast<void***>(form);
-    static constexpr NativeGuid properties_iid{0x888744e7, 0xb616, 0x11d4, {0x94, 0x36, 0, 0x40, 0x95, 0xe1, 0x2f, 0xc7}};
+namespace {
+struct NativeAuthoringRoot {
     struct Properties {
         void* object = nullptr;
         ~Properties() {
             if (object) reinterpret_cast<std::uintptr_t(*)(void*)>((*static_cast<void***>(object))[2])(object);
         }
     } properties;
-    const auto query = reinterpret_cast<std::uintptr_t(*)(void*, const NativeGuid*, void**)>(form_table[0]);
-    if (query(form, &properties_iid, &properties.object) || !properties.object) native_failure();
-    auto table = *static_cast<void***>(properties.object);
-    Dl_info frame{};
-    if (!dladdr(table[4], &frame) || !frame.dli_fbase ||
-        reinterpret_cast<std::uintptr_t>(table[4]) - reinterpret_cast<std::uintptr_t>(frame.dli_fbase) != 0x286be60 ||
-        reinterpret_cast<std::uintptr_t>(properties.object) - reinterpret_cast<std::uintptr_t>(form) != 0x78) native_failure();
+    void** table = nullptr;
+    int before = 0, total = 0;
 
-    const auto count = reinterpret_cast<int(*)(void*)>(table[4]);
-    const int before = count(properties.object);
-    if (before == 0) {
-        // Открытие редактора вызывает этот метод для заполнения списка авторских свойств CustomForm.
-        auto initialize = static_cast<char*>(frame.dli_fbase) + 0x2864f30;
-        native_trace_function("CustomForm.InitializeAuthoringProperties", initialize);
-        reinterpret_cast<void(*)(void*)>(initialize)(form);
+    explicit NativeAuthoringRoot(void* persisted) {
+        auto persist_table = *static_cast<void***>(persisted);
+        auto form = static_cast<char*>(persisted) + reinterpret_cast<std::intptr_t>(persist_table[-2]);
+        auto form_table = *reinterpret_cast<void***>(form);
+        static constexpr NativeGuid properties_iid{0x888744e7, 0xb616, 0x11d4, {0x94, 0x36, 0, 0x40, 0x95, 0xe1, 0x2f, 0xc7}};
+        const auto query = reinterpret_cast<std::uintptr_t(*)(void*, const NativeGuid*, void**)>(form_table[0]);
+        if (query(form, &properties_iid, &properties.object) || !properties.object) native_failure();
+        table = *static_cast<void***>(properties.object);
+        Dl_info frame{};
+        if (!dladdr(table[4], &frame) || !frame.dli_fbase ||
+            reinterpret_cast<std::uintptr_t>(table[4]) - reinterpret_cast<std::uintptr_t>(frame.dli_fbase) != 0x286be60 ||
+            reinterpret_cast<std::uintptr_t>(properties.object) - reinterpret_cast<std::uintptr_t>(form) != 0x78) native_failure();
+
+        const auto count = reinterpret_cast<int(*)(void*)>(table[4]);
+        before = count(properties.object);
+        if (before == 0) {
+            // Открытие редактора вызывает этот метод для заполнения списка авторских свойств CustomForm.
+            auto initialize = static_cast<char*>(frame.dli_fbase) + 0x2864f30;
+            native_trace_function("CustomForm.InitializeAuthoringProperties", initialize);
+            reinterpret_cast<void(*)(void*)>(initialize)(form);
+        }
+        total = count(properties.object);
+        if (total <= 0 || total > 2000) native_failure();
     }
-    const int total = count(properties.object);
-    if (total <= 0 || total > 2000) native_failure();
-    const auto get_id = reinterpret_cast<std::int64_t(*)(void*, int)>(table[5]);
-    const auto get_descriptor = reinterpret_cast<void(*)(void*, std::int64_t, void*)>(table[6]);
-    const auto get_value = reinterpret_cast<void(*)(void*, std::int64_t, void*)>(table[10]);
+
+    NativeAuthoringRoot(const NativeAuthoringRoot&) = delete;
+    NativeAuthoringRoot& operator=(const NativeAuthoringRoot&) = delete;
+
+    std::int64_t id_at(int ordinal) const {
+        return reinterpret_cast<std::int64_t(*)(void*, int)>(table[5])(properties.object, ordinal);
+    }
+
+    void get(std::int64_t id, NativeAuthoringValue& value) const {
+        const auto getter = reinterpret_cast<void(*)(void*, std::int64_t, void*)>(table[10]);
+        native_trace_function("IProperties.GetPropVal", table[10]);
+        getter(properties.object, id, value.storage.data());
+    }
+};
+}
+
+extern "C" void native_read_authoring_root(void* persisted) {
+    const NativeAuthoringRoot root(persisted);
+    const auto get_descriptor = reinterpret_cast<void(*)(void*, std::int64_t, void*)>(root.table[6]);
     const auto text_size = native_symbol<std::size_t(*)(const void*)>("_ZNK3ale11BasicStringIDsLm0ELm0ESaE4sizeEv");
     int named = 0;
-    for (int ordinal = 0; ordinal < total; ++ordinal) {
-        const auto id = get_id(properties.object, ordinal);
+    for (int ordinal = 0; ordinal < root.total; ++ordinal) {
+        const auto id = root.id_at(ordinal);
         NativeAuthoringProperty descriptor;
-        get_descriptor(properties.object, id, descriptor.storage.data());
+        get_descriptor(root.properties.object, id, descriptor.storage.data());
         NativeAuthoringValue value;
-        get_value(properties.object, id, value.storage.data());
+        root.get(id, value);
         if (text_size(descriptor.storage.data()) || text_size(descriptor.storage.data() + 0x18)) ++named;
     }
-    std::fprintf(stderr, "OOF_NATIVE_AUTHORING_ROOT before=%d read=%d named=%d\n", before, total, named);
+    std::fprintf(stderr, "OOF_NATIVE_AUTHORING_ROOT before=%d read=%d named=%d\n", root.before, root.total, named);
+}
+
+extern "C" void native_form_authoring_property(void* persisted, const std::uint16_t* key, const void* expected, int edit) {
+    if (!*key) native_failure();
+    std::int64_t id = 0;
+    for (; *key; ++key) {
+        if (*key < '0' || *key > '9' || id > INT32_MAX / 10) native_failure();
+        id = id * 10 + (*key - '0');
+    }
+    if (id > INT32_MAX) native_failure();
+    const NativeAuthoringRoot root(persisted);
+    int ordinal = 0;
+    while (ordinal < root.total && root.id_at(ordinal) != id) ++ordinal;
+    if (ordinal == root.total) native_failure();
+    if (edit) {
+        native_trace_function("IProperties.SetPropVal", root.table[11]);
+        reinterpret_cast<void(*)(void*, std::int64_t, const void*)>(root.table[11])(root.properties.object, id, expected);
+    }
+    NativeAuthoringValue actual;
+    root.get(id, actual);
+    const auto equal = native_symbol<bool(*)(const void*, const void*)>("_ZNK4core5Value8equalsToERKNS_12GenericValueE");
+    if (!equal(actual.storage.data(), expected)) {
+        std::fprintf(stderr, "OOF_NATIVE_AUTHORING_PROPERTY mismatch id=%lld mode=%s\n",
+            static_cast<long long>(id), edit ? "build" : "cold");
+        native_failure();
+    }
+    std::fprintf(stderr, "OOF_NATIVE_AUTHORING_PROPERTY verified id=%lld mode=%s\n",
+        static_cast<long long>(id), edit ? "build" : "cold");
 }
 
 // Авторские методы IForm из закреплённого frame.so 8.5.1.1343.

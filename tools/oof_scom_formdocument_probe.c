@@ -12,6 +12,7 @@ extern int native_try(void (*)(void *),void *);
 extern void native_form_attributes(FILE *,void *,void *,int);
 extern void native_form_type_value(FILE *,void *);
 extern void native_read_authoring_root(void *);
+extern void native_form_authoring_property(void *,const uint16_t *,const void *,int);
 extern void native_trace_function(const char *,const void *);
 extern int native_context_find(void *,const uint16_t *,int);
 
@@ -648,6 +649,19 @@ static void build_native_xml(void *self,int edit){
         long rect[4];
         for(uint32_t q=0;q<np;q++){
             uint16_t *key=command_text(f);
+            static const uint16_t authoring_prefix[]={'@','A','u','t','h','o','r',':'};
+            unsigned authoring=0;
+            while(authoring<sizeof authoring_prefix/sizeof *authoring_prefix && key[authoring]==authoring_prefix[authoring])authoring++;
+            if(authoring==sizeof authoring_prefix/sizeof *authoring_prefix){
+                if(r!=0)native_failure();
+                _Alignas(16) unsigned char value[32];
+                read_native_value(f,value,0,0);
+                native_form_authoring_property(self,key+authoring,value,edit);
+                destroy(value);
+                free(key);
+                properties++;
+                continue;
+            }
             static const uint16_t event_prefix[]={'@','E','v','e','n','t',':',0};
             unsigned prefix=0;
             while(key[prefix]&&event_prefix[prefix]&&key[prefix]==event_prefix[prefix])prefix++;
