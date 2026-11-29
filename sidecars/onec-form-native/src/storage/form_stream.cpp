@@ -6243,6 +6243,21 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 fail("OOF1114", std::string(path), "unique submenu IDs and order 0, 1, or 2", std::to_string(submenu_id), "Menu order footer is invalid");
         }
     }
+    const bool has_root = groups.contains(menu_group_key(root_marker, root_group_id));
+    if (command_bar_id.value() != 0 && default_item_id == 0 && root_marker != command_bar_root_marker &&
+        actions.empty() && groups.size() == (has_root ? 2U : 1U)) {
+        const auto detached = groups.find(menu_group_key(command_bar_root_marker, root_group_id));
+        if (detached != groups.end()) {
+            const auto& group = detached->second->items;
+            if (group.size() == 6 && same_list_value(group[3], raw("0")) && same_list_value(group[4], raw("0")) &&
+                (same_list_value(group[5], parse_constant("{0,0,{0}}")) ||
+                 same_list_value(group[5], parse_constant("{-1,0,{0}}")))) {
+                // The detached empty group is retained separately when Designer creates the actual empty root.
+                if (!has_root) return {};
+                groups.erase(detached);
+            }
+        }
+    }
     DecodedMenu decoded;
     std::vector<std::string> current_names;
     std::unordered_set<std::string> consumed_groups;
@@ -6520,7 +6535,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             }
             const auto variant_slot = cursor;
             const auto client_interface_variant = action_record.layout->arity == 6
-                ? (root_marker == command_bar_root_marker ? 2 : 1) :
+                ? (command_bar_id.value() != 0 ? 2 : 1) :
                 integer_atom<std::int32_t>(take(), child_path(action_path, variant_slot));
             switch (client_interface_variant) {
                 case 0:
@@ -6640,7 +6655,7 @@ struct DecodedControl {
     std::vector<PicturePropertyAsset> picture_property_assets{};
     std::unordered_map<std::string, std::vector<std::string>> menu_paths{};
     std::vector<DecodedTableColumnEvent> column_events{};
-    std::optional<std::uint64_t> menu_root_id{};
+    std::string menu_root_key{};
     std::vector<PendingTableSourceBinding> table_source_bindings{};
     std::vector<model::PictureAsset> format_assets{};
 };
@@ -7429,11 +7444,13 @@ struct CommandBarDefaultAction {
 
 constexpr std::string_view absent_command_bar_action = "9d0a2e40-b978-11d4-84b6-008048da06df";
 
-CommandBarDefaultAction decode_command_bar_default_action(const LV& properties, std::string_view path, bool secondary) {
+CommandBarDefaultAction decode_command_bar_default_action(const LV& properties, std::string_view path,
+    bool selected, bool secondary) {
     const auto owner = uuid_atom(at(properties, 10, path), child_path(path, 10)).canonical;
     const auto id = integer_atom<std::uint64_t>(at(properties, 11, path), child_path(path, 11));
-    if ((id == 0) != (owner == absent_command_bar_action) ||
-        (id != 0 && (secondary || owner == null_uuid)))
+    // The form's selector determines whether the locally retained reference is active.
+    if (!selected) return {};
+    if (id == 0 || secondary || owner == null_uuid || owner == absent_command_bar_action)
         fail("OOF1122", std::string(path), "consistent default Action reference on primary CommandBar",
             "inconsistent reference", "Unsupported DefaultButton context");
     return {owner, id};
@@ -7497,17 +7514,15 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     normalized_base.items[12] = encoded_localized_text(common.tool_tip, child_path(base_path, 12));
     normalized_base.items[11] = encode_control_border(*common.border, child_path(base_path, 11), kind);
     normalize_control_base_appearance(normalized_base, kind, base_path);
-    require_raw_constant(properties.items[8], command_bar_root_marker, child_path(properties_path, 8));
+    const auto root_group_owner = uuid_atom(properties.items[8], child_path(properties_path, 8)).canonical;
+    if (root_group_owner == null_uuid)
+        fail("OOF1114", child_path(properties_path, 8), "non-null root collection identity", root_group_owner,
+            "CommandBar root collection owner is invalid");
     const auto root_group_id = integer_atom<std::uint64_t>(properties.items[9], child_path(properties_path, 9));
     const bool secondary = bool_atom(properties.items[5], child_path(properties_path, 5));
-    const auto default_action = decode_command_bar_default_action(properties, properties_path, secondary);
+    const auto default_action = decode_command_bar_default_action(properties, properties_path, raw_id == selected_owner_id, secondary);
     auto menu = decode_button_menu(properties.items[7], child_path(properties_path, 7), name, warnings, reconstruction_complete,
-        command_bar_root_marker, root_group_id, default_action.id, default_action.owner, model::ObjectId{raw_id});
-    // Платформа может оставить выбор действия панели после назначения другой кнопки.
-    // Активный владелец определяется заголовком формы, а не сохраненной ссылкой панели.
-    if (raw_id != selected_owner_id) {
-        for (auto& item : menu.entries) item.default_button = false;
-    }
+        root_group_owner, root_group_id, default_action.id, default_action.owner, model::ObjectId{raw_id});
 
     auto normalized = properties;
     normalized.items[0] = std::move(normalized_base);
@@ -7515,6 +7530,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     // the actual marker/ID pair, rebuild that identity from the named owner.
     const auto canonical_collection_id = command_bar_collection_id(empty_document, raw_id);
     normalized.items[7] = encode_button_menu({}, empty_document, raw_id, command_bar_root_marker, canonical_collection_id);
+    normalized.items[8] = raw(std::string(command_bar_root_marker));
     normalized.items[9] = raw(std::to_string(canonical_collection_id));
     // Designer relocates the selected action source UUID on load. The public model owns
     // the named action selection, not the transient source identity.
@@ -7569,7 +7585,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     std::get<model::CommandBarPayload>(control.payload).buttons_state = std::move(menu.state);
     control.position = geometry.position;
     DecodedControl result{std::move(control), std::nullopt, geometry.incoming, std::nullopt, std::move(menu.assets)};
-    result.menu_root_id = root_group_id;
+    result.menu_root_key = menu_group_key(root_group_owner, root_group_id);
     result.menu_paths = std::move(menu.paths);
     return result;
 }
@@ -15668,6 +15684,10 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
         append_storage_diagnostics(diagnostics, decode_attributes(at(payload, 2, "$")).diagnostics());
     });
     inspect([&] { (void)decode_form_events(at(payload, 4, "$"), "$/4"); });
+    const auto default_owner = capture_decode_failure<std::uint32_t>([&] {
+        const auto& header = at(at(payload, 1, "$"), 1, "$/1");
+        return integer_atom<std::uint32_t>(at(header, 2, "$/1/1"), "$/1/1/2");
+    });
 
     const auto inspect_controls = [&](const auto& visit, const LV& table, std::string_view path,
                                       const GeometryOwner& owner) -> void {
@@ -15701,23 +15721,22 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
                     const auto properties_path = record_path + "/2/1";
                     const auto& properties = at(info, 1, record_path + "/2");
                     inspect([&] {
-                        require_raw_constant(at(properties, 8, properties_path), command_bar_root_marker,
-                            child_path(properties_path, 8));
-                    });
-                    inspect([&] {
                         const auto secondary = bool_atom(at(properties, 5, properties_path), child_path(properties_path, 5));
-                        (void)decode_command_bar_default_action(properties, properties_path, secondary);
+                        const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
+                        (void)decode_command_bar_default_action(properties, properties_path,
+                            default_owner && default_owner.value() == id, secondary);
                     });
                     inspect([&] {
                         Diagnostics warnings;
                         bool complete = true;
                         const auto root_id = integer_atom<std::uint64_t>(at(properties, 9, properties_path),
                             child_path(properties_path, 9));
+                        const auto root_owner = uuid_atom(at(properties, 8, properties_path), child_path(properties_path, 8)).canonical;
                         const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
                         const auto& metadata = at(record, 4, record_path);
                         const auto name = string_atom(at(metadata, 1, record_path + "/4"), record_path + "/4/1");
                         (void)decode_button_menu(at(properties, 7, properties_path), child_path(properties_path, 7),
-                            name, warnings, complete, command_bar_root_marker, root_id, 0, {}, model::ObjectId{id});
+                            name, warnings, complete, root_owner, root_id, 0, {}, model::ObjectId{id});
                         append_storage_diagnostics(diagnostics, warnings);
                     });
                 } else if (descriptor->kind == Kind::spreadsheet_document_field && context) {
@@ -16147,7 +16166,7 @@ Result<model::OrdinaryFormDocument> decode_document(
         const auto& track_bar_descriptor = model::metamodel::descriptor_for(model::ControlKind::track_bar);
         const auto& list_box_descriptor = model::metamodel::descriptor_for(model::ControlKind::list_box);
         const auto& panel_descriptor = model::metamodel::descriptor_for(model::ControlKind::panel);
-        std::unordered_map<std::uint64_t, std::vector<model::ObjectId>> command_bar_contexts;
+        std::unordered_map<std::string, std::vector<model::ObjectId>> command_bar_contexts;
         using DecodeChildTable = std::function<void(
             const LV&, std::vector<model::Page>&, GeometryOwner,
             const std::vector<std::uint32_t>&, std::string_view)>;
@@ -16419,12 +16438,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (!owner_child_ids.insert(child_id).second) fail("OOF1122", std::string(path), "unique immediate child Control IDs",
                     std::to_string(child_id), "Owner child table contains a duplicate Control ID");
                 child_record_paths.emplace(child_id, record_path);
-                if (guid == command_bar_descriptor.guid) {
-                    const auto& properties = record.items[2].items[1];
-                    const auto collection_id = integer_atom<std::uint64_t>(properties.items[9],
-                        child_path(child_path(child_path(record_path, 2), 1), 9));
-                    command_bar_contexts[collection_id].push_back(model::ObjectId{child_id});
-                }
+                if (!child.menu_root_key.empty())
+                    command_bar_contexts[child.menu_root_key].push_back(model::ObjectId{child_id});
                 const auto focus_group = default_controls.size() == 1 ? std::size_t{0} : page_index;
                 if (child_id == default_controls.at(focus_group)) {
                     child.control.position.default_control.set(true);
@@ -16580,10 +16595,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (!controls.contains(owner_id) || controls.at(owner_id)->control.kind() != model::ControlKind::command_bar)
                         fail("OOF1123", "$/11", "existing CommandBar", std::to_string(owner_id), "Context menu target is invalid");
                     auto* owner = controls.at(owner_id);
-                    if (owner->control.kind() == model::ControlKind::command_bar && marker == command_bar_root_marker && owner->menu_root_id == item_id)
+                    const auto target_key = menu_group_key(marker, item_id);
+                    if (owner->menu_root_key == target_key)
                         properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::ControlRef{model::ObjectId{owner_id}});
                     else {
-                        const auto target_key = menu_group_key(marker, item_id);
                         if (!owner->menu_paths.contains(target_key))
                             fail("OOF1123", "$/11", "known menu button", "missing or ambiguous", "Context menu button is invalid");
                         properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::CommandBarButtonRef{model::ControlRef{model::ObjectId{owner_id}}, owner->menu_paths.at(target_key)});
@@ -16742,7 +16757,8 @@ Result<model::OrdinaryFormDocument> decode_document(
             const auto resolve_standard_actions = [&](const auto& self, auto& entries) -> void {
                 for (auto& entry : entries) {
                     if (auto& standard = entry.standard_action; standard && standard->context == model::StandardMenuActionContext::command_bar) {
-                        const auto found = command_bar_contexts.find(standard->command_bar.id().value());
+                        const auto target = menu_group_key(command_bar_root_marker, standard->command_bar.id().value());
+                        const auto found = command_bar_contexts.find(target);
                         if (found == command_bar_contexts.end() || found->second.size() != 1)
                             fail("OOF1123", "$/Buttons/StandardAction", "unique CommandBar collection context",
                                 "missing or ambiguous", "Standard command context cannot be resolved");

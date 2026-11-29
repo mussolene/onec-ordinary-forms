@@ -6487,6 +6487,23 @@ void test_command_bar_owner_pair_and_strict_profile() {
         list_stream::ListValue::raw_atom("2");
     expect(!form_stream::decode_document(wrong_root_id, "CommandBarWrongRootId"),
         "root group reference without a matching collection must be rejected");
+    auto namespaced = encoded.value();
+    auto& namespaced_properties = namespaced.items[1].items[2].items[2].items[1].items[2].items[1].items;
+    auto& namespaced_menu = namespaced_properties[7].items;
+    auto& root = namespaced_menu[6 + std::stoul(namespaced_menu[4].atom)].items;
+    expect(root[1].atom == namespaced_properties[8].atom && root[2].atom == namespaced_properties[9].atom,
+        "the fixture must expose the complete referenced root collection pair");
+    namespaced_properties[8].atom = "00112233-4455-5677-8899-aabbccddeeff";
+    expect(!form_stream::decode_document(namespaced, "CommandBarDetachedNonempty"),
+        "a missing root collection must not discard the detached named buttons");
+    root[1].atom = namespaced_properties[8].atom;
+    const auto restored = form_stream::decode_document(namespaced, "CommandBarOwnerPair");
+    expect(restored.ok() && restored.value().reconstruction_complete(),
+        "a foreign namespace must decode when its referenced collection actually exists");
+    const auto canonical = form_stream::encode_document(restored.value());
+    expect(canonical.ok() && list_stream::dump_compact(canonical.value()) == list_stream::dump_compact(encoded.value()),
+        "reassigning an internal namespace must preserve the same named menu and submenu");
+
     auto separate_root_id = encoded.value();
     auto& separate_properties = separate_root_id.items[1].items[2].items[2].items[1].items[2].items[1];
     separate_properties.items[9] = list_stream::ListValue::raw_atom("17");
@@ -6540,6 +6557,27 @@ void test_command_bar_owner_pair_and_strict_profile() {
     expect(empty_rebuilt.ok() && list_stream::dump_compact(empty_rebuilt.value()) ==
         list_stream::dump_compact(empty_zero_footer),
         "empty automatic placement must rebuild exactly from named state without source preservation");
+    auto detached_empty = empty_zero_footer;
+    auto& detached_properties = detached_empty.items[1].items[2].items[2].items[1].items[2].items[1].items;
+    detached_properties[8].atom = "00112233-4455-5677-8899-aabbccddeeff";
+    auto& detached_menu = detached_properties[7].items;
+    detached_menu[2].atom = "1500";
+    for (const bool root_added_by_designer : {false, true}) {
+        if (root_added_by_designer) {
+            auto new_root = detached_menu.back();
+            new_root.items[1].atom = detached_properties[8].atom;
+            new_root.items.back().items[0].atom = "-1";
+            detached_menu[5].atom = "2";
+            detached_menu.push_back(std::move(new_root));
+        }
+        const auto restored_empty = form_stream::decode_document(detached_empty, "DetachedEmptyCommandBar");
+        expect(restored_empty.ok() && restored_empty.value().reconstruction_complete(),
+            "a detached empty collection must allow the native default root to round-trip");
+        const auto rebuilt_empty = form_stream::encode_document(restored_empty.value());
+        expect(rebuilt_empty.ok() && list_stream::dump_compact(rebuilt_empty.value()) ==
+            list_stream::dump_compact(empty_owner_four.value()),
+            "the detached group's allocation history and placement must not change the live named collection");
+    }
     auto wrong_empty_footer = empty_zero_footer;
     wrong_empty_footer.items[1].items[2].items[2].items[1].items[2].items[1].items[7].items.back().items.back().items[1] =
         list_stream::ListValue::raw_atom("1");
@@ -7852,6 +7890,20 @@ void test_regular_button_default_selection_round_trip() {
     expect(normalized.ok() && list_stream::dump_compact(normalized.value()) == list_stream::dump_compact(one.value()),
         "inactive CommandBar state must normalize to the named active Button without raw data");
 
+    for (const auto id : {"0", "77"}) {
+        auto inactive = stale;
+        auto* bar = find_record_with_guid(inactive, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
+        auto& properties = bar->items[2].items[1].items;
+        properties[10].atom = "00112233-4455-5677-8899-aabbccddeeff";
+        properties[11].atom = id;
+        const auto restored = form_stream::decode_document(inactive, "InactiveBarDefault");
+        expect(restored.ok() && restored.value().reconstruction_complete(),
+            "an inactive legacy CommandBar reference must not require a resolvable menu item");
+        const auto canonical = form_stream::encode_document(restored.value());
+        expect(canonical.ok() && list_stream::dump_compact(canonical.value()) == list_stream::dump_compact(one.value()),
+            "the named active Button and the contents of the CommandBar must survive inactive references");
+    }
+
     // Clearing that regular Button leaves no active owner, while the same
     // CommandBar Action selection remains in its local storage on the platform.
     auto cleared = menu_encoded.value();
@@ -9009,7 +9061,8 @@ void test_decoration_property_and_picture_generations() {
     }
     const auto current = form_stream::encode_document(document);
     expect(current.ok(), "ten varied Label controls must encode");
-    for (const bool old_properties : {false, true}) {
+    for (const auto& [property_version, property_arity] : std::array{
+             std::pair{7U, 14U}, std::pair{8U, 15U}, std::pair{10U, 17U}, std::pair{11U, 21U}}) {
         for (const unsigned picture_version : {3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U}) {
             auto stream = current.value();
             std::size_t changed = 0;
@@ -9017,7 +9070,8 @@ void test_decoration_property_and_picture_generations() {
                 if (!record.is_list || record.items.size() != 6 || record.items[0].atom !=
                     model::metamodel::descriptor_for(model::ControlKind::label_decoration).guid) continue;
                 auto& properties = record.items[2].items[1];
-                if (old_properties) { properties.items.resize(14); properties.items[1] = list_stream::ListValue::raw_atom("7"); }
+                properties.items.resize(property_arity);
+                properties.items[1] = list_stream::ListValue::raw_atom(std::to_string(property_version));
                 properties.items[12].items.resize(picture_version == 3 ? 3 : picture_version + 1);
                 properties.items[12].items[0] = list_stream::ListValue::raw_atom(std::to_string(picture_version));
                 ++changed;
@@ -9036,7 +9090,7 @@ void test_decoration_property_and_picture_generations() {
                 auto malformed = stream;
                 auto& properties = find_record_with_guid(malformed,
                     model::metamodel::descriptor_for(model::ControlKind::label_decoration).guid)->items[2].items[1];
-                if (corruption == 0) properties.items[1] = list_stream::ListValue::raw_atom("8");
+                if (corruption == 0) properties.items[1] = list_stream::ListValue::raw_atom("99");
                 if (corruption == 1) properties.items.push_back(list_stream::ListValue::raw_atom("0"));
                 if (corruption == 2) properties.items.pop_back();
                 if (corruption == 3) properties.items[12].items[0] = list_stream::ListValue::raw_atom("11");
@@ -9045,7 +9099,7 @@ void test_decoration_property_and_picture_generations() {
                 expect(!form_stream::decode_document(malformed, "LabelGenerations"),
                     "unknown/truncated/extended Label layouts and inconsistent picture copies must reject");
             }
-            if (!old_properties) {
+            if (property_arity > 15) {
                 auto unrepresented = stream;
                 find_record_with_guid(unrepresented,
                     model::metamodel::descriptor_for(model::ControlKind::label_decoration).guid)->items[2].items[1].items[15] =

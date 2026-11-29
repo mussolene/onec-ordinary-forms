@@ -174,7 +174,10 @@ constexpr std::array table_layouts{
 constexpr std::array spreadsheet_field_layouts{
     StorageRecordLayout{"14", 29}, StorageRecordLayout{"16", 30}, StorageRecordLayout{"18", 33},
 };
-constexpr std::array label_layouts{StorageRecordLayout{"7", 14}, StorageRecordLayout{"11", 21}};
+constexpr std::array label_layouts{
+    StorageRecordLayout{"7", 14}, StorageRecordLayout{"8", 15},
+    StorageRecordLayout{"10", 17}, StorageRecordLayout{"11", 21},
+};
 
 constexpr std::array<std::span<const StorageRecordLayout>, control_kind_count> property_layouts_by_control = [] {
     std::array<std::span<const StorageRecordLayout>, control_kind_count> layouts{};
