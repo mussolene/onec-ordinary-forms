@@ -4495,7 +4495,7 @@ std::vector<std::uint8_t> decode_table_column_editor_packet(
     const auto& encoded_chunks = encoded_packet.items[0];
     require_list(encoded_chunks, child_path(path, 0));
     constexpr std::size_t max_encoded_packet_size = ((max_column_editor_packet_size + 2) / 3) * 4;
-    if (encoded_chunks.items.empty() || encoded_chunks.items.size() > (max_encoded_packet_size + 63) / 64) {
+    if (encoded_chunks.items.empty() || encoded_chunks.items.size() > max_encoded_packet_size) {
         fail("OOF1114", child_path(path, 0), "bounded non-empty base64 packet chunks",
             std::to_string(encoded_chunks.items.size()), "Table Column editor packet has an invalid chunk count");
     }
@@ -4514,10 +4514,9 @@ std::vector<std::uint8_t> decode_table_column_editor_packet(
                 std::string(atom), "Table Column editor packet has malformed base64 chunk markers");
         }
         const auto data = first ? atom.substr(8) : atom;
-        if (data.empty() || data.size() > 64 || (index + 1 < encoded_chunks.items.size() && data.size() != 64) ||
-            data.size() > max_encoded_packet_size - encoded.size()) {
-            fail("OOF1114", chunk_path, "bounded canonical 64-character base64 chunks", {},
-                "Table Column editor packet chunk size is unsupported");
+        if (data.empty() || data.size() > max_encoded_packet_size - encoded.size()) {
+            fail("OOF1114", chunk_path, "nonempty base64 chunks fitting the packet size limit", {},
+                "Table Column editor packet chunk size is invalid");
         }
         encoded.append(data);
     }

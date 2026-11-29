@@ -1854,6 +1854,25 @@ void test_table_column_choice_and_check_box_profiles() {
                columns_after[2].control->kind == model::ControlKind::check_box,
         "Table Column editor GUID and typed payload must roundtrip for all supported kinds");
 
+    auto reflowed = encoded.value();
+    auto* reflowed_table = find_record_with_guid(reflowed, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(reflowed_table != nullptr, "editor packet fixture must contain a Table");
+    auto& column_records = reflowed_table->items[2].items[2].items[1].items[23].items;
+    for (std::size_t index = 1; index < column_records.size(); ++index) {
+        auto& chunks = column_records[index].items[1].items[1].items[1].items[39].items[0].items;
+        expect(chunks.size() > 1, "canonical editor packet must have multiple chunks");
+        std::string packed;
+        for (const auto& chunk : chunks) packed += chunk.atom;
+        chunks.assign(1, list_stream::ListValue::raw_atom(std::move(packed)));
+    }
+    const auto reflowed_model = form_stream::decode_document(reflowed, "TableEditorProfiles");
+    expect(reflowed_model.ok() && reflowed_model.value().reconstruction_complete(),
+        "all three editor types must accept the same bytes in one base64 chunk");
+    const auto reflowed_output = form_stream::encode_document(reflowed_model.value());
+    expect(reflowed_output.ok() &&
+        list_stream::dump_compact(reflowed_output.value()) == list_stream::dump_compact(encoded.value()),
+        "normalized base64 wrapping must rebuild the identical canonical editor stream");
+
     auto mixed_document = make_document();
     auto* mixed_table = const_cast<model::ControlNode*>(mixed_document.find_control(model::ObjectId{3}));
     auto& mixed_columns = std::get<model::TablePayload>(mixed_table->payload).columns;
