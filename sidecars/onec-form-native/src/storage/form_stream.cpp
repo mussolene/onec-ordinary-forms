@@ -4730,21 +4730,44 @@ std::string explicit_string(
 
 constexpr std::string_view table_value_list_editor_type_guid = "83a29520-06e8-4348-989c-abe69e8e33e2";
 
-void read_input_field_payload(LV& payload, std::string_view path) {
+std::string_view read_editor_properties(LV& payload, model::ControlKind kind, std::string_view path) {
     require_list(payload, path);
-    const auto source_arity = payload.items.size();
-    const auto& input = model::metamodel::descriptor_for(model::ControlKind::input_field);
-    const auto version = read_control_property_generation(payload, 1, input, path);
-    if (version != input.property_generations.back().version) {
-        const auto prototype = canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0];
-        payload.items[1] = prototype.items[1];
-        for (const auto slot : {28U, 29U}) {
-            if (is_empty_picture_descriptor(payload.items[slot])) payload.items[slot] = prototype.items[slot];
-        }
-        payload.items.insert(payload.items.end(), prototype.items.begin() + static_cast<std::ptrdiff_t>(source_arity), prototype.items.end());
+    const auto& descriptor = model::metamodel::descriptor_for(kind);
+    const auto version = read_control_property_generation(payload, 1, descriptor, path);
+
+    // Designer omits these inactive tail values after loading each historical layout.
+    if (version == "21" && payload.items.size() == 40) {
+        static_cast<void>(bool_atom(payload.items[39], child_path(path, 39)));
+        payload.items.pop_back();
+    } else if ((version == "29" && payload.items.size() == 44) ||
+               (version == "31" && payload.items.size() == 47)) {
+        const auto tail = payload.items.size() - 1;
+        const auto tail_path = child_path(path, tail);
+        const auto value = raw_atom(payload.items[tail], tail_path);
+        if (value != "0" && (version != "29" || value != "16777215"))
+            fail("OOF1114", tail_path, "known inactive editor tail", value,
+                "Field editor tail value is unsupported for its generation");
+        payload.items.pop_back();
+    } else if (version == "30" && payload.items.size() == 45) {
+        const auto tail_path = child_path(path, 44);
+        const auto inactive = integer_atom<std::uint32_t>(payload.items[44], tail_path);
+        if (inactive > 2)
+            fail("OOF1114", tail_path, "legacy inactive value 0, 1, or 2", std::to_string(inactive),
+                "Field editor version 30 tail value is unsupported");
+        payload.items.pop_back();
     }
-    require_arity(payload, 46, path);
-    require_raw_constant(payload.items[1], "31", child_path(path, 1));
+    if (version == descriptor.property_generations.back().version) return version;
+
+    const auto prototype = kind == model::ControlKind::input_field
+        ? canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0]
+        : canonical_choice_field_info(true, std::string{}, {}).items[1];
+    payload.items[1] = prototype.items[1];
+    for (const auto slot : {28U, 29U}) {
+        if (is_empty_picture_descriptor(payload.items[slot])) payload.items[slot] = prototype.items[slot];
+    }
+    const auto stored_count = static_cast<std::ptrdiff_t>(payload.items.size());
+    payload.items.insert(payload.items.end(), prototype.items.begin() + stored_count, prototype.items.end());
+    return version;
 }
 
 LV canonical_table_value_list_type_pair(std::string_view path) {
@@ -11377,32 +11400,10 @@ DecodedControl decode_choice_field(
     require_raw_constant(info.items[0], "2", child_path(info_path, 0));
     auto& info_properties = info.items[1];
     const auto info_properties_path = child_path(info_path, 1);
-    const auto version = read_control_property_generation(info_properties, 1, descriptor, info_properties_path);
-    const bool legacy_v21 = version == "21";
-    if (legacy_v21) {
-        const auto current = canonical_choice_field_info(true, std::string{}, {}).items[1];
-        info_properties.items[1] = raw("31");
-        info_properties.items.insert(info_properties.items.end(), current.items.begin() + 39,
-            current.items.end());
-    }
-    const bool legacy_v30 = version == "30";
-    if (legacy_v30) {
-        if (linked_attribute == nullptr || !linked_attribute->type)
-            fail("OOF1122", info_properties_path, "bound ChoiceField with empty or String TypeDomain", {},
-                "ChoiceField version 30 requires a resolved attribute type");
-        const auto inactive = info_properties.items.size() == 45
-            ? integer_atom<std::uint32_t>(info_properties.items[44], child_path(info_properties_path, 44))
-            : 0U;
-        if (inactive > 2)
-            fail("OOF1114", child_path(info_properties_path, 44), "legacy inactive value 0, 1, or 2",
-                std::to_string(inactive), "ChoiceField version 30 tail value is unsupported");
-        info_properties.items[1] = raw("31");
-        if (info_properties.items.size() == 44) info_properties.items.push_back(raw("0"));
-        else info_properties.items[44] = raw("0");
-        info_properties.items.push_back(raw("0"));
-    }
-    require_arity(info_properties, 46, info_properties_path);
-    require_raw_constant(info_properties.items[1], "31", child_path(info_properties_path, 1));
+    const auto version = read_editor_properties(info_properties, model::ControlKind::choice_field, info_properties_path);
+    if (version == "30" && (linked_attribute == nullptr || !linked_attribute->type))
+        fail("OOF1122", info_properties_path, "bound ChoiceField with empty or String TypeDomain", {},
+            "ChoiceField version 30 requires a resolved attribute type");
     auto base_properties = info_properties.items[0];
     const auto base_path = child_path(info_properties_path, 0);
     read_common_control_base(base_properties, base_path, [&] {
@@ -13003,7 +13004,7 @@ DecodedControl decode_input_field(
     require_arity(control_info, 1, control_info_path);
     auto& payload = info.items[2].items[0];
     const auto payload_path = child_path(control_info_path, 0);
-    read_input_field_payload(payload, payload_path);
+    read_editor_properties(payload, model::ControlKind::input_field, payload_path);
     auto base_info = at(payload, 0, payload_path);
     const auto base_info_path = child_path(payload_path, 0);
     read_common_control_base(base_info, base_info_path, [&] {
@@ -13347,7 +13348,7 @@ model::TableColumn decode_table_column(
             const auto payload_path = editor_path + "/payload";
             const auto base_path = editor_path + "/base";
             auto& payload = editor_info.items[2].items[0];
-            read_input_field_payload(payload, payload_path);
+            read_editor_properties(payload, model::ControlKind::input_field, payload_path);
             apply_input_field_layout(column.control->properties, decode_input_field_layout(payload, payload_path));
             auto& base = payload.items[0];
             read_common_control_base(base, base_path, [&] {

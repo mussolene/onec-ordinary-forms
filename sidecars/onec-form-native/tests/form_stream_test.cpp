@@ -4929,26 +4929,33 @@ void test_choice_field_static_profile_round_trip_and_validation() {
                 "ChoiceField version 30 with 44 slots must rebuild through canonical version 31");
         }
     }
-    {
+    struct ChoiceFieldLayoutCase { const char* version; std::size_t arity; const char* tail; };
+    for (const auto& entry : {ChoiceFieldLayoutCase{"21", 39, nullptr}, ChoiceFieldLayoutCase{"21", 40, "0"},
+                              ChoiceFieldLayoutCase{"21", 40, "1"}, ChoiceFieldLayoutCase{"29", 43, nullptr},
+                              ChoiceFieldLayoutCase{"29", 44, "0"}, ChoiceFieldLayoutCase{"29", 44, "16777215"},
+                              ChoiceFieldLayoutCase{"31", 47, "0"}}) {
         auto legacy = empty_type_encoded.value();
         auto& properties = legacy.items[1].items[2].items[2].items[1].items[2].items[1];
-        properties.items[0].items[0] = list_stream::ListValue::raw_atom("10");
-        properties.items[0].items.resize(13);
-        properties.items[1] = list_stream::ListValue::raw_atom("21");
-        for (const auto slot : {28U, 29U})
-            properties.items[slot] = list_stream::parse("{3,0,{0},\"\",-1,-1,1,0}");
-        properties.items.resize(39);
+        if (std::string_view(entry.version) == "21") {
+            properties.items[0].items[0] = list_stream::ListValue::raw_atom("10");
+            properties.items[0].items.resize(13);
+            for (const auto slot : {28U, 29U})
+                properties.items[slot] = list_stream::parse("{3,0,{0},\"\",-1,-1,1,0}");
+        }
+        properties.items[1].atom = entry.version;
+        properties.items.resize(entry.arity);
+        if (entry.tail) properties.items.back() = list_stream::ListValue::raw_atom(entry.tail);
         const auto decoded = form_stream::decode_document(legacy, "ChoiceFieldEmptyType");
         expect(decoded.ok() && decoded.value().reconstruction_complete(),
-            "bound ChoiceField version 21 with 39 slots must decode completely");
+            "historical ChoiceField layout must decode completely");
         if (decoded) {
             const auto xml = source::serialize_form_xml(decoded.value());
             expect(xml.ok() && xml.value() == empty_type_xml.value(),
-                "ChoiceField version 21 with 39 slots must preserve named XML");
+                "historical ChoiceField layout must preserve named XML");
             const auto rebuilt = form_stream::encode_document(decoded.value());
             expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) ==
                 list_stream::dump_compact(empty_type_encoded.value()),
-                "ChoiceField version 21 with 39 slots must rebuild through canonical version 31");
+                "historical ChoiceField layout must rebuild to the same current record");
         }
     }
     auto unsupported_legacy = empty_type_encoded.value();
@@ -18216,6 +18223,22 @@ void test_single_input_field_round_trip() {
     const auto redecode = form_stream::decode_document(reencoded.value(), "Main");
     expect(redecode.ok() && redecode.value().find_control(model::ObjectId{9})->data_path->attribute.id() == model::ObjectId{1},
         "single InputField DataPath must survive two round-trips");
+
+    struct LegacyEditorCase { const char* version; std::size_t arity; const char* tail; };
+    for (const auto& entry : {LegacyEditorCase{"29", 43, nullptr}, LegacyEditorCase{"30", 45, "0"},
+                              LegacyEditorCase{"30", 45, "1"}, LegacyEditorCase{"30", 45, "2"}}) {
+        auto legacy = encoded.value();
+        auto& properties = legacy.items[1].items[2].items[2].items[1].items[2].items[2].items[0];
+        properties.items[1].atom = entry.version;
+        properties.items.resize(entry.arity);
+        if (entry.tail) properties.items.back().atom = entry.tail;
+        const auto loaded = form_stream::decode_document(legacy, "Main");
+        expect(loaded.ok() && loaded.value().reconstruction_complete(), "legacy InputField must decode completely");
+        if (!loaded) continue;
+        const auto rebuilt = form_stream::encode_document(loaded.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+            "legacy InputField must rebuild to the same current record");
+    }
 
     auto wrong_sibling_reference = encoded.value();
     wrong_sibling_reference.items[1].items[2].items[2].items[1].items[3].items[geometry_tail_start(wrong_sibling_reference.items[1].items[2].items[2].items[1].items[3]) + 1] =

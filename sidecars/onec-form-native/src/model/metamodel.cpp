@@ -158,11 +158,14 @@ constexpr std::array picture_decoration_layouts{
 };
 constexpr std::array check_box_layouts{StorageRecordLayout{"6", 9}, StorageRecordLayout{"7", 9}};
 constexpr std::array choice_field_layouts{
-    StorageRecordLayout{"21", 39}, StorageRecordLayout{"30", 44},
-    StorageRecordLayout{"30", 45}, StorageRecordLayout{"31", 46},
+    StorageRecordLayout{"21", 39}, StorageRecordLayout{"21", 40},
+    StorageRecordLayout{"29", 43}, StorageRecordLayout{"29", 44},
+    StorageRecordLayout{"30", 44}, StorageRecordLayout{"30", 45},
+    StorageRecordLayout{"31", 46}, StorageRecordLayout{"31", 47},
 };
 constexpr std::array input_field_layouts{
-    StorageRecordLayout{"21", 39}, StorageRecordLayout{"30", 44}, StorageRecordLayout{"31", 46},
+    StorageRecordLayout{"21", 39}, StorageRecordLayout{"29", 43}, StorageRecordLayout{"30", 44},
+    StorageRecordLayout{"30", 45}, StorageRecordLayout{"31", 46},
 };
 constexpr std::array usual_group_layouts{StorageRecordLayout{"7", 4}, StorageRecordLayout{"8", 5}};
 constexpr std::array gantt_chart_layouts{StorageRecordLayout{"19", 0}};
