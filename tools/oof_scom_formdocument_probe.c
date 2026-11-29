@@ -12,7 +12,7 @@ extern int native_try(void (*)(void *),void *);
 extern void native_form_attributes(FILE *,void *,void *,int);
 extern void native_form_type_value(FILE *,void *);
 extern void native_read_authoring_root(void *);
-extern void native_form_authoring_property(void *,const uint16_t *,const void *,int);
+extern void native_form_authoring_property(void *,void *,const uint16_t *,const void *,int);
 extern void native_trace_function(const char *,const void *);
 extern int native_context_find(void *,const uint16_t *,int);
 
@@ -554,7 +554,7 @@ static int native_position_axis(const uint16_t *key){
     }
     return -1;
 }
-static void *native_position_control(void *context,long rect[4],void **module_base){
+static void *native_control_interface(void *context,void **module_base){
     void **v=*(void ***)context;
     Dl_info frame={0};
     if(!dladdr(v[18],&frame)||!frame.dli_fbase||
@@ -562,16 +562,129 @@ static void *native_position_control(void *context,long rect[4],void **module_ba
     void *wrapper=(char*)context+(intptr_t)v[-2];
     void *common=*(void**)((char*)wrapper+0x80);
     if(!common)native_failure();
+    *module_base=frame.dli_fbase;
+    return common;
+}
+static void *native_position_control(void *context,long rect[4],void **module_base){
+    void *common=native_control_interface(context,module_base);
+    char *frame=*module_base;
     void **cv=*(void ***)common;
     void *control=(char*)common+(intptr_t)cv[-2];
     void **control_v=*(void ***)control;
-    if((char*)control_v[10]-(char*)frame.dli_fbase!=0x2dd54a0||
-       (char*)control_v[95]-(char*)frame.dli_fbase!=0x2dd7410)native_failure();
+    if((char*)control_v[10]-frame!=0x2dd54a0||
+       (char*)control_v[95]-frame!=0x2dd7410)native_failure();
     ((void(*)(long*,void*))control_v[10])(rect,control);
-    *module_base=frame.dli_fbase;
     return control;
 }
-static void build_native_xml(void *self,int edit){
+static int native_text_equal(const uint16_t *left, const uint16_t *right) {
+    while (*left && *left == *right) { ++left; ++right; }
+    return *left == *right;
+}
+
+static void native_page_property(void *target, const uint16_t *name, void *value, int edit) {
+    void **table = *(void ***)target;
+    const int id = native_context_find(target, name, 0);
+    if (id < 0 || !((unsigned char(*)(void *,int))table[edit ? 6 : 5])(target, id)) native_failure();
+    ((void(*)(void *,int,void *))table[edit ? 18 : 17])(target, id, value);
+}
+
+static void native_collection_call(void *object, const uint16_t *name, void *result, void **args, unsigned count) {
+    void **table = *(void ***)object;
+    const int id = native_context_find(object, name, 1);
+    if (id < 0 || ((int(*)(void *,int))table[10])(object, id) != (int)count) native_failure();
+    struct {void **begin, **end, **capacity;} arguments = {args, args+count, args+count};
+    ((void(*)(void *,int,void *,void *))table[19])(object, id, result, &arguments);
+}
+
+static void native_panel_page(void *panel, unsigned index, int create, void *value) {
+    void(*init)(void *) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ev");
+    void(*destroy)(void *) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
+    void(*int_init)(void *,int) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ei");
+    unsigned char(*eq_int)(void *,int) = dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEi");
+    if (!init || !destroy || !int_init || !eq_int) native_failure();
+    _Alignas(16) unsigned char list[32], count[32], ordinal[32];
+    init(list);
+    init(count);
+    int_init(ordinal, (int)index);
+    native_page_property(panel, u"Pages", list, 0);
+    void *pages = value_context(list);
+    void *args[] = {ordinal};
+    native_collection_call(pages, u"Count", count, args, 0);
+    if (create && index) {
+        if (!eq_int(count, (int)index)) native_failure();
+        _Alignas(16) unsigned char unused[4][32];
+        void *add[] = {unused[0], unused[1], unused[2], unused[3]};
+        for (unsigned i=0; i<4; ++i) init(add[i]);
+        native_collection_call(pages, u"Add", value, add, 4);
+        for (unsigned i=0; i<4; ++i) destroy(add[i]);
+    } else {
+        if (create && !eq_int(count, 1)) native_failure();
+        native_collection_call(pages, u"Get", value, args, 1);
+    }
+    ((release_fn)(*(void ***)pages)[2])(pages);
+    destroy(ordinal);
+    destroy(count);
+    destroy(list);
+}
+
+typedef struct { long x, y; } NativePoint;
+typedef struct { void *window, *layouter; } NativePanelWindow;
+static NativePanelWindow native_panel_window(void *panel, char *frame) {
+    const Guid *iid = (const Guid *)(frame + 0x91e720);
+    void *window = NULL;
+    if (!panel || ((query_fn)(*(void ***)panel)[0])(panel, iid, &window) || !window) native_failure();
+    void **v = *(void ***)window;
+    native_trace_function("Panel.Window",v[7]);
+    void *layouter = window;
+    // IWindow вложенной панели делегирует геометрию своему Layouter.
+    if (v[7] == frame + 0x2ddb570 && (intptr_t)v[-2] == -0x68) {
+        layouter = *(void **)((char *)window+0x160);
+        if (!layouter) native_failure();
+        v = *(void ***)layouter;
+    }
+    if (v[7] != frame + 0x3597740 || (intptr_t)v[-2] != -0x428) native_failure();
+    return (NativePanelWindow){window, (char *)layouter + (intptr_t)v[-2]};
+}
+
+static void native_page_rectangle(void *panel, char *frame, unsigned index, const int coordinates[6], int edit) {
+    const NativePanelWindow panel_window = native_panel_window(panel, frame);
+    void *content = panel_window.layouter;
+    const NativePoint start = {coordinates[0], coordinates[1]};
+    const NativePoint end = {start.x + coordinates[2], start.y + coordinates[3]};
+    const NativePoint margin = {-(long)coordinates[4], -(long)coordinates[5]};
+    if (coordinates[2]<0 || coordinates[3]<0 || end.x>INT32_MAX || end.y>INT32_MAX ||
+        margin.x>INT32_MAX || margin.y>INT32_MAX) native_failure();
+    typedef NativePoint (*read_point)(void *, unsigned);
+    typedef void (*write_point)(void *, unsigned, const NativePoint *);
+    if (edit) {
+        ((write_point)(frame+0x359def0))(content,index,&start);
+        ((write_point)(frame+0x359dd30))(content,index,&margin);
+        ((write_point)(frame+0x359dfe0))(content,index,&end);
+    }
+    const NativePoint a = ((read_point)(frame+0x359de90))(content,index);
+    const NativePoint b = ((read_point)(frame+0x359df70))(content,index);
+    const NativePoint m = ((read_point)(frame+0x359de20))(content,index);
+    ((release_fn)(*(void ***)panel_window.window)[2])(panel_window.window);
+    if (a.x!=start.x || a.y!=start.y || b.x!=end.x || b.y!=end.y || m.x!=margin.x || m.y!=margin.y) {
+        fprintf(stderr,"OOF_NATIVE_PAGE geometry_mismatch index=%u mode=%s\n",index,edit?"build":"cold");
+        native_failure();
+    }
+}
+
+typedef struct {
+    void *owner, *panel, *page;
+    char *frame;
+    unsigned index;
+    int coordinates[6];
+    unsigned char visible, enabled;
+} NativePagePlacement;
+typedef struct {
+    NativePagePlacement *pages;
+    unsigned count;
+    int explicit_root_pages;
+} NativePagePlacements;
+
+static void build_native_xml(void *self,int edit,NativePagePlacements *layout){
     const char *path=getenv("OOF_NATIVE_COMMANDS");
     if(!path)return;
     FILE *f=fopen(path,"rb");
@@ -600,18 +713,47 @@ static void build_native_xml(void *self,int edit){
     ((void(*)(void *,int,void *))rv[17])(root,0,collection);
     void *controls=value_context(collection);
     void **cv=*(void ***)controls;
-    uint32_t count=command_count(f),properties=0;
+    uint32_t count=command_count(f),properties=0,control_count=0,pages=0;
     if(count<2)native_failure();
     for(uint32_t r=0;r<count;r++){
-        uint16_t *typ=command_text(f),*name=command_text(f);
+        uint16_t *typ=command_text(f),*name=command_text(f),*owner=command_text(f);
+        uint32_t page_number=command_count(f);
         uint32_t np=command_count(f);
         void *target=root;
-        _Alignas(16) unsigned char result[32];
+        void *panel=NULL;
+        _Alignas(16) unsigned char result[32],panel_value[32];
         init(result);
-        if(typ[0]=='@'){
+        init(panel_value);
+        const int page_record=native_text_equal(typ,u"@Page");
+        if (page_record || (typ[0] && typ[0]!='@' && edit)) {
+            if (owner[0]) {
+                _Alignas(16) unsigned char owner_name[32];
+                text_init(owner_name,owner);
+                void *args[]={owner_name};
+                native_collection_call(controls,u"Find",panel_value,args,1);
+                destroy(owner_name);
+            } else {
+                ((void(*)(void *,int,void *))rv[17])(root,1,panel_value);
+            }
+            panel=value_context(panel_value);
+        }
+        if(page_record){
+            if (!page_number) native_failure();
+            native_panel_page(panel,page_number-1,edit,result);
+            target=value_context(result);
+            if (edit && !owner[0]) layout->explicit_root_pages=1;
+            ++pages;
+            _Alignas(16) unsigned char page_name[32];
+            if (edit) text_init(page_name,name); else init(page_name);
+            native_page_property(target,u"Name",page_name,edit);
+            unsigned char(*equals_text)(void *,const uint16_t *)=dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEPKDs");
+            if (!edit && (!equals_text || !equals_text(page_name,name))) native_failure();
+            destroy(page_name);
+        } else if(typ[0]=='@'){
             ((void(*)(void *,int,void *))rv[17])(root,1,result);
             target=value_context(result);
         } else if(typ[0]){
+            ++control_count;
             _Alignas(16) unsigned char type[32],args[4][32];
             for(int a=0;a<4;a++)init(args[a]);
             if(edit){
@@ -622,8 +764,15 @@ static void build_native_xml(void *self,int edit){
                 text_init(args[1],name);
                 destroy(args[2]);
                 bool_init(args[2],1);
-                native_trace_function("IContext.GetPropVal.MainPanel",rv[17]);
-                ((void(*)(void *,int,void *))rv[17])(root,1,args[3]);
+                if (page_number) {
+                    _Alignas(16) unsigned char page_value[32];
+                    init(page_value);
+                    native_panel_page(panel,page_number-1,0,page_value);
+                    native_page_property(panel,u"CurrentPage",page_value,1);
+                    destroy(page_value);
+                }
+                destroy(args[3]);
+                object_init(args[3],*(void **)(panel_value+8));
             } else {
                 destroy(args[0]);
                 text_init(args[0],name);
@@ -647,16 +796,30 @@ static void build_native_xml(void *self,int edit){
         void **tv=*(void ***)target;
         void *position_control=0,*position_module=0;
         long rect[4];
+        int page_coordinates[6]={0};
+        unsigned page_dimensions=0;
+        unsigned char page_visible=1,page_enabled=1;
         for(uint32_t q=0;q<np;q++){
             uint16_t *key=command_text(f);
+            if (page_record && key[0]=='@') {
+                int index=native_position_axis(key+1);
+                if (index<0) index=native_text_equal(key,u"@RightOffset")?4:native_text_equal(key,u"@BottomOffset")?5:-1;
+                if (index<0 || (page_dimensions & (1U<<index))) native_failure();
+                _Alignas(16) unsigned char value[32];
+                read_native_value(f,value,0,&page_coordinates[index]);
+                destroy(value);
+                page_dimensions|=1U<<index;
+                free(key);
+                ++properties;
+                continue;
+            }
             static const uint16_t authoring_prefix[]={'@','A','u','t','h','o','r',':'};
             unsigned authoring=0;
             while(authoring<sizeof authoring_prefix/sizeof *authoring_prefix && key[authoring]==authoring_prefix[authoring])authoring++;
             if(authoring==sizeof authoring_prefix/sizeof *authoring_prefix){
-                if(r!=0)native_failure();
                 _Alignas(16) unsigned char value[32];
                 read_native_value(f,value,0,0);
-                native_form_authoring_property(self,key+authoring,value,edit);
+                native_form_authoring_property(self,r==0?NULL:target,key+authoring,value,edit);
                 destroy(value);
                 free(key);
                 properties++;
@@ -675,6 +838,16 @@ static void build_native_xml(void *self,int edit){
             int axis=edit&&r>1&&!event?native_position_axis(key):-1;
             int coordinate=0;
             read_native_value(f,value,0,axis>=0?&coordinate:0);
+            if (edit && page_record && (native_text_equal(key,u"Visible") || native_text_equal(key,u"Enabled"))) {
+                unsigned char(*eq_bool)(void *,unsigned char)=dlsym(RTLD_DEFAULT,"_ZNK4core12GenericValue6equalsEb");
+                if (!eq_bool || (!eq_bool(value,1) && !eq_bool(value,0))) native_failure();
+                if (native_text_equal(key,u"Visible")) page_visible=eq_bool(value,1);
+                else page_enabled=eq_bool(value,1);
+                destroy(value);
+                free(key);
+                ++properties;
+                continue;
+            }
             if(axis>=0){
                 if(!position_control)position_control=native_position_control(target,rect,&position_module);
                 if(axis<2){
@@ -706,10 +879,37 @@ static void build_native_xml(void *self,int edit){
         if(position_control){
             ((void(*)(void*,const long*))((char*)position_module+0x2dd7530))(position_control,rect);
         }
+        if (page_record) {
+            if (page_dimensions!=63) native_failure();
+            void *page_panel;
+            void *page_module=native_module.dli_fbase;
+            if (owner[0]) {
+                page_panel=native_control_interface(panel,&page_module);
+            } else {
+                page_panel=((void *(*)(void *))(*(void ***)complete_form)[12])(complete_form);
+            }
+            if (edit) {
+                if (!layout->pages) {
+                    layout->pages=calloc(count,sizeof *layout->pages);
+                    if (!layout->pages) native_failure();
+                }
+                NativePagePlacement *placement=&layout->pages[layout->count++];
+                *placement=(NativePagePlacement){.owner=panel,.panel=page_panel,.page=target,.frame=page_module,
+                    .index=page_number-1,.visible=page_visible,.enabled=page_enabled};
+                memcpy(placement->coordinates,page_coordinates,sizeof placement->coordinates);
+                panel=NULL;
+                target=root;
+            } else {
+                native_page_rectangle(page_panel,page_module,page_number-1,page_coordinates,0);
+            }
+        }
         if(target!=root)((release_fn)tv[2])(target);
+        if(panel)((release_fn)(*(void ***)panel)[2])(panel);
         destroy(result);
+        destroy(panel_value);
         free(typ);
         free(name);
+        free(owner);
     }
     if(fgetc(f)!=EOF)native_failure();
     fclose(f);
@@ -723,15 +923,15 @@ static void build_native_xml(void *self,int edit){
         &unused,&unused,&unused
     };
     ((void(*)(void *,int,void *,void *))cv[19])(controls,0,total,&empty);
-    if(!eq_int(total,count-2))native_failure();
+    if(!eq_int(total,control_count))native_failure();
     destroy(total);
     ((release_fn)cv[2])(controls);
     destroy(collection);
     ((release_fn)rv[2])(root);
-    fprintf(stderr,"OOF_NATIVE_XML mode=%s objects=%u properties=%u controls=%u %s=yes\n",edit?"build":"cold",count,properties,count-2,edit?"applied":"verified");
+    fprintf(stderr,"OOF_NATIVE_XML mode=%s objects=%u properties=%u controls=%u pages=%u %s=yes\n",edit?"build":"cold",count,properties,control_count,pages,edit?"applied":"verified");
 }
 static void verify_native_xml(void *self) {
-    build_native_xml(self,0);
+    build_native_xml(self,0,NULL);
 }
 static uintptr_t persist_call(int is_load,void *self,uintptr_t a,uintptr_t b,uintptr_t c,uintptr_t d,uintptr_t e) {
     PersistProxy *p=0;
@@ -793,20 +993,12 @@ static void position_native_default_page(void *form, char *frame) {
     typedef void (*set_point_fn)(void *, int, const Point *);
     void **form_v = *(void ***)form;
     void *panel = ((void *(*)(void *))form_v[12])(form);
-    void *window = NULL;
-    const Guid *iid_window = (const Guid *)(frame + 0x91e720);
-    if (!panel || ((query_fn)(*(void ***)panel)[0])(panel, iid_window, &window) || !window)
-        native_failure();
-
-    void **window_v = *(void ***)window;
-    if (window_v[7] != frame + 0x3597740 || (intptr_t)window_v[-2] != -0x428) {
-        ((release_fn)window_v[2])(window);
-        native_failure();
-    }
+    const NativePanelWindow panel_window = native_panel_window(panel, frame);
+    void **window_v = *(void ***)panel_window.window;
 
     // У новой формы Designer границы страницы еще не рассчитаны.
     // Используем размер формы и поля по умолчанию из самого объекта.
-    void *content = (char *)window + (intptr_t)window_v[-2];
+    void *content = panel_window.layouter;
     const Point size = ((read_point_fn)form_v[44])(form, 0);
     const Point start = ((read_point_fn)(frame + 0x359de90))(content, 0);
     const Point margin = ((read_point_fn)(frame + 0x359de20))(content, 0);
@@ -818,7 +1010,7 @@ static void position_native_default_page(void *form, char *frame) {
         const Point saved = ((read_point_fn)(frame + 0x359df70))(content, 0);
         positioned = saved.x == end.x && saved.y == end.y;
     }
-    ((release_fn)window_v[2])(window);
+    ((release_fn)window_v[2])(panel_window.window);
     if (!positioned) {
         fprintf(stderr, "OOF_NATIVE_ROOT_PAGE invalid_extent\n");
         native_failure();
@@ -852,8 +1044,9 @@ static void standalone_action(void *unused){
         native_failure();
     }
     fprintf(stderr,"OOF_STANDALONE initialized=%u\n",ok);
-    build_native_xml(fresh,1);
-    position_native_default_page(root, (char *)module.dli_fbase);
+    NativePagePlacements layout={0};
+    build_native_xml(fresh,1,&layout);
+    if (!layout.explicit_root_pages) position_native_default_page(root, (char *)module.dli_fbase);
     // Подключение редактора меняет контекст модуля. Значения задаются до него.
     if(!native_authoring_factory||!native_authoring_create)native_failure();
     void *authoring=0,*iform=0,*document_form=0,*writer=0;
@@ -867,6 +1060,30 @@ static void standalone_action(void *unused){
     if(document_form!=iform||((query_fn)(*(void ***)document_form)[0])(document_form,&IID_Persist,&writer)||!writer)native_failure();
     ((release_fn)(*(void ***)document_form)[2])(document_form);
     ((release_fn)(*(void ***)iform)[2])(iform);
+    if (layout.count) {
+        void(*bool_init)(void *,unsigned char)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Eb");
+        void(*destroy)(void *)=dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
+        if (!bool_init || !destroy) native_failure();
+        // До завершения размещения дочерних элементов все страницы доступны для выбора.
+        for (unsigned i=0;i<layout.count;++i) {
+            const NativePagePlacement *page=&layout.pages[i];
+            _Alignas(16) unsigned char visible[32], enabled[32];
+            bool_init(visible,page->visible);
+            bool_init(enabled,page->enabled);
+            native_page_property(page->page,u"Visible",visible,1);
+            native_page_property(page->page,u"Enabled",enabled,1);
+            destroy(enabled);
+            destroy(visible);
+            ((release_fn)(*(void ***)page->page)[2])(page->page);
+        }
+    }
+    // Добавление элемента и привязка редактора могут пересчитать границы страницы.
+    for (unsigned i=0;i<layout.count;++i) {
+        const NativePagePlacement *page=&layout.pages[i];
+        native_page_rectangle(page->panel,page->frame,page->index,page->coordinates,1);
+        ((release_fn)(*(void ***)page->owner)[2])(page->owner);
+    }
+    free(layout.pages);
     void **writer_v=*(void ***)writer;
     fprintf(stderr,"OOF_NATIVE_AUTHORING attached=yes same_form=yes source_bin=no\n");
     void *create_mem_symbol=dlsym(RTLD_DEFAULT,"_ZN4core18create_memory_fileEm");

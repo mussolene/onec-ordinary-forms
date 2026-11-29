@@ -177,6 +177,8 @@ def compile_commands(source, output):
     def properties(obj, descriptor=None):
         names = dict(scalar_names)
         enums = set()
+        localized = set()
+        authoring_defaults = {}
         aliases = {}
         events = {e.get('name'): e.get('apiName') or e.get('name')
                   for e in descriptor.iter('Event')} if descriptor is not None else {}
@@ -185,11 +187,19 @@ def compile_commands(source, output):
                 kind = scalar_codecs.get(prop.get('valueCodec'))
                 key = prop.get('name')
                 authoring_id = prop.get('authoringId')
+                if obj is root.find('Panel'):
+                    authoring_id = None
                 aliases[key] = '@Author:' + authoring_id if authoring_id is not None else (prop.get('apiName') or key)
                 if kind:
                     names[key] = kind
                 if prop.get('valueCodec') == 'enumeration':
                     enums.add(key)
+                if prop.get('valueCodec') in ('localized-text', 'localized-string'):
+                    localized.add(key)
+                if authoring_id is not None and obj.tag == 'Panel':
+                    if not kind or prop.get('authoringDefault') is None:
+                        raise ValueError(f'У авторского свойства Panel отсутствует тип или умолчание: {key}')
+                    authoring_defaults[key] = (kind, prop.get('authoringDefault'))
         values = []
         seen = set()
         for node in obj:
@@ -224,6 +234,8 @@ def compile_commands(source, output):
                 raise ValueError('Геометрия главной Panel не поддержана нативным входом')
             if obj is root and node.tag in ('ChildItems', 'Panel', 'Attributes', 'MainAttribute'):
                 continue
+            if obj.tag == 'Panel' and node.tag == 'ChildItems':
+                continue
             if node.tag == 'Position' and node.attrib:
                 raise ValueError('Не поддержаны атрибуты Position')
             nodes = list(node) if node.tag == 'Position' else [node]
@@ -253,6 +265,14 @@ def compile_commands(source, output):
                     values.append((aliases.get(value.tag, value.tag), 'e',
                                    (value.get('type'), value.get('member'))))
                     continue
+                if (value.tag in localized and not value.attrib and not (value.text or '').strip() and
+                        len(value) == 1 and value[0].tag == 'DefaultText' and not value[0].attrib and
+                        not len(value[0]) and not (value[0].tail or '').strip()):
+                    if value.tag in seen:
+                        raise ValueError(f'Повторное свойство: {value.tag}')
+                    seen.add(value.tag)
+                    values.append((aliases.get(value.tag, value.tag), 's', value[0].text or ''))
+                    continue
                 if value.attrib and not len(value):
                     if value.tag in seen:
                         raise ValueError(f'Повторное свойство: {value.tag}')
@@ -276,28 +296,94 @@ def compile_commands(source, output):
                         raise ValueError(f'Число вне диапазона: {value.tag}')
                     text = str(number)
                 values.append((aliases.get(value.tag, value.tag), kind, text))
+        values.extend((aliases[key], kind, default) for key, (kind, default) in authoring_defaults.items() if key not in seen)
         return values
 
-    records = [('', '', properties(root, palette.find('.//Palette/Form')))]
+    records = [('', '', '', None, properties(root, palette.find('.//Palette/Form')))]
     panels = root.findall('Panel')
     if panels and panels[0].attrib:
         raise ValueError('Не поддержаны атрибуты главной Panel')
     if len(panels) > 1:
         raise ValueError('Главная Panel должна быть единственной')
-    records.append(('@Panel', '', properties(panels[0], controls.get('Panel')) if panels else []))
+    records.append(('@Panel', '', '', None, properties(panels[0], controls.get('Panel')) if panels else []))
     names = set()
-    children = root.findall('ChildItems')
-    if len(children) > 1:
-        raise ValueError('ChildItems должен быть единственным')
-    for child in children[0] if children else []:
-        if set(child.attrib) - {'id', 'name'}:
-            raise ValueError('Не поддержаны атрибуты контрола')
-        descriptor = controls.get(child.tag)
-        name = child.get('name', '')
-        if descriptor is None or not name or name in names:
-            raise ValueError(f'Некорректный тип или имя контрола: {child.tag}')
-        names.add(name)
-        records.append((descriptor.get('apiName'), name, properties(child, descriptor)))
+
+    def page_values(page, owner_id):
+        fields = {node.tag: node for node in page}
+        if (set(page.attrib) != {'name'} or len(fields) != len(page) or 'Position' not in fields or
+                set(fields) - {'Title', 'Visible', 'Enabled', 'Position', 'ChildItems'}):
+            raise ValueError('Не поддержана структура Page')
+        title = fields.get('Title')
+        caption = ''
+        if title is not None:
+            if (title.attrib or (title.text or '').strip() or len(title) > 1 or
+                    (len(title) and (title[0].tag != 'DefaultText' or title[0].attrib or len(title[0])))):
+                raise ValueError('Не поддержана локализация заголовка Page')
+            if len(title):
+                caption = title[0].text or ''
+
+        position = fields['Position']
+        coordinates = {node.tag: node for node in position}
+        edges = ('Left', 'Top', 'Width', 'Height')
+        if (position.attrib or len(coordinates) != len(position) or
+                set(coordinates) != {*edges, 'Bindings'}):
+            raise ValueError('Page должна содержать прямоугольник и привязки границ')
+        anchors = {}
+        bindings = coordinates['Bindings']
+        if bindings.attrib:
+            raise ValueError('Не поддержаны атрибуты привязок Page')
+        for anchor in bindings:
+            edge = anchor.get('coordinate')
+            if (anchor.tag != 'AnchorBinding' or edge not in ('right', 'bottom') or edge in anchors or
+                    anchor.get('targetCoordinate') != edge or anchor.get('targetId') != owner_id or
+                    set(anchor.attrib) - {'coordinate', 'targetCoordinate', 'targetId', 'offset'} or
+                    len(anchor) or (anchor.text or '').strip()):
+                raise ValueError('Привязка Page должна указывать на одноимённую границу владельца')
+            anchors[edge] = str(int(anchor.get('offset', '0')))
+        if len(anchors) != 2:
+            raise ValueError('Page должна содержать правую и нижнюю привязки')
+        result = [('Caption', 's', caption)]
+        for flag in ('Visible', 'Enabled'):
+            node = fields.get(flag)
+            value = 'true' if node is None else node.text
+            if node is not None and (node.attrib or len(node) or value not in ('true', 'false')):
+                raise ValueError('Некорректный флаг Page')
+            result.append((flag, 'b', value))
+        for edge in edges:
+            node = coordinates[edge]
+            if node.attrib or len(node):
+                raise ValueError('Некорректная координата Page')
+            result.append(('@' + edge, 'i', str(int(node.text))))
+        return result + [('@RightOffset', 'i', anchors['right']), ('@BottomOffset', 'i', anchors['bottom'])]
+
+    def append_children(obj, owner='', owner_id=None, page_index=None, depth=0):
+        children = obj.findall('ChildItems')
+        if depth > 64 or len(children) > 1:
+            raise ValueError('Некорректная иерархия ChildItems')
+        if not children:
+            return
+        collection = children[0]
+        if any(child.tag == 'Page' for child in collection):
+            if page_index is not None or any(child.tag != 'Page' for child in collection):
+                raise ValueError('Страницы должны непосредственно принадлежать форме или панели')
+            for index, page in enumerate(collection):
+                values = page_values(page, owner_id)
+                records.append(('@Page', page.get('name', ''), owner, index, values))
+                append_children(page, owner, owner_id, index, depth + 1)
+            return
+        for child in collection:
+            if set(child.attrib) - {'id', 'name'}:
+                raise ValueError('Не поддержаны атрибуты контрола')
+            descriptor = controls.get(child.tag)
+            name = child.get('name', '')
+            if descriptor is None or not name or name.casefold() in names:
+                raise ValueError(f'Некорректный тип или имя контрола: {child.tag}')
+            names.add(name.casefold())
+            records.append((descriptor.get('apiName'), name, owner, page_index, properties(child, descriptor)))
+            if child.tag == 'Panel':
+                append_children(child, name, child.get('id'), depth=depth + 1)
+
+    append_children(root)
     if len(records) > 100000:
         raise ValueError('Слишком много объектов')
     data = bytearray(struct.pack('<III', len(attribute_records), bool(main_nodes), main_identity))
@@ -349,9 +435,11 @@ def compile_commands(source, output):
         append_type_entries(entries)
     data.extend(struct.pack('<I', len(records)))
 
-    for typ, name, values in records:
+    for typ, name, owner, page_index, values in records:
         append_text(typ)
         append_text(name)
+        append_text(owner)
+        data.extend(struct.pack('<I', 0 if page_index is None else page_index + 1))
         data.extend(struct.pack('<I', len(values)))
         for key, kind, value in values:
             append_text(key)
@@ -359,7 +447,7 @@ def compile_commands(source, output):
     pathlib.Path(output).write_bytes(data)
     return {'objects': len(records), 'controls': len(names),
             'attributes': len(attribute_records), 'main_attribute': bool(main_nodes),
-            'properties': sum(len(record[2]) for record in records)}
+            'properties': sum(len(record[-1]) for record in records)}
 
 
 if __name__ == '__main__':

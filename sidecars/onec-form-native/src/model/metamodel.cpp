@@ -2276,6 +2276,7 @@ struct Metamodel::Impl {
             VersionMask::platform_8_5, PersistenceClass::persisted_editable,
             StorageCodec::control_info, {DefaultKind::boolean, "false"}};
         auto_link.designer_only = true;
+        auto_link.authoring_id = 16;
         panel_properties.push_back(auto_link);
         PropertyDescriptor visible_area{
             PropertyId::from_name("UseOnlyVisibleArea"), DescriptorOwner::control,
@@ -2285,6 +2286,7 @@ struct Metamodel::Impl {
             VersionMask::platform_8_5, PersistenceClass::persisted_editable,
             StorageCodec::control_info, {DefaultKind::boolean, "true"}};
         visible_area.designer_only = true;
+        visible_area.authoring_id = 19;
         panel_properties.push_back(visible_area);
         control_extension_properties = make_control_extension_property_descriptors();
         panel_placement_properties = make_panel_placement_property_descriptors();
@@ -2393,6 +2395,7 @@ struct Metamodel::Impl {
             if (std::ranges::find(root_panel_names, descriptor.api_name) == root_panel_names.end())
                 continue;
             root_panel_properties.push_back(descriptor);
+            root_panel_properties.back().authoring_id.reset();
             if (descriptor.api_name == "AutoLink")
                 root_panel_properties.back().default_value = {DefaultKind::boolean, "true"};
         }

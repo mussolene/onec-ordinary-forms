@@ -45,10 +45,10 @@
             <Property name="ThisForm" apiName="ThisForm" russianName="ЭтаФорма" russianType="Форма" valueCodec="form-reference"/>
             <Property name="AutoContextMenu" apiName="AutoContextMenu" russianName="АвтоКонтекстноеМеню" russianType="Булево" valueCodec="boolean"/>
             <Property name="ContextMenu" apiName="ContextMenu" russianName="КонтекстноеМеню" russianType="Неопределено ; КоманднаяПанель ; КнопкаКоманднойПанели" valueCodec="context-menu-reference"/>
-            <Property name="EnableGrid" apiName="EnableGrid" russianName="ИспользоватьСетку" russianType="Булево" designerOnly="true" authoringId="5" valueCodec="boolean"/>
-            <Property name="EnableLevelLines" apiName="EnableLevelLines" russianName="ИспользоватьВыравнивающиеЛинии" russianType="Булево" designerOnly="true" authoringId="4" valueCodec="boolean"/>
-            <Property name="GridStepHor" apiName="GridStepHor" russianName="ШагСеткиПоГоризонтали" russianType="Число" designerOnly="true" authoringId="6" valueCodec="integer"/>
-            <Property name="GridStepVer" apiName="GridStepVer" russianName="ШагСеткиПоВертикали" russianType="Число" designerOnly="true" authoringId="7" valueCodec="integer"/>
+            <Property name="EnableGrid" apiName="EnableGrid" russianName="ИспользоватьСетку" russianType="Булево" designerOnly="true" authoringId="5" authoringDefault="false" valueCodec="boolean"/>
+            <Property name="EnableLevelLines" apiName="EnableLevelLines" russianName="ИспользоватьВыравнивающиеЛинии" russianType="Булево" designerOnly="true" authoringId="4" authoringDefault="true" valueCodec="boolean"/>
+            <Property name="GridStepHor" apiName="GridStepHor" russianName="ШагСеткиПоГоризонтали" russianType="Число" designerOnly="true" authoringId="6" authoringDefault="4" valueCodec="integer"/>
+            <Property name="GridStepVer" apiName="GridStepVer" russianName="ШагСеткиПоВертикали" russianType="Число" designerOnly="true" authoringId="7" authoringDefault="4" valueCodec="integer"/>
           </Properties>
           <Events>
             <Event name="ExternalEvent" apiName="ExternalEvent" russianName="ВнешнееСобытие"/>
@@ -224,8 +224,8 @@
               <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" valueCodec="color"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
-              <Property name="AutoLink" apiName="AutoLink" russianName="АвтоПравила" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
-              <Property name="UseOnlyVisibleArea" apiName="UseOnlyVisibleArea" russianName="Исп. только видимую область" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
+              <Property name="AutoLink" apiName="AutoLink" russianName="АвтоПравила" russianType="Булево" designerOnly="true" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
+              <Property name="UseOnlyVisibleArea" apiName="UseOnlyVisibleArea" russianName="Исп. только видимую область" russianType="Булево" designerOnly="true" authoringId="19" authoringDefault="true" valueCodec="boolean"/>
             </Properties>
             <Events>
               <Event name="OnCurrentPageChange" apiName="OnCurrentPageChange" russianName="ПриСменеСтраницы"/>
