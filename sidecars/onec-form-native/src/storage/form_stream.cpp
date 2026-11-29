@@ -1899,7 +1899,8 @@ LV canonical_command_bar_base(const CommonControlBaseFields& fields = {}) {
 
 LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
                       const model::OrdinaryFormDocument& document, std::uint64_t control_id,
-                      std::string_view root_marker, std::uint64_t root_group_id, const model::CommandBarButtonsState& state);
+                      std::string_view root_marker, std::uint64_t root_group_id, const model::CommandBarButtonsState& state,
+                      const model::CommandBarPayload* bar = nullptr, std::uint64_t* stored_default_id = nullptr);
 
 // Menu item IDs are assigned in preorder by encode_button_menu, including submenus.
 std::uint64_t default_menu_item_id(const std::vector<model::CommandBarButton>& entries) {
@@ -1929,7 +1930,8 @@ std::uint64_t default_selected_owner_id(const model::OrdinaryFormDocument& docum
         const auto* button_value = button_default == nullptr ? nullptr : std::get_if<bool>(&button_default->value);
         if (button_default != nullptr && button_value == nullptr)
             fail("OOF1122", "$/Button/DefaultButton", "Boolean", "different value type", "DefaultButton must be Boolean");
-        if ((bar != nullptr && default_menu_item_id(bar->buttons) != 0) ||
+        if ((bar != nullptr && (default_menu_item_id(bar->buttons) != 0 ||
+            (bar->stored_default_action && bar->stored_default_action->selected))) ||
             (button_value != nullptr && *button_value)) {
             if (selected != 4294967295 || control.id.value() >= 4294967295)
                 fail("OOF1122", "$/DefaultButton", "one owner with ID below uint32 sentinel", control.name, "Default button owner is invalid");
@@ -1951,7 +1953,8 @@ LV canonical_command_bar_properties(LV base,
                                      const model::OrdinaryFormDocument& document, std::uint64_t control_id, bool secondary = true,
                                      bool auto_fill = false, std::int32_t orientation = 2,
                                      std::int32_t buttons_alignment = 0,
-                                     const model::CommandBarButtonsState& buttons_state = {}) {
+                                     const model::CommandBarButtonsState& buttons_state = {},
+                                     const model::CommandBarPayload* bar = nullptr) {
     std::vector<LV> properties(14, raw("0"));
     properties[0] = std::move(base);
     // Slot 1 observed canonical default.
@@ -1974,9 +1977,11 @@ LV canonical_command_bar_properties(LV base,
     // Slot 8 is the observed stable root-owner marker.
     properties[8] = raw("b78f2e80-ec68-11d4-9dcf-0050bae2bc79");
     const auto collection_id = command_bar_collection_id(document, control_id);
-    properties[7] = encode_button_menu(buttons, document, control_id, command_bar_root_marker, collection_id, buttons_state);
+    std::uint64_t stored_default_id = 0;
+    properties[7] = encode_button_menu(buttons, document, control_id, command_bar_root_marker, collection_id, buttons_state,
+        bar, &stored_default_id);
     properties[9] = raw(std::to_string(collection_id));
-    const auto selected = default_menu_item_id(buttons);
+    const auto selected = stored_default_id != 0 ? stored_default_id : default_menu_item_id(buttons);
     if (selected != 0) {
         properties[10] = properties[7].items[1];
         properties[11] = raw(std::to_string(selected));
@@ -5951,10 +5956,16 @@ std::string menu_group_key(std::string_view marker, std::uint64_t id) {
     return std::string(marker) + ":" + std::to_string(id);
 }
 
+std::string command_source_namespace(std::uint64_t control_id) {
+    return menu_identity(control_id | 0x8000000000000000ULL, 1);
+}
+
 LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
                       const model::OrdinaryFormDocument& document, std::uint64_t control_id,
-                      std::string_view root_marker = menu_owner_guid, std::uint64_t root_group_id = 0, const model::CommandBarButtonsState& state = {}) {
+                      std::string_view root_marker, std::uint64_t root_group_id, const model::CommandBarButtonsState& state,
+                      const model::CommandBarPayload* bar, std::uint64_t* stored_default_id) {
     const auto owner = menu_identity(control_id | 0x8000000000000000ULL, 0);
+    const auto source_namespace = command_source_namespace(control_id);
     struct Item { const model::CommandBarButton* entry; std::uint64_t id; std::string action_id; };
     std::vector<Item> items;
     std::unordered_map<const model::CommandBarButton*, std::uint64_t> ids;
@@ -5972,6 +5983,25 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
         }
     };
     collect(entries, 0);
+    std::map<model::ObjectId, const model::CommandSource*> sources;
+    if (bar) {
+        for (const auto& source : bar->command_sources) sources.emplace(source.id, &source);
+        for (const auto& [id, source] : sources) collect(source->buttons, 0);
+        if (const auto& selection = bar->stored_default_action; selection && stored_default_id) {
+            const auto* collection = selection->command_source ? &sources.at(*selection->command_source)->buttons : &entries;
+            for (std::size_t index = 0; index < selection->path.size(); ++index) {
+                const bool last = index + 1 == selection->path.size();
+                const auto kind = last ? model::CommandBarButtonKind::action : model::CommandBarButtonKind::submenu;
+                const auto found = std::ranges::find_if(*collection, [&](const auto& button) {
+                    return button.name == selection->path[index] && button.type == kind;
+                });
+                if (found == collection->end())
+                    fail("OOF1123", "$/CommandBar/StoredDefaultAction", "named Action", {}, "Stored default action is missing");
+                if (last) *stored_default_id = ids.at(&*found);
+                else collection = &found->buttons;
+            }
+        }
+    }
     const auto max_id = static_cast<std::uint64_t>(items.size());
     std::unordered_map<const model::CommandBarButton*, const model::CommandBarButton*> submenu_targets;
     std::unordered_map<const model::CommandBarButton*, std::uint64_t> submenu_ids;
@@ -5990,10 +6020,13 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
                 fail("OOF1123", "$/Buttons/StandardAction", "named submenu", segment,
                     "Standard command submenu does not exist");
             target = &*match;
-            siblings = &match->buttons;
+            siblings = match->command_source ? &sources.at(*match->command_source)->buttons : &match->buttons;
         }
         if (!target)
             fail("OOF1123", "$/Buttons/StandardAction", "non-empty submenu path", {}, "Standard command submenu path is empty");
+        if (target->command_source)
+            fail("OOF1123", "$/Buttons/StandardAction", "inline submenu for command context", {},
+                "Standard command context addressing a named command source is unsupported");
         submenu_targets.emplace(item.entry, target);
         submenu_ids.try_emplace(target, 0);
     }
@@ -6021,7 +6054,9 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
             action = encode_menu_action(*entry.action, "$/Button/Buttons/Action");
         } else if (entry.type == model::CommandBarButtonKind::submenu) {
             const auto context = submenu_ids.find(&entry);
-            if (context == submenu_ids.end()) {
+            if (entry.command_source) {
+                action = list({raw("1"), raw(source_namespace), raw(std::to_string(entry.command_source->value()))});
+            } else if (context == submenu_ids.end()) {
                 action = list({raw("1"), raw(owner), raw(std::to_string(it->id))});
             } else {
                 action_kind = generated_submenu_reference_guid;
@@ -6065,8 +6100,8 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
             *entry.client_interface_theme == model::ClientInterfaceTheme::light ? "1" : "2"));
         result.push_back(list(std::move(record)));
     }
-    result.push_back(raw(std::to_string(1 + std::count_if(items.begin(), items.end(), [](const auto& item) {
-        return item.entry->type == model::CommandBarButtonKind::submenu;
+    result.push_back(raw(std::to_string(1 + sources.size() + std::count_if(items.begin(), items.end(), [](const auto& item) {
+        return item.entry->type == model::CommandBarButtonKind::submenu && !item.entry->command_source;
     }))));
     const auto group = [&](const auto& collection, std::string_view marker, std::uint64_t id, const model::CommandBarButtonsState& collection_state) {
         std::vector<LV> value{raw("5"), raw(std::string(marker)), raw(std::to_string(id)),
@@ -6128,12 +6163,14 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
         return list(std::move(value));
     };
     result.push_back(group(entries, root_marker, root_group_id, state));
-    for (const auto& item : items) if (item.entry->type == model::CommandBarButtonKind::submenu) {
+    for (const auto& item : items) if (item.entry->type == model::CommandBarButtonKind::submenu && !item.entry->command_source) {
         const auto context = submenu_ids.find(item.entry);
         result.push_back(context == submenu_ids.end()
             ? group(item.entry->buttons, owner, item.id, item.entry->buttons_state)
             : group(item.entry->buttons, command_bar_root_marker, context->second, item.entry->buttons_state));
     }
+    for (const auto& [id, source] : sources)
+        result.push_back(group(source->buttons, source_namespace, id.value(), source->buttons_state));
     return list(std::move(result));
 }
 
@@ -6142,6 +6179,8 @@ struct DecodedMenu {
     std::unordered_map<std::string, std::vector<std::string>> paths;
     std::vector<model::CommandBarButton> entries;
     std::vector<model::PictureAsset> assets;
+    std::vector<model::CommandSource> sources;
+    std::optional<model::StoredDefaultAction> stored_default_action;
 };
 
 void warn_incomplete_profile(
@@ -6171,7 +6210,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
     Diagnostics& warnings, bool& reconstruction_complete,
                                std::string_view root_marker = menu_owner_guid, std::uint64_t root_group_id = 0,
                                std::uint64_t default_item_id = 0, std::string_view default_item_owner = {},
-                               model::ObjectId command_bar_id = {}) {
+                               model::ObjectId command_bar_id = {}, bool default_selected = false, bool secondary = false) {
     require_list(menu, path);
     if (menu.items.size() < 7) fail("OOF1102", std::string(path), "menu header and collections", describe(menu), "Menu is incomplete");
     require_raw_constant(menu.items[0], "5", path);
@@ -6247,7 +6286,8 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 fail("OOF1114", std::string(path), "unique submenu IDs and order 0, 1, or 2", std::to_string(submenu_id), "Menu order footer is invalid");
         }
     }
-    const bool has_root = groups.contains(menu_group_key(root_marker, root_group_id));
+    const auto root_key = menu_group_key(root_marker, root_group_id);
+    const bool has_root = groups.contains(root_key);
     if (command_bar_id.value() != 0 && default_item_id == 0 && root_marker != command_bar_root_marker &&
         actions.empty() && groups.size() == (has_root ? 2U : 1U)) {
         const auto detached = groups.find(menu_group_key(command_bar_root_marker, root_group_id));
@@ -6263,7 +6303,50 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         }
     }
     DecodedMenu decoded;
+    std::map<std::string, model::ObjectId> source_ids;
+    if (command_bar_id) {
+        // Count incoming submenu links before projecting the platform graph onto
+        // inline Buttons and independently owned CommandSources.
+        std::unordered_map<std::string, std::size_t> incoming;
+        for (const auto& [key, group] : groups) {
+            const auto count = integer_atom<std::size_t>(group->items[4], path);
+            if (count > (group->items.size() - 6) / 2 || group->items.size() != 6 + 2 * count)
+                fail("OOF1102", std::string(path), "exact collection size", describe(*group), "Menu item count is inconsistent");
+            for (std::size_t index = 0; index < count; ++index) {
+                const auto& properties = group->items[6 + 2 * index];
+                if (at(properties, 9, path).atom != "1") continue;
+                const auto guid = uuid_atom(group->items[5 + 2 * index], path).canonical;
+                const auto action = actions.find(guid);
+                if (action == actions.end()) continue;
+                const auto& target = action->second.value->items[4];
+                const auto& kind = action->second.value->items[3].atom;
+                if (kind != menu_reference_guid && kind != generated_submenu_reference_guid) continue;
+                const auto marker = uuid_atom(at(target, 1, path), path).canonical;
+                const auto id = integer_atom<std::uint64_t>(at(target, 2, path), path);
+                ++incoming[menu_group_key(marker, id)];
+            }
+        }
+        const auto source_namespace = command_source_namespace(command_bar_id.value());
+        std::set<model::ObjectId> used_ids;
+        for (const auto& [key, group] : groups) {
+            if (key == root_key) continue;
+            if (uuid_atom(group->items[1], path).canonical == source_namespace) {
+                const model::ObjectId id{integer_atom<std::uint64_t>(group->items[2], path)};
+                source_ids.emplace(key, id);
+                used_ids.insert(id);
+            } else if (incoming[key] != 1) {
+                source_ids.emplace(key, model::ObjectId{});
+            }
+        }
+        std::uint64_t candidate = 1;
+        for (auto& [key, id] : source_ids) {
+            if (id) continue;
+            while (used_ids.contains(model::ObjectId{candidate})) ++candidate;
+            id = model::ObjectId{candidate++};
+        }
+    }
     std::vector<std::string> current_names;
+    std::optional<model::ObjectId> current_source;
     std::unordered_set<std::string> consumed_groups;
     std::unordered_set<std::string> entry_ids;
     auto default_item_key = menu_group_key(default_item_owner, default_item_id);
@@ -6281,7 +6364,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         }
         // Designer переносит UUID источника выбранного действия. При отсутствии
         // точной пары локальный ID разрешается только при единственном кандидате.
-        if (!candidates.contains(default_item_key)) {
+        if (!candidates.contains(default_item_key) && default_selected) {
             if (candidates.size() != 1)
                 fail("OOF1114", std::string(path), "unambiguous selected action", std::to_string(default_item_id),
                     "DefaultButton source relocation is missing or ambiguous");
@@ -6369,13 +6452,18 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 fail("OOF1114", std::string(path), "positive unique item ID within maximum", std::to_string(id), "Menu identity is invalid");
             first_identity_by_name.try_emplace(entry.name, item_key);
             current_names.push_back(entry.name);
-            decoded.paths.emplace(item_key, current_names);
+            if (!current_source) decoded.paths.emplace(item_key, current_names);
             if (entry.automatic_insertion_locks == 0 && entry.type != model::CommandBarButtonKind::submenu)
                 warn_incomplete_profile(warnings, reconstruction_complete, id, child_path(path, 3), "SourceGeneratedButton");
             if (default_item_id != 0 && item_key == default_item_key) {
-                if (type != 0 || depth != 0)
-                    fail("OOF1122", std::string(path), "top-level Action for DefaultButton", entry.name, "Unsupported default menu action");
-                entry.default_button = true;
+                if (type == 0) {
+                    if (default_selected && !secondary && !current_source && depth == 0)
+                        entry.default_button = true;
+                    else
+                        decoded.stored_default_action = model::StoredDefaultAction{current_source, current_names, default_selected};
+                } else if (default_selected) {
+                    fail("OOF1122", std::string(path), "Action for DefaultButton", entry.name, "Unsupported default menu action");
+                }
             }
             if (entry.type == model::CommandBarButtonKind::submenu) {
                 const auto order = submenu_orders[group_key].find(item_key);
@@ -6573,7 +6661,14 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 submenu_refs.push_back(raw(item_owner)); submenu_refs.push_back(raw(std::to_string(id)));
                 submenu_refs.push_back(raw(entry.order == model::CommandBarButtonOrder::ascending ? "1" :
                     entry.order == model::CommandBarButtonOrder::descending ? "2" : "0"));
-                entry.buttons = visit(target_marker, target_id, asset_path + "/" + entry.name + "/Buttons", depth + 1, entry.buttons_state);
+                const auto source = source_ids.find(menu_group_key(target_marker, target_id));
+                if (source == source_ids.end()) {
+                    entry.buttons = visit(target_marker, target_id, asset_path + "/" + entry.name + "/Buttons", depth + 1, entry.buttons_state);
+                } else {
+                    entry.command_source = source->second;
+                    if (action.items[3].atom == generated_submenu_reference_guid)
+                        warn_incomplete_profile(warnings, reconstruction_complete, id, action_path, "GeneratedSubmenuReference");
+                }
             }
             entries.push_back(std::move(entry));
             current_names.pop_back();
@@ -6611,8 +6706,23 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         }
         return entries;
     };
-    decoded.entries = visit(std::string(root_marker), root_group_id, "Items/" + std::string(control_name) + "/Buttons", 0, decoded.state);
-    if (default_item_id != 0 && !entry_ids.contains(default_item_key))
+    const auto asset_root = "Items/" + std::string(control_name);
+    // Designer creates an empty view for an absent exact root. Other sources
+    // retain their own identities even when a numeric ID matches that root.
+    if (has_root || !command_bar_id)
+        decoded.entries = visit(std::string(root_marker), root_group_id, asset_root + "/Buttons", 0, decoded.state);
+    std::vector<std::pair<model::ObjectId, std::string_view>> sources_in_order;
+    for (const auto& [key, source_id] : source_ids) sources_in_order.emplace_back(source_id, key);
+    std::ranges::sort(sources_in_order);
+    for (const auto& [source_id, key] : sources_in_order) {
+        const auto& group = *groups.at(std::string(key));
+        current_source = source_id;
+        model::CommandSource source{source_id, {}, {}};
+        source.buttons = visit(group.items[1].atom, integer_atom<std::uint64_t>(group.items[2], path),
+            asset_root + "/CommandSources/" + std::to_string(source_id.value()) + "/Buttons", 0, source.buttons_state);
+        decoded.sources.push_back(std::move(source));
+    }
+    if (default_selected && default_item_id != 0 && !entry_ids.contains(default_item_key))
         fail("OOF1114", std::string(path), "existing default menu item", std::to_string(default_item_id), "DefaultButton references a missing menu item");
     if (consumed_groups.size() != groups.size() || consumed_actions.size() != actions.size())
         fail("OOF1114", std::string(path), "all owned menu objects consumed", "orphan", "Menu has unconsumed objects");
@@ -6633,7 +6743,10 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             self(self, item.buttons);
         }
     };
-    if (!local_submenus.empty()) resolve_submenus(resolve_submenus, decoded.entries);
+    if (!local_submenus.empty()) {
+        resolve_submenus(resolve_submenus, decoded.entries);
+        for (auto& source : decoded.sources) resolve_submenus(resolve_submenus, source.buttons);
+    }
     for (const auto& [id, names] : submenu_paths)
         if (!referenced_submenus.contains(id))
             warn_incomplete_profile(warnings, reconstruction_complete, id, path, "GeneratedSubmenuReference");
@@ -7449,14 +7562,15 @@ struct CommandBarDefaultAction {
 constexpr std::string_view absent_command_bar_action = "9d0a2e40-b978-11d4-84b6-008048da06df";
 
 CommandBarDefaultAction decode_command_bar_default_action(const LV& properties, std::string_view path,
-    bool selected, bool secondary) {
+    bool selected) {
     const auto owner = uuid_atom(at(properties, 10, path), child_path(path, 10)).canonical;
     const auto id = integer_atom<std::uint64_t>(at(properties, 11, path), child_path(path, 11));
-    // The form's selector determines whether the locally retained reference is active.
-    if (!selected) return {};
-    if (id == 0 || secondary || owner == null_uuid || owner == absent_command_bar_action)
-        fail("OOF1122", std::string(path), "consistent default Action reference on primary CommandBar",
-            "inconsistent reference", "Unsupported DefaultButton context");
+    if (id == 0 || owner == null_uuid || owner == absent_command_bar_action) {
+        if (selected)
+            fail("OOF1122", std::string(path), "consistent default Action reference on selected CommandBar",
+                "inconsistent reference", "Unsupported DefaultButton context");
+        return {};
+    }
     return {owner, id};
 }
 
@@ -7524,16 +7638,17 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
             "CommandBar root collection owner is invalid");
     const auto root_group_id = integer_atom<std::uint64_t>(properties.items[9], child_path(properties_path, 9));
     const bool secondary = bool_atom(properties.items[5], child_path(properties_path, 5));
-    const auto default_action = decode_command_bar_default_action(properties, properties_path, raw_id == selected_owner_id, secondary);
+    const bool default_selected = raw_id == selected_owner_id;
+    const auto default_action = decode_command_bar_default_action(properties, properties_path, default_selected);
     auto menu = decode_button_menu(properties.items[7], child_path(properties_path, 7), name, warnings, reconstruction_complete,
-        root_group_owner, root_group_id, default_action.id, default_action.owner, model::ObjectId{raw_id});
+        root_group_owner, root_group_id, default_action.id, default_action.owner, model::ObjectId{raw_id}, default_selected, secondary);
 
     auto normalized = properties;
     normalized.items[0] = std::move(normalized_base);
     // Native forms keep a separate root collection identity. After resolving
     // the actual marker/ID pair, rebuild that identity from the named owner.
     const auto canonical_collection_id = command_bar_collection_id(empty_document, raw_id);
-    normalized.items[7] = encode_button_menu({}, empty_document, raw_id, command_bar_root_marker, canonical_collection_id);
+    normalized.items[7] = encode_button_menu({}, empty_document, raw_id, command_bar_root_marker, canonical_collection_id, {});
     normalized.items[8] = raw(std::string(command_bar_root_marker));
     normalized.items[9] = raw(std::to_string(canonical_collection_id));
     // Designer relocates the selected action source UUID on load. The public model owns
@@ -7585,8 +7700,11 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     }
     apply_common_control_base(control.properties(), common);
     if (!secondary) control.properties().set_explicit(model::PropertyId::from_name("Secondary"), false);
-    std::get<model::CommandBarPayload>(control.payload).buttons = std::move(menu.entries);
-    std::get<model::CommandBarPayload>(control.payload).buttons_state = std::move(menu.state);
+    auto& payload = std::get<model::CommandBarPayload>(control.payload);
+    payload.buttons = std::move(menu.entries);
+    payload.buttons_state = std::move(menu.state);
+    payload.command_sources = std::move(menu.sources);
+    payload.stored_default_action = std::move(menu.stored_default_action);
     control.position = geometry.position;
     DecodedControl result{std::move(control), std::nullopt, geometry.incoming, std::nullopt, std::move(menu.assets)};
     result.menu_root_key = menu_group_key(root_group_owner, root_group_id);
@@ -13805,7 +13923,7 @@ LV encode_command_bar(const model::OrdinaryFormDocument& document, const model::
     const auto buttons_alignment = explicit_enum_storage_value(control.properties(), "CommandBar", "ButtonsAlignment", "CommandBarButtonAlignment", 0,
         {{"Left", 0}, {"Center", 1}, {"Right", 2}});
     auto properties = canonical_command_bar_properties(std::move(base), payload->buttons, document, control.id.value(),
-        explicit_bool(control.properties(), "Secondary", true), auto_fill, orientation, buttons_alignment, payload->buttons_state);
+        explicit_bool(control.properties(), "Secondary", true), auto_fill, orientation, buttons_alignment, payload->buttons_state, payload);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::command_bar);
     const auto info = list({raw("2"), std::move(properties)});
     const auto metadata = encode_control_metadata(control, "$/CommandBar", action_source);
@@ -15723,10 +15841,9 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
                     const auto properties_path = record_path + "/2/1";
                     const auto& properties = at(info, 1, record_path + "/2");
                     inspect([&] {
-                        const auto secondary = bool_atom(at(properties, 5, properties_path), child_path(properties_path, 5));
                         const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
                         (void)decode_command_bar_default_action(properties, properties_path,
-                            default_owner && default_owner.value() == id, secondary);
+                            default_owner && default_owner.value() == id);
                     });
                     inspect([&] {
                         Diagnostics warnings;
@@ -16754,7 +16871,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                     }
                 };
                 if (auto* button = std::get_if<model::ButtonPayload>(&decoded_control.control.payload)) update(button->buttons);
-                else if (auto* command_bar = std::get_if<model::CommandBarPayload>(&decoded_control.control.payload)) update(command_bar->buttons);
+                else if (auto* bar = std::get_if<model::CommandBarPayload>(&decoded_control.control.payload)) {
+                    update(bar->buttons);
+                    for (auto& source : bar->command_sources) update(source.buttons);
+                }
             }
             const auto resolve_standard_actions = [&](const auto& self, auto& entries) -> void {
                 for (auto& entry : entries) {
@@ -16778,8 +16898,10 @@ Result<model::OrdinaryFormDocument> decode_document(
             };
             if (auto* button = std::get_if<model::ButtonPayload>(&decoded_control.control.payload))
                 resolve_standard_actions(resolve_standard_actions, button->buttons);
-            else if (auto* bar = std::get_if<model::CommandBarPayload>(&decoded_control.control.payload))
+            else if (auto* bar = std::get_if<model::CommandBarPayload>(&decoded_control.control.payload)) {
                 resolve_standard_actions(resolve_standard_actions, bar->buttons);
+                for (auto& source : bar->command_sources) resolve_standard_actions(resolve_standard_actions, source.buttons);
+            }
             document.add_control(std::move(decoded_control.control));
         }
         for (auto& asset : decoded_picture_assets) document.add_asset(std::move(asset));
@@ -16862,8 +16984,12 @@ Result<list_stream::ListValue> encode_document(
         const bool reserve_missing_source = std::ranges::any_of(document.collections().controls, [&](const auto& control) {
             if (const auto* button = std::get_if<model::ButtonPayload>(&control.payload))
                 return uses_missing_source(uses_missing_source, button->buttons);
-            if (const auto* bar = std::get_if<model::CommandBarPayload>(&control.payload))
-                return uses_missing_source(uses_missing_source, bar->buttons);
+            if (const auto* bar = std::get_if<model::CommandBarPayload>(&control.payload)) {
+                return uses_missing_source(uses_missing_source, bar->buttons) ||
+                    std::ranges::any_of(bar->command_sources, [&](const auto& source) {
+                        return uses_missing_source(uses_missing_source, source.buttons);
+                    });
+            }
             return false;
         });
         std::unordered_set<std::uint64_t> referenced_picture_ids;
@@ -16901,7 +17027,10 @@ Result<list_stream::ListValue> encode_document(
                 }
             };
             if (const auto* button = std::get_if<model::ButtonPayload>(&control.payload)) collect_pictures(button->buttons);
-            if (const auto* command_bar = std::get_if<model::CommandBarPayload>(&control.payload)) collect_pictures(command_bar->buttons);
+            if (const auto* bar = std::get_if<model::CommandBarPayload>(&control.payload)) {
+                collect_pictures(bar->buttons);
+                for (const auto& source : bar->command_sources) collect_pictures(source.buttons);
+            }
         }
         for (const auto& control : document.collections().controls) {
             if (const auto* sheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload))

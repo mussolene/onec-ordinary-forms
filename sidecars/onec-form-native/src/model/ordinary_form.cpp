@@ -621,9 +621,9 @@ bool property_api_enumeration_matches(
 bool submenu_reference_resolves(const OrdinaryFormDocument& document, const CommandBarButtonRef& reference) noexcept {
     const auto* owner = document.find_control(reference.owner.id());
     if (owner == nullptr || reference.path.empty()) return false;
-    const std::vector<CommandBarButton>* items = nullptr;
-    if (const auto* bar = std::get_if<CommandBarPayload>(&owner->payload)) items = &bar->buttons;
-    if (items == nullptr) return false;
+    const auto* bar = std::get_if<CommandBarPayload>(&owner->payload);
+    if (bar == nullptr) return false;
+    const auto* items = &bar->buttons;
     for (const auto& name : reference.path) {
         if (name.empty()) return false;
         const CommandBarButton* match = nullptr;
@@ -634,6 +634,11 @@ bool submenu_reference_resolves(const OrdinaryFormDocument& document, const Comm
         }
         if (match == nullptr || match->type != CommandBarButtonKind::submenu) return false;
         items = &match->buttons;
+        if (match->command_source) {
+            const auto source = std::ranges::find(bar->command_sources, *match->command_source, &CommandSource::id);
+            if (source == bar->command_sources.end()) return false;
+            items = &source->buttons;
+        }
     }
     return true;
 }
@@ -3062,13 +3067,12 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
                     control.extension_properties.unset(descriptor->id);
                 }
                 if (auto* bar = std::get_if<CommandBarPayload>(&control.payload)) {
-                    const auto clear_default = [&](const auto& self, auto& buttons) -> void {
-                        for (auto& button : buttons) {
-                            button.default_button = false;
-                            self(self, button.buttons);
-                        }
-                    };
-                    clear_default(clear_default, bar->buttons);
+                    if (bar->stored_default_action) bar->stored_default_action->selected = false;
+                    const auto active = std::ranges::find(bar->buttons, true, &CommandBarButton::default_button);
+                    if (active != bar->buttons.end()) {
+                        bar->stored_default_action = StoredDefaultAction{std::nullopt, {active->name}, false};
+                        active->default_button = false;
+                    }
                 }
             }
         }
@@ -4117,11 +4121,22 @@ ValidationReport OrdinaryFormDocument::validate() const {
             owned_buttons = &button->buttons;
             owned_buttons_state = &button->buttons_state;
         }
-        if (const auto* command_bar = std::get_if<CommandBarPayload>(&control.payload)) {
+        const auto* command_bar = std::get_if<CommandBarPayload>(&control.payload);
+        if (command_bar != nullptr) {
             owned_buttons = &command_bar->buttons;
             owned_buttons_state = &command_bar->buttons_state;
         }
         if (owned_buttons != nullptr) {
+            std::map<ObjectId, std::vector<ObjectId>> source_edges;
+            std::set<ObjectId> source_ids;
+            ObjectId current_source;
+            if (command_bar) {
+                for (const auto& source : command_bar->command_sources)
+                    if (!source.id || source.id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
+                        !source_ids.insert(source.id).second)
+                        add_violation(report, InvariantCode::invalid_property, control.id, {},
+                            "CommandSource IDs must be unique positive int32 values");
+            }
             const auto validate_buttons = [&](const auto& self, const std::vector<CommandBarButton>& items,
                                               const CommandBarButtonsState& state, std::size_t depth) -> void {
                 if (depth > 256) {
@@ -4150,7 +4165,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         const auto* secondary = control.properties().find(PropertyId::from_name("Secondary"));
                         if (control.kind() != ControlKind::command_bar || secondary == nullptr ||
                             !std::holds_alternative<bool>(secondary->value) || std::get<bool>(secondary->value) ||
-                            item.type != CommandBarButtonKind::action || depth != 0)
+                            item.type != CommandBarButtonKind::action || depth != 0 || current_source ||
+                            (command_bar != nullptr && command_bar->stored_default_action))
                             invalid("DefaultButton requires a top-level Action on a primary CommandBar (Secondary=false)");
                         if (++default_button_count > 1) invalid("the form may have only one DefaultButton");
                     }
@@ -4214,6 +4230,13 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (item.order != CommandBarButtonOrder::none && item.order != CommandBarButtonOrder::ascending && item.order != CommandBarButtonOrder::descending) invalid("unknown menu order");
                     if (item.type != CommandBarButtonKind::submenu && item.order != CommandBarButtonOrder::none) invalid("only Submenu menu items may have an order");
                     if (item.type != CommandBarButtonKind::submenu && (!item.buttons.empty() || item.buttons_state != CommandBarButtonsState{})) invalid("only Submenu items may contain buttons or automatic collection state");
+                    if (item.command_source) {
+                        if (item.type != CommandBarButtonKind::submenu || !item.buttons.empty() ||
+                            item.buttons_state != CommandBarButtonsState{} || !source_ids.contains(*item.command_source))
+                            invalid("CommandSourceRef must name an existing source and replace the submenu's inline Buttons");
+                        else
+                            source_edges[current_source].push_back(*item.command_source);
+                    }
                     if (item.type == CommandBarButtonKind::separator &&
                         (!item.enabled || item.checked || item.changes_data ||
                          item.representation != ButtonRepresentation::automatic || item.shortcut != ShortcutValue{} ||
@@ -4226,6 +4249,55 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
             };
             validate_buttons(validate_buttons, *owned_buttons, *owned_buttons_state, 0);
+            if (command_bar != nullptr) {
+                for (const auto& source : command_bar->command_sources) {
+                    current_source = source.id;
+                    validate_buttons(validate_buttons, source.buttons, source.buttons_state, 0);
+                }
+                std::map<ObjectId, bool> checked_sources;
+                const auto acyclic = [&](const auto& self, ObjectId id, std::size_t depth) -> bool {
+                    if (depth > 256) return false;
+                    const auto [mark, inserted] = checked_sources.emplace(id, false);
+                    if (!inserted) return mark->second;
+                    const auto edges = source_edges.find(id);
+                    if (edges != source_edges.end())
+                        for (const auto target : edges->second)
+                            if (!self(self, target, depth + 1)) return false;
+                    mark->second = true;
+                    return true;
+                };
+                for (const auto id : source_ids)
+                    if (!acyclic(acyclic, id, 0)) {
+                        add_violation(report, InvariantCode::invalid_property, control.id, {},
+                            "CommandSourceRef links must form an acyclic graph");
+                        break;
+                    }
+                if (const auto& action = command_bar->stored_default_action) {
+                    const auto* entries = &command_bar->buttons;
+                    if (action->command_source) {
+                        const auto source = std::ranges::find(command_bar->command_sources, *action->command_source, &CommandSource::id);
+                        entries = source == command_bar->command_sources.end() ? nullptr : &source->buttons;
+                    }
+                    bool resolved = false;
+                    for (std::size_t index = 0; entries && index < action->path.size(); ++index) {
+                        const bool last = index + 1 == action->path.size();
+                        const auto kind = last ? CommandBarButtonKind::action : CommandBarButtonKind::submenu;
+                        const auto item = std::ranges::find_if(*entries, [&](const auto& button) {
+                            return button.name == action->path[index] && button.type == kind;
+                        });
+                        if (item == entries->end()) break;
+                        resolved = last;
+                        // Links have their own source identity for canonical action paths.
+                        entries = item->command_source ? nullptr : &item->buttons;
+                    }
+                    if (!resolved)
+                        add_violation(report, InvariantCode::invalid_property, control.id, {},
+                            "StoredDefaultAction must resolve to an Action in its named collection");
+                    if (action->selected && ++default_button_count > 1)
+                        add_violation(report, InvariantCode::invalid_property, control.id, {},
+                            "the form may have only one selected default action");
+                }
+            }
         }
         const auto& descriptor = metamodel::descriptor_for(control.kind());
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
@@ -5373,7 +5445,11 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
             for (const auto& cell : spreadsheet->cells) if (has_picture(cell.format.properties)) return;
         }
         if (const auto* button = std::get_if<ButtonPayload>(&control.payload); button && menu_has_picture(menu_has_picture, button->buttons)) return;
-        if (const auto* bar = std::get_if<CommandBarPayload>(&control.payload); bar && menu_has_picture(menu_has_picture, bar->buttons)) return;
+        if (const auto* bar = std::get_if<CommandBarPayload>(&control.payload)) {
+            if (menu_has_picture(menu_has_picture, bar->buttons)) return;
+            for (const auto& source : bar->command_sources)
+                if (menu_has_picture(menu_has_picture, source.buttons)) return;
+        }
     }
     const auto asset = std::ranges::find(assets_, id, &PictureAsset::id);
     if (asset != assets_.end()) {

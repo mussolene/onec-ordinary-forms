@@ -649,12 +649,25 @@ struct CommandBarButton {
     std::optional<StandardMenuAction> standard_action;
     std::vector<CommandBarButton> buttons;
     CommandBarButtonsState buttons_state;
+    std::optional<ObjectId> command_source;
     std::uint64_t automatic_insertion_locks = 1;
     bool default_button = false;
     ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_2_ordinary_app;
     std::optional<ClientInterfaceTheme> client_interface_theme;
     CommandControlKind command_control_kind = CommandControlKind::from_source;
     friend bool operator==(const CommandBarButton&, const CommandBarButton&) = default;
+};
+
+struct CommandSource {
+    ObjectId id;
+    std::vector<CommandBarButton> buttons;
+    CommandBarButtonsState buttons_state;
+};
+
+struct StoredDefaultAction {
+    std::optional<ObjectId> command_source;
+    std::vector<std::string> path;
+    bool selected = false;
 };
 
 struct PropertyValue;
@@ -1084,6 +1097,8 @@ struct PanelPayload final : TypedControlPayload<ControlKind::panel> {
 struct CommandBarPayload final : TypedControlPayload<ControlKind::command_bar> {
     std::vector<CommandBarButton> buttons;
     CommandBarButtonsState buttons_state;
+    std::vector<CommandSource> command_sources;
+    std::optional<StoredDefaultAction> stored_default_action;
 };
 struct ButtonPayload final : TypedControlPayload<ControlKind::button> {
     std::vector<CommandBarButton> buttons;

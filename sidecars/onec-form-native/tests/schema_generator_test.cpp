@@ -1218,6 +1218,10 @@ void test_control_surfaces_and_property_order(
                 }
             }
         }
+        if (control.kind == oof::model::ControlKind::command_bar) {
+            expect_element_shape(elements[cursor++], "CommandSources", "CommandSourcesType", "0", "1");
+            expect_element_shape(elements[cursor++], "StoredDefaultAction", "StoredDefaultActionType", "0", "1");
+        }
         if (control.kind == oof::model::ControlKind::gantt_chart) {
             expect_element_shape(elements[cursor++], "Series", "GanttSeriesCollectionType", "0", "1");
             expect_element_shape(elements[cursor++], "Points", "GanttPointCollectionType", "0", "1");

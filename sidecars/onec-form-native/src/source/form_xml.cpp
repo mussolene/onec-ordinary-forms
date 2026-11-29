@@ -1821,6 +1821,11 @@ std::string_view picture_format_name(model::PictureFormat format) {
     return {};
 }
 
+constexpr std::string_view picture_path_contract =
+    "CaptionPicture.<format> or Items/<ElementName>[/Buttons/<ItemName>]/Picture.<format> or "
+    "Items/<ElementName>/CommandSources/<SourceId>/Buttons/<ItemName>/Picture.<format> or "
+    "Items/<ElementName>/ChoiceButtonPicture.<format> or Items/<ElementName>/Document/<PictureName>/Picture.<format>";
+
 bool valid_picture_path(std::string_view path, model::PictureFormat format) {
     if (path.empty() || path.front() == '/' || path.find('\\') != std::string_view::npos) {
         return false;
@@ -1845,8 +1850,17 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
         }
     }
     if (parts.size() < 3 || parts.size() % 2 == 0 || parts[0] != "Items") return false;
+    std::size_t first_menu = 2;
+    if (parts[2] == "CommandSources") {
+        if (parts.size() < 7) return false;
+        const auto source = parts[3];
+        std::int32_t source_id = 0;
+        const auto parsed = std::from_chars(source.data(), source.data() + source.size(), source_id);
+        if (parsed.ec != std::errc{} || source_id <= 0 || parsed.ptr != source.data() + source.size()) return false;
+        first_menu = 4;
+    }
     if (!(parts.size() == 5 && parts[2] == "Document"))
-        for (std::size_t index = 2; index + 1 < parts.size(); index += 2) {
+        for (std::size_t index = first_menu; index + 1 < parts.size(); index += 2) {
             if (parts[index] != "Buttons") return false;
         }
     std::string_view file = parts.back();
@@ -2277,7 +2291,7 @@ private:
                     asset_node,
                     id,
                     "relativePath",
-                    "CaptionPicture.<matching format> or Items/<ElementName>[/Buttons/<ItemName>]/Picture.<matching format> or Items/<ElementName>/ChoiceButtonPicture.<matching format> or Items/<ElementName>/Document/<PictureName>/Picture.<matching format>",
+                    std::string(picture_path_contract),
                     asset.relative_path,
                     "Picture asset path is outside the ordinary-form source package contract");
             }
@@ -3213,6 +3227,24 @@ private:
                     auto& bar_payload = std::get<model::CommandBarPayload>(control.payload);
                     bar_payload.buttons = parse_command_bar_buttons(child, id_text, bar_payload.buttons_state);
                 }
+            } else if (name == "CommandSources" && descriptor->kind == model::ControlKind::command_bar) {
+                auto& sources = std::get<model::CommandBarPayload>(control.payload).command_sources;
+                for (auto* source : element_children(child)) {
+                    model::CommandSource value;
+                    value.id = parse_object_id(required_attribute(source, "id", id_text), source, "id", id_text);
+                    for (auto* buttons : element_children(source))
+                        value.buttons = parse_command_bar_buttons(buttons, id_text, value.buttons_state);
+                    sources.push_back(std::move(value));
+                }
+                std::ranges::sort(sources, {}, &model::CommandSource::id);
+            } else if (name == "StoredDefaultAction" && descriptor->kind == model::ControlKind::command_bar) {
+                model::StoredDefaultAction value;
+                if (const auto source = optional_attribute(child, "sourceId"))
+                    value.command_source = parse_object_id(*source, child, "sourceId", id_text);
+                value.selected = parse_boolean(required_attribute(child, "selected", id_text), child, "selected");
+                for (auto* segment : element_children(child))
+                    value.path.push_back(required_attribute(segment, "name", id_text));
+                std::get<model::CommandBarPayload>(control.payload).stored_default_action = std::move(value);
             } else if (name == "Columns" && descriptor->kind == model::ControlKind::table) {
                 std::get<model::TablePayload>(control.payload).columns = parse_table_columns(child, id_text);
             } else if (descriptor->kind == model::ControlKind::table && std::ranges::any_of(mm::table_source_extension_descriptors(),
@@ -3817,6 +3849,8 @@ private:
                 else fail("OOF2003", child, std::string(owner), name, "DontOrder, Ascending, or Descending", order, "Unknown submenu order");
             }
             else if (name == "Buttons") item.buttons = parse_command_bar_buttons(child, owner, item.buttons_state);
+            else if (name == "CommandSourceRef")
+                item.command_source = parse_object_id(required_attribute(child, "sourceId", owner), child, "sourceId", owner);
             else fail("OOF2003", child, std::string(owner), name, "declared button menu field", name, "Unknown button menu field");
         }
         if (item.action && item.standard_action)
@@ -5281,7 +5315,8 @@ private:
         for (const auto& asset : document_.assets()) {
             const std::string id = object_id_text(asset.id);
             if (!valid_picture_path(asset.relative_path, asset.format)) {
-                serialization_fail(id, "relativePath", "CaptionPicture.<matching format> or Items/<ElementName>[/Buttons/<ItemName>]/Picture.<matching format> or Items/<ElementName>/ChoiceButtonPicture.<matching format> or Items/<ElementName>/Document/<PictureName>/Picture.<matching format>", asset.relative_path, "Picture asset path is outside the source package contract");
+                serialization_fail(id, "relativePath", std::string(picture_path_contract), asset.relative_path,
+                    "Picture asset path is outside the source package contract");
             }
             if (asset.transparent_x < -1 || asset.transparent_y < -1)
                 serialization_fail(id, "transparentX/transparentY", "coordinates at least -1", {}, "Invalid picture transparency coordinates");
@@ -5528,7 +5563,10 @@ private:
             if (item.type == model::CommandBarButtonKind::submenu && item.order != model::CommandBarButtonOrder::none) {
                 writer_.text("Order", item.order == model::CommandBarButtonOrder::ascending ? "Ascending" : "Descending");
             }
-            write_command_bar_buttons(item.buttons, owner, item.buttons_state);
+            if (item.command_source)
+                writer_.empty("CommandSourceRef", {{"sourceId", object_id_text(*item.command_source)}});
+            else
+                write_command_bar_buttons(item.buttons, owner, item.buttons_state);
             writer_.close("CommandBarButton");
         }
         writer_.close("Buttons");
@@ -6030,6 +6068,29 @@ private:
                 else if (const auto* entry = control.properties().find(property.id);
                     entry != nullptr && !equals_descriptor_default(property, entry->value))
                     write_property(property, entry->value, id);
+            }
+            if (const auto* bar = std::get_if<model::CommandBarPayload>(&control.payload)) {
+                if (!bar->command_sources.empty()) {
+                    writer_.open("CommandSources");
+                    std::map<model::ObjectId, const model::CommandSource*> ordered;
+                    for (const auto& source : bar->command_sources) ordered.emplace(source.id, &source);
+                    for (const auto& [source_id, source] : ordered) {
+                        writer_.open("CommandSource", {{"id", object_id_text(source_id)}});
+                        write_command_bar_buttons(source->buttons, id, source->buttons_state);
+                        writer_.close("CommandSource");
+                    }
+                    writer_.close("CommandSources");
+                }
+                if (const auto& action = bar->stored_default_action) {
+                    const auto selected = action->selected ? "true" : "false";
+                    if (action->command_source)
+                        writer_.open("StoredDefaultAction", {{"sourceId", object_id_text(*action->command_source)}, {"selected", selected}});
+                    else
+                        writer_.open("StoredDefaultAction", {{"selected", selected}});
+                    for (const auto& segment : action->path)
+                        writer_.empty("Button", {{"name", segment}});
+                    writer_.close("StoredDefaultAction");
+                }
             }
         } else if (const auto* table = std::get_if<model::TablePayload>(&control.payload)) {
             for (const auto& property : metamodel_.properties_for(control.kind())) {

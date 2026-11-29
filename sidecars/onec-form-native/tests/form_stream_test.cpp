@@ -6485,8 +6485,10 @@ void test_command_bar_owner_pair_and_strict_profile() {
     auto wrong_root_id = encoded.value();
     wrong_root_id.items[1].items[2].items[2].items[1].items[2].items[1].items[9] =
         list_stream::ListValue::raw_atom("2");
-    expect(!form_stream::decode_document(wrong_root_id, "CommandBarWrongRootId"),
-        "root group reference without a matching collection must be rejected");
+    const auto missing_id = form_stream::decode_document(wrong_root_id, "CommandBarWrongRootId");
+    expect(missing_id.ok() && std::get<model::CommandBarPayload>(
+        missing_id.value().find_control(model::ObjectId{1})->payload).buttons.empty(),
+        "a missing numeric root must form an empty visible collection");
     auto namespaced = encoded.value();
     auto& namespaced_properties = namespaced.items[1].items[2].items[2].items[1].items[2].items[1].items;
     auto& namespaced_menu = namespaced_properties[7].items;
@@ -6494,8 +6496,49 @@ void test_command_bar_owner_pair_and_strict_profile() {
     expect(root[1].atom == namespaced_properties[8].atom && root[2].atom == namespaced_properties[9].atom,
         "the fixture must expose the complete referenced root collection pair");
     namespaced_properties[8].atom = "00112233-4455-5677-8899-aabbccddeeff";
-    expect(!form_stream::decode_document(namespaced, "CommandBarDetachedNonempty"),
-        "a missing root collection must not discard the detached named buttons");
+    const auto detached = form_stream::decode_document(namespaced, "CommandBarDetachedNonempty");
+    expect(detached.ok(), detached ? "detached command graph must decode" : detached.diagnostics().front().message);
+    const auto& detached_bar = std::get<model::CommandBarPayload>(detached.value().find_control(model::ObjectId{1})->payload);
+    expect(detached_bar.buttons.empty() && detached_bar.command_sources.size() == 1 &&
+        detached_bar.command_sources.front().buttons == std::vector{std::as_const(submenu)},
+        "a missing exact root must leave visible Buttons empty and keep the stored nested source");
+    const auto detached_xml = oof::source::serialize_form_xml(detached.value());
+    expect(detached_xml.ok() && detached_xml.value().find("<CommandSource id=\"1\">") != std::string::npos &&
+        detached_xml.value().find("00112233-4455-5677-8899-aabbccddeeff") == std::string::npos,
+        "the detached source must be editable without storage namespace data");
+    const auto reparsed = oof::source::parse_form_xml(detached_xml.value());
+    expect(reparsed.ok() && form_stream::encode_document(reparsed.value()).ok(),
+        "the named detached source must rebuild without the original record");
+    constexpr std::string_view shared_xml = R"XML(
+<Form id="1" name="SharedMenu" ordinaryFormVersion="2.1">
+  <ChildItems><CommandBar id="4" name="Tools"><Position/>
+    <Buttons>
+      <CommandBarButton name="Left" type="Submenu"><CommandSourceRef sourceId="42"/></CommandBarButton>
+      <CommandBarButton name="Right" type="Submenu"><CommandSourceRef sourceId="42"/></CommandBarButton>
+    </Buttons>
+    <CommandSources><CommandSource id="42"><Buttons>
+      <CommandBarButton name="Run" type="Action"><Text>Shared</Text><Action handler="RunHandler" name=""><Text/><ToolTip/><Description/></Action></CommandBarButton>
+    </Buttons></CommandSource></CommandSources>
+    <StoredDefaultAction sourceId="42" selected="false"><Button name="Run"/></StoredDefaultAction>
+  </CommandBar></ChildItems>
+</Form>)XML";
+    const auto shared = oof::source::parse_form_xml(shared_xml);
+    expect(shared.ok(), shared ? "shared command source XML must parse" : shared.diagnostics().front().message);
+    const auto shared_bin = form_stream::encode_document(shared.value());
+    expect(shared_bin.ok(), shared_bin ? "shared command source must encode" : shared_bin.diagnostics().front().message);
+    const auto shared_read = form_stream::decode_document(shared_bin.value(), "SharedMenu");
+    expect(shared_read.ok(), shared_read ? "shared command source must reopen" : shared_read.diagnostics().front().message);
+    const auto& shared_bar = std::get<model::CommandBarPayload>(shared_read.value().find_control(model::ObjectId{4})->payload);
+    expect(shared_bar.command_sources.size() == 1 && shared_bar.command_sources.front().id == model::ObjectId{42} &&
+        shared_bar.buttons.size() == 2 && shared_bar.buttons[0].command_source == model::ObjectId{42} &&
+        shared_bar.buttons[1].command_source == model::ObjectId{42} && shared_bar.stored_default_action &&
+        shared_bar.stored_default_action->command_source == model::ObjectId{42} &&
+        shared_bar.stored_default_action->path == std::vector<std::string>{"Run"} && !shared_bar.stored_default_action->selected,
+        "submenus must share one source identity and the stored default must remain separately editable");
+    auto cyclic_xml = std::string(shared_xml);
+    cyclic_xml.insert(cyclic_xml.find("</Buttons></CommandSource>"),
+        R"XML(<CommandBarButton name="Loop" type="Submenu"><CommandSourceRef sourceId="42"/></CommandBarButton>)XML");
+    expect(!oof::source::parse_form_xml(cyclic_xml), "command source links must reject cycles");
     root[1].atom = namespaced_properties[8].atom;
     const auto restored = form_stream::decode_document(namespaced, "CommandBarOwnerPair");
     expect(restored.ok() && restored.value().reconstruction_complete(),
@@ -7887,8 +7930,8 @@ void test_regular_button_default_selection_round_trip() {
     expect(flag != nullptr && std::get_if<bool>(&flag->value) && std::get<bool>(flag->value),
         "the form's active Button selection must be retained");
     const auto normalized = form_stream::encode_document(stale_decoded.value());
-    expect(normalized.ok() && list_stream::dump_compact(normalized.value()) == list_stream::dump_compact(one.value()),
-        "inactive CommandBar state must normalize to the named active Button without raw data");
+    expect(normalized.ok() && list_stream::dump_compact(normalized.value()) == list_stream::dump_compact(stale),
+        "the inactive action reference and the active Button must retain separate saved state");
 
     for (const auto id : {"0", "77"}) {
         auto inactive = stale;
@@ -7914,11 +7957,10 @@ void test_regular_button_default_selection_round_trip() {
     const auto* cleared_bar = cleared_decoded.value().find_control(model::ObjectId{100});
     expect(cleared_bar != nullptr && !std::get<model::CommandBarPayload>(cleared_bar->payload).buttons.front().default_button,
         "cleared owner must not activate a locally retained CommandBar Action");
-    const auto empty = form_stream::encode_document(make_document(std::nullopt, false));
     const auto cleared_normalized = form_stream::encode_document(cleared_decoded.value());
-    expect(empty.ok() && cleared_normalized.ok() &&
-               list_stream::dump_compact(cleared_normalized.value()) == list_stream::dump_compact(empty.value()),
-        "cleared default must normalize to the named model with no active owner");
+    expect(cleared_normalized.ok() &&
+               list_stream::dump_compact(cleared_normalized.value()) == list_stream::dump_compact(cleared),
+        "clearing the default owner must retain the local selection with no active owner");
 }
 
 void test_command_bar_default_button_round_trip_and_guards() {
@@ -7967,11 +8009,20 @@ void test_command_bar_default_button_round_trip_and_guards() {
     };
     reject_property(11, "99"); // Missing item.
     reject_property(11, "1"); // Submenu.
-    reject_property(11, "2"); // Nested action has unproven default semantics.
     reject_property(11, "0");
     reject_property(10, "9d0a2e40-b978-11d4-84b6-008048da06df");
     reject_property(10, "00000000-0000-0000-0000-000000000000");
-    reject_property(5, "1");
+    for (const auto& [field, value] : {std::pair{11U, "2"}, std::pair{5U, "1"}}) {
+        auto stored = encoded.value();
+        stored.items[1].items[2].items[2].items[1].items[2].items[1].items[field].atom = value;
+        const auto read = form_stream::decode_document(stored, "StoredDefault");
+        expect(read.ok() && std::get<model::CommandBarPayload>(
+            read.value().find_control(model::ObjectId{4})->payload).stored_default_action->selected,
+            "a stored nested or secondary selection must retain its form selector");
+        const auto written = form_stream::encode_document(read.value());
+        expect(written.ok() && list_stream::dump_compact(written.value()) == list_stream::dump_compact(stored),
+            "a stored action selection must write its exact resolved target");
+    }
     for (const auto value : {"0", "3"}) {
         auto invalid = encoded.value(); invalid.items[1].items[1].items[2] = list_stream::ListValue::raw_atom(value);
         expect(!form_stream::decode_document(invalid, "DanglingOwner"), "missing or mismatched default owner must be rejected");

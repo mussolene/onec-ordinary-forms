@@ -1363,6 +1363,10 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   <xs:complexType name="AutomaticButtonsPlacementType"><xs:choice><xs:element name="BeforeButton" type="CommandBarButtonReferenceType"/><xs:element name="AfterLastButton"><xs:complexType/></xs:element></xs:choice></xs:complexType>
   <xs:complexType name="AutomaticButtonsType"><xs:sequence><xs:element name="Placement" type="AutomaticButtonsPlacementType" minOccurs="0"/><xs:element name="ButtonRef" type="CommandBarButtonReferenceType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
   <xs:complexType name="CommandBarButtonsType"><xs:sequence><xs:element name="AutomaticButtons" type="AutomaticButtonsType" minOccurs="0"/><xs:element ref="CommandBarButton" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="autoFill" type="xs:boolean" default="false"/></xs:complexType>
+  <xs:complexType name="CommandSourceRefType"><xs:attribute name="sourceId" type="ObjectIdType" use="required"/></xs:complexType>
+  <xs:complexType name="CommandSourceType"><xs:sequence><xs:element name="Buttons" type="CommandBarButtonsType" minOccurs="0"/></xs:sequence><xs:attribute name="id" type="ObjectIdType" use="required"/></xs:complexType>
+  <xs:complexType name="CommandSourcesType"><xs:sequence><xs:element name="CommandSource" type="CommandSourceType" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+  <xs:complexType name="StoredDefaultActionType"><xs:sequence><xs:element name="Button" type="CommandBarButtonReferenceType" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="sourceId" type="ObjectIdType"/><xs:attribute name="selected" type="xs:boolean" use="required"/></xs:complexType>
   <xs:simpleType name="CommandBarActionHandlerType"><xs:restriction base="xs:string"><xs:minLength value="1"/></xs:restriction></xs:simpleType>
   <xs:complexType name="CommandBarActionType"><xs:sequence>
     <xs:element name="Text" type="LocalizedStringValueType"/><xs:element name="ToolTip" type="LocalizedStringValueType"/><xs:element name="Description" type="LocalizedStringValueType"/>
@@ -1377,7 +1381,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     <xs:element name="Text" type="xs:string" minOccurs="0"/><xs:element name="Explanation" type="xs:string" minOccurs="0"/><xs:element name="ToolTip" type="xs:string" minOccurs="0"/>
     <xs:element name="Enabled" type="xs:boolean" minOccurs="0"/><xs:element name="Checked" type="xs:boolean" minOccurs="0"/><xs:element name="ChangesData" type="xs:boolean" minOccurs="0"/>
     <xs:element name="DefaultButton" type="xs:boolean" minOccurs="0"/>
-    <xs:element name="Representation" type="ButtonRepresentationType" minOccurs="0"/><xs:element name="ClientInterfaceVariant" type="ClientInterfaceVariantType" minOccurs="0"/><xs:element name="ClientInterfaceTheme" type="ClientInterfaceThemeType" minOccurs="0"/><xs:element name="CommandControlKind" type="CommandControlKindType" minOccurs="0"/><xs:element name="Shortcut" type="ShortcutValueType" minOccurs="0"/><xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0"/><xs:choice minOccurs="0"><xs:element name="Action" type="CommandBarActionType"/><xs:element name="StandardAction" type="StandardMenuActionType"/></xs:choice><xs:element name="Order" type="CommandBarButtonOrderType" minOccurs="0"/><xs:element name="Buttons" type="CommandBarButtonsType" minOccurs="0"/>
+    <xs:element name="Representation" type="ButtonRepresentationType" minOccurs="0"/><xs:element name="ClientInterfaceVariant" type="ClientInterfaceVariantType" minOccurs="0"/><xs:element name="ClientInterfaceTheme" type="ClientInterfaceThemeType" minOccurs="0"/><xs:element name="CommandControlKind" type="CommandControlKindType" minOccurs="0"/><xs:element name="Shortcut" type="ShortcutValueType" minOccurs="0"/><xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0"/><xs:choice minOccurs="0"><xs:element name="Action" type="CommandBarActionType"/><xs:element name="StandardAction" type="StandardMenuActionType"/></xs:choice><xs:element name="Order" type="CommandBarButtonOrderType" minOccurs="0"/><xs:choice minOccurs="0"><xs:element name="Buttons" type="CommandBarButtonsType"/><xs:element name="CommandSourceRef" type="CommandSourceRefType"/></xs:choice>
   </xs:sequence><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="type" type="CommandBarButtonKindType" use="required"/></xs:complexType>
   <xs:element name="CommandBarButton" type="CommandBarButtonType"/>
 
@@ -1772,6 +1776,10 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
                 }
             }
         }
+        if (control.kind == model::ControlKind::command_bar) {
+            output += "      <xs:element name=\"CommandSources\" type=\"CommandSourcesType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+                "      <xs:element name=\"StoredDefaultAction\" type=\"StoredDefaultActionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+        }
         if (control.kind == model::ControlKind::gantt_chart) {
             output +=
                 "      <xs:element name=\"Series\" type=\"GanttSeriesCollectionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
@@ -2136,6 +2144,12 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "          <Property name=\"DefaultButton\" russianName=\"КнопкаПоУмолчанию\"/>\n"
         "          <Property name=\"AutomaticInsertionLocks\" russianName=\"Счетчик удержаний автоматического объекта\" source=\"IAutomaticDesignObject\"/>\n"
         "          <Property name=\"Representation\" russianName=\"Отображение\"/><Property name=\"ClientInterfaceVariant\" russianName=\"ВариантИнтерфейсаКлиентскогоПриложения\" source=\"IClientInterfaceForCommand\"/><Property name=\"ClientInterfaceTheme\" russianName=\"ТемаИнтерфейсаКлиентскогоПриложения\" source=\"IClientInterfaceForCommand\"/><Property name=\"CommandControlKind\" russianName=\"ВидЭлементаКоманды\" source=\"IToolSource\"/><Property name=\"Shortcut\" russianName=\"СочетаниеКлавиш\"/><Property name=\"Picture\" russianName=\"Картинка\"/><Property name=\"Action\" russianName=\"Действие\"/><Property name=\"StandardAction\" russianName=\"СтандартноеДействие\"/><Property name=\"Order\" russianName=\"ПорядокКнопок\"/><Property name=\"Buttons\" russianName=\"Кнопки\"/>\n"
+        "        </Properties></NamedConcept>\n"
+        "        <NamedConcept name=\"CommandSource\" russianName=\"Источник команд\" evidenceRefs=\"ev_96d3f83b0c704d5aab19384e030f7a90\"><Properties>\n"
+        "          <Property name=\"Buttons\" russianName=\"Кнопки\" source=\"DesignedBandSource\"/>\n"
+        "        </Properties></NamedConcept>\n"
+        "        <NamedConcept name=\"StoredDefaultAction\" russianName=\"Сохраненное действие по умолчанию\" evidenceRefs=\"ev_96d3f83b0c704d5aab19384e030f7a90\"><Properties>\n"
+        "          <Property name=\"Button\" russianName=\"Кнопка\"/><Property name=\"selected\" russianName=\"Выбрано формой\"/>\n"
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"StandardAction\" russianName=\"СтандартноеДействие\"><Properties>\n"
         "          <Property name=\"command\" russianName=\"Команда\"/><Property name=\"context\" russianName=\"Контекст\"/><Property name=\"commandBarId\" russianName=\"КоманднаяПанель\"/><Property name=\"source\" russianName=\"Источник\"/><Property name=\"sourceControlId\" russianName=\"ЭлементИсточника\" source=\"IControlIdConvertor\"/>\n"
