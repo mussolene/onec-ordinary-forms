@@ -4199,7 +4199,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (item.type != CommandBarButtonKind::submenu && item.order != CommandBarButtonOrder::none) invalid("only Submenu menu items may have an order");
                     if (item.type != CommandBarButtonKind::submenu && (!item.buttons.empty() || item.buttons_state != CommandBarButtonsState{})) invalid("only Submenu items may contain buttons or automatic collection state");
                     if (item.type == CommandBarButtonKind::separator &&
-                        (item.text || item.explanation || item.tooltip || !item.enabled || item.checked || item.changes_data || item.representation != ButtonRepresentation::automatic || item.shortcut != ShortcutValue{} || item.picture || item.clear_picture || item.action || item.standard_action)) invalid("Separator cannot have properties");
+                        (!item.enabled || item.checked || item.changes_data ||
+                         item.representation != ButtonRepresentation::automatic || item.shortcut != ShortcutValue{} ||
+                         item.picture || item.clear_picture || item.action || item.standard_action))
+                        invalid("Separator contains unsupported action or display properties");
                     if (metamodel::find_shortcut_key(item.shortcut.key) == nullptr) invalid("button menu Shortcut has unsupported key");
                     if (item.picture && item.clear_picture) invalid("Picture cannot be both cleared and assigned");
                     if (item.picture) require_picture(control.id, *item.picture);

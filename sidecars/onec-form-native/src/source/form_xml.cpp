@@ -3722,9 +3722,11 @@ private:
             fail("OOF2003", node, std::string(owner), "Buttons", "Submenu only", "present", "Only Submenu items may contain buttons");
         if (item.type == model::CommandBarButtonKind::separator &&
             std::any_of(seen.begin(), seen.end(), [](const auto& field) {
-                return field != "ClientInterfaceVariant" && field != "ClientInterfaceTheme" && field != "CommandControlKind" && field != "AutomaticInsertionLocks";
+                return field != "ClientInterfaceVariant" && field != "ClientInterfaceTheme" &&
+                    field != "CommandControlKind" && field != "AutomaticInsertionLocks" &&
+                    field != "Text" && field != "Explanation" && field != "ToolTip";
             }))
-            fail("OOF2003", node, std::string(owner), "fields", "command interface settings or AutomaticInsertionLocks only", "unsupported field",
+            fail("OOF2003", node, std::string(owner), "fields", "separator text or command interface settings", "unsupported field",
                 "Separator contains an unsupported field");
         return item;
     }

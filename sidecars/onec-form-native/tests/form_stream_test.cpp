@@ -21172,9 +21172,32 @@ void test_separator_inactive_representation_projection() {
             return diagnostic.code == "OOF1140";
         }), "normalizing an inactive representation must not conceal other unsupported stored fields");
 
+    constexpr std::string_view separator_text = R"XML(<Form id="1" name="SeparatorText" ordinaryFormVersion="2.1">
+      <ChildItems>
+        <CommandBar id="2" name="Tools"><Position/><Buttons>
+          <CommandBarButton name="Sep" type="Separator">
+            <Text>Separator</Text><Explanation/><ToolTip>Hint</ToolTip>
+          </CommandBarButton>
+          <CommandBarButton name="WithoutText" type="Separator"/>
+        </Buttons></CommandBar>
+        <Button id="3" name="Menu"><Position/><Buttons>
+          <CommandBarButton name="Sep" type="Separator"><Text/><Explanation>Explanation</Explanation><ToolTip/></CommandBarButton>
+        </Buttons><MenuMode type="MenuMode" member="UseExtra"/></Button>
+      </ChildItems>
+    </Form>)XML";
+    const auto separator_document = source::parse_form_xml(separator_text);
+    expect(separator_document.ok(), "named text must be accepted for separators in both menu owners");
+    const auto separator_source = source::serialize_form_xml(separator_document.value());
+    const auto separator_stream = form_stream::encode_document(separator_document.value());
+    expect(separator_source.ok() && separator_stream.ok(), "separator text must serialize from XML without a baseline");
+    const auto separator_readback = form_stream::decode_document(separator_stream.value(), "SeparatorText");
+    expect(separator_readback.ok() && separator_readback.value().reconstruction_complete() &&
+        source::serialize_form_xml(separator_readback.value()).value() == separator_source.value(),
+        "both menu owners must retain absent, empty, and nonempty separator text");
+
     for (const std::string field : {"<Representation>Auto</Representation>", "<Representation>Picture</Representation>",
              "<Representation>Text</Representation>", "<Representation>PictureText</Representation>",
-             "<ClientInterfaceVariant>UnknownVariant</ClientInterfaceVariant>", "<Text>Unsupported</Text>",
+             "<ClientInterfaceVariant>UnknownVariant</ClientInterfaceVariant>", "<Checked>true</Checked>",
              "<Order>Ascending</Order>", "<Enabled>false</Enabled>"}) {
         const auto xml = std::string("<Form id=\"1\" name=\"InvalidSeparator\" ordinaryFormVersion=\"2.1\"><ChildItems>") +
             "<CommandBar id=\"2\" name=\"Tools\"><Position/><Buttons><CommandBarButton name=\"Sep\" type=\"Separator\">" +
