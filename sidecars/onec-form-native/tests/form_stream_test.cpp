@@ -11062,6 +11062,11 @@ void test_splitter_observed_record_and_named_codec() {
 
     const std::string tool_tip = "Подсказка Ω <важно> & \"цитата\"\nВторая\rстрока";
     auto changed_document = make_document("SplitterChanged");
+    const auto transparent = model::PropertyId::from_name("Transparent");
+    const model::OrdinaryFormDocument::ObjectKey owner{model::ObjectCategory::control, model::ObjectId{2}};
+    expect(changed_document.get_prop_val(owner, transparent).value == model::PropertyValue{true} &&
+        changed_document.set_prop_val(owner, transparent, false) == model::PropertyMutationStatus::applied,
+        "Splitter transparency must use its true default and accept an explicit false");
     auto* changed = const_cast<model::ControlNode*>(changed_document.find_control(model::ObjectId{2}));
     changed->properties().set_explicit(model::PropertyId::from_name("Enabled"), false);
     changed->properties().set_explicit(model::PropertyId::from_name("Orientation"),
@@ -11084,6 +11089,8 @@ void test_splitter_observed_record_and_named_codec() {
         changed_stream.diagnostics().front().message);
     const auto decoded_changed = form_stream::decode_document(changed_stream.value(), "SplitterChanged");
     expect(decoded_changed.ok(), "XML-only changed Splitter must decode after storage encoding");
+    expect(decoded_changed.value().get_prop_val(owner, transparent).value == model::PropertyValue{false},
+        "Explicit false must survive the XML and storage cycle for a default-transparent splitter");
     const auto* result = decoded_changed.value().find_control(model::ObjectId{2});
     expect(result && !std::get<bool>(result->properties().find(model::PropertyId::from_name("Enabled"))->value) &&
                std::get<model::EnumerationValue>(result->properties().find(model::PropertyId::from_name("Orientation"))->value) ==
@@ -11174,8 +11181,8 @@ void test_splitter_observed_record_and_named_codec() {
     expect(!form_stream::encode_document(event_document),
         "unimplemented Splitter events must be rejected before they are silently discarded");
     auto unsupported_storage = defaults.value();
-    mutable_splitter_record(unsupported_storage).items[2].items[1].items[0].items[5] =
-        list_stream::ListValue::raw_atom("0");
+    mutable_splitter_record(unsupported_storage).items[2].items[1].items[0].items[15] =
+        list_stream::ListValue::raw_atom("80");
     const auto partial_splitter = form_stream::decode_document(unsupported_storage, "SplitterCodec");
     const auto* partial_splitter_control = partial_splitter ?
         partial_splitter.value().find_control(model::ObjectId{2}) : nullptr;
@@ -28751,6 +28758,29 @@ void test_default_schema_fields_fresh_xml_geometry_and_rejections() {
         xml.value().find("<GeographicalSchemaField") != std::string::npos &&
         xml.value().find("ListStream") == std::string::npos,
         "Both default controls must use named public XML");
+    auto authored = parsed.value();
+    const auto transparent = model::PropertyId::from_name("Transparent");
+    const auto enabled = model::PropertyId::from_name("Enabled");
+    for (const auto id : {model::ObjectId{2}, model::ObjectId{19}}) {
+        const model::OrdinaryFormDocument::ObjectKey owner{model::ObjectCategory::control, id};
+        expect(authored.get_prop_val(owner, transparent).value == model::PropertyValue{false} &&
+            authored.get_prop_val(owner, enabled).value == model::PropertyValue{true},
+            "Schema fields must expose the platform defaults");
+        expect(authored.set_prop_val(owner, transparent, true) == model::PropertyMutationStatus::applied &&
+            authored.set_prop_val(owner, enabled, false) == model::PropertyMutationStatus::applied,
+            "Schema fields must accept edits through the form object");
+    }
+    const auto authored_stream = form_stream::encode_document(authored);
+    expect(authored_stream.ok(), "Schema field properties must serialize through the shared base");
+    const auto reopened = form_stream::decode_document(authored_stream.value(), "DefaultSchemas");
+    expect(reopened.ok() && reopened.value().reconstruction_complete(),
+        "Known schema field properties must survive loading without an incomplete profile");
+    for (const auto id : {model::ObjectId{2}, model::ObjectId{19}}) {
+        const model::OrdinaryFormDocument::ObjectKey owner{model::ObjectCategory::control, id};
+        expect(reopened.value().get_prop_val(owner, transparent).value == model::PropertyValue{true} &&
+            reopened.value().get_prop_val(owner, enabled).value == model::PropertyValue{false},
+            "Schema fields must restore both edited properties");
+    }
     auto sibling_bound = parsed.value();
     auto* sibling_flow = const_cast<model::ControlNode*>(sibling_bound.find_control(model::ObjectId{19}));
     model::AnchorBinding sibling_anchor;
@@ -28782,7 +28812,7 @@ void test_default_schema_fields_fresh_xml_geometry_and_rejections() {
     for (const auto record_index : {1u, 2u}) {
         auto nondefault = encoded.value();
         auto& record = nondefault.items[1].items[2].items[2].items[record_index];
-        if (record_index == 1) record.items[2].items[1] = list_stream::ListValue::raw_atom("2");
+        if (record_index == 1) record.items[2].items[15] = list_stream::ListValue::raw_atom("80");
         else record.items[2].items[2].items[0].items[2] = list_stream::ListValue::raw_atom("1");
         const auto partial_schema = form_stream::decode_document(nondefault, "DefaultSchemas");
         const auto expected_id = record_index == 1 ? model::ObjectId{2} : model::ObjectId{19};

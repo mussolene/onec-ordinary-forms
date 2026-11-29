@@ -473,6 +473,7 @@
               <Property name="Border" apiName="Border" russianName="Рамка" russianType="Рамка" valueCodec="border"/>
               <Property name="BorderColor" apiName="BorderColor" russianName="ЦветРамки" russianType="Цвет" valueCodec="color"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
+              <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="true" valueCodec="boolean"/>
             </Properties>
             <Events>
             </Events>
@@ -615,6 +616,7 @@
               <Property name="BorderColor" apiName="BorderColor" russianName="ЦветРамки" russianType="Цвет" valueCodec="color"/>
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="ЦветТекстаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="ЦветФонаПоля" russianType="Цвет" valueCodec="color"/>
+              <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" valueCodec="boolean"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
@@ -636,6 +638,7 @@
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="Step" apiName="Step" russianName="Шаг" russianType="Число" valueCodec="integer32"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
             </Properties>
             <Events>
             </Events>
@@ -685,6 +688,7 @@
               <Property name="ButtonBackColor" apiName="ButtonBackColor" russianName="ЦветФонаКнопки" russianType="Цвет" valueCodec="color"/>
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="ЦветФонаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
@@ -723,6 +727,9 @@
               <Property name="HorizontalStretch" apiName="HorizontalStretch" russianName="РастягиватьПоГоризонтали" russianType="Булево" available="false" valueCodec="boolean"/>
               <Property name="BorderColor" apiName="BorderColor" russianName="ЦветРамки" russianType="Цвет" valueCodec="color"/>
               <Property name="Width" apiName="Width" russianName="Ширина" russianType="Число" surface="panelPlacement" valueCodec="integer32"/>
+              <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
+              <Property name="Enabled" apiName="Enabled" russianName="Доступность" russianType="Булево" valueCodec="boolean"/>
+              <Property name="ToolTip" apiName="ToolTip" russianName="Подсказка" russianType="Строка" authoringId="20" authoringDefault="" valueCodec="localized-text"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
@@ -738,6 +745,8 @@
               <Property name="CurrentItem" apiName="CurrentItem" russianName="ТекущийЭлемент" russianType="ЭлементГрафическойСхемы" valueCodec="unclassified"/>
               <Property name="BorderColor" apiName="BorderColor" russianName="ЦветРамки" russianType="Цвет" valueCodec="color"/>
               <Property name="Width" apiName="Width" russianName="Ширина" russianType="Число" surface="panelPlacement" valueCodec="integer32"/>
+              <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="24" authoringDefault="false" valueCodec="boolean"/>
+              <Property name="Enabled" apiName="Enabled" russianName="Доступность" russianType="Булево" authoringId="23" authoringDefault="true" valueCodec="boolean"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
@@ -793,6 +802,7 @@
               <Property name="FooterFont" apiName="FooterFont" russianName="ШрифтПодвала" russianType="Шрифт" valueCodec="font"/>
               <Property name="HeaderFont" apiName="HeaderFont" russianName="ШрифтШапки" russianType="Шрифт" valueCodec="font"/>
               <Property name="Tree" apiName="Tree" russianName="Дерево" russianType="Булево" valueCodec="boolean"/>
+              <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>

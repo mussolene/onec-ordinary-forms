@@ -1549,12 +1549,31 @@ struct NamedBaseColor {
     model::ColorValue value;
 };
 
+struct CommonControlBaseScalar {
+    std::string_view name;
+    std::size_t slot;
+};
+
+constexpr CommonControlBaseScalar control_base_enabled{"Enabled", 1};
+constexpr CommonControlBaseScalar control_base_transparent{"Transparent", 5};
+constexpr CommonControlBaseScalar control_base_tool_tip{"ToolTip", 12};
+constexpr std::array common_control_base_scalars{
+    control_base_enabled, control_base_transparent, control_base_tool_tip};
+
+const model::metamodel::PropertyDescriptor* common_control_base_scalar(
+    model::ControlKind kind, std::string_view name) {
+    const auto* descriptor = model::metamodel::find_property(kind, name);
+    return descriptor && descriptor->storage_codec == model::metamodel::StorageCodec::control_base
+        ? descriptor : nullptr;
+}
+
 struct CommonControlBaseCapabilities {
     bool font = false;
     bool border_color = false;
     std::optional<model::ControlKind> named_color_control{};
     std::optional<model::ControlKind> named_border_control{};
     std::optional<model::ControlKind> named_transparent_control{};
+    bool tool_tip = true;
 };
 
 struct CommonControlBaseFields {
@@ -1703,8 +1722,9 @@ CommonControlBaseFields decode_common_control_base(
     require_arity(base, 21, path);
     require_raw_constant(base.items[0], "19", child_path(path, 0));
     CommonControlBaseFields fields;
-    fields.enabled = bool_atom(base.items[1], child_path(path, 1));
-    fields.tool_tip = decoded_localized_text(base.items[12], child_path(path, 12));
+    fields.enabled = bool_atom(base.items[control_base_enabled.slot], child_path(path, control_base_enabled.slot));
+    if (capabilities.tool_tip)
+        fields.tool_tip = decoded_localized_text(base.items[control_base_tool_tip.slot], child_path(path, control_base_tool_tip.slot));
     if (capabilities.font) fields.font = decode_control_font(base.items[4], child_path(path, 4));
     if (capabilities.border_color) fields.border_color = decode_control_color(base.items[6], child_path(path, 6));
     if (capabilities.named_border_control) {
@@ -1713,7 +1733,7 @@ CommonControlBaseFields decode_common_control_base(
     }
     if (capabilities.named_transparent_control) {
         fields.named_transparent_control = capabilities.named_transparent_control;
-        fields.transparent = bool_atom(base.items[5], child_path(path, 5));
+        fields.transparent = bool_atom(base.items[control_base_transparent.slot], child_path(path, control_base_transparent.slot));
     }
     if (capabilities.named_color_control) {
         for (const auto& spec : base_color_properties) {
@@ -1726,12 +1746,19 @@ CommonControlBaseFields decode_common_control_base(
     return fields;
 }
 
+bool common_control_transparent_default(model::ControlKind kind) {
+    const auto* property = common_control_base_scalar(kind, control_base_transparent.name);
+    if (!property || property->default_value.kind != model::metamodel::DefaultKind::boolean)
+        throw std::logic_error("Common control transparency requires a Boolean default");
+    return property->default_value.canonical == "true";
+}
+
 void apply_common_control_base(
     model::PropertySet& properties, const CommonControlBaseFields& fields,
     const model::FontValue& default_font = {}) {
-    if (!fields.enabled) properties.set_explicit(model::PropertyId::from_name("Enabled"), false);
+    if (!fields.enabled) properties.set_explicit(model::PropertyId::from_name(control_base_enabled.name), false);
     if (fields.tool_tip != model::PropertyValue{std::string{}})
-        properties.set_explicit(model::PropertyId::from_name("ToolTip"), fields.tool_tip);
+        properties.set_explicit(model::PropertyId::from_name(control_base_tool_tip.name), fields.tool_tip);
     if (fields.font && *fields.font != default_font)
         properties.set_explicit(model::PropertyId::from_name("Font"), *fields.font);
     if (fields.border_color && *fields.border_color != button_color_default("BorderColor"))
@@ -1739,8 +1766,9 @@ void apply_common_control_base(
     if (fields.border && fields.named_border_control &&
         *fields.border != control_border_default(fields.named_border_control))
         properties.set_explicit(model::PropertyId::from_name("Border"), *fields.border);
-    if (fields.named_transparent_control && fields.transparent)
-        properties.set_explicit(model::PropertyId::from_name("Transparent"), true);
+    if (fields.named_transparent_control &&
+        fields.transparent != common_control_transparent_default(*fields.named_transparent_control))
+        properties.set_explicit(model::PropertyId::from_name(control_base_transparent.name), fields.transparent);
     for (const auto& color : fields.named_colors)
         properties.set_explicit(model::PropertyId::from_name(color.property), color.value);
 }
@@ -1813,8 +1841,8 @@ void encode_common_control_base(
     LV& base, const CommonControlBaseFields& fields, std::string_view path) {
     require_arity(base, 21, path);
     require_raw_constant(base.items[0], "19", child_path(path, 0));
-    base.items[1] = raw(fields.enabled ? "1" : "0");
-    base.items[12] = encoded_localized_text(fields.tool_tip, std::string(path) + "/ToolTip");
+    base.items[control_base_enabled.slot] = raw(fields.enabled ? "1" : "0");
+    base.items[control_base_tool_tip.slot] = encoded_localized_text(fields.tool_tip, std::string(path) + "/ToolTip");
     if (fields.font) {
         base.items[4] = encode_control_font(*fields.font, std::string(path) + "/Font");
     }
@@ -1826,7 +1854,7 @@ void encode_common_control_base(
             fields.named_border_control);
     }
     if (fields.named_transparent_control)
-        base.items[5] = raw(fields.transparent ? "1" : "0");
+        base.items[control_base_transparent.slot] = raw(fields.transparent ? "1" : "0");
 }
 
 model::FontValue explicit_control_font(const model::PropertySet& properties, std::string_view property_path) {
@@ -3236,14 +3264,37 @@ void insert_incoming_anchor_lists(LV& value, const IncomingAnchorLists& incoming
 }
 
 bool explicit_bool(const model::PropertySet& properties, std::string_view name, bool default_value);
+
+void write_common_control_base_scalars(
+    LV& base, model::ControlKind kind, const model::PropertySet& properties = {}) {
+    using namespace model::metamodel;
+    for (const auto& [name, slot] : common_control_base_scalars) {
+        const auto* descriptor = common_control_base_scalar(kind, name);
+        if (!descriptor) continue;
+        if (descriptor->value_codec == ValueCodec::boolean) {
+            const auto default_value = descriptor->default_value.canonical == "true";
+            base.items.at(slot) = raw(explicit_bool(properties, name, default_value) ? "1" : "0");
+        } else if (descriptor->value_codec == ValueCodec::localized_text) {
+            const auto* entry = properties.find(descriptor->id);
+            auto value = entry ? entry->value : model::PropertyValue{std::string(descriptor->default_value.canonical)};
+            base.items.at(slot) = encoded_localized_text(value,
+                "$/" + std::string(descriptor_for(kind).public_name) + "/" + std::string(name));
+        } else {
+            throw std::logic_error("Unexpected common control base scalar codec");
+        }
+    }
+}
+
 void require_allowed_properties(
     const model::PropertySet& properties,
     std::span<const std::string_view> allowed,
-    std::string_view path);
+    std::string_view path,
+    std::optional<model::ControlKind> common_base_kind = {});
 
 void require_allowed_properties(const model::PropertySet& properties,
-    std::initializer_list<std::string_view> allowed, std::string_view path) {
-    require_allowed_properties(properties, std::span{allowed.begin(), allowed.size()}, path);
+    std::initializer_list<std::string_view> allowed, std::string_view path,
+    std::optional<model::ControlKind> common_base_kind = {}) {
+    require_allowed_properties(properties, std::span{allowed.begin(), allowed.size()}, path, common_base_kind);
 }
 void warn_incomplete_profile(
     Diagnostics& warnings,
@@ -7220,6 +7271,7 @@ DecodedControl decode_default_complex_control(
     if (id == 0 || id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
         fail("OOF1122", child_path(path, 1), "positive int64 control ID", std::to_string(id), "Default complex control ID is invalid");
     std::vector<DecodedControlEvent> named_events;
+    CommonControlBaseFields common;
     model::ColorValue border_color;
     std::int32_t output = 0;
     auto back_color = chart_back_color_default();
@@ -7230,6 +7282,9 @@ DecodedControl decode_default_complex_control(
         read_common_control_base(normalized_info.items[0], child_path(child_path(path, 2), 0), [] {
             return canonical_graphical_schema_field_info().items[0];
         }, {warnings, id, "GraphicalSchemaField", CommonControlBaseStatePolicy::strict_default_layouts});
+        common = decode_common_control_base(normalized_info.items[0], child_path(child_path(path, 2), 0),
+            CommonControlBaseCapabilities{false, false, {}, {}, kind, false});
+        write_common_control_base_scalars(normalized_info.items[0], kind);
         border_color = decode_control_color(normalized_info.items[0].items[6], child_path(child_path(child_path(path, 2), 0), 6));
         normalized_info.items[0].items[6] = canonical_graphical_schema_field_info().items[0].items[6];
         named_events = decode_control_event_collection(normalized_info.items[3], child_path(child_path(path, 2), 3), kind);
@@ -7264,6 +7319,9 @@ DecodedControl decode_default_complex_control(
         read_common_control_base(normalized_info, child_path(path, 2), [] {
             return canonical_geographical_schema_field_info();
         }, {warnings, id, "GeographicalSchemaField", CommonControlBaseStatePolicy::strict_default_layouts});
+        common = decode_common_control_base(normalized_info, child_path(path, 2),
+            CommonControlBaseCapabilities{false, false, {}, {}, kind});
+        write_common_control_base_scalars(normalized_info, kind);
         border_color = decode_control_color(normalized_info.items[6], child_path(child_path(path, 2), 6));
         normalized_info.items[6] = canonical_geographical_schema_field_info().items[6];
         if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(canonical_geographical_schema_field_info()))
@@ -7298,6 +7356,7 @@ DecodedControl decode_default_complex_control(
         : model::ControlPayload{model::GeographicalSchemaFieldPayload{}};
     model::ControlNode control{model::ObjectId{id}, name, std::move(payload)};
     decode_control_metadata(metadata, metadata_path, control);
+    apply_common_control_base(control.properties(), common);
     if (output != 0) {
         constexpr std::array<std::string_view, 3> members{"Auto", "Enable", "Disable"};
         control.properties().set_explicit(model::PropertyId::from_name("Output"),
@@ -8508,9 +8567,8 @@ DecodedControl decode_splitter(
     read_common_control_base(base, base_path, [&] {
         return canonical_splitter_properties(true, 2, std::string{}, {}, {}).items[0];
     }, {warnings, raw_id, "Splitter", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(base, base_path, CommonControlBaseCapabilities{false, true, {}, model::ControlKind::splitter});
-    const bool enabled = common.enabled;
-    const auto& tool_tip = common.tool_tip;
+    const auto common = decode_common_control_base(base, base_path,
+        CommonControlBaseCapabilities{false, true, {}, model::ControlKind::splitter, model::ControlKind::splitter});
     const auto back_color = decode_control_color(base.items[2], child_path(base_path, 2));
     const auto& border_color = *common.border_color;
     const auto orientation_storage = integer_atom<std::int32_t>(properties.items[2], child_path(properties_path, 2));
@@ -8523,9 +8581,10 @@ DecodedControl decode_splitter(
 
     auto normalized_properties = properties;
     normalized_properties.items[0] = base;
+    write_common_control_base_scalars(normalized_properties.items[0], model::ControlKind::splitter);
     normalize_named_control_border(normalized_properties.items[0], model::ControlKind::splitter, base_path);
     if (list_stream::dump_compact(normalized_properties) != list_stream::dump_compact(
-        canonical_splitter_properties(enabled, orientation_storage, tool_tip, border_color, back_color)))
+        canonical_splitter_properties(true, orientation_storage, std::string{}, border_color, back_color)))
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "Splitter");
     const auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -11079,7 +11138,7 @@ DecodedControl decode_progress_bar(
     }, {warnings, raw_id, "ProgressBar", CommonControlBaseStatePolicy::strict_default_layouts});
     const auto common = decode_common_control_base(properties, properties_path,
         CommonControlBaseCapabilities{true, true, model::ControlKind::progress_bar,
-            model::ControlKind::progress_bar});
+            model::ControlKind::progress_bar, model::ControlKind::progress_bar});
     const auto& font = *common.font;
     const auto& border_color = *common.border_color;
     const auto min_path = child_path(info_list_path, 2);
@@ -11098,8 +11157,7 @@ DecodedControl decode_progress_bar(
         fail("OOF1114", child_path(info_list_path, 7), "Orientation storage value 0..2",
             std::to_string(orientation), "ProgressBar Orientation value is unsupported");
     auto normalized_properties = properties;
-    normalized_properties.items[1] = raw("1");
-    normalized_properties.items[12] = encoded_localized("");
+    write_common_control_base_scalars(normalized_properties, model::ControlKind::progress_bar);
     auto normalized_info = info_list;
     normalized_info.items[0] = std::move(normalized_properties);
     normalize_control_base_appearance(normalized_info.items[0], model::ControlKind::progress_bar, properties_path);
@@ -11326,7 +11384,7 @@ DecodedControl decode_list_box(
     }, {warnings, raw_id, "ListBox", CommonControlBaseStatePolicy::strict_default_layouts_with_constructor_first});
     const auto common = decode_common_control_base(
         base, base_path, CommonControlBaseCapabilities{false, true, model::ControlKind::list_box,
-            model::ControlKind::list_box});
+            model::ControlKind::list_box, model::ControlKind::list_box});
     const auto flags_path = child_path(properties_path, 1);
     require_list(properties.items[1], flags_path);
     require_arity(properties.items[1], 38, flags_path);
@@ -11347,8 +11405,7 @@ DecodedControl decode_list_box(
         child_path(child_path(info_path, 1), 0));
     normalize_named_control_border(normalized_info.items[1].items[0], model::ControlKind::list_box,
         child_path(child_path(info_path, 1), 0));
-    normalized_info.items[1].items[0].items[1] = raw("1");
-    normalized_info.items[1].items[0].items[12] = encoded_localized("");
+    write_common_control_base_scalars(normalized_info.items[1].items[0], model::ControlKind::list_box);
     normalized_info.items[1].items[1].items[1] = raw("100743712");
     normalized_info.items[1].items[4] = raw("0");
     normalized_info.items[1].items[5] = raw("0");
@@ -11694,8 +11751,7 @@ DecodedControl decode_calendar_field(
     }, {warnings, raw_id, "CalendarField", CommonControlBaseStatePolicy::strict_default_layouts});
     auto common = decode_common_control_base(base_properties, child_path(properties_path, 0),
         CommonControlBaseCapabilities{true, true, model::ControlKind::calendar_field,
-            model::ControlKind::calendar_field});
-    const bool enabled = common.enabled;
+            model::ControlKind::calendar_field, model::ControlKind::calendar_field});
     const auto& font = *common.font;
     const auto& border_color = *common.border_color;
     auto named_events = decode_control_event_collection(info.items[2], child_path(info_path, 2),
@@ -11706,6 +11762,7 @@ DecodedControl decode_calendar_field(
         child_path(child_path(info_path, 1), 0));
     normalize_named_control_border(profile_info.items[1].items[0], model::ControlKind::calendar_field,
         child_path(child_path(info_path, 1), 0));
+    write_common_control_base_scalars(profile_info.items[1].items[0], model::ControlKind::calendar_field);
     profile_info.items[2] = list({raw("0")});
     require_arity(properties, 14, properties_path);
     const auto selection_mode = integer_atom<std::int32_t>(properties.items[9], child_path(properties_path, 9));
@@ -11744,7 +11801,7 @@ DecodedControl decode_calendar_field(
             linked_attribute->name, "CalendarField DataPath TypeDomain is unsupported");
     }
     if (list_stream::dump_compact(profile_info) != list_stream::dump_compact(
-            canonical_calendar_field_info(enabled, begin_atom, common.tool_tip, &font, &border_color,
+            canonical_calendar_field_info(true, begin_atom, std::string{}, &font, &border_color,
                 end_atom, show_current_date, calendar_navigation, enable_start_drag, enable_drag)))
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "CalendarField");
 
@@ -13831,7 +13888,8 @@ DecodedControl decode_table(
         return canonical_info.items[2].items[0];
     }, {warnings, raw_id, "Table", CommonControlBaseStatePolicy::strict_default_layouts_with_constructor_first});
     const auto common = decode_common_control_base(base, base_path,
-        CommonControlBaseCapabilities{true, true, model::ControlKind::table, model::ControlKind::table});
+        CommonControlBaseCapabilities{true, true, model::ControlKind::table, model::ControlKind::table,
+            model::ControlKind::table});
     apply_common_control_base(control.properties(), common);
     LV normalized_info = info;
     if (upgraded_properties) normalized_info.items[2].items[1] = *upgraded_properties;
@@ -13907,7 +13965,8 @@ DecodedControl decode_table(
     }
     auto& normalized_base = normalized_info.items[2].items[0];
     const auto& canonical_base = canonical_info.items[2].items[0];
-    for (const auto slot : {1U, 4U, 6U, 7U, 11U, 12U}) normalized_base.items.at(slot) = canonical_base.items.at(slot);
+    for (const auto slot : {4U, 6U, 7U, 11U}) normalized_base.items.at(slot) = canonical_base.items.at(slot);
+    write_common_control_base_scalars(normalized_base, model::ControlKind::table);
     // Each column has already checked its complete normalized profile above.
     normalized_info.items[2].items[1].items[23] = canonical_info.items[2].items[1].items[23];
     require_list_stream_shape(normalized_info, canonical_info, info_path,
@@ -14011,10 +14070,16 @@ std::int32_t explicit_enum_storage_value(
 void require_allowed_properties(
     const model::PropertySet& properties,
     std::span<const std::string_view> names,
-    std::string_view path) {
+    std::string_view path,
+    std::optional<model::ControlKind> common_base_kind) {
     std::unordered_set<model::PropertyId, model::PropertyIdHash> allowed;
     for (const auto name : names) {
         allowed.insert(model::PropertyId::from_name(name));
+    }
+    if (common_base_kind) {
+        for (const auto& scalar : common_control_base_scalars)
+            if (const auto* descriptor = common_control_base_scalar(*common_base_kind, scalar.name))
+                allowed.insert(descriptor->id);
     }
     properties.for_each_explicit([&](const model::PropertyEntry& entry) {
         if (!allowed.contains(entry.id)) {
@@ -14252,18 +14317,17 @@ LV encode_splitter(const model::ControlNode& control, const GeometryContext& con
         fail("OOF1122", "$/Splitter", "named Splitter without events, DataPath, extensions, or children and plain Position",
             control.name, "Splitter uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Enabled", "Orientation", "ToolTip", "BorderColor", "BackColor", "Border"},
-        "$/Splitter");
+    require_allowed_properties(control.properties(), {"Orientation", "BorderColor", "BackColor", "Border"},
+        "$/Splitter", control.kind());
     if (!std::holds_alternative<model::SplitterPayload>(control.payload)) {
         fail("OOF1122", "$/Splitter", "SplitterPayload", "different payload", "Splitter payload is invalid");
     }
-    const bool enabled = explicit_bool(control.properties(), "Enabled", true);
-    const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/Splitter");
     const std::int32_t orientation = explicit_enum_storage_value(control.properties(), "Splitter", "Orientation",
         "Orientation", 2, {{"Auto", 2}, {"Vertical", 0}, {"Horizontal", 1}});
     const auto back_color = explicit_splitter_color(control.properties(), "BackColor");
     const auto border_color = explicit_splitter_color(control.properties(), "BorderColor");
-    auto properties = canonical_splitter_properties(enabled, orientation, tool_tip, border_color, back_color);
+    auto properties = canonical_splitter_properties(true, orientation, std::string{}, border_color, back_color);
+    write_common_control_base_scalars(properties.items[0], control.kind(), control.properties());
     encode_named_control_border(properties.items[0], model::ControlKind::splitter, control.properties(), "$/Splitter");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::splitter);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
@@ -14380,10 +14444,8 @@ LV encode_progress_bar(
             "single numeric Attribute", attribute->name, "ProgressBar DataPath must target a single numeric attribute");
     }
     require_allowed_properties(control.properties(),
-        {"Enabled", "ToolTip", "MaxValue", "MinValue", "Step", "Font", "BorderColor", "BackColor", "Border",
-            "ShowStyle", "ShowPercent", "Orientation"}, "$/ProgressBar");
-    const bool enabled = explicit_bool(control.properties(), "Enabled", true);
-    const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/ProgressBar");
+        {"MaxValue", "MinValue", "Step", "Font", "BorderColor", "BackColor", "Border",
+            "ShowStyle", "ShowPercent", "Orientation"}, "$/ProgressBar", control.kind());
     const auto font = explicit_control_font(control.properties(), "$/ProgressBar/Font");
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ProgressBar");
     const std::int32_t max_value = explicit_integer(control.properties(), "MaxValue", 100, "$/ProgressBar/MaxValue");
@@ -14395,8 +14457,9 @@ LV encode_progress_bar(
     const std::int32_t orientation = explicit_enum_storage_value(control.properties(), "ProgressBar", "Orientation",
         "Orientation", 2, {{"Vertical", 0}, {"Horizontal", 1}, {"Auto", 2}});
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::progress_bar);
-    auto progress_info = canonical_progress_bar_info(enabled, tool_tip, max_value, min_value, step,
+    auto progress_info = canonical_progress_bar_info(true, std::string{}, max_value, min_value, step,
         &font, &border_color, show_style, show_percent, orientation);
+    write_common_control_base_scalars(progress_info.items[0], control.kind(), control.properties());
     encode_named_control_colors(progress_info.items[0], model::ControlKind::progress_bar,
         control.properties(), "$/ProgressBar");
     encode_named_control_border(progress_info.items[0], model::ControlKind::progress_bar,
@@ -14508,7 +14571,8 @@ LV encode_list_box(
             control.name, "ListBox uses a storage concept outside the supported profile");
     }
     require_allowed_properties(control.properties(),
-        {"Enabled", "ShowPicture", "ShowCheckBox", "ToolTip", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border"}, "$/ListBox");
+        {"ShowPicture", "ShowCheckBox", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border"},
+        "$/ListBox", control.kind());
     const auto attribute = resolve_attribute_reference(document, *control.data_path);
     if (!attribute) {
         fail("OOF1123", "$/ListBox/DataPath", "existing linked Attribute",
@@ -14520,14 +14584,13 @@ LV encode_list_box(
         fail("OOF1122", "$/ListBox/DataPath", "single ValueList Attribute", attribute->name,
             "ListBox DataPath must target a single ValueList Attribute");
     }
-    const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const bool show_picture = explicit_bool(control.properties(), "ShowPicture", false);
     const bool show_check_box = explicit_bool(control.properties(), "ShowCheckBox", false);
-    const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/ListBox");
     const bool read_only = explicit_bool(control.properties(), "ReadOnly", true);
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ListBox");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::list_box);
-    auto list_info = canonical_list_box_info(enabled, show_picture, show_check_box, read_only, tool_tip, border_color);
+    auto list_info = canonical_list_box_info(true, show_picture, show_check_box, read_only, std::string{}, border_color);
+    write_common_control_base_scalars(list_info.items[1].items[0], control.kind(), control.properties());
     list_info.items.at(2) = encode_control_event_collection(document, control, "$/ListBox/Events");
     encode_named_control_colors(list_info.items[1].items[0], model::ControlKind::list_box,
         control.properties(), "$/ListBox");
@@ -14845,11 +14908,12 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
     if (control.kind() == model::ControlKind::pivot_chart) {
         require_allowed_properties(control.properties(), {"BackColor", "PivotChartType"}, path);
     } else {
-        require_allowed_properties(control.properties(), {"BorderColor", "Output"}, path);
+        require_allowed_properties(control.properties(), {"BorderColor", "Output"}, path, control.kind());
     }
     std::vector<LV> fields{raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value()))};
     if (control.kind() == model::ControlKind::graphical_schema_field) {
         fields.push_back(canonical_graphical_schema_field_info());
+        write_common_control_base_scalars(fields.back().items[0], control.kind(), control.properties());
         fields.back().items[0].items[6] = encode_control_color(explicit_control_color(control.properties(), "BorderColor", "GraphicalSchemaField"), path + "/BorderColor");
         fields.back().items[3] = encode_control_event_collection(document, control, path + "/Events");
         fields.back().items[5] = raw(std::to_string(explicit_enum_storage_value(control.properties(),
@@ -14863,6 +14927,7 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
         encode_chart_back_color(fields.back().items[1].items[2], 127, 378, control.properties(), path + "/BackColor");
     } else {
         fields.push_back(canonical_geographical_schema_field_info());
+        write_common_control_base_scalars(fields.back(), control.kind(), control.properties());
         fields.back().items[6] = encode_control_color(explicit_control_color(control.properties(), "BorderColor", "GeographicalSchemaField"), path + "/BorderColor");
         fields.push_back(canonical_geographical_schema());
         fields.back().items[3] = encode_control_event_collection(document, control, path + "/Events");
@@ -14904,9 +14969,9 @@ LV encode_calendar_field(
             "explicit value", "CalendarField CurrentDate is runtime-only and cannot be written to persisted Form.bin");
     }
     require_allowed_properties(control.properties(),
-        {"Enabled", "BeginOfDisplayPeriod", "EndOfDisplayPeriod", "ShowCurrentDate", "CalendarNavigation", "SelectionMode", "Border",
-         "EnableStartDrag", "EnableDrag", "ToolTip", "Font", "BorderColor", "HolidayColor", "SelectionBackColor", "SelectionTextColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor"}, "$/CalendarField");
-    const bool enabled = explicit_bool(control.properties(), "Enabled", true);
+        {"BeginOfDisplayPeriod", "EndOfDisplayPeriod", "ShowCurrentDate", "CalendarNavigation", "SelectionMode", "Border",
+         "EnableStartDrag", "EnableDrag", "Font", "BorderColor", "HolidayColor", "SelectionBackColor", "SelectionTextColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor"},
+        "$/CalendarField", control.kind());
     const bool show_current_date = explicit_bool(control.properties(), "ShowCurrentDate", true);
     const bool calendar_navigation = explicit_bool(control.properties(), "CalendarNavigation", true);
     const bool enable_start_drag = explicit_bool(control.properties(), "EnableStartDrag", false);
@@ -14938,10 +15003,11 @@ LV encode_calendar_field(
     };
     const std::string begin_period = calendar_date_atom("BeginOfDisplayPeriod");
     const std::string end_period = calendar_date_atom("EndOfDisplayPeriod");
-    auto info = canonical_calendar_field_info(enabled, begin_period,
-        explicit_localized_text(control.properties(), "ToolTip", "$/CalendarField"), &font, &border_color, end_period,
+    auto info = canonical_calendar_field_info(true, begin_period,
+        std::string{}, &font, &border_color, end_period,
         show_current_date, calendar_navigation, enable_start_drag, enable_drag, &control.properties(),
         selection_mode);
+    write_common_control_base_scalars(info.items[1].items[0], control.kind(), control.properties());
     encode_named_control_colors(info.items[1].items[0], model::ControlKind::calendar_field,
         control.properties(), "$/CalendarField");
     encode_named_control_border(info.items[1].items[0], model::ControlKind::calendar_field,
@@ -15140,7 +15206,7 @@ LV encode_table(
         fail("OOF1122", "$/Table", "named Table with resolved DataPath and basic Position", control.name,
             "Table uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"ReadOnly", "Enabled", "ToolTip", "Font", "BorderColor", "FieldBackColor",
+    require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "FieldBackColor",
         "AutoInsertNewRow", "Footer", "Header", "EnableStartDrag", "EnableDrag", "ChangeSettingOfColumns",
         "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines", "UseAlternationRowColor",
         "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
@@ -15148,7 +15214,7 @@ LV encode_table(
         "HorizontalScrollBar", "VerticalScrollBar", "RowInputMode", "SelectionMode", "RowSelectionMode", "InitialListView", "InitialTreeView",
         "HeaderHeight", "FooterHeight", "FixedLeft", "FixedRight", "Output", "Border", "Tree", "EnablePeriodSetting", "EditType", "HierarchicalView", "ChangeHierarchicalView",
         "ViewFoldersAndItems", "ChangeCurrentParent", "ChangeEditingMode", "NewRowShowCheck", "Autonumeration",
-        "ChangeRowOrder", "SelectSlice"}, "$/Table");
+        "ChangeRowOrder", "SelectSlice"}, "$/Table", control.kind());
     const bool read_only = explicit_bool(control.properties(), "ReadOnly", true);
     const auto attribute = resolve_attribute_reference(document, *control.data_path);
     if (!attribute) {
@@ -15282,11 +15348,12 @@ LV encode_table(
     }
     auto& base = info.items.at(2).items.at(0);
     CommonControlBaseFields common{
-        explicit_bool(control.properties(), "Enabled", true),
-        explicit_localized_text(control.properties(), "ToolTip", "$/Table"),
+        true,
+        std::string{},
         explicit_control_font(control.properties(), "$/Table/Font"),
         explicit_control_color(control.properties(), "BorderColor", "Table")};
     encode_common_control_base(base, common, "$/Table");
+    write_common_control_base_scalars(base, control.kind(), control.properties());
     encode_named_control_colors(base, model::ControlKind::table, control.properties(), "$/Table");
     return list({
         raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),

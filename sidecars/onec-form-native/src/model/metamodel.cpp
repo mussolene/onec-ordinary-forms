@@ -1173,6 +1173,25 @@ void apply_proven_storage_overrides(
         classify_property(properties[static_cast<std::size_t>(kind)], "Transparent",
             StorageCodec::control_base, DefaultKind::boolean, "false");
     }
+    for (const auto& [kind, authoring_id, transparent_default] : std::array{
+             std::tuple{ControlKind::splitter, 16U, "true"},
+             std::tuple{ControlKind::calendar_field, 16U, "false"},
+             std::tuple{ControlKind::progress_bar, 16U, "false"},
+             std::tuple{ControlKind::table, 16U, "false"},
+             std::tuple{ControlKind::graphical_schema_field, 24U, "false"},
+             std::tuple{ControlKind::geographical_schema_field, 16U, "false"},
+             std::tuple{ControlKind::list_box, 0U, "false"}}) {
+        auto& target = properties[static_cast<std::size_t>(kind)];
+        PropertyDescriptor descriptor{PropertyId::from_name("Transparent"), DescriptorOwner::control,
+            PropertySurface::control_payload, kind,
+            std::ranges::max_element(target, {}, &PropertyDescriptor::order)->order + 1,
+            "Transparent", "Transparent", u8"Прозрачный фон", u8"Булево", ValueKind::boolean,
+            ValueCodec::boolean, ApiAccess::read_write, VersionMask::platform_8_5,
+            PersistenceClass::persisted_editable, StorageCodec::control_base,
+            {DefaultKind::boolean, transparent_default}};
+        if (authoring_id != 0) descriptor.authoring_id = authoring_id;
+        target.push_back(descriptor);
+    }
     auto& button = properties[static_cast<std::size_t>(ControlKind::button)];
     classify_property(button, "Buttons", StorageCodec::control_info, DefaultKind::none, "");
     std::ranges::find(button, "Buttons", &PropertyDescriptor::api_name)->value_codec = ValueCodec::command_bar_buttons;
@@ -1355,7 +1374,24 @@ void apply_proven_storage_overrides(
         classify_property(control_properties, "Output", StorageCodec::control_info,
             DefaultKind::enumeration, "Auto");
         std::ranges::find(control_properties, "Output", &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
+        PropertyDescriptor enabled{PropertyId::from_name("Enabled"), DescriptorOwner::control,
+            PropertySurface::control_payload, kind,
+            std::ranges::max_element(control_properties, {}, &PropertyDescriptor::order)->order + 1,
+            "Enabled", "Enabled", u8"Доступность", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+            ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_base, {DefaultKind::boolean, "true"}};
+        if (kind == ControlKind::graphical_schema_field) enabled.authoring_id = 23;
+        control_properties.push_back(enabled);
     }
+    auto& geographical_tool_tip = properties[static_cast<std::size_t>(ControlKind::geographical_schema_field)];
+    PropertyDescriptor tool_tip{PropertyId::from_name("ToolTip"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::geographical_schema_field,
+        std::ranges::max_element(geographical_tool_tip, {}, &PropertyDescriptor::order)->order + 1,
+        "ToolTip", "ToolTip", u8"Подсказка", u8"Строка", ValueKind::string, ValueCodec::localized_text,
+        ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+        StorageCodec::control_base, {DefaultKind::string, ""}};
+    tool_tip.authoring_id = 20;
+    geographical_tool_tip.push_back(tool_tip);
 
     auto& graphical_schema = properties[static_cast<std::size_t>(ControlKind::graphical_schema_field)];
     auto current_item = std::ranges::find(graphical_schema, "CurrentItem", &PropertyDescriptor::api_name);
