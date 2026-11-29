@@ -1996,7 +1996,18 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         append_attribute(output, "russianName", as_utf8(extension.russian_name));
         output += "><Properties>\n";
         append_palette_properties(output, model::metamodel::table_source_property_descriptors(extension.kind), "          ");
-        output += "        </Properties><Events>\n";
+        output += "        </Properties>";
+        if (extension.builtin_layout) {
+            output += "<Fields>\n";
+            for (const auto& field : extension.standard_fields) {
+                output += "          <Field";
+                append_attribute(output, "name", field.name);
+                append_attribute(output, "russianName", as_utf8(field.russian_name));
+                output += "/>\n";
+            }
+            output += "        </Fields>";
+        }
+        output += "<Events>\n";
         append_palette_events(output, model::metamodel::table_source_event_descriptors(extension.kind), "          ");
         output += "        </Events></NamedConcept>\n";
     }

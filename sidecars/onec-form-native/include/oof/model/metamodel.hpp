@@ -363,6 +363,19 @@ inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-1
 struct TableSourceFieldDescriptor {
     std::string_view name;
     std::int64_t storage_identity;
+    std::u8string_view russian_name{};
+};
+struct PropertyDescriptor;
+struct BuiltinTableSourceLayout {
+    std::array<std::string_view, 2> type_ids;
+    unsigned version;
+    std::span<const PropertyDescriptor> properties{};
+    unsigned zero_suffix_size = 0;
+    unsigned legacy_empty_version = 0;
+
+    [[nodiscard]] constexpr bool accepts_type(std::string_view type) const noexcept {
+        return !type.empty() && (type == type_ids[0] || type == type_ids[1]);
+    }
 };
 struct HierarchicalTableSourceLayout {
     unsigned current_version;
@@ -385,6 +398,7 @@ struct TableSourceExtensionDescriptor {
     std::span<const TableSourceFieldDescriptor> standard_fields;
     std::string_view generated_type_prefix{};
     std::optional<HierarchicalTableSourceLayout> hierarchical_layout{};
+    std::optional<BuiltinTableSourceLayout> builtin_layout{};
 };
 inline constexpr std::array document_list_fields{
     TableSourceFieldDescriptor{"Number", -2}, TableSourceFieldDescriptor{"Date", -3},

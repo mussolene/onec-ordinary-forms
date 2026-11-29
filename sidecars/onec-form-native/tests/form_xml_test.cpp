@@ -2665,6 +2665,71 @@ void test_neutral_localized_text_xml() {
     }
 }
 
+void test_builtin_table_source_matrix() {
+    namespace mm = oof::model::metamodel;
+    namespace storage = oof::storage::form_stream;
+    namespace list_stream = oof::storage::list_stream;
+    std::size_t recognized_sources = 0;
+    for (const auto& extension : mm::table_source_extension_descriptors()) {
+        if (!extension.builtin_layout) continue;
+        ++recognized_sources;
+        const auto& layout = *extension.builtin_layout;
+        const auto& check_field = extension.standard_fields.front();
+        const std::string extension_name(extension.xml_name);
+        const std::string prefix = R"XML(<Form id="1" name="BuiltInSource" ordinaryFormVersion="2.1">
+          <Attributes><Attribute id="2" name="Source"><TypeDomain><Entry term="object" typeUuid=")XML";
+        for (auto type_id : layout.type_ids) {
+            if (type_id.empty()) continue;
+            std::string xml = prefix + std::string(type_id) + R"XML("/></TypeDomain></Attribute></Attributes>
+              <ChildItems><Table id="3" name="Table"><DataPath attributeId="2"/><Position/><Columns>)XML";
+            for (const auto& field : extension.standard_fields)
+                xml += "<Column name=\"" + std::string(field.name) + "\"><Source><MetadataField name=\"" +
+                    std::string(field.name) + "\"/><CheckData name=\"" + std::string(check_field.name) +
+                    "\"/></Source><Header/></Column>";
+            xml += "</Columns><" + extension_name + ">";
+            for (const auto& property : layout.properties) {
+                const std::string name(property.xml_name);
+                if (property.value_codec == mm::ValueCodec::boolean) {
+                    xml += "<" + name + ">" + (property.default_value.canonical == "true" ? "false" : "true") +
+                        "</" + name + ">";
+                } else {
+                    const std::string type(property.enumeration_type);
+                    const auto& first = property.enumeration_members.front();
+                    const std::string member(property.default_value.canonical == type + "." + std::string(first)
+                        ? property.enumeration_members.back() : first);
+                    xml += "<" + name + " type=\"" + type + "\" member=\"" + member + "\"/>";
+                }
+            }
+            xml += "</" + extension_name + "></Table></ChildItems></Form>";
+            const auto parsed = source::parse_form_xml(xml);
+            expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+            const auto projected = source::serialize_form_xml(parsed.value());
+            expect(projected.ok(), projected ? "" : projected.diagnostics().front().message);
+            const auto native = storage::encode_document(parsed.value());
+            expect(native.ok(), native ? "" : native.diagnostics().front().message);
+            const auto loaded = storage::decode_document(native.value(), "BuiltInSource");
+            expect(loaded && loaded.value().reconstruction_complete(),
+                loaded ? "Built-in source and every named column should be represented" : loaded.diagnostics().front().message);
+            const auto roundtrip = source::serialize_form_xml(loaded.value());
+            expect(roundtrip && roundtrip.value() == projected.value(),
+                "every table source property and named field including identity zero must survive the native cycle");
+            if (layout.legacy_empty_version) {
+                auto legacy = native.value();
+                auto& body = legacy.items[1].items[2].items[2].items[1].items[2].items[3].items[1];
+                body = list_stream::ListValue::list({
+                    list_stream::ListValue::raw_atom(std::to_string(layout.legacy_empty_version))});
+                const auto older = storage::decode_document(legacy, "BuiltInSource");
+                expect(older && older.value().reconstruction_complete() &&
+                    source::serialize_form_xml(older.value()).value() == projected.value(),
+                    "the older parameter editor generation should preserve the same named table source");
+            }
+            xml.replace(prefix.size(), type_id.size(), "11111111-1111-4111-8111-111111111111");
+            expect(!source::parse_form_xml(xml), "a built-in table source must reject a foreign data type");
+        }
+    }
+    expect(recognized_sources == 12, "all twelve observed built-in table controllers should share the codec");
+}
+
 void test_tabular_section_table_xml_only_roundtrip() {
     const std::string xml = R"XML(
 <Form id="1" name="SectionTable" ordinaryFormVersion="2.1">
@@ -5955,6 +6020,7 @@ int main() {
         test_table_fixed_column_xml();
         test_table_columns_named_profile();
         test_neutral_localized_text_xml();
+        test_builtin_table_source_matrix();
         test_tabular_section_table_xml_only_roundtrip();
         test_register_list_table_xml_only_roundtrip();
         test_characteristic_type_list_table_xml_only_roundtrip();

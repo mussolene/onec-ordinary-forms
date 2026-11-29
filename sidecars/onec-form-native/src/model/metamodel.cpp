@@ -3285,11 +3285,228 @@ const PropertyDescriptor* find_property(ControlKind kind, PropertyId id) noexcep
     return Metamodel::instance().property(kind, id);
 }
 
+namespace {
+
+constexpr PropertyDescriptor source_setting(std::size_t order, std::string_view name,
+    std::u8string_view russian_name, std::string_view default_value,
+    std::string_view enum_type = {}, std::span<const std::string_view> members = {},
+    std::u8string_view platform_type = u8"Булево") {
+    const bool boolean = enum_type.empty();
+    return {PropertyId::from_name(name), DescriptorOwner::control, PropertySurface::control_payload,
+        ControlKind::table, order, name, name, russian_name, platform_type,
+        boolean ? ValueKind::boolean : ValueKind::enumeration,
+        boolean ? ValueCodec::boolean : ValueCodec::enumeration,
+        ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+        StorageCodec::control_info, {boolean ? DefaultKind::boolean : DefaultKind::enumeration, default_value},
+        enum_type, members};
+}
+
+constexpr std::array<std::string_view, 2> composition_view_modes{"All", "QuickAccess"};
+constexpr std::array<std::string_view, 2> inaccessible_data_actions{"DisableControl", "HidePage"};
+constexpr std::array report_available_fields_properties{
+    source_setting(0, "ShowFields", u8"Отображать поля", "true"),
+    source_setting(1, "ShowDimensions", u8"Отображать измерения", "true"),
+    source_setting(2, "ShowConditions", u8"Отображать условия", "true"),
+    source_setting(3, "ShowOrder", u8"Отображать порядок", "true"),
+};
+constexpr std::array composition_settings_properties{
+    source_setting(0, "OnDataInaccessibility", u8"При недоступности данных",
+        "DataCompositionInaccessibilityAction.DisableControl", "DataCompositionInaccessibilityAction",
+        inaccessible_data_actions, u8"ДействиеПриНедоступностиДанных"),
+    source_setting(1, "DetailedSettings", u8"Подробная настройка", "false"),
+};
+constexpr std::array composition_filter_properties{
+    source_setting(0, "DetailedView", u8"Подробное отображение", "false"),
+    source_setting(1, "ViewMode", u8"Режим отображения", "DataCompositionFilterViewMode.All",
+        "DataCompositionFilterViewMode", composition_view_modes, u8"РежимОтображенияОтбора"),
+};
+constexpr std::array composition_conditional_appearance_properties{
+    source_setting(0, "DetailedView", u8"Подробное отображение", "false"),
+};
+
+constexpr std::array report_filter_fields{
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Name", 1, u8"Имя"},
+    TableSourceFieldDescriptor{"ComparisonType", 2, u8"ВидСравнения"},
+    TableSourceFieldDescriptor{"Value", 3, u8"Значение"},
+    TableSourceFieldDescriptor{"ValueFrom", 4, u8"ЗначениеС"},
+    TableSourceFieldDescriptor{"ValueTo", 5, u8"ЗначениеПо"},
+};
+
+constexpr std::array report_available_fields_fields{
+    TableSourceFieldDescriptor{"Field", 0, u8"Поле"},
+};
+
+constexpr std::array report_order_fields{
+    TableSourceFieldDescriptor{"Name", 0, u8"Имя"},
+    TableSourceFieldDescriptor{"SortDirection", 1, u8"НаправлениеСортировки"},
+};
+
+constexpr std::array report_selected_fields_fields{
+    TableSourceFieldDescriptor{"Field", 0, u8"Поле"},
+};
+
+constexpr std::array composition_settings_fields{
+    TableSourceFieldDescriptor{"Title", 0, u8"Заголовок"},
+    TableSourceFieldDescriptor{"Selection", 1, u8"Выбор"},
+    TableSourceFieldDescriptor{"Filter", 2, u8"Отбор"},
+    TableSourceFieldDescriptor{"Order", 3, u8"Порядок"},
+    TableSourceFieldDescriptor{"ConditionalAppearance", 4, u8"УсловноеОформление"},
+    TableSourceFieldDescriptor{"OutputParameters", 5, u8"ПараметрыВывода"},
+    TableSourceFieldDescriptor{"Use", 6, u8"Использование"},
+};
+
+constexpr std::array composition_parameters_fields{
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Parameter", 1, u8"Параметр"},
+    TableSourceFieldDescriptor{"Value", 2, u8"Значение"},
+    TableSourceFieldDescriptor{"DatedParameter", 3, u8"ПараметрСДатой"},
+    TableSourceFieldDescriptor{"DatedValue", 4, u8"ЗначениеСДатой"},
+    TableSourceFieldDescriptor{"ValueDate", 5, u8"ДатаЗначениеСДатой"},
+    TableSourceFieldDescriptor{"StartDate", 6, u8"ДатаНачала"},
+    TableSourceFieldDescriptor{"EndDate", 7, u8"ДатаОкончания"},
+};
+
+constexpr std::array composition_filter_fields{
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"DetailedItemLeftValue", 1, u8"ЛевоеЗначениеДляПодробногоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"DetailedItemComparisonType", 2, u8"ВидыСравненияДляПодробногоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"DetailedItemRightValue", 3, u8"ПравоеЗначениеДляПодробногоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"DetailedItemPresentation", 4, u8"ПредставлениеДляПодробногоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"CompactItemPresentation", 5, u8"ПредставлениеДляКраткогоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"CompactItemLeftValue", 6, u8"ЛевоеЗначениеДляКраткогоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"CompactItemComparisonType", 7, u8"ВидыСравненияДляКраткогоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"CompactItemRightValue", 8, u8"ПравоеЗначениеДляКраткогоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"DetailedGroupType", 9, u8"ТипДляПодробногоОтображенияГруппы"},
+    TableSourceFieldDescriptor{"DetailedGroupPresentation", 10, u8"ПредставлениеДляПодробногоОтображенияГруппы"},
+    TableSourceFieldDescriptor{"CompactGroupType", 11, u8"ТипДляКраткогоОтображенияГруппы"},
+    TableSourceFieldDescriptor{"DetailedLocalItemLeftValue", 12, u8"ЛевоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedLocalItemComparisonType", 13, u8"ВидыСравненияДляПодробногоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedLocalItemRightValue", 14, u8"ПравоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedLocalItemApplication", 15, u8"ПрименениеДляПодробногоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedLocalItemPresentation", 16, u8"ПредставлениеДляПодробногоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"CompactLocalItemLeftValue", 17, u8"ЛевоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"CompactLocalItemComparisonType", 18, u8"ВидыСравненияДляКраткогоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"CompactLocalItemRightValue", 19, u8"ПравоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"CompactLocalItemApplication", 20, u8"ПрименениеДляКраткогоОтображенияЭлементаЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedLocalGroupType", 21, u8"ТипДляПодробногоОтображенияГруппыЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedLocalGroupApplication", 22, u8"ПрименениеДляПодробногоОтображенияГруппыЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedLocalGroupPresentation", 23, u8"ПредставлениеДляПодробногоОтображенияГруппыЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"CompactLocalGroupType", 24, u8"ТипДляКраткогоОтображенияГруппыЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"CompactLocalGroupApplication", 25, u8"ПрименениеДляКраткогоОтображенияГруппыЛокальногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedMainItemLeftValue", 26, u8"ЛевоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedMainItemComparisonType", 27, u8"ВидыСравненияДляПодробногоОтображенияЭлементаГлавногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedMainItemRightValue", 28, u8"ПравоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedMainItemViewMode", 29, u8"РежимОтображенияДляПодробногоОтображенияЭлементаГлавногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedMainItemPresentation", 30, u8"ПредставлениеДляПодробногоОтображенияЭлементаГлавногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedMainGroupType", 31, u8"ТипДляПодробногоОтображенияГруппыГлавногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedMainGroupViewMode", 32, u8"РежимОтображенияДляПодробногоОтображенияГруппыГлавногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedMainGroupPresentation", 33, u8"ПредставлениеДляПодробногоОтображенияГруппыГлавногоОтбора"},
+    TableSourceFieldDescriptor{"DetailedDatedItemLeftValue", 34, u8"ЛевоеЗначениеДляПодробногоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedItemComparisonType", 35, u8"ВидыСравненияДляПодробногоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedItemRightValue", 36, u8"ПравоеЗначениеДляПодробногоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedItemRightValueDate", 37, u8"ДатаПравоеЗначениеДляПодробногоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedItemPresentation", 38, u8"ПредставлениеДляПодробногоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedItemLeftValue", 39, u8"ЛевоеЗначениеДляКраткогоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedItemComparisonType", 40, u8"ВидыСравненияДляКраткогоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedItemRightValue", 41, u8"ПравоеЗначениеДляКраткогоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedItemRightValueDate", 42, u8"ДатаПравоеЗначениеДляКраткогоОтображенияЭлементаСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedLocalItemLeftValue", 43, u8"ЛевоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedLocalItemComparisonType", 44, u8"ВидыСравненияДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedLocalItemRightValue", 45, u8"ПравоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedLocalItemRightValueDate", 46, u8"ДатаПравоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedLocalItemApplication", 47, u8"ПрименениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedLocalItemPresentation", 48, u8"ПредставлениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedLocalItemLeftValue", 49, u8"ЛевоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedLocalItemComparisonType", 50, u8"ВидыСравненияДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedLocalItemRightValue", 51, u8"ПравоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedLocalItemRightValueDate", 52, u8"ДатаПравоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"CompactDatedLocalItemApplication", 53, u8"ПрименениеДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedMainItemLeftValue", 54, u8"ЛевоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedMainItemComparisonType", 55, u8"ВидыСравненияДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedMainItemRightValue", 56, u8"ПравоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedMainItemRightValueDate", 57, u8"ДатаПравоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedMainItemViewMode", 58, u8"РежимОтображенияДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"},
+    TableSourceFieldDescriptor{"DetailedDatedMainItemPresentation", 59, u8"ПредставлениеДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"},
+};
+
+constexpr std::array composition_available_fields_fields{
+    TableSourceFieldDescriptor{"Title", 0, u8"Заголовок"},
+};
+
+constexpr std::array composition_selection_fields{
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Title", 1, u8"Заголовок"},
+    TableSourceFieldDescriptor{"Placement", 2, u8"Расположение"},
+    TableSourceFieldDescriptor{"Field", 3, u8"Поле"},
+};
+
+constexpr std::array composition_order_fields{
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Field", 1, u8"Поле"},
+    TableSourceFieldDescriptor{"OrderType", 2, u8"ТипУпорядочивания"},
+};
+
+constexpr std::array composition_conditional_appearance_fields{
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"CompactItemAreas", 1, u8"ОбластиДляКраткогоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"CompactItemFilter", 2, u8"ОтборДляКраткогоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"CompactItemAppearance", 3, u8"ОформлениеДляКраткогоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"CompactItemPresentation", 4, u8"ПредставлениеДляКраткогоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"DetailedItemAreas", 5, u8"ОбластиДляПодробногоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"DetailedItemFilter", 6, u8"ОтборДляПодробногоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"DetailedItemAppearance", 7, u8"ОформлениеДляПодробногоОтображенияЭлемента"},
+    TableSourceFieldDescriptor{"DetailedItemPresentation", 8, u8"ПредставлениеДляПодробногоОтображенияЭлемента"},
+};
+
+constexpr std::array composition_user_fields_fields{
+    TableSourceFieldDescriptor{"Title", 0, u8"Заголовок"},
+};
+
+}  // namespace
+
 std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept {
     static constexpr std::array descriptors{
         document_list_table_extension, catalog_list_table_extension, tabular_section_table_extension,
         information_register_list_table_extension, accumulation_register_list_table_extension,
-        characteristic_type_list_table_extension};
+        characteristic_type_list_table_extension,
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::report_filter, "0e9cdf36-6766-4c9d-b31b-08edb1404abb",
+            "ReportFilterTableExtension", u8"Отбор построителя отчета", report_filter_fields, {}, {},
+            BuiltinTableSourceLayout{{"4652c4ec-1d1d-4af4-b835-e33fcb43af8c"}, 2}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::report_available_fields, "faf09f19-d53d-4c77-b74f-c58f57530346",
+            "ReportAvailableFieldsTableExtension", u8"Доступные поля построителя отчета", report_available_fields_fields, {}, {},
+            BuiltinTableSourceLayout{{"4d599114-9432-447f-ab67-2d9aafbce68e"}, 2, report_available_fields_properties}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::report_order, "de673751-81ff-41a8-8de6-39bc49971960",
+            "ReportOrderTableExtension", u8"Порядок построителя отчета", report_order_fields, {}, {},
+            BuiltinTableSourceLayout{{"0bbd3a56-3629-40a6-bf30-f3ea76d721a5"}, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::report_selected_fields, "72ef1f4c-2696-40ac-ac9a-9aee494a1b07",
+            "ReportSelectedFieldsTableExtension", u8"Выбранные поля построителя отчета", report_selected_fields_fields, {}, {},
+            BuiltinTableSourceLayout{{"12cf13c1-b5a6-4d5b-b089-f8faad42f56d"}, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_settings, "64bbd0e1-5ca6-4df7-aeb6-7a8e825ea9d1",
+            "DataCompositionSettingsTableExtension", u8"Настройки компоновки данных", composition_settings_fields, {}, {},
+            BuiltinTableSourceLayout{{"3c72ff56-7e04-4385-bc03-92d4bd6c351c"}, 3, composition_settings_properties}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_parameters, "b803753d-24b9-46e1-8a96-74cc73cb1b5d",
+            "DataCompositionParametersTableExtension", u8"Параметры компоновки данных", composition_parameters_fields, {}, {},
+            BuiltinTableSourceLayout{{"3300f132-2b00-4f2d-a0bc-a1495d02d706", "6217eee1-6289-49d2-9315-d87888cd2d62"}, 2, {}, 1, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_filter, "44c6793c-98d3-4635-bbfe-58bbded2bb4e",
+            "DataCompositionFilterTableExtension", u8"Отбор компоновки данных", composition_filter_fields, {}, {},
+            BuiltinTableSourceLayout{{"f6841c6b-6c71-4c82-ae9e-d08b49db326c"}, 3, composition_filter_properties}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_available_fields, "52443d85-454a-4d26-8c5d-e0fc71a8e23b",
+            "DataCompositionAvailableFieldsTableExtension", u8"Доступные поля компоновки данных", composition_available_fields_fields, {}, {},
+            BuiltinTableSourceLayout{{"9d9f5b23-a154-4b09-8a43-d8f7cbcff42e"}, 2, {}, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_selection, "7e0c08b7-bc6b-4422-9d63-d6cae918e5d2",
+            "DataCompositionSelectionTableExtension", u8"Выбор компоновки данных", composition_selection_fields, {}, {},
+            BuiltinTableSourceLayout{{"a549d202-3b0a-420b-ab2b-6b396fd38da2"}, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_order, "ee5b5ab5-3a8d-41ae-b8a3-a18d4f7ef07c",
+            "DataCompositionOrderTableExtension", u8"Порядок компоновки данных", composition_order_fields, {}, {},
+            BuiltinTableSourceLayout{{"11743ff3-2db3-4cfc-9404-90ed8209437f"}, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_conditional_appearance, "de52c514-c814-4fe9-9ce1-6c80734b7bc2",
+            "DataCompositionConditionalAppearanceTableExtension", u8"Условное оформление компоновки данных", composition_conditional_appearance_fields, {}, {},
+            BuiltinTableSourceLayout{{"93de27ad-a2d8-4b10-a82b-483c9b0648fe"}, 2, composition_conditional_appearance_properties}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_user_fields, "93c7a11a-e116-40d6-a99d-5ef45c7d3ca6",
+            "DataCompositionUserFieldsTableExtension", u8"Пользовательские поля компоновки данных", composition_user_fields_fields, {}, {},
+            BuiltinTableSourceLayout{{"58f85874-8948-4976-b0a6-b1b5fee095ba"}, 1}},
+    };
     return descriptors;
 }
 
@@ -3345,6 +3562,8 @@ std::span<const TableColumnBooleanDescriptor> table_column_boolean_descriptors()
 }
 
 std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourceExtensionKind kind) noexcept {
+    if (const auto* descriptor = find_table_source_extension(kind); descriptor && descriptor->builtin_layout)
+        return descriptor->builtin_layout->properties;
     static const std::array document_properties{
         PropertyDescriptor{PropertyId::from_name("EnablePeriodSetting"), DescriptorOwner::control,
             PropertySurface::control_payload, ControlKind::table, 0, "EnablePeriodSetting", "EnablePeriodSetting",

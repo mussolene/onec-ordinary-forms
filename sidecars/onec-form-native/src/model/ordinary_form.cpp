@@ -4809,6 +4809,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     type->entries.front().date == DateQualifiers{};
                 if (metadata_source) {
                     if (!valid_metadata_source) invalid_table("Metadata Table DataPath requires one qualified object type GUID");
+                    if (valid_metadata_source && source_descriptor && source_descriptor->builtin_layout &&
+                        !source_descriptor->builtin_layout->accepts_type(type->entries.front().type_uuid->canonical))
+                        invalid_table("Built-in Table source requires its matching value type");
                     if (valid_metadata_source && source_descriptor && !source_descriptor->generated_type_prefix.empty()) {
                         const auto& entry = type->entries.front();
                         const auto* metadata = metadata_context_ ? metadata_context_->lookup_type(*entry.type_uuid) : nullptr;

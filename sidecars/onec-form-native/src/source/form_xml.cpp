@@ -6253,31 +6253,36 @@ private:
                 if (belongs) source_events.push_back(reference);
                 return belongs;
             });
-            writer_.open(extension->xml_name);
-            write_property_set(control.properties(), mm::table_source_property_descriptors(*table->source_extension), id);
-            if (!table->source_bindings.empty()) {
-                writer_.open("Bindings");
-                const auto& names = mm::table_source_binding_names;
-                for (std::size_t role = 0; role < names.size(); ++role) {
-                    const auto found = std::ranges::find(table->source_bindings,
-                        static_cast<model::TableSourceBindingRole>(role), &model::TableSourceBinding::role);
-                    if (found == table->source_bindings.end()) continue;
-                    writer_.open(names[role]);
-                    if (const auto* path = std::get_if<model::DataPath>(&found->source)) write_data_path(*path);
-                    else {
-                        const auto& source = std::get<model::TableEventSource>(found->source);
-                        writer_.open("EventSource", {{"event", source.event}});
-                        if (const auto* form = std::get_if<model::FormRef>(&source.owner))
-                            writer_.empty("FormRef", {{"id", object_id_text(form->id())}});
-                        else writer_.empty("ControlRef", {{"id", object_id_text(std::get<model::ControlRef>(source.owner).id())}});
-                        writer_.close("EventSource");
+            const auto properties = mm::table_source_property_descriptors(*table->source_extension);
+            if (properties.empty() && table->source_bindings.empty() && source_events.empty()) {
+                writer_.empty(extension->xml_name);
+            } else {
+                writer_.open(extension->xml_name);
+                write_property_set(control.properties(), properties, id);
+                if (!table->source_bindings.empty()) {
+                    writer_.open("Bindings");
+                    const auto& names = mm::table_source_binding_names;
+                    for (std::size_t role = 0; role < names.size(); ++role) {
+                        const auto found = std::ranges::find(table->source_bindings,
+                            static_cast<model::TableSourceBindingRole>(role), &model::TableSourceBinding::role);
+                        if (found == table->source_bindings.end()) continue;
+                        writer_.open(names[role]);
+                        if (const auto* path = std::get_if<model::DataPath>(&found->source)) write_data_path(*path);
+                        else {
+                            const auto& source = std::get<model::TableEventSource>(found->source);
+                            writer_.open("EventSource", {{"event", source.event}});
+                            if (const auto* form = std::get_if<model::FormRef>(&source.owner))
+                                writer_.empty("FormRef", {{"id", object_id_text(form->id())}});
+                            else writer_.empty("ControlRef", {{"id", object_id_text(std::get<model::ControlRef>(source.owner).id())}});
+                            writer_.close("EventSource");
+                        }
+                        writer_.close(names[role]);
                     }
-                    writer_.close(names[role]);
+                    writer_.close("Bindings");
                 }
-                writer_.close("Bindings");
+                write_events("Events", source_events, descriptors, id);
+                writer_.close(extension->xml_name);
             }
-            write_events("Events", source_events, descriptors, id);
-            writer_.close(extension->xml_name);
         }
         if (const auto* panel = std::get_if<model::PanelPayload>(&control.payload)) write_level_lines(panel->level_lines);
         write_events("Events", common_events, metamodel_.events_for(control.kind()), id);

@@ -2470,6 +2470,39 @@
     <xs:element name="Autonumeration" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Bindings" type="CharacteristicTypeListTableExtensionBindingsType" minOccurs="0"/>
 </xs:sequence></xs:complexType>
+  <xs:complexType name="ReportFilterTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="ReportAvailableFieldsTableExtensionType"><xs:sequence>
+    <xs:element name="ShowFields" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ShowDimensions" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ShowConditions" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ShowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="ReportOrderTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="ReportSelectedFieldsTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionSettingsTableExtensionType"><xs:sequence>
+    <xs:element name="OnDataInaccessibility" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="DetailedSettings" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionParametersTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionFilterTableExtensionType"><xs:sequence>
+    <xs:element name="DetailedView" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ViewMode" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionAvailableFieldsTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionSelectionTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionOrderTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionConditionalAppearanceTableExtensionType"><xs:sequence>
+    <xs:element name="DetailedView" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionUserFieldsTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
   <xs:group name="ChartPropertiesBeforeBackColor"><xs:sequence>
       <xs:element name="AutoMaxValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AutoMinValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3255,6 +3288,18 @@
       <xs:element name="InformationRegisterListTableExtension" type="InformationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AccumulationRegisterListTableExtension" type="AccumulationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="CharacteristicTypeListTableExtension" type="CharacteristicTypeListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ReportFilterTableExtension" type="ReportFilterTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ReportAvailableFieldsTableExtension" type="ReportAvailableFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ReportOrderTableExtension" type="ReportOrderTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ReportSelectedFieldsTableExtension" type="ReportSelectedFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionSettingsTableExtension" type="DataCompositionSettingsTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionParametersTableExtension" type="DataCompositionParametersTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionFilterTableExtension" type="DataCompositionFilterTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionAvailableFieldsTableExtension" type="DataCompositionAvailableFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionSelectionTableExtension" type="DataCompositionSelectionTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionOrderTableExtension" type="DataCompositionOrderTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionConditionalAppearanceTableExtension" type="DataCompositionConditionalAppearanceTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionUserFieldsTableExtension" type="DataCompositionUserFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="TableEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

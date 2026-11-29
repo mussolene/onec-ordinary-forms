@@ -203,6 +203,166 @@
           <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" valueCodec="enumeration"/>
         </Properties><Events>
         </Events></NamedConcept>
+        <NamedConcept name="ReportFilterTableExtension" russianName="Отбор построителя отчета"><Properties>
+        </Properties><Fields>
+          <Field name="Use" russianName="Использование"/>
+          <Field name="Name" russianName="Имя"/>
+          <Field name="ComparisonType" russianName="ВидСравнения"/>
+          <Field name="Value" russianName="Значение"/>
+          <Field name="ValueFrom" russianName="ЗначениеС"/>
+          <Field name="ValueTo" russianName="ЗначениеПо"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="ReportAvailableFieldsTableExtension" russianName="Доступные поля построителя отчета"><Properties>
+          <Property name="ShowFields" apiName="ShowFields" russianName="Отображать поля" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ShowDimensions" apiName="ShowDimensions" russianName="Отображать измерения" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ShowConditions" apiName="ShowConditions" russianName="Отображать условия" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ShowOrder" apiName="ShowOrder" russianName="Отображать порядок" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Fields>
+          <Field name="Field" russianName="Поле"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="ReportOrderTableExtension" russianName="Порядок построителя отчета"><Properties>
+        </Properties><Fields>
+          <Field name="Name" russianName="Имя"/>
+          <Field name="SortDirection" russianName="НаправлениеСортировки"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="ReportSelectedFieldsTableExtension" russianName="Выбранные поля построителя отчета"><Properties>
+        </Properties><Fields>
+          <Field name="Field" russianName="Поле"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionSettingsTableExtension" russianName="Настройки компоновки данных"><Properties>
+          <Property name="OnDataInaccessibility" apiName="OnDataInaccessibility" russianName="При недоступности данных" russianType="ДействиеПриНедоступностиДанных" valueCodec="enumeration"/>
+          <Property name="DetailedSettings" apiName="DetailedSettings" russianName="Подробная настройка" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Fields>
+          <Field name="Title" russianName="Заголовок"/>
+          <Field name="Selection" russianName="Выбор"/>
+          <Field name="Filter" russianName="Отбор"/>
+          <Field name="Order" russianName="Порядок"/>
+          <Field name="ConditionalAppearance" russianName="УсловноеОформление"/>
+          <Field name="OutputParameters" russianName="ПараметрыВывода"/>
+          <Field name="Use" russianName="Использование"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionParametersTableExtension" russianName="Параметры компоновки данных"><Properties>
+        </Properties><Fields>
+          <Field name="Use" russianName="Использование"/>
+          <Field name="Parameter" russianName="Параметр"/>
+          <Field name="Value" russianName="Значение"/>
+          <Field name="DatedParameter" russianName="ПараметрСДатой"/>
+          <Field name="DatedValue" russianName="ЗначениеСДатой"/>
+          <Field name="ValueDate" russianName="ДатаЗначениеСДатой"/>
+          <Field name="StartDate" russianName="ДатаНачала"/>
+          <Field name="EndDate" russianName="ДатаОкончания"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionFilterTableExtension" russianName="Отбор компоновки данных"><Properties>
+          <Property name="DetailedView" apiName="DetailedView" russianName="Подробное отображение" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ViewMode" apiName="ViewMode" russianName="Режим отображения" russianType="РежимОтображенияОтбора" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Use" russianName="Использование"/>
+          <Field name="DetailedItemLeftValue" russianName="ЛевоеЗначениеДляПодробногоОтображенияЭлемента"/>
+          <Field name="DetailedItemComparisonType" russianName="ВидыСравненияДляПодробногоОтображенияЭлемента"/>
+          <Field name="DetailedItemRightValue" russianName="ПравоеЗначениеДляПодробногоОтображенияЭлемента"/>
+          <Field name="DetailedItemPresentation" russianName="ПредставлениеДляПодробногоОтображенияЭлемента"/>
+          <Field name="CompactItemPresentation" russianName="ПредставлениеДляКраткогоОтображенияЭлемента"/>
+          <Field name="CompactItemLeftValue" russianName="ЛевоеЗначениеДляКраткогоОтображенияЭлемента"/>
+          <Field name="CompactItemComparisonType" russianName="ВидыСравненияДляКраткогоОтображенияЭлемента"/>
+          <Field name="CompactItemRightValue" russianName="ПравоеЗначениеДляКраткогоОтображенияЭлемента"/>
+          <Field name="DetailedGroupType" russianName="ТипДляПодробногоОтображенияГруппы"/>
+          <Field name="DetailedGroupPresentation" russianName="ПредставлениеДляПодробногоОтображенияГруппы"/>
+          <Field name="CompactGroupType" russianName="ТипДляКраткогоОтображенияГруппы"/>
+          <Field name="DetailedLocalItemLeftValue" russianName="ЛевоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="DetailedLocalItemComparisonType" russianName="ВидыСравненияДляПодробногоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="DetailedLocalItemRightValue" russianName="ПравоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="DetailedLocalItemApplication" russianName="ПрименениеДляПодробногоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="DetailedLocalItemPresentation" russianName="ПредставлениеДляПодробногоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="CompactLocalItemLeftValue" russianName="ЛевоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="CompactLocalItemComparisonType" russianName="ВидыСравненияДляКраткогоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="CompactLocalItemRightValue" russianName="ПравоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="CompactLocalItemApplication" russianName="ПрименениеДляКраткогоОтображенияЭлементаЛокальногоОтбора"/>
+          <Field name="DetailedLocalGroupType" russianName="ТипДляПодробногоОтображенияГруппыЛокальногоОтбора"/>
+          <Field name="DetailedLocalGroupApplication" russianName="ПрименениеДляПодробногоОтображенияГруппыЛокальногоОтбора"/>
+          <Field name="DetailedLocalGroupPresentation" russianName="ПредставлениеДляПодробногоОтображенияГруппыЛокальногоОтбора"/>
+          <Field name="CompactLocalGroupType" russianName="ТипДляКраткогоОтображенияГруппыЛокальногоОтбора"/>
+          <Field name="CompactLocalGroupApplication" russianName="ПрименениеДляКраткогоОтображенияГруппыЛокальногоОтбора"/>
+          <Field name="DetailedMainItemLeftValue" russianName="ЛевоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбора"/>
+          <Field name="DetailedMainItemComparisonType" russianName="ВидыСравненияДляПодробногоОтображенияЭлементаГлавногоОтбора"/>
+          <Field name="DetailedMainItemRightValue" russianName="ПравоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбора"/>
+          <Field name="DetailedMainItemViewMode" russianName="РежимОтображенияДляПодробногоОтображенияЭлементаГлавногоОтбора"/>
+          <Field name="DetailedMainItemPresentation" russianName="ПредставлениеДляПодробногоОтображенияЭлементаГлавногоОтбора"/>
+          <Field name="DetailedMainGroupType" russianName="ТипДляПодробногоОтображенияГруппыГлавногоОтбора"/>
+          <Field name="DetailedMainGroupViewMode" russianName="РежимОтображенияДляПодробногоОтображенияГруппыГлавногоОтбора"/>
+          <Field name="DetailedMainGroupPresentation" russianName="ПредставлениеДляПодробногоОтображенияГруппыГлавногоОтбора"/>
+          <Field name="DetailedDatedItemLeftValue" russianName="ЛевоеЗначениеДляПодробногоОтображенияЭлементаСДатой"/>
+          <Field name="DetailedDatedItemComparisonType" russianName="ВидыСравненияДляПодробногоОтображенияЭлементаСДатой"/>
+          <Field name="DetailedDatedItemRightValue" russianName="ПравоеЗначениеДляПодробногоОтображенияЭлементаСДатой"/>
+          <Field name="DetailedDatedItemRightValueDate" russianName="ДатаПравоеЗначениеДляПодробногоОтображенияЭлементаСДатой"/>
+          <Field name="DetailedDatedItemPresentation" russianName="ПредставлениеДляПодробногоОтображенияЭлементаСДатой"/>
+          <Field name="CompactDatedItemLeftValue" russianName="ЛевоеЗначениеДляКраткогоОтображенияЭлементаСДатой"/>
+          <Field name="CompactDatedItemComparisonType" russianName="ВидыСравненияДляКраткогоОтображенияЭлементаСДатой"/>
+          <Field name="CompactDatedItemRightValue" russianName="ПравоеЗначениеДляКраткогоОтображенияЭлементаСДатой"/>
+          <Field name="CompactDatedItemRightValueDate" russianName="ДатаПравоеЗначениеДляКраткогоОтображенияЭлементаСДатой"/>
+          <Field name="DetailedDatedLocalItemLeftValue" russianName="ЛевоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="DetailedDatedLocalItemComparisonType" russianName="ВидыСравненияДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="DetailedDatedLocalItemRightValue" russianName="ПравоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="DetailedDatedLocalItemRightValueDate" russianName="ДатаПравоеЗначениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="DetailedDatedLocalItemApplication" russianName="ПрименениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="DetailedDatedLocalItemPresentation" russianName="ПредставлениеДляПодробногоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="CompactDatedLocalItemLeftValue" russianName="ЛевоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="CompactDatedLocalItemComparisonType" russianName="ВидыСравненияДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="CompactDatedLocalItemRightValue" russianName="ПравоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="CompactDatedLocalItemRightValueDate" russianName="ДатаПравоеЗначениеДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="CompactDatedLocalItemApplication" russianName="ПрименениеДляКраткогоОтображенияЭлементаЛокальногоОтбораСДатой"/>
+          <Field name="DetailedDatedMainItemLeftValue" russianName="ЛевоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"/>
+          <Field name="DetailedDatedMainItemComparisonType" russianName="ВидыСравненияДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"/>
+          <Field name="DetailedDatedMainItemRightValue" russianName="ПравоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"/>
+          <Field name="DetailedDatedMainItemRightValueDate" russianName="ДатаПравоеЗначениеДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"/>
+          <Field name="DetailedDatedMainItemViewMode" russianName="РежимОтображенияДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"/>
+          <Field name="DetailedDatedMainItemPresentation" russianName="ПредставлениеДляПодробногоОтображенияЭлементаГлавногоОтбораСДатой"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionAvailableFieldsTableExtension" russianName="Доступные поля компоновки данных"><Properties>
+        </Properties><Fields>
+          <Field name="Title" russianName="Заголовок"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionSelectionTableExtension" russianName="Выбор компоновки данных"><Properties>
+        </Properties><Fields>
+          <Field name="Use" russianName="Использование"/>
+          <Field name="Title" russianName="Заголовок"/>
+          <Field name="Placement" russianName="Расположение"/>
+          <Field name="Field" russianName="Поле"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionOrderTableExtension" russianName="Порядок компоновки данных"><Properties>
+        </Properties><Fields>
+          <Field name="Use" russianName="Использование"/>
+          <Field name="Field" russianName="Поле"/>
+          <Field name="OrderType" russianName="ТипУпорядочивания"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionConditionalAppearanceTableExtension" russianName="Условное оформление компоновки данных"><Properties>
+          <Property name="DetailedView" apiName="DetailedView" russianName="Подробное отображение" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Fields>
+          <Field name="Use" russianName="Использование"/>
+          <Field name="CompactItemAreas" russianName="ОбластиДляКраткогоОтображенияЭлемента"/>
+          <Field name="CompactItemFilter" russianName="ОтборДляКраткогоОтображенияЭлемента"/>
+          <Field name="CompactItemAppearance" russianName="ОформлениеДляКраткогоОтображенияЭлемента"/>
+          <Field name="CompactItemPresentation" russianName="ПредставлениеДляКраткогоОтображенияЭлемента"/>
+          <Field name="DetailedItemAreas" russianName="ОбластиДляПодробногоОтображенияЭлемента"/>
+          <Field name="DetailedItemFilter" russianName="ОтборДляПодробногоОтображенияЭлемента"/>
+          <Field name="DetailedItemAppearance" russianName="ОформлениеДляПодробногоОтображенияЭлемента"/>
+          <Field name="DetailedItemPresentation" russianName="ПредставлениеДляПодробногоОтображенияЭлемента"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionUserFieldsTableExtension" russianName="Пользовательские поля компоновки данных"><Properties>
+        </Properties><Fields>
+          <Field name="Title" russianName="Заголовок"/>
+        </Fields><Events>
+        </Events></NamedConcept>
         <Controls>
           <Control name="Panel" apiName="Panel" russianName="Панель" children="controlsAndPages">
             <Properties>

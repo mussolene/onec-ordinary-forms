@@ -3355,12 +3355,14 @@ void require_allowed_properties(
     const model::PropertySet& properties,
     std::span<const std::string_view> allowed,
     std::string_view path,
-    std::optional<model::ControlKind> common_base_kind = {});
+    std::optional<model::ControlKind> common_base_kind = {},
+    std::span<const model::metamodel::PropertyDescriptor> extension = {});
 
 void require_allowed_properties(const model::PropertySet& properties,
     std::initializer_list<std::string_view> allowed, std::string_view path,
-    std::optional<model::ControlKind> common_base_kind = {}) {
-    require_allowed_properties(properties, std::span{allowed.begin(), allowed.size()}, path, common_base_kind);
+    std::optional<model::ControlKind> common_base_kind = {},
+    std::span<const model::metamodel::PropertyDescriptor> extension = {}) {
+    require_allowed_properties(properties, std::span{allowed.begin(), allowed.size()}, path, common_base_kind, extension);
 }
 void warn_incomplete_profile(
     Diagnostics& warnings,
@@ -5485,6 +5487,33 @@ void decode_table_source_property(const LV& atom, model::PropertySet& properties
     }
 }
 
+LV encode_builtin_table_source(const model::PropertySet& properties,
+    const model::metamodel::BuiltinTableSourceLayout& layout, std::string_view path) {
+    std::vector<LV> words{raw(std::to_string(layout.version))};
+    for (const auto& property : layout.properties)
+        words.push_back(encode_table_source_property(properties, property, child_path(path, words.size())));
+    words.insert(words.end(), layout.zero_suffix_size, raw("0"));
+    return list(std::move(words));
+}
+
+void decode_builtin_table_source(const LV& source, model::PropertySet& properties,
+    const model::metamodel::BuiltinTableSourceLayout& layout, std::string_view path) {
+    const auto version = integer_atom<unsigned>(at(source, 0, path), child_path(path, 0));
+    if (layout.legacy_empty_version && version == layout.legacy_empty_version) {
+        require_arity(source, 1, path);
+        return;
+    }
+    if (version != layout.version)
+        fail("OOF1106", child_path(path, 0), std::to_string(layout.version),
+            std::to_string(version), "Built-in Table source generation is unsupported");
+    const auto property_end = 1 + layout.properties.size();
+    require_arity(source, property_end + layout.zero_suffix_size, path);
+    for (std::size_t slot = 1; slot < property_end; ++slot)
+        decode_table_source_property(source.items[slot], properties, layout.properties[slot - 1], child_path(path, slot));
+    for (std::size_t slot = property_end; slot < source.items.size(); ++slot)
+        require_raw_constant(source.items[slot], "0", child_path(path, slot));
+}
+
 LV encode_hierarchical_table_source(const model::PropertySet& properties,
     const model::metamodel::TableSourceExtensionDescriptor& extension, std::string_view path) {
     auto source = parse_constant("{0,0,0,0,0,0,0,0,{0},{1,0},{3,1},0}");
@@ -5626,7 +5655,11 @@ LV canonical_table_control_info(
         : list({raw("342cf854-134c-42bb-8af9-a2103d5d9723"), list({raw("5"), raw("0"), raw("0"), raw("1")})});
     if (source_extension) {
         const auto* extension = model::metamodel::find_table_source_extension(*source_extension);
-        if (extension && extension->hierarchical_layout) {
+        if (extension && extension->builtin_layout) {
+            const model::PropertySet defaults;
+            source = list({raw(std::string(extension->guid)), encode_builtin_table_source(
+                source_properties ? *source_properties : defaults, *extension->builtin_layout, path)});
+        } else if (extension && extension->hierarchical_layout) {
             const model::PropertySet defaults;
             source = list({raw(std::string(extension->guid)),
                 encode_hierarchical_table_source(source_properties ? *source_properties : defaults, *extension, path)});
@@ -13546,8 +13579,11 @@ model::TableColumn decode_table_column(
     }
     column.text_font = decode_control_font(properties.items[22], child_path(properties_path, 22));
     column.name = string_atom(properties.items[30], child_path(properties_path, 30));
+    const auto source_fields = table_column_standard_fields(source_extension);
     const bool legacy_empty_check_data = metadata_column &&
-        same_list_value(info.items[3], list({raw("0")}));
+        same_list_value(info.items[3], list({raw("0")})) &&
+        std::ranges::find(source_fields, 0, &model::metamodel::TableSourceFieldDescriptor::storage_identity) ==
+            source_fields.end();
     if (metadata_column) {
         const bool picture = bool_atom(body.items[2], child_path(body_path, 2));
         const auto field_path = child_path(info_path, 2);
@@ -13857,6 +13893,8 @@ DecodedControl decode_table(
     }
     const bool document_list_source = source_extension == model::TableSourceExtensionKind::document_list;
     const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
+    const auto* builtin_source = source_descriptor && source_descriptor->builtin_layout
+        ? &*source_descriptor->builtin_layout : nullptr;
     const bool tabular_section_source = source_extension == model::TableSourceExtensionKind::tabular_section;
     const bool register_list_source = source_extension &&
         std::ranges::find(register_list_sources, *source_extension) != register_list_sources.end();
@@ -13866,6 +13904,7 @@ DecodedControl decode_table(
     if (source_extension && bound_type.entries.size() == 1) {
         const auto& entry = bound_type.entries.front();
         supported_source = entry.term == model::TypeDomainTerm::object && entry.type_uuid &&
+            (!builtin_source || builtin_source->accepts_type(entry.type_uuid->canonical)) &&
             entry.numeric == model::NumericQualifiers{} && entry.string == model::LengthQualifiers{} &&
             entry.binary == model::LengthQualifiers{} && entry.date == model::DateQualifiers{};
     } else if (source_extension) supported_source = false;
@@ -13881,7 +13920,10 @@ DecodedControl decode_table(
     std::vector<DecodedControlEvent> source_events;
     model::PropertySet source_properties;
     std::vector<PendingTableSourceBinding> source_bindings;
-    if (hierarchical_source) {
+    if (builtin_source) {
+        decode_builtin_table_source(info.items[3].items[1], source_properties,
+            *builtin_source, child_path(child_path(info_path, 3), 1));
+    } else if (hierarchical_source) {
         const auto source_path = child_path(child_path(info_path, 3), 1);
         decode_hierarchical_table_source(info.items[3].items[1], source_properties, *source_descriptor, source_path);
         source_bindings = decode_table_source_bindings(info.items[3].items[1].items[9],
@@ -13999,7 +14041,8 @@ DecodedControl decode_table(
     normalized_info.items[2].items[0] = std::move(base);
     normalized_info.items[4] = list({raw("0")});
     if (document_list_source) normalized_info.items[3].items[1].items[1] = list({raw("0")});
-    if (hierarchical_source || tabular_section_source || register_list_source) normalized_info.items[3] = canonical_info.items[3];
+    if (builtin_source || hierarchical_source || tabular_section_source || register_list_source)
+        normalized_info.items[3] = canonical_info.items[3];
     if (!read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
     auto& normalized_table_properties = normalized_info.items[2].items[1];
     auto normalized_flags = flags;
@@ -14174,11 +14217,14 @@ void require_allowed_properties(
     const model::PropertySet& properties,
     std::span<const std::string_view> names,
     std::string_view path,
-    std::optional<model::ControlKind> common_base_kind) {
+    std::optional<model::ControlKind> common_base_kind,
+    std::span<const model::metamodel::PropertyDescriptor> extension) {
     std::unordered_set<model::PropertyId, model::PropertyIdHash> allowed;
     for (const auto name : names) {
         allowed.insert(model::PropertyId::from_name(name));
     }
+    for (const auto& descriptor : extension)
+        allowed.insert(descriptor.id);
     if (common_base_kind) {
         for (const auto& scalar : common_control_base_scalars)
             if (const auto* descriptor = common_control_base_scalar(*common_base_kind, scalar.name))
@@ -15309,15 +15355,6 @@ LV encode_table(
         fail("OOF1122", "$/Table", "named Table with resolved DataPath and basic Position", control.name,
             "Table uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "FieldBackColor",
-        "AutoInsertNewRow", "Footer", "Header", "EnableStartDrag", "EnableDrag", "ChangeSettingOfColumns",
-        "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines", "UseAlternationRowColor",
-        "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
-        "SelectionTextColor", "AlternationRowBackColor", "HeaderFont", "FooterFont",
-        "HorizontalScrollBar", "VerticalScrollBar", "RowInputMode", "SelectionMode", "RowSelectionMode", "InitialListView", "InitialTreeView",
-        "HeaderHeight", "FooterHeight", "FixedLeft", "FixedRight", "Output", "Border", "Tree", "EnablePeriodSetting", "EditType", "HierarchicalView", "ChangeHierarchicalView",
-        "ViewFoldersAndItems", "ChangeCurrentParent", "ChangeEditingMode", "NewRowShowCheck", "Autonumeration",
-        "ChangeRowOrder", "SelectSlice"}, "$/Table", control.kind());
     const bool read_only = explicit_bool(control.properties(), "ReadOnly", true);
     const auto attribute = resolve_attribute_reference(document, *control.data_path);
     if (!attribute) {
@@ -15335,10 +15372,14 @@ LV encode_table(
     const auto source_properties = metadata_source
         ? model::metamodel::table_source_property_descriptors(*table.source_extension)
         : std::span<const model::metamodel::PropertyDescriptor>{};
-    if (control.properties().find(model::PropertyId::from_name("EnablePeriodSetting")) &&
-        std::ranges::find(source_properties, "EnablePeriodSetting", &model::metamodel::PropertyDescriptor::api_name) == source_properties.end())
-        fail("OOF1122", "$/Table/EnablePeriodSetting", "a source with period settings", "other source",
-            "EnablePeriodSetting is unavailable for this Table source");
+    require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "FieldBackColor",
+        "AutoInsertNewRow", "Footer", "Header", "EnableStartDrag", "EnableDrag", "ChangeSettingOfColumns",
+        "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines", "UseAlternationRowColor",
+        "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
+        "SelectionTextColor", "AlternationRowBackColor", "HeaderFont", "FooterFont",
+        "HorizontalScrollBar", "VerticalScrollBar", "RowInputMode", "SelectionMode", "RowSelectionMode", "InitialListView", "InitialTreeView",
+        "HeaderHeight", "FooterHeight", "FixedLeft", "FixedRight", "Output", "Border", "Tree"},
+        "$/Table", control.kind(), source_properties);
     for (const auto& column : table.columns)
         if (column.source.has_value() != metadata_source)
             fail("OOF1122", "$/Table/Columns/Source", "column source matching the selected Table interface", column.name,
@@ -15347,7 +15388,10 @@ LV encode_table(
     if (metadata_source) {
         const auto& type = attribute->required_type();
         supported_source = type.entries.size() == 1 && type.entries.front().term == model::TypeDomainTerm::object &&
-            type.entries.front().type_uuid && type.entries.front().numeric == model::NumericQualifiers{} &&
+            type.entries.front().type_uuid &&
+            (!source_descriptor || !source_descriptor->builtin_layout ||
+                source_descriptor->builtin_layout->accepts_type(type.entries.front().type_uuid->canonical)) &&
+            type.entries.front().numeric == model::NumericQualifiers{} &&
             type.entries.front().string == model::LengthQualifiers{} && type.entries.front().binary == model::LengthQualifiers{} &&
             type.entries.front().date == model::DateQualifiers{};
     }
