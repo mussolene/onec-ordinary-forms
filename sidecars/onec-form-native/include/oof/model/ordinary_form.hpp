@@ -596,6 +596,21 @@ enum class StandardMenuCommand : std::uint8_t {
     close, save_values, restore_values, finish_editing, sort_descending, sort_ascending,
     move_down, move_up, change, delete_item, add, help, copy, select, find_in_list,
     write_and_close, back, write,
+    mark_for_deletion, create_based_on, related_filter_criteria,
+    register_records, set_list_filter_and_sort, sort_fields,
+    filter_history, filter_list, create_initial_image,
+    save_exchange_changes, read_exchange_changes, new_group,
+    locate_in_tree, move_to_group, hierarchical_view,
+    view_by_owner, subordinate_catalogs, set_date_range,
+    search_by_number, linked_information_registers, post,
+    toggle_activity, filter_by_document_kind, clear_posting,
+    set_document_time, all_documents, edit_in_dialog,
+    add_report_field, add_report_order, generate_report,
+    report_settings, refresh, filter_by_current_value,
+    disable_filter, list_settings, output_list,
+    level_down, level_up, check_all,
+    uncheck_all, copy_object, reread_object,
+    forward,
 };
 enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control, missing_control };
 enum class StandardMenuActionContext : std::uint8_t { command_bar, default_context, form, submenu };

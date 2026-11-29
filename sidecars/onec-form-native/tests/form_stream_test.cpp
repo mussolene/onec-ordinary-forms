@@ -7056,6 +7056,36 @@ void test_standard_actions_share_a_named_submenu() {
     const auto child = invalid.find("name=\"Child\"", start);
     invalid.replace(child, std::string_view("name=\"Child\"").size(), "name=\"Missing\"");
     expect(!source::parse_form_xml(invalid), "StandardAction must reject a dangling submenu path");
+
+    const std::string platform_groups_xml = R"XML(
+<Form id="1" name="RegisteredSubmenu" ordinaryFormVersion="2.1">
+  <ChildItems><CommandBar id="5" name="Menu"><Position/><Buttons>
+    <CommandBarButton name="CreateDocument" type="Action">
+      <StandardAction command="CreateBasedOn" context="Submenu" commandBarId="5" source="Form">
+        <Button name="Create"/>
+      </StandardAction>
+    </CommandBarButton>
+    <CommandBarButton name="SetTaskTime" type="Action">
+      <StandardAction command="Close" context="Submenu" commandBarId="5" source="Form">
+        <Button name="Time"/>
+      </StandardAction>
+    </CommandBarButton>
+    <CommandBarButton name="Create" type="Submenu"><Buttons commandGroup="CreateBasedOn"/></CommandBarButton>
+    <CommandBarButton name="Time" type="Submenu"><Buttons commandGroup="TaskTime"/></CommandBarButton>
+  </Buttons></CommandBar></ChildItems>
+</Form>)XML";
+    const auto platform_groups = source::parse_form_xml(platform_groups_xml);
+    expect(platform_groups.ok(), "named registered submenus must parse");
+    const auto platform_wire = form_stream::encode_document(platform_groups.value());
+    expect(platform_wire.ok(), platform_wire ? "write registered submenus" : platform_wire.diagnostics().front().message);
+    const auto platform_restored = form_stream::decode_document(platform_wire.value(), "RegisteredSubmenu");
+    expect(platform_restored.ok() && platform_restored.value().reconstruction_complete(),
+        platform_restored ? "registered submenus must fully reconstruct" : platform_restored.diagnostics().front().message);
+    const auto expected_platform_xml = source::serialize_form_xml(platform_groups.value());
+    const auto actual_platform_xml = source::serialize_form_xml(platform_restored.value());
+    expect(expected_platform_xml.ok() && actual_platform_xml.ok() &&
+        actual_platform_xml.value() == expected_platform_xml.value(),
+        "same-number registered menu collections must resolve to distinct named submenu paths");
 }
 
 void test_standard_menu_action_default_context_and_control_source() {
@@ -7477,8 +7507,11 @@ void test_save_restore_standard_actions_batch_aliases_and_guards() {
         const auto invalid = mutate_first_action(mutate);
         expect(!form_stream::decode_document(invalid, "InvalidRuntimeStandardAction"), message);
     };
-    rejects([](auto& payload) { payload.items.at(3) = list_stream::ListValue::raw_atom("145"); },
+    rejects([](auto& payload) { payload.items.at(3) = list_stream::ListValue::raw_atom("100000"); },
         "unknown standard command ID must reject");
+    rejects([](auto& payload) {
+        payload.items.at(2) = list_stream::ListValue::raw_atom("ffffffff-ffff-ffff-ffff-ffffffffffff");
+    }, "a known command number in an unrelated namespace must reject");
     rejects([](auto& payload) { payload.items.at(1) = list_stream::ListValue::raw_atom("2147483648"); },
         "runtime standard commands must reject source IDs outside the named domain");
     rejects([](auto& payload) { payload.items.at(4).items.at(1) = list_stream::ListValue::raw_atom("1"); },

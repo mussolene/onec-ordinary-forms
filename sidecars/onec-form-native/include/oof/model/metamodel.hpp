@@ -459,11 +459,18 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
         "TypeDescriptionInputFieldExtension", u8"Расширение поля ввода описания типов", true},
 };
 
+inline constexpr std::string_view frontend_standard_command_namespace = "6b7291bf-bcd2-41af-bac7-414d47cc6e6a";
+inline constexpr std::string_view list_standard_command_namespace = "55c7732c-0c33-4394-adca-9d15082552b6";
+inline constexpr std::string_view report_builder_standard_command_namespace = "214fd3fc-73e9-4a00-a5e3-96f01ee7607a";
+inline constexpr std::string_view report_standard_command_namespace = "c29f8840-2b63-11d6-a3c7-0050bae0a776";
+inline constexpr std::string_view default_standard_command_namespace = "00000000-0000-0000-0000-000000000000";
+
 struct StandardMenuCommandDescriptor {
     StandardMenuCommand kind;
     std::string_view public_name;
     std::u8string_view russian_name;
     std::uint32_t storage_id;
+    std::string_view storage_namespace = default_standard_command_namespace;
 };
 
 struct PlatformCommandGroupDescriptor {
@@ -528,6 +535,49 @@ inline constexpr std::array standard_menu_commands{
     StandardMenuCommandDescriptor{StandardMenuCommand::write_and_close, "WriteAndClose", u8"Записать и закрыть", 141},
     StandardMenuCommandDescriptor{StandardMenuCommand::back, "Back", u8"Назад", 320},
     StandardMenuCommandDescriptor{StandardMenuCommand::write, "Write", u8"Записать", 140},
+    StandardMenuCommandDescriptor{StandardMenuCommand::mark_for_deletion, "MarkForDeletion", u8"Установить пометку удаления", 38, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::create_based_on, "CreateBasedOn", u8"Ввести на основании", 40, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::related_filter_criteria, "RelatedFilterCriteria", u8"Связанные критерии отбора", 42, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::register_records, "RegisterRecords", u8"Список движений", 44, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::set_list_filter_and_sort, "SetListFilterAndSort", u8"Установить отбор и сортировку списка", 53, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::sort_fields, "SortFields", u8"Поля сортировки", 65, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::filter_history, "FilterHistory", u8"История отборов", 71, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::filter_list, "FilterList", u8"Список отборов", 72, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::create_initial_image, "CreateInitialImage", u8"Создать начальный образ", 100, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::save_exchange_changes, "SaveExchangeChanges", u8"Записать изменения", 101, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::read_exchange_changes, "ReadExchangeChanges", u8"Прочитать изменения", 102, frontend_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::new_group, "NewGroup", u8"Новая группа", 6, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::locate_in_tree, "LocateInTree", u8"Найти в дереве", 7, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::move_to_group, "MoveToGroup", u8"Переместить в группу", 8, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::hierarchical_view, "HierarchicalView", u8"Иерархический просмотр", 9, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::view_by_owner, "ViewByOwner", u8"Просмотр по владельцу", 11, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::subordinate_catalogs, "SubordinateCatalogs", u8"Подчиненные справочники", 12, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::set_date_range, "SetDateRange", u8"Установить интервал дат", 20, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::search_by_number, "SearchByNumber", u8"Поиск по номеру", 21, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::linked_information_registers, "LinkedInformationRegisters", u8"Связанные регистры сведений", 23, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::post, "Post", u8"Провести", 24, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::toggle_activity, "ToggleActivity", u8"Переключить активность", 25, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::filter_by_document_kind, "FilterByDocumentKind", u8"Отбор по виду документа", 27, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::clear_posting, "ClearPosting", u8"Отмена проведения", 29, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::set_document_time, "SetDocumentTime", u8"Установить время документа", 31, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::all_documents, "AllDocuments", u8"Все документы", 47, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::edit_in_dialog, "EditInDialog", u8"Редактировать в диалоге", 58, list_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_report_field, "AddReportField", u8"Добавить в поля", 2, report_builder_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_report_order, "AddReportOrder", u8"Добавить в сортировку", 3, report_builder_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::generate_report, "GenerateReport", u8"Сформировать", 1, report_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::report_settings, "ReportSettings", u8"Настройки", 2, report_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::refresh, "Refresh", u8"Обновить", 90},
+    StandardMenuCommandDescriptor{StandardMenuCommand::filter_by_current_value, "FilterByCurrentValue", u8"Отбор по значению в текущей колонке", 91},
+    StandardMenuCommandDescriptor{StandardMenuCommand::disable_filter, "DisableFilter", u8"Отключить отбор", 93},
+    StandardMenuCommandDescriptor{StandardMenuCommand::list_settings, "ListSettings", u8"Настройка списка", 97},
+    StandardMenuCommandDescriptor{StandardMenuCommand::output_list, "OutputList", u8"Вывести список", 99},
+    StandardMenuCommandDescriptor{StandardMenuCommand::level_down, "LevelDown", u8"Уровень вниз", 107},
+    StandardMenuCommandDescriptor{StandardMenuCommand::level_up, "LevelUp", u8"Уровень вверх", 108},
+    StandardMenuCommandDescriptor{StandardMenuCommand::check_all, "CheckAll", u8"Включить все", 120},
+    StandardMenuCommandDescriptor{StandardMenuCommand::uncheck_all, "UncheckAll", u8"Выключить все", 121},
+    StandardMenuCommandDescriptor{StandardMenuCommand::copy_object, "CopyObject", u8"Создать новый копированием", 145},
+    StandardMenuCommandDescriptor{StandardMenuCommand::reread_object, "RereadObject", u8"Перечитать", 146},
+    StandardMenuCommandDescriptor{StandardMenuCommand::forward, "Forward", u8"Вперед", 321},
 };
 inline constexpr StandardMenuCommandDescriptor standard_menu_close = standard_menu_commands[0];
 
@@ -546,9 +596,9 @@ inline constexpr StandardMenuCommandDescriptor standard_menu_close = standard_me
 }
 
 [[nodiscard]] constexpr const StandardMenuCommandDescriptor* find_standard_menu_command(
-    std::uint32_t storage_id) noexcept {
+    std::uint32_t storage_id, std::string_view storage_namespace = default_standard_command_namespace) noexcept {
     for (const auto& descriptor : standard_menu_commands)
-        if (descriptor.storage_id == storage_id) return &descriptor;
+        if (descriptor.storage_id == storage_id && descriptor.storage_namespace == storage_namespace) return &descriptor;
     return nullptr;
 }
 

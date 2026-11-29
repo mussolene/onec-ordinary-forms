@@ -2434,7 +2434,7 @@ void test_command_bar_action_source_model() {
 void test_standard_menu_command_registry_and_runtime_contracts() {
     using namespace oof::model;
     using namespace oof::model::metamodel;
-    expect(standard_menu_commands.size() == 18 &&
+    expect(standard_menu_commands.size() == 61 &&
         find_standard_menu_command(StandardMenuCommand::close) == &standard_menu_commands[0] &&
         find_standard_menu_command("SaveValues") == &standard_menu_commands[1] &&
         find_standard_menu_command(144) == &standard_menu_commands[2] &&
@@ -2445,6 +2445,10 @@ void test_standard_menu_command_registry_and_runtime_contracts() {
         find_standard_menu_command(141)->kind == StandardMenuCommand::write_and_close &&
         find_standard_menu_command(140)->kind == StandardMenuCommand::write &&
         find_standard_menu_command(320)->kind == StandardMenuCommand::back &&
+        find_standard_menu_command(146)->kind == StandardMenuCommand::reread_object &&
+        find_standard_menu_command(2, report_builder_standard_command_namespace)->kind == StandardMenuCommand::add_report_field &&
+        find_standard_menu_command(2, report_standard_command_namespace)->kind == StandardMenuCommand::report_settings &&
+        find_standard_menu_command(2) == nullptr &&
         standard_menu_close.kind == standard_menu_commands[0].kind &&
         standard_menu_close.public_name == standard_menu_commands[0].public_name &&
         standard_menu_close.storage_id == standard_menu_commands[0].storage_id,
