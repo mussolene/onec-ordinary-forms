@@ -10321,7 +10321,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
     const auto source_flag = middle_offset + canonical_chart_middle_defaults().size() + 1 + (has_events ? 1U : 0U);
     const bool source_mode = bool_atom(at(stored_info, source_flag, info_path), child_path(info_path, source_flag));
     const auto owner_count_slot = chart_data_end(series_size, point_count, info_path, source_mode) + 23 + (has_events ? 1U : 0U);
-    const auto trendline_owners = integer_atom<std::size_t>(at(stored_info, owner_count_slot, info_path), child_path(info_path, owner_count_slot));
+    auto trendline_owners = integer_atom<std::size_t>(at(stored_info, owner_count_slot, info_path), child_path(info_path, owner_count_slot));
     const auto expected = chart_info_item_count(series_size, point_count, info_path, trendline_owners, source_mode);
     if ((has_events && expected == std::numeric_limits<std::size_t>::max()) ||
         stored_info.items.size() != expected + (has_events ? 1U : 0U))
@@ -10335,8 +10335,12 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
     if (dimension_items > available_items)
         fail("OOF1102", info_path, "bounded document Chart collections", {}, "Chart dimensions exceed the shared document collection budget");
     auto chart_collection_items = dimension_items;
-    const auto owner_records_start = chart_data_end(series_size, point_count, info_path, source_mode) + 24 + (has_events ? 1U : 0U);
-    for (std::size_t index = 0; index < trendline_owners; ++index) {
+    const auto owner_records_start = owner_count_slot + 1;
+    // Designer may serialize the constructor's empty SummarySeries collection as an owner.
+    const auto* first_owner = trendline_owners != 0 ? &at(stored_info, owner_records_start, info_path) : nullptr;
+    const bool empty_summary_owner = first_owner && first_owner->is_list && first_owner->items.size() == 3 &&
+        list_stream::dump_compact(*first_owner) == "{0,1,0}";
+    for (std::size_t index = empty_summary_owner ? 1 : 0; index < trendline_owners; ++index) {
         const auto record_path = child_path(info_path, owner_records_start + index);
         const auto& record = at(stored_info, owner_records_start + index, info_path);
         require_list(record, record_path);
@@ -10352,6 +10356,10 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         child_path(info_path, band_slot), available_items - chart_collection_items);
     decoded_collection_items += chart_collection_items + gauge_bands.size();
     LV info = stored_info;
+    if (empty_summary_owner) {
+        info.items[owner_count_slot] = raw(std::to_string(--trendline_owners));
+        info.items.erase(info.items.begin() + static_cast<std::ptrdiff_t>(owner_records_start));
+    }
     std::vector<DecodedControlEvent> chart_events;
     if (has_events) {
         chart_events = decode_control_event_collection(at(info, event_flag_index + 1, info_path),
@@ -10552,7 +10560,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         const auto indicator = bool_atom(at(info, row + 6, info_path), info_path);
         if (indicator != (style.items[3].atom == "1")) fail("OOF1115", info_path, "Indicator matching GraphicalRepresentationType Line", {}, "Series Indicator alias mismatch");
     }
-    std::uint64_t previous_trendline_owner = 0;
+    std::uint64_t previous_trendline_owner = empty_summary_owner ? 1 : 0;
     for (std::size_t index = 0; index < trendline_owners; ++index) {
         const auto owner_slot = trendline_owners_start + index;
         const auto owner_path = child_path(info_path, owner_slot);
@@ -10647,10 +10655,11 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
             std::tuple{"LabelTextColor", middle_start + 8, text_default}}) {
         const auto color = decode_control_color(at(info, index, info_path), child_path(info_path, index));
         if (std::string_view(name) == "LabelTextColor") {
-            const auto companion = decode_control_color(at(info, expected - 1, info_path), child_path(info_path, expected - 1));
+            const auto companion_path = child_path(info_path, info.items.size() - 1);
+            const auto companion = decode_control_color(info.items.back(), companion_path);
             if ((color == text_default && companion != model::ColorValue{}) ||
                 (color != text_default && companion != color))
-                fail("OOF1114", child_path(info_path, expected - 1), "observed LabelTextColor companion", "different color", "Chart LabelTextColor pair is inconsistent or unsupported");
+                fail("OOF1114", companion_path, "observed LabelTextColor companion", "different color", "Chart LabelTextColor pair is inconsistent or unsupported");
         }
         if (color != default_color) properties.set_explicit(model::PropertyId::from_name(name), color);
     }

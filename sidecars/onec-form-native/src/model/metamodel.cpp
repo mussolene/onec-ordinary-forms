@@ -2045,11 +2045,52 @@ void apply_proven_storage_overrides(
             event->storage_event_id = id;
         }
     };
+    const auto append_authoring_event = [&](ControlKind kind, std::string_view name,
+                                           std::u8string_view designer_name, std::uint32_t id) {
+        auto& descriptors = events[static_cast<std::size_t>(kind)];
+        const auto order = std::ranges::max_element(descriptors, {}, &EventDescriptor::order)->order + 1;
+        descriptors.push_back({DescriptorOwner::control, kind, order, name, name, designer_name,
+            VersionMask::platform_8_5, PersistenceClass::persisted_editable, StorageCodec::event_record,
+            "e1692cc2-605b-4535-84dd-28440238746c", id});
+    };
+    // HTMLDocumentField хранит упорядоченную таблицу событий DOM. Имена совпадают с Designer.
+    constexpr std::array dom_events{
+        u8"onhelp", u8"onclick", u8"ondblclick", u8"onkeypress",
+        u8"onkeydown", u8"onkeyup", u8"onmouseout", u8"onmouseover",
+        u8"onmousemove", u8"onmousedown", u8"onmouseup", u8"onmousewheel",
+        u8"onselectstart", u8"onfilterchange", u8"ondragstart", u8"onbeforeupdate",
+        u8"onafterupdate", u8"onerrorupdate", u8"onrowexit", u8"onrowenter",
+        u8"ondatasetchanged", u8"ondataavailable", u8"ondatasetcomplete", u8"onlosecapture",
+        u8"onproperychange", u8"onscroll", u8"onfocus", u8"onblur",
+        u8"ondrag", u8"ondragend", u8"ondragenter", u8"ondragover",
+        u8"ondragleave", u8"ondrop", u8"onbeforecut", u8"oncut",
+        u8"onbeforecopy", u8"oncopy", u8"onbeforepaste", u8"onpaste",
+        u8"oncontextmenu", u8"onrowsdelete", u8"onrowsinserted", u8"oncellchange",
+        u8"onreadystatechange", u8"onlayoutcomplete", u8"onpage", u8"onmouseenter",
+        u8"onmouseleave", u8"onactivate", u8"ondeactivate", u8"onbeforedeactivate",
+        u8"onbeforeactivate", u8"onfocusin", u8"onfocusout", u8"onmove",
+        u8"oncontrolselect", u8"onmovestart", u8"onmoveend", u8"onresizestart",
+        u8"onresizeend",
+    };
+    for (std::uint32_t index = 0; index < dom_events.size(); ++index) {
+        const std::u8string_view label = dom_events[index];
+        const std::string_view name{reinterpret_cast<const char*>(label.data()), label.size()};
+        append_authoring_event(ControlKind::html_document_field, name, label, index + 1);
+    }
+    append_authoring_event(ControlKind::gantt_chart, "Selection", u8"Выбор", 0);
+    append_authoring_event(ControlKind::gantt_chart, "DetailProcessing", u8"Обработка расшифровки", 1);
+    append_authoring_event(ControlKind::gantt_chart, "OnActivateValue", u8"При активизации значения", 3);
+    append_authoring_event(ControlKind::gantt_chart, "OnActivateInterval", u8"При активизации интервала", 4);
+    append_authoring_event(ControlKind::gantt_chart, "BeforeCollapse", u8"Перед сворачиванием", 7);
+    append_authoring_event(ControlKind::gantt_chart, "BeforeExpand", u8"Перед разворачиванием", 8);
+    append_authoring_event(ControlKind::geographical_schema_field, "DetailProcessing", u8"Обработка расшифровки", 1);
+    append_authoring_event(ControlKind::choice_field, "TextEditEnd", u8"Окончание ввода текста", 10);
+    append_authoring_event(ControlKind::choice_field, "AutoCompleteText", u8"Автоподбор текста", 11);
+
     // Недоступны как назначаемые действия обычной формы в 8.5.1.1343 Linux.
     for (const auto& [kind, name] : std::array{
             std::pair{ControlKind::pivot_chart, std::string_view{"Selection"}},
-            std::pair{ControlKind::pivot_chart, std::string_view{"DetailProcessing"}},
-            std::pair{ControlKind::spreadsheet_document_field, std::string_view{"OnActivateArea"}}}) {
+            std::pair{ControlKind::pivot_chart, std::string_view{"DetailProcessing"}}}) {
         auto& descriptors = events[static_cast<std::size_t>(kind)];
         const auto event = std::ranges::find(descriptors, name, &EventDescriptor::api_name);
         if (event == descriptors.end()) throw std::logic_error("unavailable event is missing from the help catalog");
@@ -2058,8 +2099,10 @@ void apply_proven_storage_overrides(
         event->storage_tag = {};
         event->storage_event_id.reset();
     }
+    // Designer читает OnActivateArea через IProperties (36), хотя GetAction его не возвращает.
     constexpr std::array spreadsheet_events{
-        std::pair{"Selection", 0U}, std::pair{"DetailProcessing", 1U}, std::pair{"DragStart", 3U},
+        std::pair{"Selection", 0U}, std::pair{"DetailProcessing", 1U}, std::pair{"OnActivateArea", 2U},
+        std::pair{"DragStart", 3U},
         std::pair{"DragCheck", 4U}, std::pair{"DragEnd", 5U}, std::pair{"Drag", 6U},
         std::pair{"OnChangeAreaContent", 7U},
     };
@@ -2134,7 +2177,6 @@ void apply_proven_storage_overrides(
     for (const auto kind : {ControlKind::choice_field, ControlKind::input_field}) {
         auto& descriptors = events[static_cast<std::size_t>(kind)];
         for (const auto& [name, id] : choice_input_events) {
-            if (kind == ControlKind::choice_field && (id == 10U || id == 11U)) continue;
             const auto event = std::ranges::find(descriptors, std::string_view{name}, &EventDescriptor::api_name);
             if (event == descriptors.end()) throw std::logic_error("missing ChoiceField or InputField event");
             event->persistence = PersistenceClass::persisted_editable;

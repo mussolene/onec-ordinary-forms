@@ -1929,6 +1929,8 @@
       <xs:element name="Clearing" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="OnChange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Tuning" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TextEditEnd" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AutoCompleteText" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 
@@ -1977,6 +1979,12 @@
   <xs:complexType name="GanttChartEventsType">
     <xs:sequence>
       <xs:element name="OnIntervalEditEnd" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Selection" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DetailProcessing" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="OnActivateValue" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="OnActivateInterval" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeCollapse" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeExpand" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 
@@ -1990,6 +1998,67 @@
   <xs:complexType name="HTMLDocumentFieldEventsType">
     <xs:sequence>
       <xs:element name="DocumentComplete" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onhelp" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onclick" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondblclick" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onkeypress" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onkeydown" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onkeyup" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmouseout" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmouseover" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmousemove" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmousedown" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmouseup" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmousewheel" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onselectstart" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onfilterchange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondragstart" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onbeforeupdate" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onafterupdate" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onerrorupdate" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onrowexit" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onrowenter" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondatasetchanged" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondataavailable" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondatasetcomplete" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onlosecapture" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onproperychange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onscroll" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onfocus" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onblur" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondrag" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondragend" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondragenter" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondragover" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondragleave" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondrop" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onbeforecut" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="oncut" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onbeforecopy" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="oncopy" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onbeforepaste" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onpaste" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="oncontextmenu" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onrowsdelete" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onrowsinserted" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="oncellchange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onreadystatechange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onlayoutcomplete" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onpage" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmouseenter" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmouseleave" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onactivate" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ondeactivate" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onbeforedeactivate" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onbeforeactivate" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onfocusin" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onfocusout" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmove" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="oncontrolselect" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmovestart" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onmoveend" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onresizestart" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="onresizeend" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 
@@ -2033,6 +2102,7 @@
   <xs:complexType name="GeographicalSchemaFieldEventsType">
     <xs:sequence>
       <xs:element name="Selection" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DetailProcessing" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 
@@ -2077,6 +2147,7 @@
       <xs:element name="DetailProcessing" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DragEnd" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Drag" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="OnActivateArea" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="OnChangeAreaContent" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DragCheck" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>

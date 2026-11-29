@@ -11298,6 +11298,29 @@ void test_html_document_field_output_platform_record_and_guards() {
     });
     expect(!form_stream::encode_document(unsupported_event),
         "unproven HTMLDocumentField events must fail closed");
+    auto all_events = make_document(std::nullopt);
+    auto* html = const_cast<model::ControlNode*>(all_events.find_control(model::ObjectId{2}));
+    const auto descriptors = model::metamodel::event_descriptors(model::ControlKind::html_document_field);
+    expect(descriptors.size() == 62, "HTMLDocumentField must include the full Designer DOM event table");
+    for (std::size_t index = 0; index < descriptors.size(); ++index) {
+        const auto id = model::ObjectId{100 + index};
+        html->events.push_back(model::EventRef{id});
+        all_events.add_event({id, std::string(descriptors[index].api_name),
+            "Handler" + std::to_string(index), model::ControlRef{html->id}});
+    }
+    const auto named_events = source::serialize_form_xml(all_events);
+    expect(named_events.ok(), "The full HTMLDocumentField event collection must have named XML");
+    const auto from_xml = source::parse_form_xml(named_events.value());
+    expect(from_xml.ok(), "Named XML must accept every Designer DOM event together");
+    const auto event_stream = form_stream::encode_document(from_xml.value());
+    expect(event_stream.ok(), "The full HTMLDocumentField event collection must save");
+    const auto recovered = form_stream::decode_document(event_stream.value(), "HtmlOutput");
+    expect(recovered.ok() && recovered.value().reconstruction_complete(),
+        "The full HTMLDocumentField event collection must load");
+    const auto rebuilt_events = form_stream::encode_document(recovered.value());
+    expect(rebuilt_events.ok() && list_stream::dump_compact(rebuilt_events.value()) ==
+        list_stream::dump_compact(event_stream.value()),
+        "All HTMLDocumentField event names and handler identities must survive the round trip");
     auto unsupported_child = make_document(std::nullopt, [](model::ControlNode& field) {
         field.children.push_back(model::ControlRef{model::ObjectId{3}});
     });
@@ -18775,7 +18798,8 @@ void test_spreadsheet_document_field_named_properties_and_events() {
         std::pair{"Enabled", 8U}, std::pair{"HorizontalScrollBar", 15U},
         std::pair{"VerticalScrollBar", 16U}, std::pair{"EnableStartDrag", 25U}, std::pair{"EnableDrag", 26U}};
     constexpr std::array events{
-        std::pair{"Selection", 0U}, std::pair{"DetailProcessing", 1U}, std::pair{"DragStart", 3U},
+        std::pair{"Selection", 0U}, std::pair{"DetailProcessing", 1U}, std::pair{"OnActivateArea", 2U},
+        std::pair{"DragStart", 3U},
         std::pair{"DragCheck", 4U}, std::pair{"DragEnd", 5U}, std::pair{"Drag", 6U},
         std::pair{"OnChangeAreaContent", 7U}};
     const auto make_document = [&](bool explicit_values, bool wrong_owner = false, const model::BorderValue* selected_border = nullptr) {
@@ -23714,6 +23738,17 @@ void test_chart_series_family_named_round_trip() {
         if (count) expect(info.items[companion_index].items[1].atom == "2", "remaining sparse owner is the ordinary Series ID");
         const auto read = form_stream::decode_document(fewer.value(), "SharedSeriesFamily");
         expect(read.ok() && read.value().reconstruction_complete(), "zero and one sparse owner preserve all shifted Chart suffix properties");
+        auto from_designer = fewer.value();
+        auto& designer_info = find_chart_record(from_designer)->items[3];
+        designer_info.items[companion_index - 1] = list_stream::ListValue::raw_atom(std::to_string(count + 1));
+        designer_info.items.insert(designer_info.items.begin() + static_cast<std::ptrdiff_t>(companion_index),
+            list_stream::parse("{0,1,0}"));
+        const auto restored = form_stream::decode_document(from_designer, "SharedSeriesFamily");
+        expect(restored.ok() && restored.value().reconstruction_complete(),
+            "The empty native SummarySeries owner must coexist with regular Trendlines");
+        const auto saved = form_stream::encode_document(restored.value());
+        expect(saved.ok() && list_stream::dump_compact(saved.value()) == list_stream::dump_compact(fewer.value()),
+            "An explicit empty SummarySeries owner must represent the same named collection as an omitted owner");
     }
 }
 

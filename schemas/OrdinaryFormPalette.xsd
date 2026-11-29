@@ -364,6 +364,8 @@
               <Event name="Clearing" apiName="Clearing" russianName="Очистка"/>
               <Event name="OnChange" apiName="OnChange" russianName="ПриИзменении"/>
               <Event name="Tuning" apiName="Tuning" russianName="Регулирование"/>
+              <Event name="TextEditEnd" apiName="TextEditEnd" russianName="Окончание ввода текста"/>
+              <Event name="AutoCompleteText" apiName="AutoCompleteText" russianName="Автоподбор текста"/>
             </Events>
           </Control>
           <Control name="RadioButton" apiName="RadioButton" russianName="Переключатель" children="none">
@@ -571,6 +573,12 @@
             </Properties>
             <Events>
               <Event name="OnIntervalEditEnd" apiName="OnIntervalEditEnd" russianName="ПриОкончанииРедактированияИнтервала"/>
+              <Event name="Selection" apiName="Selection" russianName="Выбор"/>
+              <Event name="DetailProcessing" apiName="DetailProcessing" russianName="Обработка расшифровки"/>
+              <Event name="OnActivateValue" apiName="OnActivateValue" russianName="При активизации значения"/>
+              <Event name="OnActivateInterval" apiName="OnActivateInterval" russianName="При активизации интервала"/>
+              <Event name="BeforeCollapse" apiName="BeforeCollapse" russianName="Перед сворачиванием"/>
+              <Event name="BeforeExpand" apiName="BeforeExpand" russianName="Перед разворачиванием"/>
             </Events>
           </Control>
           <Control name="Dendrogram" apiName="Dendrogram" russianName="Дендрограмма" children="none">
@@ -602,6 +610,67 @@
             </Properties>
             <Events>
               <Event name="DocumentComplete" apiName="DocumentComplete" russianName="ДокументСформирован"/>
+              <Event name="onhelp" apiName="onhelp" russianName="onhelp"/>
+              <Event name="onclick" apiName="onclick" russianName="onclick"/>
+              <Event name="ondblclick" apiName="ondblclick" russianName="ondblclick"/>
+              <Event name="onkeypress" apiName="onkeypress" russianName="onkeypress"/>
+              <Event name="onkeydown" apiName="onkeydown" russianName="onkeydown"/>
+              <Event name="onkeyup" apiName="onkeyup" russianName="onkeyup"/>
+              <Event name="onmouseout" apiName="onmouseout" russianName="onmouseout"/>
+              <Event name="onmouseover" apiName="onmouseover" russianName="onmouseover"/>
+              <Event name="onmousemove" apiName="onmousemove" russianName="onmousemove"/>
+              <Event name="onmousedown" apiName="onmousedown" russianName="onmousedown"/>
+              <Event name="onmouseup" apiName="onmouseup" russianName="onmouseup"/>
+              <Event name="onmousewheel" apiName="onmousewheel" russianName="onmousewheel"/>
+              <Event name="onselectstart" apiName="onselectstart" russianName="onselectstart"/>
+              <Event name="onfilterchange" apiName="onfilterchange" russianName="onfilterchange"/>
+              <Event name="ondragstart" apiName="ondragstart" russianName="ondragstart"/>
+              <Event name="onbeforeupdate" apiName="onbeforeupdate" russianName="onbeforeupdate"/>
+              <Event name="onafterupdate" apiName="onafterupdate" russianName="onafterupdate"/>
+              <Event name="onerrorupdate" apiName="onerrorupdate" russianName="onerrorupdate"/>
+              <Event name="onrowexit" apiName="onrowexit" russianName="onrowexit"/>
+              <Event name="onrowenter" apiName="onrowenter" russianName="onrowenter"/>
+              <Event name="ondatasetchanged" apiName="ondatasetchanged" russianName="ondatasetchanged"/>
+              <Event name="ondataavailable" apiName="ondataavailable" russianName="ondataavailable"/>
+              <Event name="ondatasetcomplete" apiName="ondatasetcomplete" russianName="ondatasetcomplete"/>
+              <Event name="onlosecapture" apiName="onlosecapture" russianName="onlosecapture"/>
+              <Event name="onproperychange" apiName="onproperychange" russianName="onproperychange"/>
+              <Event name="onscroll" apiName="onscroll" russianName="onscroll"/>
+              <Event name="onfocus" apiName="onfocus" russianName="onfocus"/>
+              <Event name="onblur" apiName="onblur" russianName="onblur"/>
+              <Event name="ondrag" apiName="ondrag" russianName="ondrag"/>
+              <Event name="ondragend" apiName="ondragend" russianName="ondragend"/>
+              <Event name="ondragenter" apiName="ondragenter" russianName="ondragenter"/>
+              <Event name="ondragover" apiName="ondragover" russianName="ondragover"/>
+              <Event name="ondragleave" apiName="ondragleave" russianName="ondragleave"/>
+              <Event name="ondrop" apiName="ondrop" russianName="ondrop"/>
+              <Event name="onbeforecut" apiName="onbeforecut" russianName="onbeforecut"/>
+              <Event name="oncut" apiName="oncut" russianName="oncut"/>
+              <Event name="onbeforecopy" apiName="onbeforecopy" russianName="onbeforecopy"/>
+              <Event name="oncopy" apiName="oncopy" russianName="oncopy"/>
+              <Event name="onbeforepaste" apiName="onbeforepaste" russianName="onbeforepaste"/>
+              <Event name="onpaste" apiName="onpaste" russianName="onpaste"/>
+              <Event name="oncontextmenu" apiName="oncontextmenu" russianName="oncontextmenu"/>
+              <Event name="onrowsdelete" apiName="onrowsdelete" russianName="onrowsdelete"/>
+              <Event name="onrowsinserted" apiName="onrowsinserted" russianName="onrowsinserted"/>
+              <Event name="oncellchange" apiName="oncellchange" russianName="oncellchange"/>
+              <Event name="onreadystatechange" apiName="onreadystatechange" russianName="onreadystatechange"/>
+              <Event name="onlayoutcomplete" apiName="onlayoutcomplete" russianName="onlayoutcomplete"/>
+              <Event name="onpage" apiName="onpage" russianName="onpage"/>
+              <Event name="onmouseenter" apiName="onmouseenter" russianName="onmouseenter"/>
+              <Event name="onmouseleave" apiName="onmouseleave" russianName="onmouseleave"/>
+              <Event name="onactivate" apiName="onactivate" russianName="onactivate"/>
+              <Event name="ondeactivate" apiName="ondeactivate" russianName="ondeactivate"/>
+              <Event name="onbeforedeactivate" apiName="onbeforedeactivate" russianName="onbeforedeactivate"/>
+              <Event name="onbeforeactivate" apiName="onbeforeactivate" russianName="onbeforeactivate"/>
+              <Event name="onfocusin" apiName="onfocusin" russianName="onfocusin"/>
+              <Event name="onfocusout" apiName="onfocusout" russianName="onfocusout"/>
+              <Event name="onmove" apiName="onmove" russianName="onmove"/>
+              <Event name="oncontrolselect" apiName="oncontrolselect" russianName="oncontrolselect"/>
+              <Event name="onmovestart" apiName="onmovestart" russianName="onmovestart"/>
+              <Event name="onmoveend" apiName="onmoveend" russianName="onmoveend"/>
+              <Event name="onresizestart" apiName="onresizestart" russianName="onresizestart"/>
+              <Event name="onresizeend" apiName="onresizeend" russianName="onresizeend"/>
             </Events>
           </Control>
           <Control name="ListBox" apiName="ListBox" russianName="ПолеСписка" children="none">
@@ -733,6 +802,7 @@
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
+              <Event name="DetailProcessing" apiName="DetailProcessing" russianName="Обработка расшифровки"/>
             </Events>
           </Control>
           <Control name="GraphicalSchemaField" apiName="GraphicalSchemaField" russianName="ПолеГрафическойСхемы" children="none">
@@ -851,7 +921,7 @@
               <Event name="DetailProcessing" apiName="DetailProcessing" russianName="ОбработкаРасшифровки"/>
               <Event name="DragEnd" apiName="DragEnd" russianName="ОкончаниеПеретаскивания"/>
               <Event name="Drag" apiName="Drag" russianName="Перетаскивание"/>
-              <Event name="OnActivateArea" apiName="OnActivateArea" russianName="ПриАктивизацииОбласти" available="false"/>
+              <Event name="OnActivateArea" apiName="OnActivateArea" russianName="ПриАктивизацииОбласти"/>
               <Event name="OnChangeAreaContent" apiName="OnChangeAreaContent" russianName="ПриИзмененииСодержимогоОбласти"/>
               <Event name="DragCheck" apiName="DragCheck" russianName="ПроверкаПеретаскивания"/>
             </Events>

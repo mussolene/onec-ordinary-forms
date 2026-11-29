@@ -4120,8 +4120,7 @@ void test_event_owner_invariant() {
 void test_unsupported_control_events_rejected() {
     for (const auto& [control, event] : std::array{
              std::pair{"PivotChart", "Selection"},
-             std::pair{"PivotChart", "DetailProcessing"},
-             std::pair{"SpreadsheetDocumentField", "OnActivateArea"}}) {
+             std::pair{"PivotChart", "DetailProcessing"}}) {
         const auto xml = std::string("<Form id=\"1\" name=\"Main\" ordinaryFormVersion=\"2.1\"><ChildItems><") +
             control + " id=\"2\" name=\"Target\"><Position/><Events><" + event +
             " id=\"3\">Handler</" + event + "></Events></" + control + "></ChildItems></Form>";

@@ -3350,11 +3350,11 @@ void test_help_metamodel() {
             "CommandBar authoring colors must use the shared control base and the automatic default");
     }
     expect(
-        coverage.control_event_occurrences == 79,
-        "help catalog must retain 79 control event occurrences");
+        coverage.control_event_occurrences == 149,
+        "the metamodel must retain the verified Designer control event occurrences");
     expect(
-        coverage.unique_control_event_names == 40,
-        "help catalog must retain 40 unique control event names");
+        coverage.unique_control_event_names == 105,
+        "the metamodel must retain the distinct Designer control event names");
     expect(
         coverage.control_extension_property_count == 11,
         "form-control extension must retain its 11 properties");
@@ -3743,7 +3743,7 @@ void test_help_metamodel() {
     expect(sheet_selection && sheet_selection->storage_codec == StorageCodec::control_info &&
         sheet_selection->default_value.canonical == "SpreadsheetDocumentSelectionShowModeType.WhenActive", "spreadsheet selection default must be named");
     for (const auto& [name, id] : std::array{std::pair{"Selection", 0U}, std::pair{"DetailProcessing", 1U},
-        std::pair{"DragStart", 3U}, std::pair{"DragCheck", 4U}, std::pair{"DragEnd", 5U}, std::pair{"Drag", 6U},
+        std::pair{"OnActivateArea", 2U}, std::pair{"DragStart", 3U}, std::pair{"DragCheck", 4U}, std::pair{"DragEnd", 5U}, std::pair{"Drag", 6U},
         std::pair{"OnChangeAreaContent", 7U}}) {
         const auto* descriptor = find_event(ControlKind::spreadsheet_document_field, name);
         expect(descriptor && descriptor->persistence == PersistenceClass::persisted_editable &&
@@ -3757,12 +3757,6 @@ void test_help_metamodel() {
             !descriptor->storage_event_id,
             std::string("PivotChart ") + name + " must remain classified as unsupported without storage metadata");
     }
-    const auto* spreadsheet_activate_area = find_event(ControlKind::spreadsheet_document_field, "OnActivateArea");
-    expect(spreadsheet_activate_area &&
-        spreadsheet_activate_area->persistence == PersistenceClass::unsupported_by_platform &&
-        spreadsheet_activate_area->storage_codec == StorageCodec::none &&
-        spreadsheet_activate_area->storage_tag.empty() && !spreadsheet_activate_area->storage_event_id,
-        "SpreadsheetDocumentField OnActivateArea must be unsupported without storage metadata");
     for (const auto& [kind, name, id] : std::array{
              std::tuple{ControlKind::gantt_chart, "OnIntervalEditEnd", 2U},
              std::tuple{ControlKind::html_document_field, "DocumentComplete", 0U},
