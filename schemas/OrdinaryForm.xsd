@@ -2460,6 +2460,7 @@
       <xs:element name="HeaderToolTip" type="LocalizedStringValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Format" type="LocalizedStringValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Width" type="TableColumnWidthType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Position" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextFont" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Visible" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChangeVisible" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -2474,6 +2475,10 @@
       <xs:element name="CheckBoxThreeState" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReadOnly" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChangePosition" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AdditionalMark" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ShowInHeader" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ShowInFooter" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ActivateByDefault" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ShowTotalsInFooter" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="EditMode" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HorizontalAlignInColumn" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>

@@ -3606,6 +3606,10 @@ std::span<const TableColumnBooleanDescriptor> table_column_boolean_descriptors()
         TableColumnBooleanDescriptor{"CheckBoxThreeState", u8"ТриСостоянияФлажка", &TableColumn::check_box_three_state, false, 0x8U, false},
         TableColumnBooleanDescriptor{"ReadOnly", u8"ТолькоПросмотр", &TableColumn::read_only, false, 0x2U, false},
         TableColumnBooleanDescriptor{"ChangePosition", u8"ИзменятьПозицию", &TableColumn::change_position, true, 0x800000U, false},
+        TableColumnBooleanDescriptor{"AdditionalMark", u8"Дополнительная пометка", &TableColumn::additional_mark, false, 0x4U, false, 13},
+        TableColumnBooleanDescriptor{"ShowInHeader", u8"Отображать в шапке", &TableColumn::show_in_header, true, 0x800U, false, 26},
+        TableColumnBooleanDescriptor{"ShowInFooter", u8"Отображать в подвале", &TableColumn::show_in_footer, true, 0x1000U, false, 27},
+        TableColumnBooleanDescriptor{"ActivateByDefault", u8"Активизировать по умолчанию", &TableColumn::activate_by_default, false, 0x2000U, false, 35},
         TableColumnBooleanDescriptor{"ShowTotalsInFooter", u8"ОтображатьИтогиВПодвале", &TableColumn::show_totals_in_footer, false, std::nullopt},
     };
     return descriptors;

@@ -1533,6 +1533,7 @@ struct TableColumn {
     std::optional<TypeDomainPatternValue> value_type;
     // Ширина сохраняемого макета в единицах формы; API Width использует символы.
     std::optional<DecimalValue> layout_width;
+    std::uint32_t position = 0;
     FontValue text_font;
     EnumerationValue horizontal_align_in_column{"HorizontalAlign", "Auto"};
     EnumerationValue header_horizontal_align{"HorizontalAlign", "Left"};
@@ -1552,6 +1553,10 @@ struct TableColumn {
     bool check_box_three_state = false;
     bool read_only = false;
     bool change_position = true;
+    bool additional_mark = false;
+    bool show_in_header = true;
+    bool show_in_footer = true;
+    bool activate_by_default = false;
     bool show_totals_in_footer = false;
 };
 

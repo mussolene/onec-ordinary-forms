@@ -3165,7 +3165,8 @@ void test_table_column_boolean_descriptor_registry() {
     const auto descriptors = table_column_boolean_descriptors();
     constexpr std::array expected_names{"Visible", "ChangeVisible", "Enabled", "AutoMarkIncomplete", "ChangeSetting",
         "AutoCellHeight", "MarkNegatives", "Hyperlink", "ShowHierarchy", "SkipOnInput", "CheckBoxThreeState",
-        "ReadOnly", "ChangePosition", "ShowTotalsInFooter"};
+        "ReadOnly", "ChangePosition", "AdditionalMark", "ShowInHeader", "ShowInFooter",
+        "ActivateByDefault", "ShowTotalsInFooter"};
     expect(descriptors.size() == expected_names.size(), "TableColumn Boolean registry exposes exactly the persisted properties");
     std::set<std::string_view> names;
     std::set<std::uint32_t> masks;

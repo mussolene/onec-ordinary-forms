@@ -3754,8 +3754,6 @@ DecodedOwnerPages decode_owner_pages(
             const auto& value = owner_base.items[slot];
             return !value.is_list && value.atom_kind == LV::AtomKind::raw && value.atom == "0";
         });
-    const bool form_legacy_auto_back_color = form_legacy_zero_state &&
-        same_list_value(owner_base.items[2], parse_constant("{3,4,{0}}"));
     read_common_control_base(normalized.items[0], child_path(child_path(path, 1), 0), [&] {
         require_exact(normalized.items[1], expected.items[1].items[1], child_path(child_path(path, 1), 1),
             "Legacy common base requires the supported current owner version");
@@ -3870,22 +3868,24 @@ DecodedOwnerPages decode_owner_pages(
         expected.items[1].items[0].items[slot] = encode_control_color(color, color_path);
         if (name == "BackColor") {
             const auto repeat_index = normalized.items.size() - 6;
-            expected.items[1].items[repeat_index] = encode_control_color(color, color_path);
-            if (panel && color != model::ColorValue{} &&
-                list_stream::dump_compact(normalized.items[repeat_index]) ==
-                    list_stream::dump_compact(encode_control_color(model::ColorValue{}, color_path))) {
-                normalized.items[repeat_index] = expected.items[1].items[repeat_index];
+            const auto repeat_path = child_path(child_path(path, 1), repeat_index + incoming_end - 2);
+            auto& stored_mirror = normalized.items[repeat_index];
+            const auto& canonical_mirror = expected.items[1].items[0].items[slot];
+            expected.items[1].items[repeat_index] = canonical_mirror;
+            if (!same_list_value(stored_mirror, canonical_mirror)) {
+                const auto mirror = decode_control_color(stored_mirror, repeat_path);
+                // Panels can carry an automatic mirror even when their common-base color is explicit.
+                if (mirror == model::ColorValue{}) {
+                    if ((!panel && mirror != color) ||
+                        (!same_list_value(stored_mirror, parse_constant("{3,4,{0}}")) &&
+                         !same_list_value(stored_mirror, parse_constant("{4,4,{0},4}")))) continue;
+                } else if (mirror != color) {
+                    continue;
+                }
+                stored_mirror = canonical_mirror;
                 warnings.push_back({"OOF1146", DiagnosticSeverity::info, std::to_string(owner_id),
-                    child_path(child_path(path, 1), repeat_index + incoming_end - 2), "BackColor",
-                    "native-confirmed automatic background mirror", "named BackColor",
-                    "Panel automatic background mirror is normalized to its named BackColor."});
-            } else if (form_legacy_auto_back_color && color == model::ColorValue{} &&
-                       same_list_value(normalized.items[repeat_index], parse_constant("{3,4,{0}}"))) {
-                normalized.items[repeat_index] = expected.items[1].items[repeat_index];
-                warnings.push_back({"OOF1146", DiagnosticSeverity::info, std::to_string(owner_id),
-                    child_path(child_path(path, 1), repeat_index + incoming_end - 2), "BackColor",
-                    "native-confirmed legacy automatic background mirror", "named BackColor",
-                    "Form legacy automatic BackColor mirror is normalized after native Save."});
+                    repeat_path, "BackColor", "canonical background mirror", "named BackColor",
+                    "Owner background mirror is normalized to its named BackColor."});
             }
         }
     }
@@ -5328,6 +5328,7 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
     auto properties = canonical_table_column_properties(has_editor);
     properties.items[1] = encoded_localized(column.header);
     properties.items[3] = encoded_localized(column.header_tool_tip);
+    properties.items[26] = raw(std::to_string(column.position));
     properties.items[34] = encoded_localized(column.format);
     auto flags = integer_atom<std::uint32_t>(properties.items[9], std::string(path) + "/Flags");
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {
@@ -13983,6 +13984,7 @@ model::TableColumn decode_table_column(
     const bool has_editor = raw_atom(properties.items[38], child_path(properties_path, 38)) != null_uuid;
 
     model::TableColumn column;
+    column.position = integer_atom<std::uint32_t>(properties.items[26], child_path(properties_path, 26));
     const auto flags = integer_atom<std::uint32_t>(properties.items[9], child_path(properties_path, 9));
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {
         if (property.mask) column.*property.member = ((flags & *property.mask) != 0) != property.inverted;

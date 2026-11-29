@@ -3730,6 +3730,8 @@ private:
                             "Table Column Width cannot be negative");
                     }
                     column.layout_width = model::DecimalValue{std::move(width)};
+                } else if (field_name == "Position") {
+                    column.position = parse_integer<std::uint32_t>(node_text(field), field, field_name, owner);
                 } else if (field_name == "TextFont") {
                     column.text_font = parse_font(field);
                 } else if (const auto property = std::ranges::find(mm::table_column_boolean_descriptors(), field_name,
@@ -6567,6 +6569,7 @@ private:
                 }
                 writer_.text("Width", width, {{"unit", "form"}});
             }
+            if (column.position != 0) writer_.text("Position", std::to_string(column.position));
             if (column.text_font != model::FontValue{}) write_font("TextFont", column.text_font, owner);
             for (const auto& property : mm::table_column_boolean_descriptors())
                 if ((column.*property.member) != property.default_value)

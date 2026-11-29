@@ -700,6 +700,7 @@ struct TableColumnBooleanDescriptor {
     bool default_value;
     std::optional<std::uint32_t> mask;
     bool inverted = false;
+    std::optional<std::uint32_t> authoring_id{};
 };
 
 enum class ChartSeriesStorage : std::uint8_t { row, style, companion, computed };

@@ -1758,6 +1758,7 @@
           <Property name="HeaderToolTip" russianName="ПодсказкаВШапке"/>
           <Property name="Format" russianName="Формат"/>
           <Property name="Width" russianName="Ширина" russianType="Число" unit="form"/><Property name="TextFont" russianName="ШрифтТекста" russianType="Шрифт"/>
+          <Property name="Position" russianName="Положение" russianType="Число" valueCodec="integer" designerOnly="true" authoringId="15"/>
           <Property name="Visible" apiName="Visible" russianName="Видимость" russianType="Булево" valueCodec="boolean"/>
           <Property name="ChangeVisible" apiName="ChangeVisible" russianName="ИзменятьВидимость" russianType="Булево" valueCodec="boolean"/>
           <Property name="Enabled" apiName="Enabled" russianName="Доступность" russianType="Булево" valueCodec="boolean"/>
@@ -1771,6 +1772,10 @@
           <Property name="CheckBoxThreeState" apiName="CheckBoxThreeState" russianName="ТриСостоянияФлажка" russianType="Булево" valueCodec="boolean"/>
           <Property name="ReadOnly" apiName="ReadOnly" russianName="ТолькоПросмотр" russianType="Булево" valueCodec="boolean"/>
           <Property name="ChangePosition" apiName="ChangePosition" russianName="ИзменятьПозицию" russianType="Булево" valueCodec="boolean"/>
+          <Property name="AdditionalMark" designerOnly="true" authoringId="13" russianName="Дополнительная пометка" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ShowInHeader" designerOnly="true" authoringId="26" russianName="Отображать в шапке" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ShowInFooter" designerOnly="true" authoringId="27" russianName="Отображать в подвале" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ActivateByDefault" designerOnly="true" authoringId="35" russianName="Активизировать по умолчанию" russianType="Булево" valueCodec="boolean"/>
           <Property name="ShowTotalsInFooter" apiName="ShowTotalsInFooter" russianName="ОтображатьИтогиВПодвале" russianType="Булево" valueCodec="boolean"/>
           <Property name="EditMode" apiName="EditMode" russianName="РежимРедактирования" russianType="РежимРедактированияКолонки" valueCodec="enumeration"/>
           <Property name="HorizontalAlignInColumn" apiName="HorizontalAlignInColumn" russianName="ГоризонтальноеПоложениеВКолонке" russianType="ГоризонтальноеПоложение" valueCodec="enumeration"/>

@@ -872,7 +872,7 @@ void test_table_column_compact_decimal_codec() {
         "unsupported decimal exponent must fail rather than emit an unreadable stream");
 }
 
-void test_table_column_visible_codec() {
+void test_table_column_display_and_activation_codec() {
     auto seed = form_stream::decode_document(captured_table_payload(), "TableColumnVisible");
     expect(seed.ok(), "captured Table fixture must decode for visibility cases");
     const auto table_it = std::ranges::find_if(seed.value().collections().controls,
@@ -881,33 +881,47 @@ void test_table_column_visible_codec() {
     const auto table_id = table_it->id;
     const auto& default_column = std::get<model::TablePayload>(table_it->payload).columns.front();
     expect(default_column.visible, "captured Table Column must default to visible");
-    for (int index = 0; index < 12; ++index) {
+    for (std::uint32_t index = 0; index < 32; ++index) {
         auto document = seed.value();
         auto* table = const_cast<model::ControlNode*>(document.find_control(table_id));
-        const bool visible = index % 2 == 0;
-        std::get<model::TablePayload>(table->payload).columns.front().visible = visible;
+        auto& column = std::get<model::TablePayload>(table->payload).columns.front();
+        column.visible = (index & 1U) == 0;
+        column.additional_mark = (index & 2U) != 0;
+        column.show_in_header = (index & 4U) == 0;
+        column.show_in_footer = (index & 8U) == 0;
+        column.activate_by_default = (index & 16U) != 0;
+        column.position = index;
         const auto encoded = form_stream::encode_document(document);
-        expect(encoded.ok(), "Table Column visibility must encode without a baseline");
+        expect(encoded.ok(), "Table Column display and activation must encode without a baseline");
         const auto* record = find_record_with_guid(encoded.value(),
             model::metamodel::descriptor_for(model::ControlKind::table).guid);
         expect(record != nullptr, "encoded Table record must exist");
-        const auto& flags = record->items.at(2).items.at(2).items.at(1).items.at(23).items.at(1)
-            .items.at(1).items.at(1).items.at(1).items.at(9);
-        expect(flags.atom == (visible ? "12590592" : "12589568"),
-            "Column Visible must use the independently observed 0x400 flag");
+        const auto& properties = record->items.at(2).items.at(2).items.at(1).items.at(23).items.at(1)
+            .items.at(1).items.at(1).items.at(1).items;
+        const auto expected_flags = 12590592U ^ (column.visible ? 0U : 0x400U) ^
+            (column.additional_mark ? 0x4U : 0U) ^ (column.show_in_header ? 0U : 0x800U) ^
+            (column.show_in_footer ? 0U : 0x1000U) ^ (column.activate_by_default ? 0x2000U : 0U);
+        expect(properties.at(9).atom == std::to_string(expected_flags) &&
+               properties.at(26).atom == std::to_string(index),
+            "Column display and activation must use the platform-observed fields");
         const auto decoded = form_stream::decode_document(encoded.value(), "ColumnVisibleRoundtrip");
         expect(decoded.ok() && decoded.value().reconstruction_complete(),
-            "Column visibility must decode with complete reconstruction");
-        const auto* result = decoded.value().find_control(table_id);
-        expect(result && std::get<model::TablePayload>(result->payload).columns.front().visible == visible,
-            "Column visibility must survive native roundtrip");
+            "Column display and activation must decode with complete reconstruction");
         const auto xml = source::serialize_form_xml(decoded.value());
-        expect(xml.ok() && (xml.value().find("<Visible>false</Visible>") != std::string::npos) == !visible,
-            "XML must name false visibility and omit the true default");
+        expect(xml.ok() &&
+               (xml.value().find("<Visible>false</Visible>") != std::string::npos) == !column.visible &&
+               (xml.value().find("<AdditionalMark>true</AdditionalMark>") != std::string::npos) == column.additional_mark &&
+               (xml.value().find("<ShowInHeader>false</ShowInHeader>") != std::string::npos) == !column.show_in_header &&
+               (xml.value().find("<ShowInFooter>false</ShowInFooter>") != std::string::npos) == !column.show_in_footer &&
+               (xml.value().find("<ActivateByDefault>true</ActivateByDefault>") != std::string::npos) == column.activate_by_default &&
+               (xml.value().find("<Position>" + std::to_string(index) + "</Position>") != std::string::npos) == (index != 0),
+            "XML must name every nondefault display and activation setting");
         const auto parsed = source::parse_form_xml(xml.value());
-        expect(parsed.ok() && std::get<model::TablePayload>(parsed.value().find_control(table_id)->payload)
-                .columns.front().visible == visible,
-            "Column visibility must survive the named XML roundtrip");
+        expect(parsed.ok(), "Column display and activation must parse from named XML");
+        const auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) ==
+               list_stream::dump_compact(encoded.value()),
+            "Column display and activation must survive the named XML roundtrip");
     }
 }
 
@@ -20590,6 +20604,38 @@ void test_owned_panel_colors_and_repeated_background() {
     expect(paged_decoded.ok() && paged_decoded.value().form().panel.properties.find(model::PropertyId::from_name("BackColor"))->value ==
         parsed.value().form().panel.properties.find(model::PropertyId::from_name("BackColor"))->value,
         "repeated background must remain stable when page boundaries and markers grow");
+    auto legacy_colors = encoded.value();
+    auto& root_owner = legacy_colors.items[1].items[2].items[1].items[1];
+    auto& root_mirror = root_owner.items[root_owner.items.size() - 6];
+    root_mirror.items[0] = list_stream::ListValue::raw_atom("3");
+    root_mirror.items.pop_back();
+    const auto panel_guid = model::metamodel::descriptor_for(model::ControlKind::panel).guid;
+    const auto find_panel = [&](auto&& self, list_stream::ListValue& value) -> list_stream::ListValue* {
+        if (value.items.size() == 6 && value.items[0].atom == panel_guid)
+            return &value.items[2].items[1];
+        for (auto& item : value.items)
+            if (auto* panel = self(self, item)) return panel;
+        return nullptr;
+    };
+    auto* nested_owner = find_panel(find_panel, legacy_colors);
+    expect(nested_owner != nullptr, "test form must have a nested panel");
+    auto& nested_mirror = nested_owner->items[nested_owner->items.size() - 6];
+    // Older panels also store the automatic background companion for an explicit color.
+    nested_mirror = list_stream::parse("{3,4,{0}}");
+    const auto old = form_stream::decode_document(legacy_colors, "PanelColors");
+    expect(old.ok() && old.value().reconstruction_complete(),
+        "legacy owner backgrounds must decode through the shared color codec");
+    const auto previous_xml = source::serialize_form_xml(old.value());
+    const auto current_xml = source::serialize_form_xml(decoded.value());
+    expect(previous_xml.ok() && current_xml.ok() && previous_xml.value() == current_xml.value(),
+        "legacy root and nested backgrounds must retain the same named properties");
+    const auto rebuilt = form_stream::encode_document(old.value());
+    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "legacy background companions must reserialize to their canonical colors");
+    nested_mirror = list_stream::parse("{3,0,{1}}");
+    const auto conflicting_panel = form_stream::decode_document(legacy_colors, "PanelColors");
+    expect(conflicting_panel.ok() && !conflicting_panel.value().reconstruction_complete(),
+        "a different explicit nested background remains an unresolved setting");
     auto invalid = encoded.value();
     auto& owner = invalid.items[1].items[2].items[1].items[1];
     owner.items[owner.items.size() - 6] = list_stream::parse("{4,4,{0},4}");
@@ -29673,7 +29719,7 @@ int main() {
         test_table_column_generation_prototypes();
         test_table_column_layout_codec();
         test_table_column_compact_decimal_codec();
-        test_table_column_visible_codec();
+        test_table_column_display_and_activation_codec();
         test_table_row_selection_mode();
         test_table_fixed_column_positions();
         test_table_read_only_runtime_flags();
