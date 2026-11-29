@@ -43,7 +43,8 @@ Diagnostic diagnostic(
     };
 }
 
-std::string utf8_payload(const std::vector<std::uint8_t>& bytes) {
+std::string utf8_payload(std::span<const std::uint8_t> bytes) {
+    if (bytes.empty()) return {};
     std::size_t offset = 0;
     if (bytes.size() >= utf8_bom.size() &&
         std::equal(utf8_bom.begin(), utf8_bom.end(), bytes.begin())) {
@@ -93,6 +94,77 @@ std::string canonical_module_text(std::string_view text, bool platform_crlf) {
 
 }  // namespace
 
+Result<model::OrdinaryFormDocument> load_form_stream(
+    std::span<const std::uint8_t> bytes,
+    std::string_view form_name,
+    std::shared_ptr<const MetadataContext> metadata_context) {
+    try {
+        storage::list_stream::ListValue payload;
+        try {
+            payload = storage::list_stream::parse(utf8_payload(bytes));
+        } catch (const std::exception& error) {
+            return Result<model::OrdinaryFormDocument>::failure({diagnostic(
+                "OOF1203", "Form.bin/form", "ordinary-form list stream", {}, error.what())});
+        }
+        auto decoded = storage::form_stream::decode_document(payload, form_name, std::move(metadata_context));
+        if (!decoded) return decoded;
+        auto document = decoded.take_value();
+        const bool normalizable_warnings = std::any_of(decoded.diagnostics().begin(), decoded.diagnostics().end(),
+            [](const auto& item) { return item.code == "OOF1140"; }) &&
+            std::all_of(decoded.diagnostics().begin(), decoded.diagnostics().end(), [](const auto& item) {
+                return item.severity != DiagnosticSeverity::warning || item.code == "OOF1140";
+            });
+        if (!document.reconstruction_complete() && normalizable_warnings) {
+            auto normalized = document;
+            normalized.set_reconstruction_complete(true);
+            const auto encoded = storage::form_stream::encode_document(normalized);
+            if (encoded) {
+                const auto readback = storage::form_stream::decode_document(
+                    encoded.value(), form_name, normalized.metadata_context());
+                if (readback && readback.value().reconstruction_complete()) {
+                    const auto before_xml = source::serialize_form_xml(normalized);
+                    const auto after_xml = source::serialize_form_xml(readback.value());
+                    bool assets_equal = normalized.assets().size() == readback.value().assets().size();
+                    std::set<std::string> before_paths;
+                    std::map<std::string, const model::PictureAsset*> after_assets;
+                    for (const auto& asset : readback.value().assets())
+                        if (!after_assets.emplace(asset.relative_path, &asset).second) assets_equal = false;
+                    for (const auto& asset : normalized.assets()) {
+                        if (!before_paths.insert(asset.relative_path).second) assets_equal = false;
+                        const auto found = after_assets.find(asset.relative_path);
+                        if (found == after_assets.end() || found->second->format != asset.format ||
+                            found->second->bytes != asset.bytes || found->second->transparent != asset.transparent ||
+                            found->second->transparent_x != asset.transparent_x ||
+                            found->second->transparent_y != asset.transparent_y || found->second->uuid != asset.uuid)
+                            assets_equal = false;
+                    }
+                    if (before_xml && after_xml && before_xml.value() == after_xml.value() && assets_equal)
+                        document.set_reconstruction_complete(true);
+                }
+            }
+        }
+        return Result<model::OrdinaryFormDocument>::success(
+            std::move(document), decoded.diagnostics());
+    } catch (const std::exception& error) {
+        return Result<model::OrdinaryFormDocument>::failure({diagnostic(
+            "OOF1200",
+            "Form.bin",
+            "decodable ordinary-form stream",
+            {},
+            error.what())});
+    }
+}
+
+Result<model::FormModule> load_form_module(std::span<const std::uint8_t> bytes) {
+    const auto text = utf8_payload(bytes);
+    if (!valid_module_utf8(text)) {
+        return Result<model::FormModule>::failure({diagnostic(
+            "OOF1204", "Form.bin/module", "UTF-8 module text", "invalid UTF-8",
+            "Form.bin module contains invalid UTF-8")});
+    }
+    return Result<model::FormModule>::success(model::FormModule{canonical_module_text(text, false)});
+}
+
 Result<model::OrdinaryFormDocument> load_form_bin(
     std::span<const std::uint8_t> bytes,
     std::string_view form_name,
@@ -136,119 +208,76 @@ Result<model::OrdinaryFormDocument> load_form_bin(
                 "Form.bin does not contain the product storage pair"));
         }
 
-        const std::string module_text = module_file ? utf8_payload(module_file->payload) : std::string{};
-        if (!valid_module_utf8(module_text)) {
-            diagnostics.push_back(diagnostic(
-                "OOF1204", "Form.bin/module", "UTF-8 module text", "invalid UTF-8",
-                "Form.bin module contains invalid UTF-8"));
-        }
+        const auto module_bytes = module_file ? std::span<const std::uint8_t>{module_file->payload}
+                                              : std::span<const std::uint8_t>{};
+        auto module = load_form_module(module_bytes);
+        if (!module) diagnostics.insert(diagnostics.end(), module.diagnostics().begin(), module.diagnostics().end());
         if (form_file == nullptr) return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
 
-        storage::list_stream::ListValue payload;
-        try {
-            payload = storage::list_stream::parse(utf8_payload(form_file->payload));
-        } catch (const std::exception& error) {
-            diagnostics.push_back(diagnostic(
-                "OOF1203",
-                "Form.bin/form",
-                "ordinary-form list stream",
-                {},
-                error.what()));
-            return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
-        }
-        auto decoded = storage::form_stream::decode_document(payload, form_name, std::move(metadata_context));
+        auto decoded = load_form_stream(form_file->payload, form_name, std::move(metadata_context));
         if (!decoded || !diagnostics.empty()) {
             diagnostics.insert(diagnostics.end(), decoded.diagnostics().begin(), decoded.diagnostics().end());
             return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
         }
-        auto document = decoded.take_value();
-        document.set_module(model::FormModule{
-            canonical_module_text(module_text, false)});
-        const bool normalizable_warnings = std::any_of(decoded.diagnostics().begin(), decoded.diagnostics().end(),
-            [](const auto& item) { return item.code == "OOF1140"; }) &&
-            std::all_of(decoded.diagnostics().begin(), decoded.diagnostics().end(), [](const auto& item) {
-                return item.severity != DiagnosticSeverity::warning || item.code == "OOF1140";
-            });
-        if (!document.reconstruction_complete() && normalizable_warnings) {
-            auto normalized = document;
-            normalized.set_reconstruction_complete(true);
-            const auto encoded = storage::form_stream::encode_document(normalized);
-            if (encoded) {
-                const auto readback = storage::form_stream::decode_document(
-                    encoded.value(), form_name, normalized.metadata_context());
-                if (readback && readback.value().reconstruction_complete()) {
-                    const auto before_xml = source::serialize_form_xml(normalized);
-                    const auto after_xml = source::serialize_form_xml(readback.value());
-                    bool assets_equal = normalized.assets().size() == readback.value().assets().size();
-                    std::set<std::string> before_paths;
-                    std::map<std::string, const model::PictureAsset*> after_assets;
-                    for (const auto& asset : readback.value().assets())
-                        if (!after_assets.emplace(asset.relative_path, &asset).second) assets_equal = false;
-                    for (const auto& asset : normalized.assets()) {
-                        if (!before_paths.insert(asset.relative_path).second) assets_equal = false;
-                        const auto found = after_assets.find(asset.relative_path);
-                        if (found == after_assets.end() || found->second->format != asset.format ||
-                            found->second->bytes != asset.bytes || found->second->transparent != asset.transparent ||
-                            found->second->transparent_x != asset.transparent_x ||
-                            found->second->transparent_y != asset.transparent_y || found->second->uuid != asset.uuid)
-                            assets_equal = false;
-                    }
-                    if (before_xml && after_xml && before_xml.value() == after_xml.value() && assets_equal)
-                        document.set_reconstruction_complete(true);
-                }
-            }
-        }
-        return Result<model::OrdinaryFormDocument>::success(
-            std::move(document), decoded.diagnostics());
+        decoded.value().set_module(module.take_value());
+        return decoded;
     } catch (const std::exception& error) {
         return Result<model::OrdinaryFormDocument>::failure({diagnostic(
-            "OOF1200",
-            "Form.bin",
-            "valid 1C container",
-            {},
-            error.what())});
+            "OOF1200", "Form.bin", "valid 1C container", {}, error.what())});
     }
 }
 
-Result<std::vector<std::uint8_t>> save_form_bin(
-    const model::OrdinaryFormDocument& document) {
+Result<std::vector<std::uint8_t>> save_form_stream(const model::OrdinaryFormDocument& document) {
     try {
-        if (!valid_module_utf8(document.module().text)) {
-            return Result<std::vector<std::uint8_t>>::failure({diagnostic(
-                "OOF1204", "Form.bin/module", "UTF-8 module text", "invalid UTF-8",
-                "Module text contains invalid UTF-8")});
-        }
         auto encoded = storage::form_stream::encode_document(document);
         if (!encoded) {
             return Result<std::vector<std::uint8_t>>::failure(encoded.diagnostics());
         }
-        const std::string form_text = storage::list_stream::dump_listout(encoded.value());
-        storage::formbin::OneCContainer container;
-        container.block_size = storage::formbin::container_block_size;
-        container.files.push_back({"form", 0, 0, bom_payload(form_text)});
-        const std::string module_text = canonical_module_text(document.module().text, true);
-        container.files.push_back({"module", 0, 0, bom_payload(module_text)});
-        auto bytes = storage::formbin::serialize_container(container);
-
-        const auto verified = load_form_bin(bytes, document.form().name, document.metadata_context());
+        auto bytes = bom_payload(storage::list_stream::dump_listout(encoded.value()));
+        const auto verified = load_form_stream(bytes, document.form().name, document.metadata_context());
         if (!verified) {
             return Result<std::vector<std::uint8_t>>::failure(verified.diagnostics());
         }
         if (!verified.value().reconstruction_complete()) {
             auto diagnostics = verified.diagnostics();
             diagnostics.push_back(diagnostic("OOF1140", "Form.bin/form", "complete named model", "incomplete readback",
-                "The writer produced a form that cannot be read completely. No Form.bin was returned."));
+                "The writer produced a form that cannot be read completely. No form stream was returned."));
             return Result<std::vector<std::uint8_t>>::failure(std::move(diagnostics));
         }
-        return Result<std::vector<std::uint8_t>>::success(
-            std::move(bytes), encoded.diagnostics());
+        return Result<std::vector<std::uint8_t>>::success(std::move(bytes), encoded.diagnostics());
     } catch (const std::exception& error) {
         return Result<std::vector<std::uint8_t>>::failure({diagnostic(
-            "OOF1200",
-            "Form.bin",
-            "encodable ordinary-form document",
-            {},
-            error.what())});
+            "OOF1200", "Form.bin/form", "encodable ordinary-form document", {}, error.what())});
+    }
+}
+
+Result<std::vector<std::uint8_t>> save_form_module(const model::FormModule& module) {
+    if (!valid_module_utf8(module.text)) {
+        return Result<std::vector<std::uint8_t>>::failure({diagnostic(
+            "OOF1204", "Form.bin/module", "UTF-8 module text", "invalid UTF-8",
+            "Module text contains invalid UTF-8")});
+    }
+    return Result<std::vector<std::uint8_t>>::success(bom_payload(canonical_module_text(module.text, true)));
+}
+
+Result<std::vector<std::uint8_t>> save_form_bin(const model::OrdinaryFormDocument& document) {
+    try {
+        auto module = save_form_module(document.module());
+        if (!module) return module;
+        auto form = save_form_stream(document);
+        if (!form) return form;
+
+        storage::formbin::OneCContainer container;
+        container.block_size = storage::formbin::container_block_size;
+        container.files.push_back({"form", 0, 0, form.take_value()});
+        container.files.push_back({"module", 0, 0, module.take_value()});
+        auto bytes = storage::formbin::serialize_container(container);
+        // The streams were already checked separately. Verify their container framing.
+        (void)storage::formbin::parse_container(bytes);
+        return Result<std::vector<std::uint8_t>>::success(std::move(bytes), form.diagnostics());
+    } catch (const std::exception& error) {
+        return Result<std::vector<std::uint8_t>>::failure({diagnostic(
+            "OOF1200", "Form.bin", "encodable ordinary-form document", {}, error.what())});
     }
 }
 

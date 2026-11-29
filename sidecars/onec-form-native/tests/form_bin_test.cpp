@@ -472,6 +472,43 @@ void test_unknown_logical_file_is_rejected() {
         "container, module and form diagnostics must appear in one report");
 }
 
+void test_form_and_module_streams_can_be_edited_independently() {
+    const auto original = button_document();
+    const auto packed = oof::save_form_bin(original);
+    expect(packed.ok(), "fixture must encode");
+    const auto original_streams = formbin::parse_container(packed.value());
+    const auto& form_bytes = original_streams.files.at(0).payload;
+    const auto& module_bytes = original_streams.files.at(1).payload;
+
+    auto form = oof::load_form_stream(form_bytes, "Main");
+    auto module = oof::load_form_module(module_bytes);
+    expect(form.ok() && form.value().module().text.empty(), "form stream must load as an independent object");
+    expect(module.ok() && module.value().text == original.module().text, "the module must load separately as BSL text");
+    form.value().set_module(module.take_value());
+    expect(oof::save_form_bin(form.value()).value() == packed.value(), "combining the streams must recover the same container");
+
+    const model::OrdinaryFormDocument::ObjectKey button{model::ObjectCategory::control, model::ObjectId{2}};
+    const auto caption = model::PropertyId::from_name("Caption");
+    expect(form.value().set_prop_val(button, caption, std::string{"Launch"}) == model::PropertyMutationStatus::applied,
+        "a named property of the loaded graph must be editable");
+    const auto changed_form = oof::save_form_stream(form.value());
+    expect(changed_form.ok() && changed_form.value() != form_bytes, "changing a control must change the form stream");
+    expect(oof::save_form_module(form.value().module()).value() == module_bytes,
+        "changing a control must preserve the module stream");
+
+    form.value().set_module(model::FormModule{"// edited\n"});
+    const auto changed_module = oof::save_form_module(form.value().module());
+    expect(changed_module.ok() && changed_module.value() != module_bytes, "changing BSL must change the module stream");
+    expect(oof::save_form_stream(form.value()).value() == changed_form.value(), "changing BSL must preserve the form stream");
+    const auto rebuilt = formbin::parse_container(oof::save_form_bin(form.value()).value());
+    expect(rebuilt.files.at(0).payload == changed_form.value() && rebuilt.files.at(1).payload == changed_module.value(),
+        "Form.bin must use the same streams as the individual writers");
+
+    form.value().set_module(model::FormModule{std::string{"\xff", 1}});
+    expect(oof::save_form_stream(form.value()).ok() && !oof::save_form_module(form.value().module()) && !oof::save_form_bin(form.value()),
+        "malformed BSL must prevent saving the module or container while allowing an independent form save");
+}
+
 void test_module_newlines_are_canonical_at_container_boundary() {
     const auto with_module = [](std::string text) {
         auto document = button_document();
@@ -629,6 +666,7 @@ int main() {
         test_button_base_state_normalization();
         test_common_appearance_and_editor_qualifiers_round_trip();
         test_unknown_logical_file_is_rejected();
+        test_form_and_module_streams_can_be_edited_independently();
         test_module_newlines_are_canonical_at_container_boundary();
         test_module_utf8_validation();
     } catch (const std::exception& error) {
