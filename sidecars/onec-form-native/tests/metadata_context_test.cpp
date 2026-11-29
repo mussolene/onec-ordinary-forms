@@ -268,6 +268,26 @@ bool test_rejections() {
             "<v8:TypeSet>cfg:DefinedType.S13</v8:TypeSet>") + "</ChildObjects>"));
     if (!expect(!oof::source::parse_metadata_context(branching), "acyclic type-set expansion budget was not enforced")) return false;
 
+    const auto shared_owner = [](std::size_t member_count) {
+        std::string children = "<ChildObjects>";
+        for (std::size_t i = 0; i < member_count; ++i) {
+            const auto serial = std::to_string(i + 1000);
+            const auto id = "b0000000-0000-4000-8000-" + std::string(12 - serial.size(), '0') + serial;
+            children += attribute_xml("Member" + serial, id, "<v8:TypeSet>cfg:DefinedType.S9</v8:TypeSet>");
+        }
+        children += "</ChildObjects>";
+        return metadata_document("Catalog", "Root", "99999999-9999-4999-8999-999999999999",
+            "CatalogObject.Root", "11111111-1111-4111-8111-111111111111", children);
+    };
+    branching.back() = shared_owner(130);
+    const auto shared = oof::source::parse_metadata_context(branching);
+    if (!expect(shared.ok() && shared.value().members().size() == 130 && shared.value().members().back().type &&
+        shared.value().members().back().type->entries.size() == 512,
+        "cached type sets must count only the entries actually materialized by each member")) return false;
+    branching.back() = shared_owner(200);
+    if (!expect(!oof::source::parse_metadata_context(branching),
+        "shared references must still fail when their actual expansion exceeds the aggregate budget")) return false;
+
     std::vector<std::string> deep_chain;
     for (std::size_t index = 0; index <= 34; ++index) {
         const std::string body = index == 0

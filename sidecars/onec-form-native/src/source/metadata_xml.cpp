@@ -205,8 +205,7 @@ struct TypeParser {
     const std::unordered_map<std::string, MetadataTypeDescriptor>& generated;
     const std::unordered_map<std::string, TypeSet>& type_sets;
     std::vector<std::string> stack;
-    std::unordered_map<std::string,
-        std::pair<std::optional<model::TypeDomainPatternValue>, std::optional<model::QualifiedName>>> memo;
+    std::unordered_map<std::string, std::optional<model::TypeDomainPatternValue>> memo;
     std::size_t expanded_entries = 0;
 
     void charge(std::size_t count, std::string_view path) {
@@ -234,22 +233,19 @@ struct TypeParser {
         domain.entries.push_back(std::move(entry));
     }
 
-    std::pair<std::optional<model::TypeDomainPatternValue>, std::optional<model::QualifiedName>> parse_type_set(
-        const std::string& name, std::size_t depth) {
+    const model::TypeDomainPatternValue* parse_type_set(const std::string& name, std::size_t depth) {
         const auto found = type_sets.find(name);
-        if (found == type_sets.end()) return {std::nullopt, model::QualifiedName{name}};
-        if (const auto cached = memo.find(name); cached != memo.end()) {
-            if (cached->second.first) charge(cached->second.first->entries.size(), found->second.path);
-            return cached->second;
-        }
+        if (found == type_sets.end()) return nullptr;
+        if (const auto cached = memo.find(name); cached != memo.end())
+            return cached->second ? &*cached->second : nullptr;
         if (depth > max_type_set_depth || std::ranges::find(stack, name) != stack.end())
             fail(found->second.path, "acyclic bounded type-set references", name, "Metadata type-set reference cycle detected");
         stack.push_back(name);
         auto result = parse_type_node(found->second.type_node, found->second.path, depth + 1);
         stack.pop_back();
-        if (result.first) charge(result.first->entries.size(), found->second.path);
-        memo.emplace(name, result);
-        return result;
+        // The cached domain is moved into place. Each use is charged when it appends entries.
+        const auto& cached = memo.emplace(name, std::move(result.first)).first->second;
+        return cached ? &*cached : nullptr;
     }
 
     std::pair<std::optional<model::TypeDomainPatternValue>, std::optional<model::QualifiedName>> parse_type_node(
@@ -266,8 +262,8 @@ struct TypeParser {
                     unresolved = model::QualifiedName{name};
                     continue;
                 }
-                auto resolved_set = parse_type_set(local, depth + 1);
-                if (resolved_set.first) append_entries(domain, *resolved_set.first, path);
+                if (const auto* resolved_set = parse_type_set(local, depth + 1))
+                    append_entries(domain, *resolved_set, path);
                 else unresolved = model::QualifiedName{name};
                 continue;
             }
