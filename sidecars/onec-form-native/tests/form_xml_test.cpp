@@ -2746,6 +2746,74 @@ void test_register_list_table_xml_only_roundtrip() {
     }
 }
 
+void test_characteristic_type_list_table_xml_only_roundtrip() {
+    const std::string xml = R"XML(<Form id="1" name="CharacteristicTypes" ordinaryFormVersion="2.1">
+  <Attributes><Attribute id="20" name="Types"><TypeDomain>
+    <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+  </TypeDomain></Attribute></Attributes>
+  <ChildItems><Table id="3" name="Types">
+    <DataPath attributeId="20"/><Position/>
+    <Columns>
+      <Column name="Code"><Source><MetadataField name="Code"/></Source><Header/></Column>
+      <Column name="Description"><Source><StandardPicture/><MetadataField name="Description"/></Source><Header/></Column>
+      <Column name="Type"><Source><MetadataField name="ValueType"/></Source><Header/>
+        <Control type="InputField">
+          <ValueType><Entry term="object" typeUuid="f5c65050-3bbb-11d5-b988-0050bae0a95d"/></ValueType>
+          <TypeDescriptionInputFieldExtension/>
+        </Control>
+      </Column>
+    </Columns>
+    <CharacteristicTypeListTableExtension>
+      <Tree>true</Tree>
+      <EditType type="ListEditMode" member="InDialog"/>
+      <ViewFoldersAndItems type="FoldersAndItemsUse" member="Folders"/>
+      <ChangeEditingMode>false</ChangeEditingMode>
+      <NewRowShowCheck type="NewRowShowCheckVariant" member="DontCheck"/>
+      <Autonumeration type="AutonumerationInForm" member="DontUse"/>
+      <Bindings>
+        <Parent><EventSource event="Selection"><ControlRef id="3"/></EventSource></Parent>
+        <ActiveRow><EventSource event="OnActivateRow"><ControlRef id="3"/></EventSource></ActiveRow>
+      </Bindings>
+    </CharacteristicTypeListTableExtension>
+  </Table></ChildItems>
+</Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "characteristic type list uses named settings" : parsed.diagnostics().front().message);
+    const auto encoded = oof::storage::form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "characteristic type list builds from XML" : encoded.diagnostics().front().message);
+    auto legacy = encoded.value();
+    auto& packet = legacy.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(3).items.at(1);
+    using oof::storage::list_stream::ListValue;
+    expect(oof::storage::list_stream::dump_compact(packet) ==
+        "{3,1,1,1,1,1,1,0,{0},{1,2,{0,1fd7d9d4-0172-40e8-a7c6-b17e872d8c75,{1,3,34}},"
+        "{1,1fd7d9d4-0172-40e8-a7c6-b17e872d8c75,{1,3,35}}},{3,0},1}",
+        "characteristic type list uses its own version and binding roles in the shared layout");
+    const auto decoded = oof::storage::form_stream::decode_document(encoded.value(), "CharacteristicTypes");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(),
+        decoded ? "characteristic type list is complete" : decoded.diagnostics().front().message);
+    const auto before = source::serialize_form_xml(parsed.value());
+    const auto after = source::serialize_form_xml(decoded.value());
+    expect(before.ok() && after.ok() && before.value() == after.value(), "named characteristic type list roundtrip");
+    auto wrong_type = xml;
+    const auto type_position = wrong_type.find("f5c65050-3bbb-11d5-b988-0050bae0a95d");
+    wrong_type.replace(type_position, 36, "11111111-1111-4111-8111-111111111111");
+    expect(!source::parse_form_xml(wrong_type), "type description editor requires its ValueType");
+    auto wrong_role = xml;
+    const auto open = wrong_role.find("<Parent>");
+    wrong_role.replace(open, std::string_view("<Parent>").size(), "<Owner>");
+    const auto close = wrong_role.find("</Parent>");
+    wrong_role.replace(close, std::string_view("</Parent>").size(), "</Owner>");
+    expect(!source::parse_form_xml(wrong_role), "characteristic type list rejects the Catalog Owner role");
+    packet.items[0] = ListValue::raw_atom("1");
+    packet.items.resize(10);
+    const auto old = oof::storage::form_stream::decode_document(legacy, "CharacteristicTypes");
+    expect(old.ok() && old.value().reconstruction_complete(), "legacy characteristic type list applies native defaults");
+    const auto normalized = source::serialize_form_xml(old.value());
+    expect(normalized.ok() && normalized.value().find("<Tree>true</Tree>") != std::string::npos &&
+        normalized.value().find("<NewRowShowCheck ") == std::string::npos &&
+        normalized.value().find("<Autonumeration ") == std::string::npos, "legacy missing values use the source defaults");
+}
+
 void test_table_editor_links_roundtrip() {
     const std::string xml = R"XML(
 <Form id="1" name="EditorLinks" ordinaryFormVersion="2.1">
@@ -4164,6 +4232,14 @@ void test_input_field_reference_extension_xml_contract() {
     const std::string begin = R"XML(<Form id="1" name="Ref" ordinaryFormVersion="2.1"><ChildItems><InputField id="2" name="Ref">)XML";
     const std::string end = R"XML(<ValueType><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/></ValueType><Position/></InputField></ChildItems></Form>)XML";
     for (const auto& extension : model::metamodel::input_field_extensions) {
+        if (extension.column_only) {
+            auto typed_end = end;
+            typed_end.replace(typed_end.find("22222222-2222-2222-2222-222222222222"), 36,
+                model::metamodel::type_description_value_guid);
+            expect(!source::parse_form_xml(begin + "<" + std::string(extension.xml_name) + "/>" + typed_end),
+                "Table Column extension is unavailable on a standalone InputField");
+            continue;
+        }
         const auto parsed = source::parse_form_xml(begin + "<" + std::string(extension.xml_name) + "/>" + end);
         expect(parsed.ok() && std::get<model::InputFieldPayload>(parsed.value().find_control(model::ObjectId{2})->payload).extension == extension.kind,
             "Each reference InputField family must have a named model identity");
@@ -5837,6 +5913,7 @@ int main() {
         test_neutral_localized_text_xml();
         test_tabular_section_table_xml_only_roundtrip();
         test_register_list_table_xml_only_roundtrip();
+        test_characteristic_type_list_table_xml_only_roundtrip();
         test_table_editor_links_roundtrip();
         test_catalog_list_table_source_matrix();
         test_catalog_source_bindings_matrix();

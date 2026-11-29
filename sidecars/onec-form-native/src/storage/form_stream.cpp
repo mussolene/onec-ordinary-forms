@@ -524,7 +524,7 @@ model::BorderValue decode_control_border(const LV& value, std::string_view path,
 constexpr std::string_view typed_color_guid = "9cd510c7-abfc-11d4-9434-004095e12fc7";
 constexpr std::string_view typed_font_guid = "9cd510c8-abfc-11d4-9434-004095e12fc7";
 constexpr std::string_view typed_border_guid = "4d10ca00-111a-4d43-9c96-92cd773716de";
-constexpr std::string_view typed_description_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
+constexpr auto typed_description_guid = model::metamodel::type_description_value_guid;
 constexpr std::string_view typed_array_guid = "51e7a0d2-530b-11d4-b98a-008048da3034";
 constexpr std::string_view typed_fixed_array_guid = "4500381b-db30-4a10-9db4-990038032acf";
 constexpr std::string_view typed_structure_guid = "4238019d-7e49-4fc9-91db-b6b951d5cf8e";
@@ -2519,6 +2519,8 @@ LV input_field_reference_pair(model::InputFieldExtensionKind kind,
             settings = parse_constant("{1,1,00000000-0000-0000-0000-000000000000}"); break;
         case model::InputFieldExtensionKind::document:
             settings = parse_constant("{3,00000000-0000-0000-0000-000000000000}"); break;
+        case model::InputFieldExtensionKind::type_description:
+            settings = parse_constant("{2,1,0}"); break;
     }
     return list({raw(std::string(descriptor->guid)), std::move(settings)});
 }
@@ -4748,9 +4750,8 @@ std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_
 std::span<const model::metamodel::TableSourceFieldDescriptor> table_column_standard_fields(
     std::optional<model::TableSourceExtensionKind> source) {
     if (!source) return {};
-    const auto extensions = model::metamodel::table_source_extension_descriptors();
-    const auto found = std::ranges::find(extensions, *source, &model::metamodel::TableSourceExtensionDescriptor::kind);
-    return found == extensions.end() ? std::span<const model::metamodel::TableSourceFieldDescriptor>{} : found->standard_fields;
+    const auto* found = model::metamodel::find_table_source_extension(*source);
+    return found ? found->standard_fields : std::span<const model::metamodel::TableSourceFieldDescriptor>{};
 }
 
 constexpr std::string_view tabular_section_column_guid = "c2cf1953-2796-4fe2-b78c-ff84140b124e";
@@ -4949,7 +4950,7 @@ std::optional<LV> upgrade_table_properties(const LV& properties, std::string_vie
     return current;
 }
 
-constexpr std::array<std::size_t, 9> catalog_source_property_slots{1, 2, 3, 4, 5, 6, 7, 10, 11};
+constexpr std::array<std::size_t, 9> hierarchical_source_property_slots{1, 2, 3, 4, 5, 6, 7, 10, 11};
 constexpr std::string_view ctrl_event_link_guid = "1fd7d9d4-0172-40e8-a7c6-b17e872d8c75";
 
 struct PendingTableDataPath {
@@ -4965,11 +4966,12 @@ struct PendingTableSourceBinding {
     std::variant<PendingTableDataPath, PendingTableEventSource> source;
 };
 
-std::vector<PendingTableSourceBinding> decode_catalog_source_bindings(const LV& value, std::string_view path) {
+std::vector<PendingTableSourceBinding> decode_table_source_bindings(const LV& value,
+    std::span<const model::TableSourceBindingRole> binding_roles, std::string_view path) {
     require_raw_constant(at(value, 0, path), "1", child_path(path, 0));
     const auto count = integer_atom<std::size_t>(at(value, 1, path), child_path(path, 1));
-    if (count > 3) fail("OOF1122", std::string(path), "at most three named roles", std::to_string(count),
-        "CatalogList source binding count is unsupported");
+    if (count > binding_roles.size()) fail("OOF1122", std::string(path), "binding count within the declared source roles",
+        std::to_string(count), "Table source binding count is unsupported");
     require_arity(value, count + 2, path);
     std::set<std::uint32_t> roles;
     std::vector<PendingTableSourceBinding> result;
@@ -4978,9 +4980,9 @@ std::vector<PendingTableSourceBinding> decode_catalog_source_bindings(const LV& 
         const auto& row = value.items[index + 2];
         require_arity(row, 3, row_path);
         const auto role = integer_atom<std::uint32_t>(row.items[0], row_path);
-        if (role > 2 || !roles.insert(role).second)
-            fail("OOF1122", row_path, "unique Owner, Parent or ActiveRow role", std::to_string(role),
-                "CatalogList source binding role is unknown or duplicated");
+        if (role >= binding_roles.size() || !roles.insert(role).second)
+            fail("OOF1122", row_path, "unique declared binding role", std::to_string(role),
+                "Table source binding role is unknown or duplicated");
         const auto factory = raw_atom(row.items[1], child_path(row_path, 1));
         const auto& payload = row.items[2];
         if (factory == ctrl_event_link_guid) {
@@ -4989,41 +4991,43 @@ std::vector<PendingTableSourceBinding> decode_catalog_source_bindings(const LV& 
             const auto owner = integer_atom<std::int32_t>(payload.items[1], row_path);
             const auto event = integer_atom<std::int32_t>(payload.items[2], row_path);
             if (owner < 0 || event < 0) fail("OOF1122", row_path, "nonnegative owner and event references", "negative",
-                "CatalogList event source reference is invalid");
-            result.push_back({static_cast<model::TableSourceBindingRole>(role), PendingTableEventSource{owner, event}});
+                "Table event source reference is invalid");
+            result.push_back({binding_roles[role], PendingTableEventSource{owner, event}});
         } else if (factory == input_type_link_data_source_guid) {
             require_raw_constant(at(payload, 0, row_path), "2", row_path);
             const auto depth = integer_atom<std::size_t>(at(payload, 1, row_path), row_path);
             if (depth == 0 || depth > MetadataContext::max_path_depth + 1)
                 fail("OOF1122", row_path, "bounded nonempty DataPath", std::to_string(depth),
-                    "CatalogList source DataPath depth is unsupported");
+                    "Table source DataPath depth is unsupported");
             require_arity(payload, depth + 2, row_path);
             PendingTableDataPath target{composite_id(payload.items[2], row_path), {}};
             if (!target.attribute.is_null || target.attribute.uuid.canonical != null_uuid || target.attribute.object_id < 0)
                 fail("OOF1122", row_path, "local Attribute root", "unsupported root",
-                    "CatalogList source DataPath root is unsupported");
+                    "Table source DataPath root is unsupported");
             for (std::size_t member = 1; member < depth; ++member) {
                 const auto key = composite_id(payload.items[member + 2], row_path);
                 if (key.is_null && key.uuid.canonical == null_uuid) target.members.emplace_back(key.object_id);
                 else if (key.object_id == 0 && key.uuid.canonical != null_uuid) target.members.emplace_back(key.uuid);
                 else fail("OOF1122", row_path, "metadata field UUID or standard member", "unsupported member",
-                    "CatalogList source DataPath member identity is unsupported");
+                    "Table source DataPath member identity is unsupported");
             }
-            result.push_back({static_cast<model::TableSourceBindingRole>(role), std::move(target)});
+            result.push_back({binding_roles[role], std::move(target)});
         } else fail("OOF1122", child_path(row_path, 1), "DataPath or event source", "unsupported factory",
-            "CatalogList source binding factory is unsupported");
+            "Table source binding factory is unsupported");
     }
     return result;
 }
 
-LV encode_catalog_source_bindings(const std::vector<model::TableSourceBinding>& bindings,
+LV encode_table_source_bindings(const std::vector<model::TableSourceBinding>& bindings,
+    std::span<const model::TableSourceBindingRole> binding_roles,
     const model::OrdinaryFormDocument& document, std::string_view path) {
-    std::array<const model::TableSourceBinding*, 3> ordered{};
+    std::vector<const model::TableSourceBinding*> ordered(binding_roles.size());
     for (const auto& binding : bindings) {
-        const auto role = static_cast<std::size_t>(binding.role);
-        if (role >= ordered.size() || ordered[role])
+        const auto found = std::ranges::find(binding_roles, binding.role);
+        const auto role = static_cast<std::size_t>(found - binding_roles.begin());
+        if (found == binding_roles.end() || ordered[role])
             fail("OOF1122", std::string(path), "unique supported binding roles", "unknown or duplicate",
-                "CatalogList source binding role is unknown or duplicated");
+                "Table source binding role is unknown or duplicated");
         ordered[role] = &binding;
     }
     std::vector<LV> rows{raw("1"), raw(std::to_string(bindings.size()))};
@@ -5033,7 +5037,7 @@ LV encode_catalog_source_bindings(const std::vector<model::TableSourceBinding>& 
         if (const auto* target = std::get_if<model::DataPath>(&binding.source)) {
             if (!resolve_attribute_reference(document, *target))
                 fail("OOF1123", std::string(path), "existing DataPath Attribute", "missing",
-                    "CatalogList source DataPath does not resolve");
+                    "Table source DataPath does not resolve");
             const auto members = encode_binding_members(document.form(), *target);
             std::vector<LV> fields{raw("2"), raw(std::to_string(members.size() + 1)),
                 encoded_composite_id({static_cast<std::int64_t>(target->attribute.id().value()),
@@ -5050,7 +5054,7 @@ LV encode_catalog_source_bindings(const std::vector<model::TableSourceBinding>& 
             std::uint64_t owner_id = 0;
             if (const auto* form = std::get_if<model::FormRef>(&event_source.owner)) {
                 if (form->id() != document.form().id)
-                    fail("OOF1123", std::string(path), "current Form reference", "missing", "CatalogList event source Form does not resolve");
+                    fail("OOF1123", std::string(path), "current Form reference", "missing", "Table event source Form does not resolve");
                 descriptor = model::metamodel::find_form_event(event_source.event);
                 if (descriptor && !descriptor->extension_kinds.empty() &&
                     !model::metamodel::form_event_uses_table(*descriptor, document.form().extension))
@@ -5058,13 +5062,13 @@ LV encode_catalog_source_bindings(const std::vector<model::TableSourceBinding>& 
             } else {
                 owner_id = std::get<model::ControlRef>(event_source.owner).id().value();
                 if (owner_id == 0) fail("OOF1123", std::string(path), "positive Control reference", "zero",
-                    "CatalogList event source Control does not resolve");
+                    "Table event source Control does not resolve");
                 if (const auto* control = document.find_control(model::ObjectId{owner_id}))
                     descriptor = model::metamodel::find_event(*control, event_source.event);
             }
             if (!descriptor || !descriptor->storage_event_id || owner_id > std::numeric_limits<std::int32_t>::max())
                 fail("OOF1123", std::string(path), "named event of an existing owner", "unresolved",
-                    "CatalogList event source does not resolve");
+                    "Table event source does not resolve");
             rows.push_back(list({raw(std::to_string(role)), raw(std::string(ctrl_event_link_guid)),
                 list({raw("1"), raw(std::to_string(owner_id)), raw(std::to_string(*descriptor->storage_event_id))})}));
         }
@@ -5072,13 +5076,13 @@ LV encode_catalog_source_bindings(const std::vector<model::TableSourceBinding>& 
     return list(std::move(rows));
 }
 
-model::TableSourceBinding resolve_catalog_source_binding(const PendingTableSourceBinding& binding,
+model::TableSourceBinding resolve_table_source_binding(const PendingTableSourceBinding& binding,
     const model::OrdinaryFormDocument& document, std::string_view path) {
     if (const auto* target = std::get_if<PendingTableDataPath>(&binding.source)) {
         const model::AttributeRef reference{model::ObjectId{static_cast<std::uint64_t>(target->attribute.object_id)}};
         const auto* attribute = document.find_attribute(reference.id());
         if (!attribute) fail("OOF1123", std::string(path), "existing Attribute", "missing",
-            "CatalogList source DataPath Attribute does not resolve");
+            "Table source DataPath Attribute does not resolve");
         model::DataPath result{reference, {}};
         std::optional<MetadataPath> resolved;
         if (document.metadata_context() && std::ranges::all_of(target->members,
@@ -5098,7 +5102,7 @@ model::TableSourceBinding resolve_catalog_source_binding(const PendingTableSourc
                     &decltype(catalog_standard_members)::value_type::second);
                 if (!catalog_family || standard == catalog_standard_members.end() || index + 1 != target->members.size())
                     fail("OOF1123", std::string(path), "known standard metadata member", "unsupported member",
-                        "CatalogList source DataPath standard member is unsupported");
+                        "Table source DataPath standard member is unsupported");
                 result.members.emplace_back(std::string(standard->first));
             }
         }
@@ -5114,7 +5118,7 @@ model::TableSourceBinding resolve_catalog_source_binding(const PendingTableSourc
         const model::ControlRef reference{model::ObjectId{static_cast<std::uint64_t>(target.owner_id)}};
         const auto* control = document.find_control(reference.id());
         if (!control) fail("OOF1123", std::string(path), "existing Control", "missing",
-            "CatalogList event source Control does not resolve");
+            "Table event source Control does not resolve");
         result.owner = reference;
         descriptors[0] = model::metamodel::event_descriptors(control->kind());
         if (const auto* table = std::get_if<model::TablePayload>(&control->payload); table && table->source_extension)
@@ -5133,7 +5137,7 @@ model::TableSourceBinding resolve_catalog_source_binding(const PendingTableSourc
         }
     }
     fail("OOF1123", std::string(path), "named event descriptor of the source owner", "unknown event",
-        "CatalogList event source event descriptor is unsupported");
+        "Table event source event descriptor is unsupported");
 }
 
 LV encode_table_source_property(const model::PropertySet& properties,
@@ -5173,11 +5177,13 @@ void decode_table_source_property(const LV& atom, model::PropertySet& properties
     }
 }
 
-LV encode_catalog_table_source(const model::PropertySet& properties, std::string_view path) {
-    auto source = parse_constant("{12,0,1,1,1,2,1,0,{0},{1,0},{3,1},0}");
-    const auto descriptors = model::metamodel::table_source_property_descriptors(model::TableSourceExtensionKind::catalog_list);
+LV encode_hierarchical_table_source(const model::PropertySet& properties,
+    const model::metamodel::TableSourceExtensionDescriptor& extension, std::string_view path) {
+    auto source = parse_constant("{0,0,0,0,0,0,0,0,{0},{1,0},{3,1},0}");
+    source.items[0] = raw(std::to_string(extension.hierarchical_layout->current_version));
+    const auto descriptors = model::metamodel::table_source_property_descriptors(extension.kind);
     for (std::size_t index = 0; index < descriptors.size(); ++index) {
-        const auto slot = catalog_source_property_slots[index];
+        const auto slot = hierarchical_source_property_slots[index];
         auto& value = source.items[slot];
         auto& atom = index == 7 ? value.items[1] : value;
         atom = encode_table_source_property(properties, descriptors[index], child_path(path, slot));
@@ -5185,18 +5191,22 @@ LV encode_catalog_table_source(const model::PropertySet& properties, std::string
     return source;
 }
 
-void decode_catalog_table_source(const LV& source, model::PropertySet& properties, std::string_view path) {
+void decode_hierarchical_table_source(const LV& source, model::PropertySet& properties,
+    const model::metamodel::TableSourceExtensionDescriptor& extension, std::string_view path) {
     require_list(source, path);
     const auto version = integer_atom<unsigned>(at(source, 0, path), path);
-    if (version != 11 && version != 12)
-        fail("OOF1106", std::string(path), "CatalogList source version 11 or 12", std::to_string(version),
-            "CatalogList Table source version is unsupported");
-    require_arity(source, version, path);
-    require_arity(source.items[10], 2, child_path(path, 10));
-    require_raw_constant(source.items[10].items[0], "3", child_path(path, 10));
-    const auto descriptors = model::metamodel::table_source_property_descriptors(model::TableSourceExtensionKind::catalog_list);
+    const auto& layout = *extension.hierarchical_layout;
+    if (version != layout.legacy_version && version != layout.current_version)
+        fail("OOF1106", std::string(path), "supported hierarchical Table source generation", std::to_string(version),
+            "Hierarchical Table source version is unsupported");
+    require_arity(source, version == layout.legacy_version ? layout.legacy_arity : 12, path);
+    if (source.items.size() > 10) {
+        require_arity(source.items[10], 2, child_path(path, 10));
+        require_raw_constant(source.items[10].items[0], "3", child_path(path, 10));
+    }
+    const auto descriptors = model::metamodel::table_source_property_descriptors(extension.kind);
     for (std::size_t index = 0; index < descriptors.size(); ++index) {
-        const auto slot = catalog_source_property_slots[index];
+        const auto slot = hierarchical_source_property_slots[index];
         if (slot >= source.items.size()) continue;
         const auto& stored = index == 7 ? source.items[slot].items[1] : source.items[slot];
         decode_table_source_property(stored, properties, descriptors[index], child_path(path, slot));
@@ -5307,14 +5317,16 @@ LV canonical_table_control_info(
             list({raw("4"), raw(tree_mode ? "1" : "0"), raw("1"), list({raw("0")})})})
         : list({raw("342cf854-134c-42bb-8af9-a2103d5d9723"), list({raw("5"), raw("0"), raw("0"), raw("1")})});
     if (source_extension) {
-        if (*source_extension == model::TableSourceExtensionKind::catalog_list) {
+        const auto* extension = model::metamodel::find_table_source_extension(*source_extension);
+        if (extension && extension->hierarchical_layout) {
             const model::PropertySet defaults;
-            source = list({raw(std::string(model::metamodel::catalog_list_table_extension.guid)),
-                encode_catalog_table_source(source_properties ? *source_properties : defaults, path)});
+            source = list({raw(std::string(extension->guid)),
+                encode_hierarchical_table_source(source_properties ? *source_properties : defaults, *extension, path)});
             if (document) {
                 const auto* owner = document->find_control(table_id);
-                if (owner) source.items[1].items[9] = encode_catalog_source_bindings(
-                    std::get<model::TablePayload>(owner->payload).source_bindings, *document, path);
+                if (owner) source.items[1].items[9] = encode_table_source_bindings(
+                    std::get<model::TablePayload>(owner->payload).source_bindings,
+                    extension->hierarchical_layout->binding_roles, *document, path);
             }
         } else if (*source_extension == model::TableSourceExtensionKind::document_list) {
             source = list({raw(std::string(model::metamodel::document_list_table_extension.guid)),
@@ -5325,11 +5337,8 @@ LV canonical_table_control_info(
             source = list({raw(std::string(model::metamodel::tabular_section_table_extension.guid)),
                 encode_tabular_section_table_source(source_properties ? *source_properties : defaults, path)});
         } else if (std::ranges::find(register_list_sources, *source_extension) != register_list_sources.end()) {
-            const auto extensions = model::metamodel::table_source_extension_descriptors();
-            const auto descriptor = std::ranges::find(extensions, *source_extension,
-                &model::metamodel::TableSourceExtensionDescriptor::kind);
             const model::PropertySet defaults;
-            source = list({raw(std::string(descriptor->guid)),
+            source = list({raw(std::string(extension->guid)),
                 encode_register_list_table_source(source_properties ? *source_properties : defaults, *source_extension, path)});
         } else fail("OOF1122", std::string(path), "known Table source extension", "unknown kind",
             "Table source extension is unsupported");
@@ -12383,7 +12392,7 @@ DecodedControl decode_input_field(
         } else {
             const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, guid,
                 &model::metamodel::InputFieldExtensionDescriptor::guid);
-            if (descriptor == std::end(model::metamodel::input_field_extensions) || input_extension)
+            if (descriptor == std::end(model::metamodel::input_field_extensions) || descriptor->column_only || input_extension)
                 fail("OOF1122", pair_path, "one declared reference context", guid,
                     "InputField context is unknown or duplicated");
             input_extension = descriptor->kind;
@@ -13005,14 +13014,18 @@ DecodedControl decode_table(
     require_arity(info, 5, info_path);
     require_raw_constant(info.items[0], "5", child_path(info_path, 0));
     std::optional<model::TableSourceExtensionKind> source_extension;
+    const model::metamodel::TableSourceExtensionDescriptor* source_descriptor = nullptr;
     if (info.items[3].is_list && info.items[3].items.size() == 2 && !info.items[3].items[0].is_list) {
         const auto sources = model::metamodel::table_source_extension_descriptors();
         const auto source = std::ranges::find(sources, info.items[3].items[0].atom,
             &model::metamodel::TableSourceExtensionDescriptor::guid);
-        if (source != sources.end()) source_extension = source->kind;
+        if (source != sources.end()) {
+            source_descriptor = &*source;
+            source_extension = source->kind;
+        }
     }
     const bool document_list_source = source_extension == model::TableSourceExtensionKind::document_list;
-    const bool catalog_list_source = source_extension == model::TableSourceExtensionKind::catalog_list;
+    const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
     const bool tabular_section_source = source_extension == model::TableSourceExtensionKind::tabular_section;
     const bool register_list_source = source_extension &&
         std::ranges::find(register_list_sources, *source_extension) != register_list_sources.end();
@@ -13036,11 +13049,12 @@ DecodedControl decode_table(
     bool enable_period_setting = true;
     std::vector<DecodedControlEvent> source_events;
     model::PropertySet source_properties;
-    std::vector<PendingTableSourceBinding> catalog_bindings;
-    if (catalog_list_source) {
+    std::vector<PendingTableSourceBinding> source_bindings;
+    if (hierarchical_source) {
         const auto source_path = child_path(child_path(info_path, 3), 1);
-        decode_catalog_table_source(info.items[3].items[1], source_properties, source_path);
-        catalog_bindings = decode_catalog_source_bindings(info.items[3].items[1].items[9], child_path(source_path, 9));
+        decode_hierarchical_table_source(info.items[3].items[1], source_properties, *source_descriptor, source_path);
+        source_bindings = decode_table_source_bindings(info.items[3].items[1].items[9],
+            source_descriptor->hierarchical_layout->binding_roles, child_path(source_path, 9));
         source_events = decode_named_control_events(info.items[3].items[1].items[8], child_path(source_path, 8),
             model::metamodel::table_source_event_descriptors(*source_extension));
     } else if (document_list_source) {
@@ -13153,7 +13167,7 @@ DecodedControl decode_table(
     normalized_info.items[2].items[0] = std::move(base);
     normalized_info.items[4] = list({raw("0")});
     if (document_list_source) normalized_info.items[3].items[1].items[1] = list({raw("0")});
-    if (catalog_list_source || tabular_section_source || register_list_source) normalized_info.items[3] = canonical_info.items[3];
+    if (hierarchical_source || tabular_section_source || register_list_source) normalized_info.items[3] = canonical_info.items[3];
     if (!read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
     auto& normalized_table_properties = normalized_info.items[2].items[1];
     auto normalized_flags = flags;
@@ -13235,7 +13249,7 @@ DecodedControl decode_table(
     DecodedControl decoded{std::move(control), std::nullopt, std::move(geometry.incoming), std::nullopt, {},
         std::move(named_events)};
     decoded.column_events = std::move(column_events);
-    decoded.table_source_bindings = std::move(catalog_bindings);
+    decoded.table_source_bindings = std::move(source_bindings);
     return decoded;
 }
 
@@ -14471,6 +14485,9 @@ LV encode_table(
     const bool document_list_source = table.source_extension == model::TableSourceExtensionKind::document_list;
     const bool catalog_list_source = table.source_extension == model::TableSourceExtensionKind::catalog_list;
     const bool metadata_source = table.source_extension.has_value();
+    const auto* source_descriptor = metadata_source
+        ? model::metamodel::find_table_source_extension(*table.source_extension) : nullptr;
+    const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
     const auto source_properties = metadata_source
         ? model::metamodel::table_source_property_descriptors(*table.source_extension)
         : std::span<const model::metamodel::PropertyDescriptor>{};
@@ -14494,8 +14511,8 @@ LV encode_table(
         fail("OOF1122", "$/Table/DataPath", "unqualified ValueTable or ValueTree Attribute", attribute->name,
             "Table DataPath must target a supported named collection type");
     }
-    if (!tree_source && !catalog_list_source && control.properties().find(model::PropertyId::from_name("Tree")))
-        fail("OOF1122", "$/Table/Tree", "ValueTree source", "ValueTable", "Tree is unavailable for a ValueTable source");
+    if (!tree_source && !hierarchical_source && control.properties().find(model::PropertyId::from_name("Tree")))
+        fail("OOF1122", "$/Table/Tree", "hierarchical source", "other source", "Tree requires a hierarchical Table source");
     if (!tree_source) {
         for (const auto& reference : control.events) {
             const auto* event = document.find_event(reference.id());
@@ -16343,7 +16360,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             auto* control = const_cast<model::ControlNode*>(document.find_control(owner.id()));
             auto& table = std::get<model::TablePayload>(control->payload);
             for (const auto& binding : bindings)
-                table.source_bindings.push_back(resolve_catalog_source_binding(binding, document, "$/Table/CatalogListTableExtension/Bindings"));
+                table.source_bindings.push_back(resolve_table_source_binding(binding, document, "$/Table/Bindings"));
         }
 
         validate_radio_groups(document);

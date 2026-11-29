@@ -300,10 +300,25 @@ struct InputFieldExtensionDescriptor {
     std::string_view guid;
     std::string_view xml_name;
     std::u8string_view russian_name;
+    bool column_only = false;
 };
+inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 struct TableSourceFieldDescriptor {
     std::string_view name;
     std::int64_t storage_identity;
+};
+struct HierarchicalTableSourceLayout {
+    unsigned current_version;
+    unsigned legacy_version;
+    std::size_t legacy_arity;
+    std::span<const TableSourceBindingRole> binding_roles;
+};
+inline constexpr std::array<std::string_view, 3> table_source_binding_names{"Owner", "Parent", "ActiveRow"};
+inline constexpr std::array catalog_list_binding_roles{
+    TableSourceBindingRole::owner, TableSourceBindingRole::parent, TableSourceBindingRole::active_row,
+};
+inline constexpr std::array characteristic_type_list_binding_roles{
+    TableSourceBindingRole::parent, TableSourceBindingRole::active_row,
 };
 struct TableSourceExtensionDescriptor {
     TableSourceExtensionKind kind;
@@ -312,12 +327,17 @@ struct TableSourceExtensionDescriptor {
     std::u8string_view russian_name;
     std::span<const TableSourceFieldDescriptor> standard_fields;
     std::string_view generated_type_prefix{};
+    std::optional<HierarchicalTableSourceLayout> hierarchical_layout{};
 };
 inline constexpr std::array document_list_fields{
     TableSourceFieldDescriptor{"Number", -2}, TableSourceFieldDescriptor{"Date", -3},
 };
 inline constexpr std::array catalog_list_fields{
     TableSourceFieldDescriptor{"Code", -2}, TableSourceFieldDescriptor{"Description", -3},
+};
+inline constexpr std::array characteristic_type_list_fields{
+    TableSourceFieldDescriptor{"Code", -8}, TableSourceFieldDescriptor{"Description", -9},
+    TableSourceFieldDescriptor{"ValueType", -11},
 };
 inline constexpr std::array tabular_section_fields{TableSourceFieldDescriptor{"LineNumber", -2}};
 inline constexpr std::array register_list_fields{
@@ -336,7 +356,15 @@ inline constexpr TableSourceExtensionDescriptor catalog_list_table_extension{
     "99f52caa-7b96-4bd4-a649-aedbd230a555",
     "CatalogListTableExtension",
     u8"Расширение табличного поля списка справочника",
-    catalog_list_fields, "CatalogList.",
+    catalog_list_fields, "CatalogList.", HierarchicalTableSourceLayout{12, 11, 11, catalog_list_binding_roles},
+};
+inline constexpr TableSourceExtensionDescriptor characteristic_type_list_table_extension{
+    TableSourceExtensionKind::characteristic_type_list,
+    "1685b1cc-4969-4b26-a18f-606e51619e38",
+    "CharacteristicTypeListTableExtension",
+    u8"Расширение табличного поля списка видов характеристик",
+    characteristic_type_list_fields, "ChartOfCharacteristicTypesList.",
+    HierarchicalTableSourceLayout{3, 1, 10, characteristic_type_list_binding_roles},
 };
 inline constexpr TableSourceExtensionDescriptor tabular_section_table_extension{
     TableSourceExtensionKind::tabular_section,
@@ -370,6 +398,8 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
         "EnumInputFieldExtension", u8"Расширение поля ввода перечисления"},
     {InputFieldExtensionKind::document, "11fe1b25-97c5-4d25-ab3f-8c9a5655122e",
         "DocumentInputFieldExtension", u8"Расширение поля ввода документа"},
+    {InputFieldExtensionKind::type_description, "8252d191-c351-4f4e-9ea1-1d43a7dc5f5c",
+        "TypeDescriptionInputFieldExtension", u8"Расширение поля ввода описания типов", true},
 };
 
 struct StandardMenuCommandDescriptor {
@@ -778,6 +808,7 @@ inline constexpr auto table_column_input_properties = [] {
 [[nodiscard]] std::span<const TableColumnBooleanDescriptor> table_column_boolean_descriptors() noexcept;
 [[nodiscard]] std::span<const TableColumnEnumerationDescriptor> table_column_enumeration_descriptors() noexcept;
 [[nodiscard]] std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept;
+[[nodiscard]] const TableSourceExtensionDescriptor* find_table_source_extension(TableSourceExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourceExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const PropertyDescriptor> catalog_input_field_property_descriptors() noexcept;
 [[nodiscard]] std::span<const EventDescriptor> table_source_event_descriptors(TableSourceExtensionKind kind) noexcept;

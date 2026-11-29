@@ -1369,6 +1369,11 @@ bool input_field_reference_type_compatible(
             canonical_nonzero_uuid(entry.type_uuid->canonical);
     };
     if (type.entries.empty()) return false;
+    if (extension == InputFieldExtensionKind::type_description) {
+        const auto& entry = type.entries.front();
+        return type.entries.size() == 1 && entry.term == TypeDomainTerm::object && entry.type_uuid &&
+            entry.type_uuid->canonical == metamodel::type_description_value_guid;
+    }
     if (extension == InputFieldExtensionKind::document) {
         return std::ranges::all_of(type.entries, [&](const auto& entry) {
             return is_nominal(entry) && (!entry.type_name || entry.type_name->value.starts_with("DocumentRef."));
@@ -1797,7 +1802,10 @@ bool supports_string_input_property(const TypeDomainPatternValue& type, std::str
 
 bool table_tree_property_available(const OrdinaryFormDocument& document, const ControlNode& control) {
     if (const auto* table = std::get_if<TablePayload>(&control.payload);
-        table && table->source_extension == TableSourceExtensionKind::catalog_list) return true;
+        table && table->source_extension) {
+        const auto* extension = metamodel::find_table_source_extension(*table->source_extension);
+        if (extension && extension->hierarchical_layout) return true;
+    }
     const auto type = control.data_path ? document.resolve_data_path_type(*control.data_path) : std::nullopt;
     TypeDomainEntry expected;
     expected.term = TypeDomainTerm::value_tree;
@@ -4184,11 +4192,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
         const auto& descriptor = metamodel::descriptor_for(control.kind());
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
-            if (input->extension && std::ranges::find(metamodel::input_field_extensions, *input->extension,
-                    &metamodel::InputFieldExtensionDescriptor::kind) == std::end(metamodel::input_field_extensions))
-                add_violation(report, InvariantCode::invalid_property, control.id, {},
-                    "InputField extension must be declared by the executable metamodel");
             if (input->extension) {
+                const auto extension = std::ranges::find(metamodel::input_field_extensions, *input->extension,
+                    &metamodel::InputFieldExtensionDescriptor::kind);
+                if (extension == std::end(metamodel::input_field_extensions) || extension->column_only)
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "InputField extension is unavailable outside a Table column");
                 const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
                 if (list_mode && std::get_if<bool>(&list_mode->value) && std::get<bool>(list_mode->value))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
@@ -4514,18 +4523,17 @@ ValidationReport OrdinaryFormDocument::validate() const {
             };
             bool tree_source = false;
             const bool metadata_source = table->source_extension.has_value();
-            const bool catalog_list_source = table->source_extension == TableSourceExtensionKind::catalog_list;
             const bool tabular_section_source = table->source_extension == TableSourceExtensionKind::tabular_section;
-            const auto extensions = metamodel::table_source_extension_descriptors();
-            const auto source_descriptor = metadata_source
-                ? std::ranges::find(extensions, *table->source_extension, &metamodel::TableSourceExtensionDescriptor::kind)
-                : extensions.end();
+            const auto* source_descriptor = metadata_source
+                ? metamodel::find_table_source_extension(*table->source_extension) : nullptr;
+            const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
             const MetadataTypeDescriptor* tabular_section_type = nullptr;
-            if (!catalog_list_source && !table->source_bindings.empty())
-                invalid_table("Table source bindings require the CatalogList extension");
+            const auto supported_roles = hierarchical_source ? source_descriptor->hierarchical_layout->binding_roles
+                : std::span<const TableSourceBindingRole>{};
             std::set<TableSourceBindingRole> binding_roles;
             for (const auto& binding : table->source_bindings) {
-                if (binding.role > TableSourceBindingRole::active_row || !binding_roles.insert(binding.role).second)
+                if (std::ranges::find(supported_roles, binding.role) == supported_roles.end() ||
+                    !binding_roles.insert(binding.role).second)
                     invalid_table("Table source binding role is unknown or duplicated");
                 if (const auto* path = std::get_if<DataPath>(&binding.source)) {
                     require_attribute(control.id, path->attribute);
@@ -4540,7 +4548,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                     if (!path->members.empty() && std::any_of(path->members.begin(), path->members.end() - 1,
                         [](const auto& member) { return !member.uuid; }))
-                        invalid_table("CatalogList source DataPath cannot continue through a standard member");
+                        invalid_table("Table source DataPath cannot continue through a standard member");
                 } else {
                     const auto& source = std::get<TableEventSource>(binding.source);
                     const metamodel::EventDescriptor* descriptor = nullptr;
@@ -4561,7 +4569,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         invalid_table("Table event source must name a persisted event descriptor of its owner");
                 }
             }
-            if (metadata_source && source_descriptor == extensions.end()) {
+            if (metadata_source && !source_descriptor) {
                 invalid_table("Table source extension is not declared");
             }
             if (!control.data_path) {
@@ -4579,7 +4587,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     type->entries.front().date == DateQualifiers{};
                 if (metadata_source) {
                     if (!valid_metadata_source) invalid_table("Metadata Table DataPath requires one qualified object type GUID");
-                    if (valid_metadata_source && source_descriptor != extensions.end() && !source_descriptor->generated_type_prefix.empty()) {
+                    if (valid_metadata_source && source_descriptor && !source_descriptor->generated_type_prefix.empty()) {
                         const auto& entry = type->entries.front();
                         const auto* metadata = metadata_context_ ? metadata_context_->lookup_type(*entry.type_uuid) : nullptr;
                         const std::string_view name = metadata ? metadata->name : entry.type_name ? entry.type_name->value : std::string_view{};
@@ -4598,8 +4606,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     tree_source = type->entries.front() == value_tree;
                 }
             }
-            if (!tree_source && !catalog_list_source && control.properties().find(PropertyId::from_name("Tree")) != nullptr) {
-                invalid_table("Table Tree property requires a ValueTree DataPath");
+            if (!tree_source && !hierarchical_source && control.properties().find(PropertyId::from_name("Tree")) != nullptr) {
+                invalid_table("Table Tree property requires a hierarchical source");
             }
             if (!tree_source) {
                 for (const EventRef reference : control.events) {
@@ -4656,7 +4664,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                     if (!field || (!member.name.empty() && field->name != member.name))
                                         invalid_table("TabularSection column field must match the metadata owner and name");
                                 }
-                            } else if (source_descriptor == extensions.end() || std::ranges::find(
+                            } else if (!source_descriptor || std::ranges::find(
                                 source_descriptor->standard_fields, member.name, &metamodel::TableSourceFieldDescriptor::name) ==
                                 source_descriptor->standard_fields.end()) {
                                 invalid_table("Table metadata field without GUID must match its source family");

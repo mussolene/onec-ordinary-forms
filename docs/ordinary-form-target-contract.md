@@ -364,6 +364,13 @@ DocumentList, CatalogList, TabularSection и списки регистров с�
 При отсутствии `SizeChange` пакет задает `DontChange` для стандартной
 картинки и `Change` для остальных колонок.
 
+`CharacteristicTypeListTableExtension` использует общую модель
+иерархического списка со своим типом коллекции и стандартными полями
+`Code`, `Description` и `ValueType`. Доступны связи `Parent`
+и `ActiveRow`. Для колонки `ValueType` предусмотрен вложенный
+`TypeDescriptionInputFieldExtension` при `ValueType` редактора
+с типом `TypeDescription`.
+
 `TabularSectionTableExtension` сохраняет `ChangeRowOrder` и
 `NewRowShowCheck`. Для колонки доступны `LineNumber`, идентичность
 поля строки, отдельное `CheckData`, стандартная картинка и свойство

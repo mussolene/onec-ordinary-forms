@@ -3074,8 +3074,9 @@ private:
                     fail("OOF2003", child, id_text, name, "one named Table source extension", "duplicate or content",
                         "Table source extension is duplicated or malformed");
                 require_typed_container(child, id_text);
-                table.source_extension = std::ranges::find(mm::table_source_extension_descriptors(), name,
-                    &mm::TableSourceExtensionDescriptor::xml_name)->kind;
+                const auto extension = std::ranges::find(mm::table_source_extension_descriptors(), name,
+                    &mm::TableSourceExtensionDescriptor::xml_name);
+                table.source_extension = extension->kind;
                 std::set<std::string> seen;
                 const auto properties = mm::table_source_property_descriptors(*table.source_extension);
                 for (auto* property_node : element_children(child)) {
@@ -3083,15 +3084,19 @@ private:
                     if (!seen.insert(property_name).second)
                         fail("OOF2003", property_node, id_text, property_name, "one extension member", "duplicate",
                             "Table source extension member is duplicated");
-                    if (property_name == "Bindings" && table.source_extension == model::TableSourceExtensionKind::catalog_list) {
+                    if (property_name == "Bindings" && extension->hierarchical_layout) {
                         require_typed_container(property_node, id_text);
                         std::set<model::TableSourceBindingRole> roles;
-                        constexpr std::array<std::string_view, 3> names{"Owner", "Parent", "ActiveRow"};
+                        const auto& names = mm::table_source_binding_names;
+                        const auto supported_roles = extension->hierarchical_layout->binding_roles;
                         for (auto* role_node : element_children(property_node)) {
                             const auto role = std::ranges::find(names, node_name(role_node));
                             if (role == names.end()) fail("OOF2003", role_node, id_text, "Bindings", "named source binding role",
                                 node_name(role_node), "Table source binding role is unsupported");
                             const auto kind = static_cast<model::TableSourceBindingRole>(role - names.begin());
+                            if (std::ranges::find(supported_roles, kind) == supported_roles.end())
+                                fail("OOF2003", role_node, id_text, "Bindings", "binding role for this table source",
+                                    node_name(role_node), "Table source does not declare this binding role");
                             if (!roles.insert(kind).second)
                                 fail("OOF2003", role_node, id_text, "Bindings", "unique source binding role", "duplicate",
                                     "Table source binding role is duplicated");
@@ -3143,7 +3148,7 @@ private:
             } else if (name == "DataPath") {
                 control.data_path = parse_data_path(child, id_text);
             } else if (input_field != nullptr && std::ranges::any_of(mm::input_field_extensions,
-                [&](const auto& extension) { return extension.xml_name == name; })) {
+                [&](const auto& extension) { return extension.xml_name == name && !extension.column_only; })) {
                 const auto extension = std::ranges::find(mm::input_field_extensions, name,
                     &mm::InputFieldExtensionDescriptor::xml_name);
                 if (input_field->extension)
@@ -3285,11 +3290,14 @@ private:
             }
         }
         if (const auto* table = std::get_if<model::TablePayload>(&control.payload);
-            table && table->source_extension == model::TableSourceExtensionKind::catalog_list) {
-            for (auto* child : element_children(node))
-                if (node_name(child) == "Tree")
-                    fail("OOF2003", child, id_text, "Tree", "CatalogListTableExtension/Tree", "Table/Tree",
-                        "CatalogList Tree belongs to its source extension");
+            table && table->source_extension) {
+            const auto* extension = mm::find_table_source_extension(*table->source_extension);
+            if (extension && extension->hierarchical_layout) {
+                for (auto* child : element_children(node))
+                    if (node_name(child) == "Tree")
+                        fail("OOF2003", child, id_text, "Tree", std::string(extension->xml_name) + "/Tree", "Table/Tree",
+                            "Tree belongs to its hierarchical source extension");
+            }
         }
         if (auto* chart = std::get_if<model::ChartPayload>(&control.payload)) finish_chart_content(*chart);
         if (dendrogram != nullptr) validate_dendrogram_graph(*dendrogram, node, id_text);
@@ -5877,7 +5885,7 @@ private:
             write_property_set(control.properties(), mm::table_source_property_descriptors(*table->source_extension), id);
             if (!table->source_bindings.empty()) {
                 writer_.open("Bindings");
-                constexpr std::array<std::string_view, 3> names{"Owner", "Parent", "ActiveRow"};
+                const auto& names = mm::table_source_binding_names;
                 for (std::size_t role = 0; role < names.size(); ++role) {
                     const auto found = std::ranges::find(table->source_bindings,
                         static_cast<model::TableSourceBindingRole>(role), &model::TableSourceBinding::role);

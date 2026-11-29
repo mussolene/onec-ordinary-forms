@@ -1080,6 +1080,7 @@ enum class InputFieldExtensionKind : std::uint8_t {
     chart_of_characteristic_types,
     enumeration,
     document,
+    type_description,
 };
 [[nodiscard]] bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
@@ -1340,6 +1341,7 @@ struct TableColumnControl {
 
 enum class TableSourceExtensionKind : std::uint8_t {
     document_list, catalog_list, tabular_section, information_register_list, accumulation_register_list,
+    characteristic_type_list,
 };
 
 struct TableMetadataColumnField {

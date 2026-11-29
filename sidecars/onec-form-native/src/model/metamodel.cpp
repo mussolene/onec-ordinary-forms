@@ -3091,8 +3091,15 @@ const PropertyDescriptor* find_property(ControlKind kind, PropertyId id) noexcep
 std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept {
     static constexpr std::array descriptors{
         document_list_table_extension, catalog_list_table_extension, tabular_section_table_extension,
-        information_register_list_table_extension, accumulation_register_list_table_extension};
+        information_register_list_table_extension, accumulation_register_list_table_extension,
+        characteristic_type_list_table_extension};
     return descriptors;
+}
+
+const TableSourceExtensionDescriptor* find_table_source_extension(TableSourceExtensionKind kind) noexcept {
+    const auto extensions = table_source_extension_descriptors();
+    const auto found = std::ranges::find(extensions, kind, &TableSourceExtensionDescriptor::kind);
+    return found == extensions.end() ? nullptr : &*found;
 }
 
 std::span<const TableColumnEnumerationDescriptor> table_column_enumeration_descriptors() noexcept {
@@ -3197,6 +3204,12 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
         result[1].order = 1;
         return result;
     }();
+    static const auto characteristic_type_properties = [] {
+        auto result = catalog_properties;
+        result[1].default_value.canonical = "ListEditMode.InList";
+        result[6].default_value.canonical = "true";
+        return result;
+    }();
     static const auto accumulation_register_properties = [] {
         std::array result{catalog_properties[7], document_properties[0]};
         result[0].order = 0;
@@ -3221,6 +3234,7 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
     }();
     if (kind == TableSourceExtensionKind::document_list) return document_properties;
     if (kind == TableSourceExtensionKind::catalog_list) return catalog_properties;
+    if (kind == TableSourceExtensionKind::characteristic_type_list) return characteristic_type_properties;
     if (kind == TableSourceExtensionKind::tabular_section) return tabular_section_properties;
     if (kind == TableSourceExtensionKind::information_register_list) return information_register_properties;
     if (kind == TableSourceExtensionKind::accumulation_register_list) return accumulation_register_properties;

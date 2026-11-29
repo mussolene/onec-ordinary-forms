@@ -27582,6 +27582,7 @@ void test_catalog_item_form_extension_named_round_trip_and_guards() {
 
 void test_input_field_reference_extensions_round_trip_and_guards() {
     for (const auto& extension : model::metamodel::input_field_extensions) {
+        if (extension.column_only) continue;
         list_stream::ListValue native_reference_pair;
         for (unsigned variant = 0; variant < 4; ++variant) {
             const auto xml = std::string(R"XML(<Form id="1" name="Reference" ordinaryFormVersion="2.1"><ChildItems><InputField id="2" name="Reference">)XML") +
@@ -27823,7 +27824,7 @@ void test_input_field_composite_reference_domains_round_trip_and_guards() {
     constexpr std::array<std::size_t, 4> payload_slots{0, 26, 5, 38};
     constexpr std::array<unsigned, 4> lengths{0, 25, 25, 100};
     for (const auto& extension : model::metamodel::input_field_extensions) {
-        if (extension.kind == model::InputFieldExtensionKind::document) continue;
+        if (extension.column_only || extension.kind == model::InputFieldExtensionKind::document) continue;
         for (std::size_t variant = 0; variant < string_entries.size(); ++variant) {
             for (const bool string_first : {false, true}) {
                 const std::string object = R"XML(<Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>)XML";

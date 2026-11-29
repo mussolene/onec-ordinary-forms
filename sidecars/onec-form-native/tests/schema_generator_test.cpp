@@ -828,10 +828,12 @@ void test_document_package_types(
                    attribute(document_properties[index], "type") == expected_document_properties[index].second,
             "DocumentFormExtension XSD must preserve descriptor property names, types, and order");
     const auto input_choices = direct_children(sequence_for_type(schema, "InputFieldType"), "choice");
+    const auto standalone_count = std::ranges::count_if(oof::model::metamodel::input_field_extensions,
+        [](const auto& extension) { return !extension.column_only; });
     expect(input_choices.size() == 1 &&
                direct_children(input_choices[0], "element").size() ==
-                   std::size(oof::model::metamodel::input_field_extensions),
-        "InputField must expose every registered mutually exclusive named reference extension");
+                   static_cast<std::size_t>(standalone_count),
+        "standalone InputField must expose its registered mutually exclusive extensions");
     const auto catalog_input_properties = direct_children(
         sequence_for_type(schema, "CatalogInputFieldExtensionType"), "element");
     expect(catalog_input_properties.size() == 3,
@@ -1296,7 +1298,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         "column editor extension schema must reuse the shared descriptor registry");
     for (std::size_t index = 0; index < extensions.size(); ++index)
         expect(attribute(extensions[index], "name") == oof::model::metamodel::input_field_extensions[index].xml_name,
-            "column editor extension names must match standalone InputField names");
+            "column editor extension names must match the shared registry");
     expect(attribute(extensions.front(), "type") == "CatalogInputFieldExtensionType",
         "Table Column InputField must reuse the same catalog extension settings schema");
     expect_type_attribute(schema, "TableColumnControlType", "type", "TableColumnEditorKindType", "required");

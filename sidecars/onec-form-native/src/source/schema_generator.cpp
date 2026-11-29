@@ -1617,13 +1617,21 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     <xs:element name="DataPath" type="DataPathType"/>
     <xs:element name="EventSource" type="TableEventSourceType"/>
   </xs:choice></xs:complexType>
-  <xs:complexType name="CatalogTableSourceBindingsType"><xs:all>
-    <xs:element name="Owner" type="TableSourceBindingType" minOccurs="0"/>
-    <xs:element name="Parent" type="TableSourceBindingType" minOccurs="0"/>
-    <xs:element name="ActiveRow" type="TableSourceBindingType" minOccurs="0"/>
-  </xs:all></xs:complexType>
 )XSD";
     for (const auto& extension : model::metamodel::table_source_extension_descriptors()) {
+        const std::string bindings_type = extension.kind == model::TableSourceExtensionKind::catalog_list
+            ? "CatalogTableSourceBindingsType" : std::string(extension.xml_name) + "BindingsType";
+        if (extension.hierarchical_layout) {
+            output += "  <xs:complexType";
+            append_attribute(output, "name", bindings_type);
+            output += "><xs:all>\n";
+            for (const auto role : extension.hierarchical_layout->binding_roles) {
+                output += "    <xs:element";
+                append_attribute(output, "name", model::metamodel::table_source_binding_names[static_cast<std::size_t>(role)]);
+                output += " type=\"TableSourceBindingType\" minOccurs=\"0\"/>\n";
+            }
+            output += "  </xs:all></xs:complexType>\n";
+        }
         const std::string event_type = std::string(extension.xml_name) + "EventsType";
         const auto events = model::metamodel::table_source_event_descriptors(extension.kind);
         if (!events.empty()) append_event_type(output, event_type, events);
@@ -1631,8 +1639,11 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         append_attribute(output, "name", std::string(extension.xml_name) + "Type");
         output += "><xs:sequence>\n";
         append_property_elements(output, model::metamodel::table_source_property_descriptors(extension.kind), "    ", false);
-        if (extension.kind == model::TableSourceExtensionKind::catalog_list)
-            output += "    <xs:element name=\"Bindings\" type=\"CatalogTableSourceBindingsType\" minOccurs=\"0\"/>\n";
+        if (extension.hierarchical_layout) {
+            output += "    <xs:element name=\"Bindings\"";
+            append_attribute(output, "type", bindings_type);
+            output += " minOccurs=\"0\"/>\n";
+        }
         if (!events.empty()) {
             output += "    <xs:element name=\"Events\"";
             append_attribute(output, "type", event_type);
@@ -1688,6 +1699,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         if (control.kind == model::ControlKind::input_field) {
             output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"1\">\n";
             for (const auto& extension : model::metamodel::input_field_extensions) {
+                if (extension.column_only) continue;
                 output += "        <xs:element";
                 append_attribute(output, "name", extension.xml_name);
                 if (extension.kind == model::InputFieldExtensionKind::catalog)
