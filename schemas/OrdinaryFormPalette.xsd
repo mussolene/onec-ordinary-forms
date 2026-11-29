@@ -1481,6 +1481,7 @@
           <Property name="HorizontalAlignInColumn" apiName="HorizontalAlignInColumn" russianName="ГоризонтальноеПоложениеВКолонке" russianType="ГоризонтальноеПоложение" valueCodec="enumeration"/>
           <Property name="HeaderHorizontalAlign" apiName="HeaderHorizontalAlign" russianName="ГоризонтальноеПоложениеВШапке" russianType="ГоризонтальноеПоложение" valueCodec="enumeration"/>
           <Property name="FooterHorizontalAlign" apiName="FooterHorizontalAlign" russianName="ГоризонтальноеПоложениеВПодвале" russianType="ГоризонтальноеПоложение" valueCodec="enumeration"/>
+          <Property name="SizeChange" apiName="SizeChange" russianName="ИзменениеРазмера" russianType="ИзменениеРазмераКолонки" valueCodec="enumeration"/>
           <Property name="Control" russianName="ЭлементУправления"/>
           <Property name="ValueType" russianName="ОписаниеТипа" russianType="ОписаниеТипов" source="storedTypeDescriptor"/>
         </Properties></NamedConcept>

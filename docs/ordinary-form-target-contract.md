@@ -357,6 +357,13 @@ DocumentList, CatalogList, TabularSection и списки регистров с�
 и связи Owner, Parent, ActiveRow. Связь использует `DataPath` либо
 `EventSource` с `FormRef`/`ControlRef` и именем события.
 
+Признак `StandardPicture` и привязки столбца задаются независимо.
+В `Column/Source` рядом с `StandardPicture` могут быть `MetadataField`
+и `CheckData`. Поля разрешаются по тому же дескриптору источника таблицы,
+что и у остальных колонок. Редактор и `SizeChange` сохраняются отдельно.
+При отсутствии `SizeChange` пакет задает `DontChange` для стандартной
+картинки и `Change` для остальных колонок.
+
 `TabularSectionTableExtension` сохраняет `ChangeRowOrder` и
 `NewRowShowCheck`. Для колонки доступны `LineNumber`, идентичность
 поля строки, отдельное `CheckData`, стандартная картинка и свойство

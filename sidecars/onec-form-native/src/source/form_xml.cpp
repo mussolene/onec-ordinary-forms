@@ -3349,31 +3349,31 @@ private:
                     data_path_seen = true;
                 } else if (field_name == "Source") {
                     require_typed_container(field, owner);
-                    const auto children = element_children(field);
-                    if (children.size() == 1 && node_name(children.front()) == "StandardPicture") {
-                        auto* source_node = children.front();
-                        require_typed_container(source_node, owner);
-                        if (!element_children(source_node).empty())
-                            fail("OOF2003", source_node, std::string(owner), "StandardPicture", "empty element", "children",
-                                "StandardPicture cannot contain child elements");
-                        column.source = model::TableStandardPictureColumn{};
-                    } else {
-                        model::TableMetadataColumnField source;
-                        for (auto* source_node : children) {
-                            const auto name = node_name(source_node);
-                            auto member = parse_metadata_member(source_node, owner);
-                            if (member.type)
-                                fail("OOF2003", source_node, std::string(owner), name, "field identity only", "TypeDomain",
-                                    "Column value type belongs to Column or Control");
-                            if (name == "MetadataField" && source.field == model::DataPathMember{})
-                                source.field = std::move(member);
-                            else if (name == "CheckData" && !source.check_data)
-                                source.check_data = std::move(member);
-                            else fail("OOF2003", source_node, std::string(owner), "Source", "unique named column bindings",
-                                name, "Unknown or duplicate Table Column source binding");
+                    model::TableMetadataColumnField source;
+                    bool picture = false;
+                    for (auto* source_node : element_children(field)) {
+                        const auto name = node_name(source_node);
+                        if (name == "StandardPicture" && !picture) {
+                            require_typed_container(source_node, owner);
+                            if (!element_children(source_node).empty())
+                                fail("OOF2003", source_node, std::string(owner), name, "empty element", "children",
+                                    "StandardPicture cannot contain child elements");
+                            picture = true;
+                            continue;
                         }
-                        column.source = std::move(source);
+                        auto member = parse_metadata_member(source_node, owner);
+                        if (member.type)
+                            fail("OOF2003", source_node, std::string(owner), name, "field identity only", "TypeDomain",
+                                "Column value type belongs to Column or Control");
+                        if (name == "MetadataField" && source.field == model::DataPathMember{})
+                            source.field = std::move(member);
+                        else if (name == "CheckData" && !source.check_data)
+                            source.check_data = std::move(member);
+                        else fail("OOF2003", source_node, std::string(owner), "Source", "unique named column bindings",
+                            name, "Unknown or duplicate Table Column source binding");
                     }
+                    if (picture) column.source = model::TableStandardPictureColumn{std::move(source)};
+                    else column.source = std::move(source);
                 } else if (field_name == "Header") {
                     column.header = parse_localized_string(field);
                     header_seen = true;
@@ -3525,6 +3525,14 @@ private:
                 } else {
                     fail("OOF2003", field, std::string(owner), field_name,
                         "DataPath, Header, Width, TextFont, Visible, ValueType, and Control", field_name, "Unsupported Table Column field");
+                }
+            }
+            const bool standard_picture = column.source &&
+                std::holds_alternative<model::TableStandardPictureColumn>(*column.source);
+            for (const auto& property : mm::table_column_enumeration_descriptors()) {
+                if (const auto member = property.default_member_for(standard_picture);
+                    member != property.default_member && !seen.contains(std::string(property.name))) {
+                    (column.*property.member).member = member;
                 }
             }
             if (column.value_type && column.control && column.control->kind == model::ControlKind::input_field) {
@@ -5954,18 +5962,21 @@ private:
                 });
             }
             writer_.open("Column", {{"name", column.name}});
+            const bool standard_picture = column.source &&
+                std::holds_alternative<model::TableStandardPictureColumn>(*column.source);
             if (column.source) {
                 writer_.open("Source");
-                if (const auto* field = std::get_if<model::TableMetadataColumnField>(&*column.source)) {
+                if (standard_picture) writer_.empty("StandardPicture");
+                std::visit([&](const model::TableMetadataColumnField& bindings) {
                     const auto write_field = [&](std::string_view tag, const model::DataPathMember& member) {
                         XmlAttributes attributes;
                         if (!member.name.empty()) attributes.emplace_back("name", member.name);
                         if (member.uuid) attributes.emplace_back("uuid", canonical_uuid(member.uuid->canonical));
                         writer_.empty(tag, attributes);
                     };
-                    if (field->field != model::DataPathMember{}) write_field("MetadataField", field->field);
-                    if (field->check_data) write_field("CheckData", *field->check_data);
-                } else writer_.empty("StandardPicture");
+                    if (bindings.field != model::DataPathMember{}) write_field("MetadataField", bindings.field);
+                    if (bindings.check_data) write_field("CheckData", *bindings.check_data);
+                }, *column.source);
                 writer_.close("Source");
             } else writer_.text("DataPath", column.data_path);
             write_localized("Header", column.header, owner);
@@ -5986,7 +5997,7 @@ private:
                 if ((column.*property.member) != property.default_value)
                     writer_.text(property.name, (column.*property.member) ? "true" : "false");
             for (const auto& property : mm::table_column_enumeration_descriptors())
-                if ((column.*property.member).member != property.default_member)
+                if ((column.*property.member).member != property.default_member_for(standard_picture))
                     write_enumeration(property.name, column.*property.member);
             if (column.value_type && !column.value_type->entries.empty())
                 write_type_domain("ValueType", *column.value_type, owner);

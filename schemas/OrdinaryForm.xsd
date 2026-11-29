@@ -2213,13 +2213,11 @@
     <xs:sequence>
       <xs:choice>
         <xs:element name="DataPath" type="xs:string"/>
-        <xs:element name="Source"><xs:complexType><xs:choice>
-          <xs:element name="StandardPicture"><xs:complexType/></xs:element>
-          <xs:sequence>
-            <xs:element name="MetadataField" type="TableColumnMetadataFieldType" minOccurs="0"/>
-            <xs:element name="CheckData" type="TableColumnMetadataFieldType" minOccurs="0"/>
-          </xs:sequence>
-        </xs:choice></xs:complexType></xs:element>
+        <xs:element name="Source"><xs:complexType><xs:sequence>
+          <xs:element name="StandardPicture" minOccurs="0"><xs:complexType/></xs:element>
+          <xs:element name="MetadataField" type="TableColumnMetadataFieldType" minOccurs="0"/>
+          <xs:element name="CheckData" type="TableColumnMetadataFieldType" minOccurs="0"/>
+        </xs:sequence></xs:complexType></xs:element>
       </xs:choice>
       <xs:element name="Header" type="LocalizedStringValueType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="HeaderToolTip" type="LocalizedStringValueType" minOccurs="0" maxOccurs="1"/>
@@ -2244,6 +2242,7 @@
       <xs:element name="HorizontalAlignInColumn" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HeaderHorizontalAlign" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FooterHorizontalAlign" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="SizeChange" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0"/>
       <xs:element name="Control" type="TableColumnControlType" minOccurs="0"/>
     </xs:sequence>

@@ -4847,18 +4847,13 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
     if (column.source) {
         properties.items[5] = raw(std::to_string(ordinal));
         properties.items[6] = raw("-1");
-        LV field = list({raw("-1")});
+        const auto& source = std::visit([](const model::TableMetadataColumnField& bindings)
+            -> const model::TableMetadataColumnField& { return bindings; }, *column.source);
+        auto field = encode_table_column_field(source.field, std::string(path) + "/Source/MetadataField", source_extension);
         LV check_data = list({raw("-1")});
         const bool picture = std::holds_alternative<model::TableStandardPictureColumn>(*column.source);
-        if (picture && has_editor)
-            fail("OOF1122", std::string(path) + "/Control", "no editor on StandardPicture", "editor present",
-                "StandardPicture Table column cannot have an editor");
-        if (picture) properties.items[33] = raw("1");
-        if (const auto* source = std::get_if<model::TableMetadataColumnField>(&*column.source)) {
-            field = encode_table_column_field(source->field, std::string(path) + "/Source/MetadataField", source_extension);
-            if (source->check_data)
-                check_data = encode_table_column_field(*source->check_data, std::string(path) + "/Source/CheckData", source_extension);
-        }
+        if (source.check_data)
+            check_data = encode_table_column_field(*source.check_data, std::string(path) + "/Source/CheckData", source_extension);
         auto fields = list({raw("8"), std::move(properties), std::move(field), std::move(check_data), list({raw("-1")})});
         if (source_extension == model::TableSourceExtensionKind::tabular_section) {
             return list({raw(std::string(tabular_section_column_guid)),
@@ -12731,19 +12726,14 @@ model::TableColumn decode_table_column(
     if (metadata_column) {
         const bool picture = bool_atom(body.items[2], child_path(body_path, 2));
         const auto field_path = child_path(info_path, 2);
-        if (picture) {
-            require_exact(info.items[2], list({raw("-1")}), field_path,
-                "StandardPicture column must have no metadata field reference");
-            column.source = model::TableStandardPictureColumn{};
-        } else {
-            model::TableMetadataColumnField source{
-                decode_table_column_field(info.items[2], field_path, source_extension)};
-            if (!legacy_empty_check_data) {
-                auto check_data = decode_table_column_field(info.items[3], child_path(info_path, 3), source_extension);
-                if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
-            }
-            column.source = std::move(source);
+        model::TableMetadataColumnField source{
+            decode_table_column_field(info.items[2], field_path, source_extension)};
+        if (!legacy_empty_check_data) {
+            auto check_data = decode_table_column_field(info.items[3], child_path(info_path, 3), source_extension);
+            if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
         }
+        if (picture) column.source = model::TableStandardPictureColumn{std::move(source)};
+        else column.source = std::move(source);
         (void)integer_atom<std::uint32_t>(properties.items[5], child_path(properties_path, 5));
     } else column.data_path = string_atom(body.items[2], child_path(body_path, 2));
     // Владелец пересоздает индекс колонки при загрузке формы; DataPath хранится отдельно.
@@ -13132,13 +13122,13 @@ DecodedControl decode_table(
             stored_columns.items[index], child_path(columns_path, index), raw_id,
             warnings, reconstruction_complete, tree_source, index - 1, column_events, document, source_extension);
         if (source_type && column.source) {
-            if (auto* field = std::get_if<model::TableMetadataColumnField>(&*column.source)) {
-                for (auto* member : {&field->field, field->check_data ? &*field->check_data : nullptr}) {
+            std::visit([&](model::TableMetadataColumnField& bindings) {
+                for (auto* member : {&bindings.field, bindings.check_data ? &*bindings.check_data : nullptr}) {
                     if (!member || !member->uuid) continue;
                     if (const auto* named = metadata_context->lookup_member(source_type->owner_id, MetadataMemberKey{*member->uuid}))
                         member->name = named->name;
                 }
-            }
+            }, *column.source);
         }
         table.columns.push_back(std::move(column));
     }

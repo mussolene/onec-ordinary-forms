@@ -2635,7 +2635,12 @@ void test_tabular_section_table_xml_only_roundtrip() {
       </DataPath>
       <Position/>
       <Columns>
-        <Column name="Picture"><Source><StandardPicture/></Source><Header/></Column>
+        <Column name="Picture">
+          <Source><StandardPicture/><MetadataField name="LineNumber"/><CheckData name="LineNumber"/></Source>
+          <Header/>
+          <SizeChange type="ColumnSizeChange" member="Change"/>
+          <Control type="InputField"><ValueType><Entry term="string" length="40" variable="true"/></ValueType></Control>
+        </Column>
         <Column name="Number"><Source><MetadataField name="LineNumber"/></Source><Header/></Column>
         <Column name="Amount">
           <Source>
@@ -2670,6 +2675,15 @@ void test_tabular_section_table_xml_only_roundtrip() {
         std::holds_alternative<model::TableStandardPictureColumn>(*table.columns[0].source) &&
         std::get<model::TableMetadataColumnField>(*table.columns[1].source).field.name == "LineNumber",
         "the table retains its named source, picture and standard line number field");
+    const auto& picture = std::get<model::TableStandardPictureColumn>(*table.columns[0].source);
+    expect(picture.field.name == "LineNumber" && picture.check_data && picture.check_data->name == "LineNumber" &&
+        table.columns[0].size_change.member == "Change" && table.columns[0].control &&
+        table.columns[0].control->value_type && table.columns[0].control->value_type->entries.front().string.length == 40,
+        "standard picture preserves bindings, resize mode and typed editor independently");
+    const auto picture_xml = source::serialize_form_xml(decoded.value());
+    expect(picture_xml.ok() && picture_xml.value().find("<StandardPicture/>") != std::string::npos &&
+        picture_xml.value().find("<SizeChange type=\"ColumnSizeChange\" member=\"Change\"/>") != std::string::npos &&
+        source::parse_form_xml(picture_xml.value()).ok(), "named picture bindings survive the public XML cycle");
     const auto& column = table.columns[2];
     const auto& binding = std::get<model::TableMetadataColumnField>(*column.source);
     expect(column.show_totals_in_footer && binding.field.uuid && binding.check_data && binding.check_data->uuid &&

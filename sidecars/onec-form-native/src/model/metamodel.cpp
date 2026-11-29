@@ -3102,6 +3102,8 @@ std::span<const TableColumnEnumerationDescriptor> table_column_enumeration_descr
     static constexpr std::array edit_modes{
         TableColumnEnumerationMember{"Directly", 0}, TableColumnEnumerationMember{"Enter", 1},
         TableColumnEnumerationMember{"EnterOnInput", 2}, TableColumnEnumerationMember{"Auto", 3}};
+    static constexpr std::array size_change_modes{
+        TableColumnEnumerationMember{"Change", 0}, TableColumnEnumerationMember{"DontChange", 1}};
     static const std::array descriptors{
         TableColumnEnumerationDescriptor{"EditMode", u8"РежимРедактирования",
             &TableColumn::edit_mode, "ColumnEditMode", u8"РежимРедактированияКолонки", "Enter", edit_modes, 47,
@@ -3111,7 +3113,10 @@ std::span<const TableColumnEnumerationDescriptor> table_column_enumeration_descr
         TableColumnEnumerationDescriptor{"HeaderHorizontalAlign", u8"ГоризонтальноеПоложениеВШапке",
             &TableColumn::header_horizontal_align, "HorizontalAlign", u8"ГоризонтальноеПоложение", "Left", std::span{alignment}.first(3), 27},
         TableColumnEnumerationDescriptor{"FooterHorizontalAlign", u8"ГоризонтальноеПоложениеВПодвале",
-            &TableColumn::footer_horizontal_align, "HorizontalAlign", u8"ГоризонтальноеПоложение", "Left", std::span{alignment}.first(3), 29}};
+            &TableColumn::footer_horizontal_align, "HorizontalAlign", u8"ГоризонтальноеПоложение", "Left", std::span{alignment}.first(3), 29},
+        TableColumnEnumerationDescriptor{"SizeChange", u8"ИзменениеРазмера",
+            &TableColumn::size_change, "ColumnSizeChange", u8"ИзменениеРазмераКолонки", "Change", size_change_modes, 33,
+            std::nullopt, "DontChange"}};
     return descriptors;
 }
 

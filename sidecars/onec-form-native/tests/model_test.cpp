@@ -3113,10 +3113,9 @@ void test_document_list_table_named_model() {
     auto generic_with_source = make_document(false, TableMetadataColumnField{DataPathMember{"Date"}});
     expect(generic_with_source.validate().has(InvariantCode::invalid_property),
         "named source columns require the DocumentList extension");
-    auto bad_picture_editor = make_document(true, TableStandardPictureColumn{});
-    std::get<TablePayload>(const_cast<ControlNode*>(bad_picture_editor.find_control(ObjectId{3}))->payload).columns.front().control.emplace();
-    expect(bad_picture_editor.validate().has(InvariantCode::invalid_property),
-        "standard Picture source rejects an editor");
+    auto picture_editor = make_document(true, TableStandardPictureColumn{});
+    std::get<TablePayload>(const_cast<ControlNode*>(picture_editor.find_control(ObjectId{3}))->payload).columns.front().control.emplace();
+    expect(picture_editor.validate().ok(), "standard Picture source supports a typed editor");
 
     auto bad_qualifiers = make_document(true);
     auto* attribute = const_cast<Attribute*>(bad_qualifiers.find_attribute(ObjectId{2}));

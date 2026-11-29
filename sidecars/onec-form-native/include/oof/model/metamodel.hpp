@@ -467,6 +467,11 @@ struct TableColumnEnumerationDescriptor {
     std::span<const TableColumnEnumerationMember> members;
     std::size_t storage_slot;
     std::optional<TableColumnLegacyEnumerationProjection> legacy_projection = std::nullopt;
+    std::string_view standard_picture_default{};
+
+    [[nodiscard]] constexpr std::string_view default_member_for(bool standard_picture) const noexcept {
+        return standard_picture && !standard_picture_default.empty() ? standard_picture_default : default_member;
+    }
 };
 
 struct TableColumnBooleanDescriptor {

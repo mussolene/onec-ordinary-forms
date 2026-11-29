@@ -4644,31 +4644,26 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     invalid_table("Table Column DataPath must be non-empty");
                 }
                 if (column.source) {
-                    std::visit([&](const auto& source) {
-                        using Source = std::remove_cvref_t<decltype(source)>;
-                        if constexpr (std::is_same_v<Source, TableMetadataColumnField>) {
-                            const auto valid_field = [&](const DataPathMember& member) {
-                                if (member.type) invalid_table("Table metadata field type belongs to the column or editor ValueType");
-                                if (member.uuid) {
-                                    if (!valid_typed_uuid(member.uuid->canonical))
-                                        invalid_table("Table metadata field GUID is invalid");
-                                    if (tabular_section_type) {
-                                        const auto* field = metadata_context_->lookup_member(tabular_section_type->owner_id,
-                                            MetadataMemberKey{*member.uuid});
-                                        if (!field || (!member.name.empty() && field->name != member.name))
-                                            invalid_table("TabularSection column field must match the metadata owner and name");
-                                    }
-                                } else if (source_descriptor == extensions.end() || std::ranges::find(
-                                    source_descriptor->standard_fields, member.name, &metamodel::TableSourceFieldDescriptor::name) ==
-                                    source_descriptor->standard_fields.end()) {
-                                    invalid_table("Table metadata field without GUID must match its source family");
+                    std::visit([&](const TableMetadataColumnField& source) {
+                        const auto valid_field = [&](const DataPathMember& member) {
+                            if (member.type) invalid_table("Table metadata field type belongs to the column or editor ValueType");
+                            if (member.uuid) {
+                                if (!valid_typed_uuid(member.uuid->canonical))
+                                    invalid_table("Table metadata field GUID is invalid");
+                                if (tabular_section_type) {
+                                    const auto* field = metadata_context_->lookup_member(tabular_section_type->owner_id,
+                                        MetadataMemberKey{*member.uuid});
+                                    if (!field || (!member.name.empty() && field->name != member.name))
+                                        invalid_table("TabularSection column field must match the metadata owner and name");
                                 }
-                            };
-                            if (source.field != DataPathMember{}) valid_field(source.field);
-                            if (source.check_data) valid_field(*source.check_data);
-                        } else if constexpr (std::is_same_v<Source, TableStandardPictureColumn>) {
-                            if (column.control) invalid_table("Standard Picture Table column cannot have an editor");
-                        }
+                            } else if (source_descriptor == extensions.end() || std::ranges::find(
+                                source_descriptor->standard_fields, member.name, &metamodel::TableSourceFieldDescriptor::name) ==
+                                source_descriptor->standard_fields.end()) {
+                                invalid_table("Table metadata field without GUID must match its source family");
+                            }
+                        };
+                        if (source.field != DataPathMember{}) valid_field(source.field);
+                        if (source.check_data) valid_field(*source.check_data);
                     }, *column.source);
                 }
                 if (!column.source && column.header.items.empty()) {

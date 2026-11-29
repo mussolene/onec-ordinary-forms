@@ -1347,7 +1347,7 @@ struct TableMetadataColumnField {
     std::optional<DataPathMember> check_data{};
     friend bool operator==(const TableMetadataColumnField&, const TableMetadataColumnField&) = default;
 };
-struct TableStandardPictureColumn {
+struct TableStandardPictureColumn : TableMetadataColumnField {
     friend bool operator==(const TableStandardPictureColumn&, const TableStandardPictureColumn&) = default;
 };
 using TableColumnSource = std::variant<TableMetadataColumnField, TableStandardPictureColumn>;
@@ -1369,6 +1369,7 @@ struct TableColumn {
     EnumerationValue header_horizontal_align{"HorizontalAlign", "Left"};
     EnumerationValue footer_horizontal_align{"HorizontalAlign", "Left"};
     EnumerationValue edit_mode{"ColumnEditMode", "Enter"};
+    EnumerationValue size_change{"ColumnSizeChange", "Change"};
     bool visible = true;
     bool change_visible = true;
     bool enabled = true;
