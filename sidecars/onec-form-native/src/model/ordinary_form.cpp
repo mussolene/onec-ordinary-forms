@@ -850,8 +850,14 @@ bool table_column_editor_property_value_supported(
     }
     if (kind == ControlKind::input_field && name == "BorderColor")
         return std::holds_alternative<ColorValue>(value);
+    if (kind == ControlKind::input_field && name == "Border")
+        return std::holds_alternative<BorderValue>(value);
     if (kind == ControlKind::input_field && name == "Font")
         return std::holds_alternative<FontValue>(value);
+    if (kind == ControlKind::input_field && name == "Format")
+        return std::holds_alternative<std::string>(value);
+    if (kind == ControlKind::input_field && name == "ToolTip")
+        return std::holds_alternative<std::string>(value) || std::holds_alternative<LocalizedStringValue>(value);
     if (kind == ControlKind::input_field && table_column_editor_property_allowed(kind, name)) {
         if (property.value_codec == metamodel::ValueCodec::integer32) {
             const auto* integer = std::get_if<std::int64_t>(&value);

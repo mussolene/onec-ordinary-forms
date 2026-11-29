@@ -1596,14 +1596,14 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     }
     output += "      </xs:choice>\n";
     for (const auto name : model::metamodel::table_column_input_properties) {
-        if (name == "Font") continue;
+        if (name == "Font" || name == "ToolTip") continue;
         const auto* descriptor = metamodel.property(model::ControlKind::input_field, name);
         if (!descriptor) throw std::logic_error("missing InputField column editor descriptor");
         append_property_element(output, *descriptor, "      ");
     }
     output +=
         "      <xs:element name=\"Caption\" type=\"xs:string\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
-        "      <xs:element name=\"ToolTip\" type=\"xs:string\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"ToolTip\" type=\"LocalizedTextValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Font\" type=\"FontValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Events\" type=\"InputFieldEventsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "    </xs:sequence>\n"
@@ -2249,7 +2249,6 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
     }
     output +=
         "          <Property name=\"Caption\" russianName=\"Заголовок\"/>\n"
-        "          <Property name=\"ToolTip\" russianName=\"Подсказка\"/>\n"
         "        </Properties></NamedConcept>\n"
         "      </Palette>\n"
         "    </xs:appinfo>\n"

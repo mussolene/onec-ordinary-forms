@@ -4883,9 +4883,13 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const auto border_color = explicit_control_color(control.properties, "BorderColor");
         const auto font = explicit_control_font(control.properties, std::string(path) + "/Font");
         const auto layout = explicit_input_field_layout(control.properties, path);
+        const InputFieldTextValues text{
+            explicit_localized_text(control.properties, "ToolTip", path),
+            explicit_string(control.properties, "Format")};
         LV info = canonical_input_field_info(
-            control.extension ? value_type : empty_type, enabled, read_only, flags, InputFieldTextValues{},
+            control.extension ? value_type : empty_type, enabled, read_only, flags, text,
             layout, &font, &border_color, {}, control.extension, catalog_settings);
+        encode_named_control_border(info.items[2].items[0].items[0], control.kind, control.properties, path);
         if (control.links.type_link) {
             if (!document) fail("OOF1123", std::string(path), "document for TypeLink", {}, "Editor link context is missing");
             info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*control.links.type_link, document->form(), path)});
@@ -13584,6 +13588,20 @@ model::TableColumn decode_table_column(
             const auto border_color = decode_control_color(base.items[6], child_path(base_path, 6));
             if (border_color != model::ColorValue{})
                 column.control->properties.set_explicit(model::PropertyId::from_name("BorderColor"), border_color);
+            const auto border_path = child_path(base_path, 11);
+            const auto border = decode_control_border(base.items[11], border_path, editor_kind);
+            if (border != control_border_default(editor_kind))
+                column.control->properties.set_explicit(model::PropertyId::from_name("Border"), border);
+            base.items[11] = encode_control_border(border, border_path, editor_kind);
+            const auto tool_tip_path = child_path(base_path, control_base_tool_tip.slot);
+            const auto tool_tip = decoded_localized_text(base.items[control_base_tool_tip.slot], tool_tip_path);
+            if (tool_tip != model::PropertyValue{std::string{}})
+                column.control->properties.set_explicit(model::PropertyId::from_name("ToolTip"), tool_tip);
+            base.items[control_base_tool_tip.slot] = encoded_localized_text(tool_tip, tool_tip_path);
+            const auto format = decoded_single_language_text(payload.items[34], child_path(payload_path, 34));
+            if (!format.empty())
+                column.control->properties.set_explicit(model::PropertyId::from_name("Format"), format);
+            payload.items[34] = encoded_localized(format);
             auto embedded_type = type_domain(editor_info.items[1], child_path(editor_path, 1));
             if (embedded_type != column_type) {
                 fail("OOF1122", child_path(editor_path, 1), "ValueType matching Table Column ValueType",

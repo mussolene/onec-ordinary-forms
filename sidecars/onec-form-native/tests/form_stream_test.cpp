@@ -2068,6 +2068,14 @@ void test_table_input_field_value_type_round_trip() {
             model::ColorValue{model::ColorKind::style_reference, 0, 0, 0, 255,
                 model::QualifiedName{"StyleColors.BorderColor"}});
         if (index == 0) column.control->properties.set_explicit(model::PropertyId::from_name("Font"), editor_font);
+        if (index == 0) {
+            auto& properties = column.control->properties;
+            properties.set_explicit(model::PropertyId::from_name("Format"), std::string("ЧДЦ=2"));
+            properties.set_explicit(model::PropertyId::from_name("ToolTip"),
+                model::LocalizedStringValue{{{"ru", "Подсказка"}, {"en", "Hint"}}});
+            properties.set_explicit(model::PropertyId::from_name("Border"),
+                model::BorderValue{model::BorderKind::absolute, model::ControlBorderType::single, 2, {}});
+        }
         column.control->value_type = model::TypeDomainPatternValue{{entry}};
         if (index >= 10 && index <= 12) {
             constexpr std::array extensions{model::InputFieldExtensionKind::catalog,
@@ -2161,6 +2169,15 @@ void test_table_input_field_value_type_round_trip() {
     const auto* decoded_font = decoded_columns[0].control->properties.find(model::PropertyId::from_name("Font"));
     expect(decoded_font && std::get<model::FontValue>(decoded_font->value) == editor_font,
         "embedded editor Font must survive the named XML and stream cycle");
+    const auto* parsed_table = parsed.value().find_control(model::ObjectId{3});
+    const auto& first_editor = std::get<model::TablePayload>(parsed_table->payload).columns.front().control;
+    for (const auto name : {"Format", "ToolTip", "Border"}) {
+        const auto id = model::PropertyId::from_name(name);
+        const auto* expected = first_editor->properties.find(id);
+        const auto* actual = decoded_columns[0].control->properties.find(id);
+        expect(expected && actual && expected->value == actual->value,
+            "embedded Format, ToolTip and Border must survive XML and stream serialization");
+    }
     for (const auto [version, arity] : {std::pair{"21", 39U}, std::pair{"30", 44U}}) {
         auto old_record = encoded.value();
         auto old_editor = table_column_editor_info(old_record, 0);

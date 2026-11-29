@@ -2327,13 +2327,15 @@
       <xs:element name="PasswordMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextEdit" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HorizontalAlign" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="VerticalAlign" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChoiceListHeight" type="xs:int" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChoiceListWidth" type="xs:int" minOccurs="0" maxOccurs="1"/>
       <xs:element name="IncompleteChoiceMode" type="InputIncompleteChoiceModeValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Format" type="xs:string" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Caption" type="xs:string" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="ToolTip" type="xs:string" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="InputFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>

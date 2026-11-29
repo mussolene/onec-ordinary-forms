@@ -1293,7 +1293,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     xmlNodePtr type = schema_component(schema, "complexType", "TableColumnControlType");
     expect(type != nullptr, "Table Column Control must have its named type");
     const auto elements = direct_children(direct_child(type, "sequence"), "element");
-    const std::array<std::pair<std::string_view, std::string_view>, 30> expected{{
+    const std::array<std::pair<std::string_view, std::string_view>, 32> expected{{
         {"ValueType", "TypeDomainValueType"}, {"TypeLink", "InputFieldLinkType"}, {"Enabled", "xs:boolean"},
         {"ReadOnly", "xs:boolean"}, {"Wrap", "xs:boolean"}, {"ChooseType", "xs:boolean"},
         {"ChoiceButton", "xs:boolean"}, {"OpenButton", "xs:boolean"}, {"ClearButton", "xs:boolean"},
@@ -1301,11 +1301,11 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         {"AutoMarkIncomplete", "xs:boolean"}, {"AutoChoiceIncomplete", "xs:boolean"},
         {"Transparent", "xs:boolean"}, {"ListChoiceMode", "xs:boolean"}, {"MultiLine", "xs:boolean"},
         {"ExtendedEdit", "xs:boolean"}, {"PasswordMode", "xs:boolean"}, {"TextEdit", "xs:boolean"},
-        {"BorderColor", "ColorValueType"}, {"HorizontalAlign", "EnumerationValueType"},
+        {"BorderColor", "ColorValueType"}, {"Border", "BorderValueType"}, {"HorizontalAlign", "EnumerationValueType"},
         {"VerticalAlign", "EnumerationValueType"}, {"ChoiceListHeight", "xs:int"},
         {"ChoiceListWidth", "xs:int"}, {"IncompleteChoiceMode", "InputIncompleteChoiceModeValueType"},
-        {"Caption", "xs:string"},
-        {"ToolTip", "xs:string"}, {"Font", "FontValueType"}, {"Events", "InputFieldEventsType"},
+        {"Format", "xs:string"}, {"Caption", "xs:string"},
+        {"ToolTip", "LocalizedTextValueType"}, {"Font", "FontValueType"}, {"Events", "InputFieldEventsType"},
     }};
     expect(elements.size() == expected.size(), "Table Column Control must expose only named properties");
     for (std::size_t index = 0; index < expected.size(); ++index) {
@@ -1773,9 +1773,9 @@ void test_palette(const Metamodel& metamodel, xmlNodePtr schema) {
     const auto editor = direct_child_with_attribute(palette, "NamedConcept", "name", "TableColumnControl");
     const auto editor_properties = direct_child(editor, "Properties");
     const auto editor_fields = direct_children(editor_properties, "Property");
-    constexpr std::array other_editor_fields{"Type", "ValueType", "Caption", "ToolTip"};
+    constexpr std::array other_editor_fields{"Type", "ValueType", "Caption"};
     expect(editor_fields.size() == oof::model::metamodel::table_column_input_properties.size() + other_editor_fields.size(),
-        "editor palette must describe the full shared InputField editor contract and four additional named fields");
+        "editor palette must describe the shared InputField editor contract and its other named fields");
     for (const auto name : other_editor_fields)
         expect(std::ranges::count_if(editor_fields, [&](xmlNodePtr property) { return attribute(property, "name") == name; }) == 1,
             "editor palette must expose each named editor field exactly once");
@@ -1785,6 +1785,12 @@ void test_palette(const Metamodel& metamodel, xmlNodePtr schema) {
     const auto editor_font = direct_child_with_attribute(editor_properties, "Property", "name", "Font");
     expect(editor_font && attribute(editor_font, "valueCodec") == "font",
         "editor palette must expose the typed InputField Font descriptor");
+    const auto editor_tool_tip = direct_child_with_attribute(editor_properties, "Property", "name", "ToolTip");
+    expect(editor_tool_tip && attribute(editor_tool_tip, "valueCodec") == "localized-text" &&
+               std::ranges::count_if(editor_fields, [&](xmlNodePtr property) {
+                   return attribute(property, "name") == "ToolTip";
+               }) == 1,
+        "editor palette must expose one shared localized ToolTip descriptor");
     for (const auto name : oof::model::metamodel::table_column_input_boolean_properties) {
         const auto* descriptor = metamodel.property(oof::model::ControlKind::input_field, name);
         const auto property = direct_child_with_attribute(editor_properties, "Property", "name", name);
