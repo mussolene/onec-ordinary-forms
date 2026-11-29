@@ -12385,6 +12385,130 @@ DecodedControl decode_dendrogram(
 
 
 
+model::SpreadsheetRange decode_spreadsheet_range(const LV& value, std::string_view path) {
+    const auto coordinate = [&](std::size_t slot) {
+        const auto index = integer_atom<std::int64_t>(at(value, slot, path), path);
+        if (index < -1 || index >= UINT32_MAX)
+            fail("OOF1114", std::string(path), "one-based range coordinate", {}, "Spreadsheet range coordinate overflows");
+        return static_cast<std::uint32_t>(index + 1);
+    };
+    return {coordinate(1), coordinate(0), coordinate(3), coordinate(2), {}};
+}
+
+std::vector<LV> encode_spreadsheet_range(const model::SpreadsheetRange& range) {
+    const auto coordinate = [](std::uint32_t index) { return raw(std::to_string(std::int64_t(index) - 1)); };
+    return {coordinate(range.first_column), coordinate(range.first_row),
+        coordinate(range.last_column), coordinate(range.last_row)};
+}
+
+template<class FormatIndex, class PictureIndex>
+LV encode_spreadsheet_drawing(const model::SpreadsheetDrawing& drawing,
+    const FormatIndex& format_index, const PictureIndex& picture_index) {
+    constexpr auto path = "$/Document/Drawing";
+    using Kind = model::SpreadsheetDrawingKind;
+    const auto kind = std::ranges::find(model::metamodel::spreadsheet_drawing_kinds, drawing.kind,
+        &model::metamodel::SpreadsheetDrawingDescriptor::kind);
+    if (kind == std::end(model::metamodel::spreadsheet_drawing_kinds))
+        fail("OOF1122", path, "known drawing kind", {}, "Spreadsheet drawing kind is invalid");
+    const auto flags = (drawing.text ? 16 : 0) | (drawing.value ? 2 : 0) | (drawing.detail_parameter ? 8 : 0);
+    std::vector<LV> content{raw(std::to_string(flags)), raw(std::to_string(format_index(drawing.format)))};
+    if (drawing.text) {
+        if (drawing.detail_parameter) content.push_back(string_value(*drawing.detail_parameter));
+        content.push_back(encoded_localized_text(*drawing.text, path));
+        content.push_back(raw("0"));
+    } else if (drawing.value) {
+        content.push_back(encoded_typed_value(*drawing.value, path));
+    }
+    if (!drawing.text && drawing.detail_parameter) content.push_back(string_value(*drawing.detail_parameter));
+    const auto number = [](auto value) { return raw(std::to_string(value)); };
+    std::vector<LV> record{list(std::move(content)), number(kind->storage_value),
+        number(drawing.begin.column - 1), number(drawing.begin.row - 1),
+        number(drawing.begin.column_offset), number(drawing.begin.row_offset),
+        number(drawing.end.column - 1), number(drawing.end.row - 1),
+        number(drawing.end.column_offset), number(drawing.end.row_offset), number(drawing.id)};
+    if (drawing.kind == Kind::picture) {
+        const auto sizes = std::span(model::metamodel::spreadsheet_picture_sizes);
+        const auto size = std::ranges::find(sizes, drawing.picture_size);
+        if (size == sizes.end()) fail("OOF1122", path, "known PictureSize", {}, "Spreadsheet PictureSize is invalid");
+        record.push_back(number(drawing.picture ? picture_index(*drawing.picture) : 0));
+        record.push_back(number(size - sizes.begin()));
+    } else if (drawing.kind == Kind::group) {
+        record.push_back(number(drawing.drawings.size()));
+        for (const auto& child : drawing.drawings)
+            record.push_back(encode_spreadsheet_drawing(child, format_index, picture_index));
+    } else if (drawing.kind == Kind::object) {
+        record.push_back(raw("00000000-0000-0000-0000-000000000000"));
+    }
+    record.push_back(raw(drawing.auto_size ? "1" : "0"));
+    return list(std::move(record));
+}
+
+template<class ResolveFormat>
+model::SpreadsheetDrawing decode_spreadsheet_drawing(const LV& record, std::string_view path,
+    const ResolveFormat& resolve_format, std::span<const model::PictureRef> pictures, unsigned version) {
+    using Kind = model::SpreadsheetDrawingKind;
+    const auto kind_value = integer_atom<unsigned>(at(record, 1, path), path);
+    const auto kind = std::ranges::find(model::metamodel::spreadsheet_drawing_kinds, kind_value,
+        &model::metamodel::SpreadsheetDrawingDescriptor::storage_value);
+    if (kind == std::end(model::metamodel::spreadsheet_drawing_kinds))
+        fail("OOF1114", std::string(path), "named spreadsheet drawing kind", std::to_string(kind_value),
+            "Spreadsheet drawing kind is unsupported");
+    model::SpreadsheetDrawing drawing;
+    drawing.kind = kind->kind;
+    const auto number = [&](std::size_t slot) { return integer_atom<std::uint32_t>(at(record, slot, path), path); };
+    const auto coordinate = [&](std::size_t slot) {
+        const auto index = number(slot);
+        if (index == UINT32_MAX)
+            fail("OOF1114", std::string(path), "one-based drawing coordinate", {}, "Spreadsheet drawing coordinate overflows");
+        return index + 1;
+    };
+    drawing.begin = {coordinate(3), coordinate(2), number(5), number(4)};
+    drawing.end = {coordinate(7), coordinate(6), number(9), number(8)};
+    drawing.id = number(10);
+
+    const auto& content = record.items[0];
+    const auto flags = integer_atom<unsigned>(at(content, 0, path), path);
+    drawing.format = resolve_format(integer_atom<std::uint32_t>(at(content, 1, path), path));
+    std::size_t cursor = 2;
+    if (flags == 16 || flags == 24) {
+        if (flags & 8) drawing.detail_parameter = string_atom(at(content, cursor++, path), path);
+        drawing.text = decoded_localized_text(at(content, cursor++, path), path);
+        if (version >= 10 && cursor < content.items.size())
+            require_raw_constant(content.items[cursor++], "0", path);
+    } else if (flags == 0 || flags == 2 || flags == 8 || flags == 10) {
+        if (flags & 2) {
+            drawing.value = decoded_typed_value(at(content, cursor++, path), path);
+            if (!drawing.value) fail("OOF1114", std::string(path), "named Drawing Value", {}, "Spreadsheet drawing value is unsupported");
+        }
+        if (flags & 8) drawing.detail_parameter = string_atom(at(content, cursor++, path), path);
+    } else {
+        fail("OOF1114", std::string(path), "named drawing contents", std::to_string(flags), "Spreadsheet drawing contents are unsupported");
+    }
+    require_arity(content, cursor, path);
+    cursor = 11;
+    if (drawing.kind == Kind::picture) {
+        const auto index = number(cursor++);
+        if (index > pictures.size())
+            fail("OOF1114", std::string(path), "existing drawing picture", {}, "Spreadsheet drawing picture is dangling");
+        if (index != 0 && pictures[index - 1] != model::PictureRef{}) drawing.picture = pictures[index - 1];
+        const auto size = number(cursor++);
+        if (size >= std::size(model::metamodel::spreadsheet_picture_sizes))
+            fail("OOF1114", std::string(path), "known PictureSize", {}, "Spreadsheet drawing picture size is unsupported");
+        drawing.picture_size = model::metamodel::spreadsheet_picture_sizes[size];
+    } else if (drawing.kind == Kind::group) {
+        const auto count = number(cursor++);
+        if (count > record.items.size() - cursor)
+            fail("OOF1114", std::string(path), "bounded nested drawing count", {}, "Spreadsheet drawing group is malformed");
+        for (std::uint32_t i = 0; i < count; ++i, ++cursor)
+            drawing.drawings.push_back(decode_spreadsheet_drawing(record.items[cursor], child_path(path, cursor), resolve_format, pictures, version));
+    } else if (drawing.kind == Kind::object) {
+        require_raw_constant(at(record, cursor++, path), "00000000-0000-0000-0000-000000000000", path);
+    }
+    drawing.auto_size = bool_atom(at(record, cursor++, path), path);
+    require_arity(record, cursor, path);
+    return drawing;
+}
+
 template <class Sheet, class Visitor>
 void visit_spreadsheet_formats(Sheet& sheet, Visitor visitor) {
     visitor(sheet.default_format); visitor(sheet.default_column_format);
@@ -12395,11 +12519,12 @@ void visit_spreadsheet_formats(Sheet& sheet, Visitor visitor) {
         for (auto& column : set.columns) visitor(column.format);
     }
     for (auto& cell : sheet.cells) visitor(cell.format);
+    model::visit_spreadsheet_drawings(sheet.drawings, [&](auto& drawing) { visitor(drawing.format); });
 }
 
 struct SpreadsheetSections {
-    std::size_t tail = 0;
     std::size_t formats_start = 0;
+    std::size_t print_settings_start = 0;
     std::size_t pictures_end = 0;
     std::size_t masks_end = 0;
 };
@@ -12558,8 +12683,20 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
         output.push_back(raw(std::to_string(binding.row - 1)));
         output.push_back(raw(std::to_string(column_set_index(binding.column_set_uuid))));
     }
-    output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 2),
-        factory.begin() + static_cast<std::ptrdiff_t>(tail + 6));
+    const auto picture_index = [&](const model::PictureRef& picture) {
+        const auto existing = std::ranges::find(resources.pictures, picture);
+        if (existing != resources.pictures.end()) return std::size_t(existing - resources.pictures.begin()) + 1;
+        resources.pictures.push_back(picture);
+        return resources.pictures.size();
+    };
+    std::uint32_t drawing_id = 0;
+    for (const auto& drawing : payload.drawings) drawing_id = std::max(drawing_id, drawing.id);
+    output.push_back(raw(std::to_string(payload.last_drawing_id.value_or(drawing_id))));
+    output.push_back(raw(std::to_string(payload.drawings.size())));
+    for (const auto& drawing : payload.drawings)
+        output.push_back(encode_spreadsheet_drawing(drawing, format_reference, picture_index));
+    output.push_back(raw("0")); // Horizontal groups.
+    output.push_back(raw("0")); // Vertical groups.
     output.push_back(raw(std::to_string(payload.vertical_page_breaks.size())));
     for (const auto position : payload.vertical_page_breaks)
         output.push_back(raw(std::to_string(position)));
@@ -12568,7 +12705,44 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
         output.push_back(raw(std::to_string(page_break.position)));
         output.push_back(raw(page_break.column_set_uuid ? std::to_string(column_set_index(*page_break.column_set_uuid)) : "-1"));
     }
-    output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 8),
+    // Moxel uses separate stores for rectangular, whole-row and whole-column ranges.
+    // Within each store, the marker distinguishes a merge from an axis unmerge.
+    std::array<std::vector<LV>, 3> range_stores;
+    const auto append_ranges = [&](const auto& ranges, unsigned marker) {
+        for (const auto& range : ranges) {
+            auto coordinates = encode_spreadsheet_range(range);
+            coordinates.push_back(raw(std::to_string(marker)));
+            if (!range.first_row)
+                coordinates.push_back(raw(range.column_set ? range.column_set->canonical : "00000000-0000-0000-0000-000000000000"));
+            const auto store = !range.first_column ? 1U : !range.first_row ? 2U : 0U;
+            range_stores[store].push_back(list(std::move(coordinates)));
+        }
+    };
+    append_ranges(payload.merges, 0);
+    append_ranges(payload.horizontal_unmerges, 1);
+    append_ranges(payload.vertical_unmerges, 2);
+    for (auto& store : range_stores) {
+        store.insert(store.begin(), raw(std::to_string(store.size())));
+        output.push_back(list(std::move(store)));
+    }
+    auto named_items = payload.named_items;
+    std::ranges::sort(named_items, {}, &model::SpreadsheetNamedItem::name);
+    std::vector<LV> named{raw(std::to_string(named_items.size()))};
+    for (const auto& item : named_items) {
+        named.push_back(string_value(item.name));
+        if (const auto* range = std::get_if<model::SpreadsheetRange>(&item.target)) {
+            auto area = encode_spreadsheet_range(*range);
+            const auto kind = (range->first_row != 0 ? 1 : 0) | (range->first_column != 0 ? 2 : 0);
+            area.insert(area.begin(), raw(std::to_string(kind)));
+            area.push_back(raw(range->column_set ? range->column_set->canonical : "00000000-0000-0000-0000-000000000000"));
+            named.push_back(list({raw("1"), list(std::move(area)), raw("0")}));
+        } else {
+            named.push_back(list({raw("2"), raw(std::to_string(std::get<std::uint32_t>(item.target))), raw("0")}));
+        }
+    }
+    output.push_back(list(std::move(named)));
+    const auto print_settings_start = output.size();
+    output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 12),
         factory.begin() + static_cast<std::ptrdiff_t>(tail + 25));
     const auto formats_start = output.size();
     output.push_back(raw(std::to_string(formats.size())));
@@ -12602,7 +12776,7 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
         lines.push_back(raw("1")); lines.push_back(list_stream::parse(value_codec::encode_line(line))); lines.push_back(raw("0"));
     }
     document_info.items[5] = list(std::move(lines));
-    if (sections) *sections = {tail, formats_start, pictures_end, masks_end};
+    if (sections) *sections = {formats_start, print_settings_start, pictures_end, masks_end};
     return document_info;
 }
 
@@ -12770,7 +12944,6 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         column_references.emplace_back(index + 1, integer_atom<std::uint32_t>(columns.items[5 + i * 2], document_path));
     }
     const auto height = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
-    const auto tail_start = cursor;
     struct AdditionalColumnSetReferences {
         std::uint32_t width{};
         std::uint32_t default_format_reference{};
@@ -12817,14 +12990,17 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         previous_binding_row = row;
         row_column_set_references.emplace_back(row + 1, set_index);
     }
-    for (const auto& [offset, name] : std::array{
-        std::pair{1U, "drawings"}, std::pair{2U, "horizontal groups"},
-        std::pair{3U, "vertical groups"}}) {
-        const auto count = integer_atom<std::uint32_t>(at(document_info, cursor + offset, document_path), document_path);
-        if (count != 0) fail("OOF1114", child_path(document_path, cursor + offset),
+    const auto last_drawing_id = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+    const auto drawing_count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+    if (drawing_count > document_info.items.size() - cursor)
+        fail("OOF1114", document_path, "bounded drawing count", {}, "Spreadsheet drawings exceed their document");
+    const auto drawings_start = cursor;
+    cursor += drawing_count;
+    for (const std::string_view name : {"horizontal groups", "vertical groups"}) {
+        const auto count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+        if (count != 0) fail("OOF1114", child_path(document_path, cursor - 1),
             "named spreadsheet collection", {}, "Spreadsheet " + std::string(name) + " are unsupported");
     }
-    cursor += 4;
     const auto read_break_count = [&](std::size_t record_size) {
         const auto count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
         if (count > (document_info.items.size() - cursor) / record_size)
@@ -12847,6 +13023,56 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         if (set_index >= 0) uuid = additional_sets[static_cast<std::size_t>(set_index)].uuid;
         payload.horizontal_page_breaks.push_back({position, std::move(uuid)});
     }
+    const auto range_collection_start = cursor;
+    const std::array ranges_by_marker{&payload.merges, &payload.horizontal_unmerges, &payload.vertical_unmerges};
+    for (unsigned store = 0; store < 3; ++store) {
+        const auto path = child_path(document_path, cursor);
+        const auto& collection = at(document_info, cursor++, document_path);
+        const auto count = integer_atom<std::uint32_t>(at(collection, 0, path), path);
+        require_arity(collection, std::size_t(count) + 1, path);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto& record = collection.items[i + 1];
+            auto range = decode_spreadsheet_range(record, path);
+            require_arity(record, range.first_row ? 5 : 6, path);
+            const auto stored = !range.first_column ? 1U : !range.first_row ? 2U : 0U;
+            const auto marker = integer_atom<unsigned>(record.items[4], path);
+            if (stored != store || marker >= ranges_by_marker.size())
+                fail("OOF1114", path, "matching range axes and merge operation", {}, "Spreadsheet merge record is inconsistent");
+            if (!range.first_row) {
+                const auto uuid = uuid_atom(record.items[5], path);
+                if (uuid.canonical != "00000000-0000-0000-0000-000000000000") range.column_set = uuid;
+            }
+            ranges_by_marker[marker]->push_back(std::move(range));
+        }
+    }
+    const auto named_path = child_path(document_path, cursor);
+    const auto& named = at(document_info, cursor++, document_path);
+    const auto named_count = integer_atom<std::uint32_t>(at(named, 0, named_path), named_path);
+    require_arity(named, 1 + std::size_t(named_count) * 2, named_path);
+    for (std::uint32_t i = 0; i < named_count; ++i) {
+        const auto name = string_atom(named.items[1 + std::size_t(i) * 2], named_path);
+        const auto& item = named.items[2 + std::size_t(i) * 2];
+        require_arity(item, 3, named_path);
+        require_raw_constant(item.items[2], "0", named_path);
+        const auto kind = integer_atom<unsigned>(item.items[0], named_path);
+        if (kind == 2) {
+            payload.named_items.push_back({name, integer_atom<std::uint32_t>(item.items[1], named_path)});
+        } else if (kind == 1) {
+            const auto& area = item.items[1];
+            require_arity(area, 6, named_path);
+
+            auto range = decode_spreadsheet_range(list({area.items[1], area.items[2], area.items[3], area.items[4]}), named_path);
+            const auto area_kind = (range.first_row != 0 ? 1 : 0) | (range.first_column != 0 ? 2 : 0);
+            require_raw_constant(area.items[0], std::to_string(area_kind), named_path);
+            const auto uuid = uuid_atom(area.items[5], named_path);
+            if (uuid.canonical != "00000000-0000-0000-0000-000000000000") range.column_set = uuid;
+            payload.named_items.push_back({name, std::move(range)});
+        } else {
+            fail("OOF1114", named_path, "named area or drawing", {}, "Spreadsheet named item kind is unsupported");
+        }
+    }
+    const auto print_settings_start = cursor;
+    cursor = range_collection_start;
     if (bool_atom(at(document_info, cursor + 11, document_path), document_path))
         fail("OOF1114", child_path(document_path, cursor + 11), "named print column-set binding", {},
             "Spreadsheet print column-set binding is unsupported");
@@ -12930,6 +13156,12 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         if (index >= formats.size()) fail("OOF1114", document_path, "existing format reference", {}, "Spreadsheet format reference is dangling");
         return formats[index];
     };
+    for (std::uint32_t i = 0; i < drawing_count; ++i)
+        payload.drawings.push_back(decode_spreadsheet_drawing(document_info.items[drawings_start + i],
+            child_path(document_path, drawings_start + i), resolve, resources.pictures, document_version));
+    std::uint32_t used_drawing_id = 0;
+    for (const auto& drawing : payload.drawings) used_drawing_id = std::max(used_drawing_id, drawing.id);
+    if (last_drawing_id != used_drawing_id) payload.last_drawing_id = last_drawing_id;
     payload.default_format = value_codec::decode_spreadsheet_format(document_info.items[4], resources);
     if (payload.default_format.properties.size() == 1) {
         const auto* entry = payload.default_format.properties.find(model::PropertyId::from_name("Width"));
@@ -12995,7 +13227,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     if (height != derived_height) payload.height = height;
     if (width != derived_width) payload.width = width;
     return {std::move(payload), std::move(format_assets), std::move(document_info),
-        {tail_start, formats_start, pictures_end, masks_end}};
+        {formats_start, print_settings_start, pictures_end, masks_end}};
 }
 
 DecodedControl decode_spreadsheet_document_field(
@@ -13025,7 +13257,7 @@ DecodedControl decode_spreadsheet_document_field(
     model::SpreadsheetDocumentFieldPayload payload;
     payload.serialization_version = static_cast<model::SpreadsheetDocumentFieldSerializationVersion>(serialization_version);
     payload.document = std::move(document.value);
-    const auto [tail_start, formats_start, pictures_end, masks_end] = document.sections;
+    const auto [formats_start, print_settings_start, pictures_end, masks_end] = document.sections;
     const auto view_path = child_path(info_path, 14);
     const auto view_info = normalize_spreadsheet_view(at(info, 14, info_path), view_path);
     if (view_info.items.size() != 29 && view_info.items.size() != 30)
@@ -13122,8 +13354,8 @@ DecodedControl decode_spreadsheet_document_field(
     std::vector<LV> named_projection(normalized.begin(), normalized.begin() + 15);
     named_projection[3] = expected[3];
     named_projection[4] = expected[4]; named_projection[5] = expected[5];
-    named_projection.insert(named_projection.end(), expected.begin() + 15, expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.tail));
-    named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(tail_start), normalized.begin() + static_cast<std::ptrdiff_t>(formats_start));
+    named_projection.insert(named_projection.end(), expected.begin() + 15, expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.print_settings_start));
+    named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(print_settings_start), normalized.begin() + static_cast<std::ptrdiff_t>(formats_start));
     named_projection.insert(named_projection.end(), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.formats_start), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.pictures_end));
     named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(pictures_end), normalized.begin() + static_cast<std::ptrdiff_t>(pictures_end + 6));
     named_projection.insert(named_projection.end(), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.pictures_end + 6), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.masks_end));
@@ -17247,11 +17479,15 @@ Result<model::OrdinaryFormDocument> decode_document(
                     decoded_picture_assets.push_back(std::move(asset));
                 }
                 auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(decoded_control.control.payload);
-                visit_spreadsheet_formats(sheet.document, [&](auto& format) {
-                    auto* entry = format.properties.find(model::PropertyId::from_name("Picture"));
-                    if (!entry) return;
-                    auto& picture = std::get<model::PictureRef>(entry->value);
+                const auto remap_picture = [&](model::PictureRef& picture) {
                     if (picture.asset.id()) picture.asset = model::PictureAssetRef{asset_ids.at(picture.asset.id().value())};
+                };
+                visit_spreadsheet_formats(sheet.document, [&](auto& format) {
+                    if (auto* entry = format.properties.find(model::PropertyId::from_name("Picture")))
+                        remap_picture(std::get<model::PictureRef>(entry->value));
+                });
+                model::visit_spreadsheet_drawings(sheet.document.drawings, [&](auto& drawing) {
+                    if (drawing.picture) remap_picture(*drawing.picture);
                 });
             }
             if (!decoded_control.menu_assets.empty()) {
@@ -17435,13 +17671,18 @@ Result<list_stream::ListValue> encode_document(
             }
         }
         for (const auto& control : document.collections().controls) {
-            if (const auto* sheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload))
+            if (const auto* sheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload)) {
                 visit_spreadsheet_formats(sheet->document, [&](const auto& format) {
                     if (const auto* entry = format.properties.find(model::PropertyId::from_name("Picture"))) {
                         const auto& picture = std::get<model::PictureRef>(entry->value);
                         if (picture.asset.id()) referenced_picture_ids.insert(picture.asset.id().value());
                     }
                 });
+                model::visit_spreadsheet_drawings(sheet->document.drawings, [&](const auto& drawing) {
+                    if (drawing.picture && drawing.picture->asset.id())
+                        referenced_picture_ids.insert(drawing.picture->asset.id().value());
+                });
+            }
         }
         if (referenced_picture_ids.size() != document.assets().size()) {
             fail("OOF1122", "$/PictureAssets", "one referenced asset per declared asset", "orphan or duplicate ID",

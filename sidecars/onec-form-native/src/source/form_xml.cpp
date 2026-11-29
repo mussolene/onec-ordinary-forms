@@ -2878,6 +2878,51 @@ private:
             }
             return format;
         };
+        const auto parse_range = [&](xmlNodePtr node) {
+            const auto coordinate = [&](std::string_view key) {
+                const auto value = optional_attribute(node, key);
+                return value ? parse_integer<std::uint32_t>(*value, node, key, id_text) : 0U;
+            };
+            model::SpreadsheetRange range{coordinate("firstRow"), coordinate("firstColumn"),
+                coordinate("lastRow"), coordinate("lastColumn"), {}};
+            if (const auto columns = optional_attribute(node, "columnSetUuid"))
+                range.column_set = model::UuidValue{canonical_uuid(*columns)};
+            return range;
+        };
+        const auto parse_drawing = [&](auto&& self, xmlNodePtr node) -> model::SpreadsheetDrawing {
+            model::SpreadsheetDrawing drawing;
+            drawing.id = parse_integer<std::uint32_t>(required_attribute(node, "id", id_text), node, "id", id_text);
+            const auto name = required_attribute(node, "kind", id_text);
+            const auto kind = std::ranges::find(mm::spreadsheet_drawing_kinds, name, &mm::SpreadsheetDrawingDescriptor::name);
+            if (kind == std::end(mm::spreadsheet_drawing_kinds))
+                fail("OOF2003", node, id_text, "Drawing", "known drawing kind", name, "Unknown spreadsheet drawing kind");
+            drawing.kind = kind->kind;
+            if (const auto auto_size = optional_attribute(node, "autoSize"))
+                drawing.auto_size = parse_boolean(*auto_size, node, "autoSize", id_text);
+            if (const auto size = optional_attribute(node, "pictureSize")) drawing.picture_size = *size;
+            const auto anchor = [&](xmlNodePtr item) {
+                const auto number = [&](std::string_view name) {
+                    return parse_integer<std::uint32_t>(required_attribute(item, name, id_text), item, name, id_text);
+                };
+                return model::SpreadsheetDrawingAnchor{number("row"), number("column"), number("rowOffset"), number("columnOffset")};
+            };
+            bool begin = false, end = false;
+            for (auto* item : element_children(node)) {
+                const auto property = node_name(item);
+                if (property == "Begin") { drawing.begin = anchor(item); begin = true; }
+                else if (property == "End") { drawing.end = anchor(item); end = true; }
+                else if (property == "Format") drawing.format = parse_format(item);
+                else if (property == "Text") drawing.text = parse_property_value(item, mm::ValueCodec::localized_text, id_text, typed_budget_);
+                else if (property == "Value") drawing.value = parse_typed_value(item, id_text, typed_budget_);
+                else if (property == "DetailParameter") drawing.detail_parameter = node_text(item);
+                else if (property == "Picture") drawing.picture = parse_picture_reference(item, property, id_text);
+                else if (property == "Drawing") drawing.drawings.push_back(self(self, item));
+                else fail("OOF2003", item, id_text, property, "named Drawing property", property, "Unknown spreadsheet drawing property");
+            }
+            if (!begin || !end)
+                fail("OOF2003", node, id_text, "Drawing", "Begin and End anchors", "missing", "Spreadsheet drawing requires both anchors");
+            return drawing;
+        };
         std::set<std::pair<std::uint32_t, std::uint32_t>> coordinates;
         std::set<std::uint32_t> row_indices, column_indices, binding_rows;
         std::set<std::string> column_set_ids;
@@ -2890,10 +2935,34 @@ private:
                 item_name == "DefaultColumnFormat" ? 2 : item_name == "Row" ? 3 : item_name == "Column" ? 4 :
                 item_name == "ColumnSet" ? 5 : item_name == "RowColumnSetRef" ? 6 :
                 item_name == "VerticalPageBreak" ? 7 : item_name == "HorizontalPageBreak" ? 8 :
-                item_name == "Cell" ? 9 : 10;
-            if (item_stage == 10 || item_stage < document_stage)
+                item_name == "Cell" ? 9 : item_name == "Drawings" ? 10 : item_name == "Merge" ? 11 :
+                item_name == "VerticalUnmerge" ? 12 : item_name == "HorizontalUnmerge" ? 13 :
+                item_name == "NamedArea" || item_name == "NamedDrawing" ? 14 : 15;
+            if (item_stage == 15 || item_stage < document_stage)
                 fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
             document_stage = item_stage;
+            if (item_name == "Drawings") {
+                if (const auto id = optional_attribute(cell_node, "lastAssignedId"))
+                    spreadsheet.last_drawing_id = parse_integer<std::uint32_t>(*id, cell_node, "lastAssignedId", id_text);
+                for (auto* drawing : element_children(cell_node))
+                    spreadsheet.drawings.push_back(parse_drawing(parse_drawing, drawing));
+                continue;
+            }
+            if (item_name == "Merge" || item_name == "VerticalUnmerge" || item_name == "HorizontalUnmerge") {
+                auto& ranges = item_name == "Merge" ? spreadsheet.merges : item_name == "VerticalUnmerge" ?
+                    spreadsheet.vertical_unmerges : spreadsheet.horizontal_unmerges;
+                ranges.push_back(parse_range(cell_node));
+                continue;
+            }
+            if (item_name == "NamedArea" || item_name == "NamedDrawing") {
+                model::SpreadsheetNamedItem item;
+                item.name = required_attribute(cell_node, "name", id_text);
+                if (item_name == "NamedArea") item.target = parse_range(cell_node);
+                else item.target = parse_integer<std::uint32_t>(required_attribute(cell_node, "drawingId", id_text),
+                    cell_node, "drawingId", id_text);
+                spreadsheet.named_items.push_back(std::move(item));
+                continue;
+            }
             if (item_name == "LanguageSettings") {
                 if (language_settings_seen)
                     fail("OOF2003", cell_node, id_text, item_name, "one LanguageSettings", "duplicate", "Duplicate spreadsheet LanguageSettings");
@@ -6054,6 +6123,9 @@ private:
             spreadsheet.column_sets.empty() && spreadsheet.row_column_set_refs.empty() &&
             spreadsheet.horizontal_page_breaks.empty() && spreadsheet.vertical_page_breaks.empty() &&
             spreadsheet.default_format.properties.empty() && spreadsheet.default_column_format.properties.empty() &&
+            spreadsheet.drawings.empty() && !spreadsheet.last_drawing_id && spreadsheet.merges.empty() &&
+            spreadsheet.vertical_unmerges.empty() && spreadsheet.horizontal_unmerges.empty() &&
+            spreadsheet.named_items.empty() &&
             !spreadsheet.height && !spreadsheet.width &&
             spreadsheet.language_settings == model::SpreadsheetLanguageSettings{}) return;
         const auto write_format = [&](std::string_view name, const model::SpreadsheetDocumentFormat& format) {
@@ -6155,6 +6227,64 @@ private:
             if (cell.detail_parameter) writer_.text("DetailParameter", *cell.detail_parameter);
             if (cell.format.properties.size() != 0) write_format("Format", cell.format);
             writer_.close("Cell");
+        }
+        if (!spreadsheet.drawings.empty() || spreadsheet.last_drawing_id) {
+            XmlAttributes attributes;
+            if (spreadsheet.last_drawing_id)
+                attributes.emplace_back("lastAssignedId", std::to_string(*spreadsheet.last_drawing_id));
+            writer_.open("Drawings", attributes);
+            const auto write_drawing = [&](auto&& self, const model::SpreadsheetDrawing& drawing) -> void {
+                const auto kind = std::ranges::find(mm::spreadsheet_drawing_kinds, drawing.kind, &mm::SpreadsheetDrawingDescriptor::kind);
+                if (kind == std::end(mm::spreadsheet_drawing_kinds))
+                    serialization_fail(id, "Document/Drawing", "known drawing kind", "invalid", "Spreadsheet drawing kind is invalid");
+                XmlAttributes properties{{"id", std::to_string(drawing.id)}, {"kind", std::string(kind->name)}};
+                if (drawing.auto_size) properties.emplace_back("autoSize", "true");
+                if (drawing.picture_size != "Stretch") properties.emplace_back("pictureSize", drawing.picture_size);
+                writer_.open("Drawing", properties);
+                const auto anchor = [&](std::string_view tag, const model::SpreadsheetDrawingAnchor& value) {
+                    writer_.empty(tag, {{"row", std::to_string(value.row)}, {"column", std::to_string(value.column)},
+                        {"rowOffset", std::to_string(value.row_offset)}, {"columnOffset", std::to_string(value.column_offset)}});
+                };
+                anchor("Begin", drawing.begin);
+                anchor("End", drawing.end);
+                if (!drawing.format.properties.empty()) write_format("Format", drawing.format);
+                if (drawing.text) write_property(
+                    mm::PropertyDescriptor{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text}, *drawing.text, id);
+                if (drawing.value) {
+                    writer_.open("Value");
+                    write_typed_value_node(*drawing.value, id);
+                    writer_.close("Value");
+                }
+                if (drawing.detail_parameter) writer_.text("DetailParameter", *drawing.detail_parameter);
+                if (drawing.picture) write_picture_reference("Picture", *drawing.picture, id);
+                for (const auto& child : drawing.drawings) self(self, child);
+                writer_.close("Drawing");
+            };
+            for (const auto& drawing : spreadsheet.drawings) write_drawing(write_drawing, drawing);
+            writer_.close("Drawings");
+        }
+        const auto range_attributes = [](const model::SpreadsheetRange& range) {
+            XmlAttributes attributes;
+            if (range.first_row) attributes.emplace_back("firstRow", std::to_string(range.first_row));
+            if (range.first_column) attributes.emplace_back("firstColumn", std::to_string(range.first_column));
+            if (range.last_row) attributes.emplace_back("lastRow", std::to_string(range.last_row));
+            if (range.last_column) attributes.emplace_back("lastColumn", std::to_string(range.last_column));
+            if (range.column_set) attributes.emplace_back("columnSetUuid", canonical_uuid(range.column_set->canonical));
+            return attributes;
+        };
+        for (const auto& range : spreadsheet.merges) writer_.empty("Merge", range_attributes(range));
+        for (const auto& range : spreadsheet.vertical_unmerges) writer_.empty("VerticalUnmerge", range_attributes(range));
+        for (const auto& range : spreadsheet.horizontal_unmerges) writer_.empty("HorizontalUnmerge", range_attributes(range));
+        auto named_items = spreadsheet.named_items;
+        std::ranges::sort(named_items, {}, &model::SpreadsheetNamedItem::name);
+        for (const auto& item : named_items) {
+            if (const auto* range = std::get_if<model::SpreadsheetRange>(&item.target)) {
+                auto attributes = range_attributes(*range);
+                attributes.emplace_back("name", item.name);
+                writer_.empty("NamedArea", attributes);
+            } else {
+                writer_.empty("NamedDrawing", {{"name", item.name}, {"drawingId", std::to_string(std::get<std::uint32_t>(item.target))}});
+            }
         }
         writer_.close("Document");
     }

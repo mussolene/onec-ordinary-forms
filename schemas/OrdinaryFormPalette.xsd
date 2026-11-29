@@ -1835,6 +1835,11 @@
         <NamedConcept name="SpreadsheetDocumentCell" russianName="ОбластьЯчеекТабличногоДокумента"><Properties>
           <Property name="Text" russianName="Текст"/><Property name="DetailParameter" russianName="ПараметрРасшифровки"/>
         </Properties></NamedConcept>
+        <NamedConcept name="SpreadsheetDrawing" russianName="РисунокТабличногоДокумента"><Properties>
+          <Property name="Drawing" russianName="ВложенныйРисунок"/><Property name="kind" russianName="ТипРисунка"/>
+          <Property name="Text" russianName="Текст"/><Property name="Picture" russianName="Картинка"/>
+          <Property name="pictureSize" russianName="РазмерКартинки"/><Property name="autoSize" russianName="АвтоРазмер"/>
+        </Properties></NamedConcept>
         <NamedConcept name="SpreadsheetDocumentCellControl" russianName="ЭлементУправленияЯчейкиТабличногоДокумента"><Properties>
           <Property name="ReadOnly" russianName="ТолькоПросмотр"/>
         </Properties></NamedConcept>

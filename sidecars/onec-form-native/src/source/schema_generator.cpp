@@ -1452,7 +1452,33 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   <xs:complexType name="SpreadsheetDocumentRowColumnSetRefType"><xs:attribute name="row" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="columnSetUuid" type="UuidValueType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentVerticalPageBreakType"><xs:attribute name="position" type="xs:int" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentHorizontalPageBreakType"><xs:attribute name="position" type="xs:int" use="required"/><xs:attribute name="columnSetUuid" type="UuidValueType"/></xs:complexType>
-  <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
+  <xs:simpleType name="SpreadsheetDrawingKindType"><xs:restriction base="xs:string">
+)XSD";
+    for (const auto& kind : model::metamodel::spreadsheet_drawing_kinds)
+        output += "    <xs:enumeration value=\"" + std::string(kind.name) + "\"/>\n";
+    output += R"XSD(  </xs:restriction></xs:simpleType>
+  <xs:simpleType name="SpreadsheetDrawingPictureSizeType"><xs:restriction base="xs:string">
+)XSD";
+    for (const auto size : model::metamodel::spreadsheet_picture_sizes)
+        output += "    <xs:enumeration value=\"" + std::string(size) + "\"/>\n";
+    output += R"XSD(  </xs:restriction></xs:simpleType>
+  <xs:complexType name="SpreadsheetDrawingAnchorType"><xs:attribute name="row" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="column" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="rowOffset" type="xs:unsignedInt" use="required"/><xs:attribute name="columnOffset" type="xs:unsignedInt" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDrawingType"><xs:sequence>
+    <xs:element name="Begin" type="SpreadsheetDrawingAnchorType"/><xs:element name="End" type="SpreadsheetDrawingAnchorType"/>
+    <xs:element name="Format" type="SpreadsheetDocumentFormatType" minOccurs="0"/>
+    <xs:choice minOccurs="0"><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="Value" type="TypedValueType"/></xs:choice>
+    <xs:element name="DetailParameter" type="xs:string" minOccurs="0"/><xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0"/>
+    <xs:element name="Drawing" type="SpreadsheetDrawingType" minOccurs="0" maxOccurs="unbounded"/>
+  </xs:sequence><xs:attribute name="id" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="kind" type="SpreadsheetDrawingKindType" use="required"/><xs:attribute name="autoSize" type="xs:boolean"/><xs:attribute name="pictureSize" type="SpreadsheetDrawingPictureSizeType"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDrawingsType"><xs:sequence><xs:element name="Drawing" type="SpreadsheetDrawingType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="xs:unsignedInt"/></xs:complexType>
+  <xs:complexType name="SpreadsheetRangeType">
+    <xs:attribute name="firstRow" type="SpreadsheetCoordinateType"/><xs:attribute name="firstColumn" type="SpreadsheetCoordinateType"/>
+    <xs:attribute name="lastRow" type="SpreadsheetCoordinateType"/><xs:attribute name="lastColumn" type="SpreadsheetCoordinateType"/>
+    <xs:attribute name="columnSetUuid" type="UuidValueType"/>
+  </xs:complexType>
+  <xs:complexType name="SpreadsheetNamedAreaType"><xs:complexContent><xs:extension base="SpreadsheetRangeType"><xs:attribute name="name" type="xs:string" use="required"/></xs:extension></xs:complexContent></xs:complexType>
+  <xs:complexType name="SpreadsheetNamedDrawingType"><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="drawingId" type="SpreadsheetCoordinateType" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Drawings" type="SpreadsheetDrawingsType" minOccurs="0"/><xs:element name="Merge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="NamedArea" type="SpreadsheetNamedAreaType"/><xs:element name="NamedDrawing" type="SpreadsheetNamedDrawingType"/></xs:choice></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
 )XSD";
 
@@ -2254,6 +2280,11 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"SpreadsheetDocumentCell\" russianName=\"ОбластьЯчеекТабличногоДокумента\"><Properties>\n"
         "          <Property name=\"Text\" russianName=\"Текст\"/><Property name=\"DetailParameter\" russianName=\"ПараметрРасшифровки\"/>\n"
+        "        </Properties></NamedConcept>\n"
+        "        <NamedConcept name=\"SpreadsheetDrawing\" russianName=\"РисунокТабличногоДокумента\"><Properties>\n"
+        "          <Property name=\"Drawing\" russianName=\"ВложенныйРисунок\"/><Property name=\"kind\" russianName=\"ТипРисунка\"/>\n"
+        "          <Property name=\"Text\" russianName=\"Текст\"/><Property name=\"Picture\" russianName=\"Картинка\"/>\n"
+        "          <Property name=\"pictureSize\" russianName=\"РазмерКартинки\"/><Property name=\"autoSize\" russianName=\"АвтоРазмер\"/>\n"
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"SpreadsheetDocumentCellControl\" russianName=\"ЭлементУправленияЯчейкиТабличногоДокумента\"><Properties>\n"
         "          <Property name=\"ReadOnly\" russianName=\"ТолькоПросмотр\"/>\n"

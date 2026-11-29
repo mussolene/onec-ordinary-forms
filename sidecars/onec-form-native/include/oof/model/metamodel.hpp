@@ -650,6 +650,24 @@ struct TableColumnEnumerationMember {
 
 // Один именованный контракт для форматирования документа, строк, колонок и ячеек.
 [[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_format_properties();
+struct SpreadsheetDrawingDescriptor {
+    SpreadsheetDrawingKind kind;
+    std::string_view name;
+    std::uint32_t storage_value;
+};
+inline constexpr SpreadsheetDrawingDescriptor spreadsheet_drawing_kinds[]{
+    {SpreadsheetDrawingKind::line, "Line", 1},
+    {SpreadsheetDrawingKind::rectangle, "Rectangle", 2},
+    {SpreadsheetDrawingKind::text, "Text", 3},
+    {SpreadsheetDrawingKind::object, "Object", 4},
+    {SpreadsheetDrawingKind::picture, "Picture", 5},
+    {SpreadsheetDrawingKind::ellipse, "Ellipse", 7},
+    {SpreadsheetDrawingKind::group, "Group", 8},
+};
+inline constexpr std::string_view spreadsheet_picture_sizes[]{
+    "RealSize", "Stretch", "Proportionally", "Tile", "AutoSize", "RealSizeIgnoreScale",
+    "AutoSizeIgnoreScale", "ByFontSize",
+};
 struct TableColumnLegacyEnumerationProjection {
     std::size_t storage_slot;
     std::uint32_t maximum_value;

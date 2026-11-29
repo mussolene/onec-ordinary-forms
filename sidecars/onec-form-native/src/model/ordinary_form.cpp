@@ -3553,6 +3553,13 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 check_format(set.default_column_format);
                 for (const auto& column : set.columns) check_format(column.format);
             }
+            visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
+                check_format(drawing.format);
+                if (drawing.text) check_composite_value(*drawing.text);
+                if (drawing.value) check_typed_value(*drawing.value);
+                if (drawing.detail_parameter) check_typed_value(*drawing.detail_parameter);
+            });
+            for (const auto& item : spreadsheet->named_items) check_typed_value(item.name);
             for (const auto& cell : spreadsheet->cells) {
                 check_composite_value(cell.text);
                 check_format(cell.format);
@@ -4482,6 +4489,55 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         "Spreadsheet ColumnSet requires a unique nonzero UUID");
                 validate_format(set.default_column_format);
                 validate_indexed_formats(set.columns);
+            }
+            const auto invalid_spreadsheet = [&](std::string message) {
+                add_violation(report, InvariantCode::invalid_property, control.id, control.id, std::move(message));
+            };
+            const auto validate_range = [&](const SpreadsheetRange& range, bool ordered) {
+                const auto valid_axis = [&](std::uint32_t first, std::uint32_t last) {
+                    return (first > 0 && last > 0 && (!ordered || last >= first)) || (first == 0 && last == 0);
+                };
+                if (!valid_axis(range.first_row, range.last_row) || !valid_axis(range.first_column, range.last_column) ||
+                    (range.column_set && !set_ids.contains(range.column_set->canonical)))
+                    invalid_spreadsheet("Spreadsheet range requires valid endpoints and an existing ColumnSet");
+            };
+            for (const auto* collection : {&spreadsheet->merges, &spreadsheet->vertical_unmerges, &spreadsheet->horizontal_unmerges})
+                for (const auto& range : *collection) {
+                    validate_range(range, true);
+                    if ((!range.first_row && !range.first_column) || (range.first_row && range.column_set))
+                        invalid_spreadsheet("Spreadsheet merge requires at least one bounded axis and names a ColumnSet only for whole columns");
+                }
+            std::set<std::uint32_t> drawing_ids;
+            visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
+                if (drawing.id == 0 || !drawing_ids.insert(drawing.id).second ||
+                    !drawing.begin.row || !drawing.begin.column || !drawing.end.row || !drawing.end.column)
+                    invalid_spreadsheet("Spreadsheet Drawing requires a unique ID and one-based anchors");
+                if (drawing.text && drawing.value)
+                    invalid_spreadsheet("Spreadsheet Drawing can have one content value");
+                const metamodel::PropertyDescriptor text_descriptor{.value_codec = metamodel::ValueCodec::localized_text};
+                if (drawing.text && !property_value_matches(text_descriptor, *drawing.text))
+                    invalid_spreadsheet("Spreadsheet Drawing Text requires a localized string or plain text");
+                if (drawing.picture) require_picture(control.id, *drawing.picture);
+                if (drawing.kind != SpreadsheetDrawingKind::picture && (drawing.picture || drawing.picture_size != "Stretch"))
+                    invalid_spreadsheet("Spreadsheet Picture properties require a picture drawing");
+                if (std::ranges::find(metamodel::spreadsheet_picture_sizes, drawing.picture_size) ==
+                    std::end(metamodel::spreadsheet_picture_sizes))
+                    invalid_spreadsheet("Spreadsheet PictureSize is invalid");
+                if (drawing.kind != SpreadsheetDrawingKind::group && !drawing.drawings.empty())
+                    invalid_spreadsheet("Spreadsheet nested drawings require a group");
+                validate_format(drawing.format);
+            });
+            if (spreadsheet->last_drawing_id && std::ranges::any_of(spreadsheet->drawings, [&](const auto& drawing) {
+                return drawing.id > *spreadsheet->last_drawing_id;
+            })) invalid_spreadsheet("Spreadsheet lastAssignedId must cover its top-level drawing IDs");
+            std::set<std::string> named_items;
+            for (const auto& item : spreadsheet->named_items) {
+                if (item.name.empty() || !named_items.insert(item.name).second)
+                    invalid_spreadsheet("Spreadsheet named items require unique nonempty names");
+                if (const auto* range = std::get_if<SpreadsheetRange>(&item.target))
+                    validate_range(*range, false);
+                else if (!drawing_ids.contains(std::get<std::uint32_t>(item.target)))
+                    invalid_spreadsheet("Spreadsheet NamedDrawing references a missing drawing");
             }
             std::uint32_t previous_binding_row = 0;
             for (const auto& binding : spreadsheet->row_column_set_refs) {
@@ -5541,6 +5597,12 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
                 for (const auto& column : set.columns) if (has_picture(column.format.properties)) return;
             }
             for (const auto& cell : spreadsheet->cells) if (has_picture(cell.format.properties)) return;
+            bool drawing_has_picture = false;
+            visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
+                drawing_has_picture = drawing_has_picture || has_picture(drawing.format.properties) ||
+                    (drawing.picture && matches(*drawing.picture));
+            });
+            if (drawing_has_picture) return;
         }
         if (const auto* button = std::get_if<ButtonPayload>(&control.payload); button && menu_has_picture(menu_has_picture, button->buttons)) return;
         if (const auto* bar = std::get_if<CommandBarPayload>(&control.payload)) {

@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "oof/form_bin.hpp"
 #include "oof/model/metamodel.hpp"
 #include "oof/source/form_xml.hpp"
 #include "oof/source/metadata_xml.hpp"
@@ -1285,6 +1286,46 @@ void test_spreadsheet_serialization_version_xml() {
         "Версию оболочки SSF нельзя задавать другому контролу");
     expect(!source::parse_form_xml(xml_for(" serializationVersion=\"14\" serializationVersion=\"16\"")),
         "Повторенный атрибут версии должен отклоняться");
+}
+
+void test_spreadsheet_document_drawings_and_areas_round_trip() {
+    const std::string named = R"XML(<Form id="1" name="Form" ordinaryFormVersion="2.1"><ChildItems>
+        <SpreadsheetDocumentField id="2" name="Sheet"><Position/><Document>
+            <Drawings lastAssignedId="9"><Drawing id="4" kind="Group">
+                <Begin row="1" column="2" rowOffset="0" columnOffset="16"/>
+                <End row="3" column="4" rowOffset="32" columnOffset="48"/>
+                <Drawing id="5" kind="Text">
+                    <Begin row="1" column="1" rowOffset="0" columnOffset="0"/>
+                    <End row="2" column="2" rowOffset="24" columnOffset="48"/>
+                    <Format><Width>96</Width></Format><Text>Подпись</Text>
+                </Drawing>
+            </Drawing></Drawings>
+            <Merge firstRow="2" firstColumn="2" lastRow="3" lastColumn="4"/>
+            <NamedArea name="Row" firstRow="3" lastRow="7"/>
+            <NamedArea name="Whole"/>
+            <NamedDrawing name="Caption" drawingId="4"/>
+        </Document></SpreadsheetDocumentField>
+    </ChildItems></Form>)XML";
+    const auto parsed = source::parse_form_xml(named);
+    expect(parsed.ok(), "named spreadsheet drawing graph must parse");
+    const auto encoded = oof::save_form_bin(parsed.value());
+    expect(encoded.ok(), "named spreadsheet drawing graph must build without a source binary");
+    const auto decoded = oof::load_form_bin(encoded.value());
+    expect(decoded && decoded.value().reconstruction_complete(), "drawing graph must read back completely");
+    const auto& doc = std::get<model::SpreadsheetDocumentFieldPayload>(
+        decoded.value().find_control(model::ObjectId{2})->payload).document;
+    expect(doc.drawings.size() == 1 && doc.drawings.front().drawings.size() == 1 &&
+        doc.drawings.front().drawings.front().end.column_offset == 48,
+        "nested drawing and anchor offsets must be preserved");
+    expect(doc.merges.size() == 1 && doc.merges.front().last_column == 4 &&
+        doc.named_items.size() == 3 && doc.last_drawing_id == 9,
+        "merge, areas, named drawing and identity sequence must be preserved");
+    const auto exported = source::serialize_form_xml(decoded.value());
+    const auto expected = source::serialize_form_xml(parsed.value());
+    expect(exported && expected && exported.value() == expected.value(), "canonical Drawing XML must match after binary round trip");
+    auto dangling = named;
+    dangling.replace(dangling.find("drawingId=\"4\""), 13, "drawingId=\"6\"");
+    expect(!source::parse_form_xml(dangling), "a named item must link to an existing drawing");
 }
 
 void test_spreadsheet_document_cells_xml_round_trip() {
@@ -6078,6 +6119,7 @@ int main() {
         test_input_field_type_link_xml_contract();
         test_attribute_id_zero_xml_contract();
         test_spreadsheet_serialization_version_xml();
+        test_spreadsheet_document_drawings_and_areas_round_trip();
         test_spreadsheet_document_cells_xml_round_trip();
         test_spreadsheet_document_formats_xml_round_trip();
         test_spreadsheet_document_localized_text_xml_round_trip();

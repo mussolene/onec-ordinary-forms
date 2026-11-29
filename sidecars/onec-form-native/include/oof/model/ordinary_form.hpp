@@ -1387,6 +1387,45 @@ struct SpreadsheetDocumentFormat final {
     PropertySet properties;
     friend bool operator==(const SpreadsheetDocumentFormat&, const SpreadsheetDocumentFormat&) = default;
 };
+struct SpreadsheetRange final {
+    std::uint32_t first_row{};
+    std::uint32_t first_column{};
+    std::uint32_t last_row{};
+    std::uint32_t last_column{};
+    std::optional<UuidValue> column_set;
+};
+struct SpreadsheetDrawingAnchor final {
+    std::uint32_t row{};
+    std::uint32_t column{};
+    std::uint32_t row_offset{};
+    std::uint32_t column_offset{};
+};
+enum class SpreadsheetDrawingKind { line, rectangle, text, object, picture, ellipse, group };
+struct SpreadsheetDrawing final {
+    std::uint32_t id{};
+    SpreadsheetDrawingKind kind = SpreadsheetDrawingKind::line;
+    SpreadsheetDrawingAnchor begin;
+    SpreadsheetDrawingAnchor end;
+    SpreadsheetDocumentFormat format;
+    std::optional<PropertyValue> text;
+    std::optional<PropertyValue> value;
+    std::optional<std::string> detail_parameter;
+    std::optional<PictureRef> picture;
+    std::string picture_size = "Stretch";
+    bool auto_size = false;
+    std::vector<SpreadsheetDrawing> drawings;
+};
+template <class Drawings, class Visitor>
+void visit_spreadsheet_drawings(Drawings& drawings, const Visitor& visitor) {
+    for (auto& drawing : drawings) {
+        visitor(drawing);
+        visit_spreadsheet_drawings(drawing.drawings, visitor);
+    }
+}
+struct SpreadsheetNamedItem final {
+    std::string name;
+    std::variant<SpreadsheetRange, std::uint32_t> target;
+};
 struct SpreadsheetDocumentRow final {
     std::uint32_t index{};
     SpreadsheetDocumentFormat format;
@@ -1552,6 +1591,12 @@ struct SpreadsheetDocument final {
     std::vector<SpreadsheetDocumentRowColumnSetRef> row_column_set_refs;
     std::vector<std::int32_t> vertical_page_breaks;
     std::vector<SpreadsheetDocumentHorizontalPageBreak> horizontal_page_breaks;
+    std::vector<SpreadsheetDrawing> drawings;
+    std::optional<std::uint32_t> last_drawing_id;
+    std::vector<SpreadsheetRange> merges;
+    std::vector<SpreadsheetRange> vertical_unmerges;
+    std::vector<SpreadsheetRange> horizontal_unmerges;
+    std::vector<SpreadsheetNamedItem> named_items;
     SpreadsheetDocumentFormat default_format;
     SpreadsheetDocumentFormat default_column_format;
     std::optional<std::uint32_t> height;

@@ -1379,7 +1379,7 @@ void test_spreadsheet_document_schema(xmlNodePtr schema) {
     expect(schema_component(schema, "complexType", "SpreadsheetDocumentCellType") != nullptr,
         "named SpreadsheetDocument Cell type must exist");
     const auto cells = direct_children(sequence_for_type(schema, "SpreadsheetDocumentType"), "element");
-    expect(cells.size() == 10, "Spreadsheet Document must expose named sheet collections");
+    expect(cells.size() == 14, "Spreadsheet Document must expose named sheet collections");
     expect_element_shape(cells.at(0), "LanguageSettings", "SpreadsheetLanguageSettingsType", "0", "");
     expect_element_shape(cells.at(1), "DefaultFormat", "SpreadsheetDocumentFormatType", "0", "");
     expect_element_shape(cells.at(2), "DefaultColumnFormat", "SpreadsheetDocumentFormatType", "0", "");
@@ -1390,6 +1390,14 @@ void test_spreadsheet_document_schema(xmlNodePtr schema) {
     expect_element_shape(cells.at(7), "VerticalPageBreak", "SpreadsheetDocumentVerticalPageBreakType", "0", "unbounded");
     expect_element_shape(cells.at(8), "HorizontalPageBreak", "SpreadsheetDocumentHorizontalPageBreakType", "0", "unbounded");
     expect_element_shape(cells.at(9), "Cell", "SpreadsheetDocumentCellType", "0", "unbounded");
+    expect_element_shape(cells.at(10), "Drawings", "SpreadsheetDrawingsType", "0", "");
+    expect_element_shape(cells.at(11), "Merge", "SpreadsheetRangeType", "0", "unbounded");
+    expect_element_shape(cells.at(12), "VerticalUnmerge", "SpreadsheetRangeType", "0", "unbounded");
+    expect_element_shape(cells.at(13), "HorizontalUnmerge", "SpreadsheetRangeType", "0", "unbounded");
+    const auto named = direct_children(direct_child(sequence_for_type(schema, "SpreadsheetDocumentType"), "choice"), "element");
+    expect(named.size() == 2, "Spreadsheet Document must expose area and drawing naming");
+    expect_element_shape(named.at(0), "NamedArea", "SpreadsheetNamedAreaType", "", "");
+    expect_element_shape(named.at(1), "NamedDrawing", "SpreadsheetNamedDrawingType", "", "");
     const auto formats = direct_children(sequence_for_type(schema, "SpreadsheetDocumentFormatType"), "element");
     const auto properties = oof::model::metamodel::spreadsheet_format_properties();
     expect(formats.size() == properties.size(), "Spreadsheet format schema must enumerate exact descriptor properties");
@@ -1920,9 +1928,9 @@ void test_standard_menu_command_schema(xmlNodePtr schema) {
 
 void test_forbidden_vocabulary(const GeneratedSchemas& schemas) {
     std::string generated = lowercase(schemas.ordinary_form_xsd + schemas.ordinary_form_palette_xsd);
-    const std::string official = "spreadsheetdocumentdrawinglinetype";
-    for (auto position = generated.find(official); position != std::string::npos; position = generated.find(official, position + 1))
-        generated.replace(position, official.size(), "spreadsheetdocumentlinetype");
+    // Drawing is the public Moxel object. Its spelling contains "raw".
+    for (auto position = generated.find("drawing"); position != std::string::npos; position = generated.find("drawing", position + 1))
+        generated.replace(position, std::string_view("drawing").size(), "shape");
     constexpr std::array forbidden{
         "objectmodel",
         "liststream",
