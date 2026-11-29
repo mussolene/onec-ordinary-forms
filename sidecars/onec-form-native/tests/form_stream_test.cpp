@@ -6840,6 +6840,50 @@ void test_command_bar_standard_menu_action_round_trip_and_guards() {
         "one menu item cannot carry both a handler Action and a StandardAction");
 }
 
+void test_standard_actions_share_a_named_submenu() {
+    const std::string xml = R"XML(
+<Form id="1" name="StandardSubmenu" ordinaryFormVersion="2.1">
+  <ContextMenu controlId="5"><Button name="Parent"/><Button name="Child"/></ContextMenu>
+  <ChildItems>
+    <CommandBar id="5" name="Menu">
+      <Position/>
+      <Buttons>
+        <CommandBarButton name="Close" type="Action">
+          <StandardAction command="Close" context="Submenu" commandBarId="5" source="Form">
+            <Button name="Parent"/><Button name="Child"/>
+          </StandardAction>
+        </CommandBarButton>
+        <CommandBarButton name="Help" type="Action">
+          <StandardAction command="Help" context="Submenu" commandBarId="5" source="AllSources">
+            <Button name="Parent"/><Button name="Child"/>
+          </StandardAction>
+        </CommandBarButton>
+        <CommandBarButton name="Parent" type="Submenu">
+          <Buttons><CommandBarButton name="Child" type="Submenu"/></Buttons>
+        </CommandBarButton>
+      </Buttons>
+    </CommandBar>
+  </ChildItems>
+</Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "read submenu references" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "write submenu references" : encoded.diagnostics().front().message);
+    const auto decoded = form_stream::decode_document(encoded.value(), "StandardSubmenu");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(),
+        "commands sharing a submenu must reconstruct completely");
+    const auto before = source::serialize_form_xml(parsed.value());
+    const auto after = source::serialize_form_xml(decoded.value());
+    expect(before.ok() && after.ok() && before.value() == after.value(),
+        "standard actions and ContextMenu must preserve the same nested target after a new build");
+
+    auto invalid = xml;
+    const auto start = invalid.find("<StandardAction");
+    const auto child = invalid.find("name=\"Child\"", start);
+    invalid.replace(child, std::string_view("name=\"Child\"").size(), "name=\"Missing\"");
+    expect(!source::parse_form_xml(invalid), "StandardAction must reject a dangling submenu path");
+}
+
 void test_standard_menu_action_default_context_and_control_source() {
     const auto make_xml = [](std::string_view context, std::string_view source_name) {
         return std::string("<Form id=\"1\" name=\"StandardDefault\" ordinaryFormVersion=\"2.1\"><ChildItems>") +
@@ -28843,6 +28887,7 @@ int main() {
         test_command_bar_named_action_source_references();
         test_button_form_action_source_batch();
         test_command_bar_standard_menu_action_round_trip_and_guards();
+        test_standard_actions_share_a_named_submenu();
         test_standard_menu_action_default_context_and_control_source();
         test_save_restore_standard_actions_batch_aliases_and_guards();
         test_command_bar_legacy8_and_base10_batch();

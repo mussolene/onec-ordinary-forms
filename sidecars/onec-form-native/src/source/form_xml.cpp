@@ -214,6 +214,25 @@ std::string required_attribute(
     return std::move(*value);
 }
 
+std::vector<std::string> parse_submenu_path(
+    xmlNodePtr node, std::string_view property, std::string_view object_id) {
+    if (!trim_ascii(node_text(node)).empty())
+        fail("OOF2003", node, std::string(object_id), std::string(property),
+            "Button elements only", "text", "Submenu path has unexpected content");
+    std::vector<std::string> path;
+    for (auto* child : element_children(node)) {
+        if (node_name(child) != "Button" || !element_children(child).empty() ||
+            !trim_ascii(node_text(child)).empty() || !child->properties || child->properties->next)
+            fail("OOF2003", child, std::string(object_id), std::string(property),
+                "empty Button with name", node_name(child), "Invalid submenu path");
+        auto name = required_attribute(child, "name", object_id);
+        if (name.empty()) fail("OOF2003", child, std::string(object_id), std::string(property),
+            "non-empty button name", "empty", "Submenu path is empty");
+        path.push_back(std::move(name));
+    }
+    return path;
+}
+
 template <typename Integer>
 Integer parse_integer(
     std::string_view text,
@@ -1511,32 +1530,14 @@ model::PropertyValue parse_property_value(
         }
         case mm::ValueCodec::context_menu_reference: {
             const auto control_id = optional_attribute(node, "controlId");
-            const auto children = element_children(node);
-            if (!children.empty() && !control_id)
+            auto path = parse_submenu_path(node, property, object_id);
+            if (!path.empty() && !control_id)
                 fail("OOF2003", node, std::string(object_id), property,
                     "controlId for a button path", "missing", "ContextMenu button path needs an owner");
-            for (xmlNodePtr child = node->children; child != nullptr; child = child->next) {
-                if (child->type == XML_COMMENT_NODE || child->type == XML_PI_NODE || child->type == XML_ELEMENT_NODE) continue;
-                if ((child->type == XML_TEXT_NODE || child->type == XML_CDATA_SECTION_NODE) &&
-                    child->content != nullptr && trim_ascii(reinterpret_cast<const char*>(child->content)).empty()) continue;
-                fail("OOF2003", child, std::string(object_id), property,
-                    "Button elements only", "text or unsupported content", "ContextMenu has unexpected content");
-            }
             if (!control_id) return model::UndefinedValue{};
             const model::ControlRef owner{parse_object_id(*control_id, node, property, object_id)};
-            if (children.empty()) return owner;
-            model::CommandBarButtonRef reference{owner, {}};
-            for (auto* child : children) {
-                if (node_name(child) != "Button" || !element_children(child).empty() ||
-                    !trim_ascii(node_text(child)).empty())
-                    fail("OOF2003", child, std::string(object_id), property,
-                        "empty Button with name", node_name(child), "Invalid ContextMenu button path");
-                auto name = required_attribute(child, "name", object_id);
-                if (name.empty()) fail("OOF2003", child, std::string(object_id), property,
-                    "non-empty button name", "empty", "ContextMenu button path is empty");
-                reference.path.push_back(std::move(name));
-            }
-            return reference;
+            if (path.empty()) return owner;
+            return model::CommandBarButtonRef{owner, std::move(path)};
         }
         case mm::ValueCodec::action_source_reference: {
             const auto form_id = optional_attribute(node, "formId");
@@ -2019,14 +2020,26 @@ private:
         action.command = descriptor->kind;
         const auto context = required_attribute(child, "context", owner);
         const auto command_bar_id = optional_attribute(child, "commandBarId");
-        if (context == "CommandBar") {
+        auto submenu_path = parse_submenu_path(child, "StandardAction", owner);
+        if (context == "Submenu") {
+            if (submenu_path.empty())
+                fail("OOF2003", child, std::string(owner), "context",
+                    "named submenu path", "empty", "StandardAction Submenu context requires a path");
+            action.context = model::StandardMenuActionContext::submenu;
+            action.submenu = model::CommandBarButtonRef{
+                model::ControlRef{parse_object_id(required_attribute(child, "commandBarId", owner), child, "commandBarId", owner)},
+                std::move(submenu_path)};
+        } else if (!submenu_path.empty()) {
+            fail("OOF2003", child, std::string(owner), "context",
+                "Submenu with a named path", context, "StandardAction button path requires Submenu context");
+        } else if (context == "CommandBar") {
             action.context = model::StandardMenuActionContext::command_bar;
             action.command_bar = model::ControlRef{parse_object_id(required_attribute(child, "commandBarId", owner), child, "commandBarId", owner)};
         } else if (context == "Default" || context == "Form") {
             action.context = context == "Form" ? model::StandardMenuActionContext::form : model::StandardMenuActionContext::default_context;
             if (command_bar_id)
                 fail("OOF2003", child, std::string(owner), "commandBarId", "absent for Default context", *command_bar_id, "Default context cannot have commandBarId");
-        } else fail("OOF2003", child, std::string(owner), "context", "Default or CommandBar", context, "Unknown standard menu action context");
+        } else fail("OOF2003", child, std::string(owner), "context", "Default, CommandBar, Form, or Submenu", context, "Unknown standard menu action context");
         const auto source = required_attribute(child, "source", owner);
         const auto source_control_id = optional_attribute(child, "sourceControlId");
         if (source == "Form") action.source = model::StandardMenuActionSource::form;
@@ -5004,16 +5017,23 @@ private:
             action.source == model::StandardMenuActionSource::control ? "Control" : nullptr;
         const char* context = action.context == model::StandardMenuActionContext::default_context ? "Default" :
             action.context == model::StandardMenuActionContext::command_bar ? "CommandBar" :
+            action.context == model::StandardMenuActionContext::submenu ? "Submenu" :
             action.context == model::StandardMenuActionContext::form ? "Form" : nullptr;
         if (command == nullptr || source == nullptr || context == nullptr)
             throw std::invalid_argument("Unknown StandardAction command, context, or source");
         XmlAttributes attributes{{"command", command}, {"context", context}};
         if (action.context == model::StandardMenuActionContext::command_bar)
             attributes.emplace_back("commandBarId", object_id_text(action.command_bar.id()));
+        else if (action.submenu)
+            attributes.emplace_back("commandBarId", object_id_text(action.submenu->owner.id()));
         attributes.emplace_back("source", source);
         if (action.source == model::StandardMenuActionSource::control)
             attributes.emplace_back("sourceControlId", object_id_text(action.source_control.id()));
-        writer_.empty("StandardAction", attributes);
+        if (action.submenu) {
+            writer_.open("StandardAction", attributes);
+            for (const auto& name : action.submenu->path) writer_.empty("Button", {{"name", name}});
+            writer_.close("StandardAction");
+        } else writer_.empty("StandardAction", attributes);
     }
 
     void write_events(
