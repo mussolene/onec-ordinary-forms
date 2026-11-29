@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <link.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -565,6 +566,24 @@ static void *native_control_interface(void *context,void **module_base){
     *module_base=frame.dli_fbase;
     return common;
 }
+static void native_initialize_input_editor(void *context){
+    void *frame_base=NULL;
+    void *common=native_control_interface(context,&frame_base);
+    void **control_table=*(void ***)common;
+    if ((char *)control_table[0]-(char *)frame_base!=0x35eddd0 ||
+        (intptr_t)control_table[-2]!=-0x118) native_failure();
+    char *control=(char *)common+(intptr_t)control_table[-2];
+    void *editor=*(void **)(control+0x1c0);
+    if (!editor) native_failure();
+    void *query=(*(void ***)editor)[0];
+    Dl_info richui={0};
+    if (!dladdr(query,&richui) || !richui.dli_fbase || !richui.dli_fname ||
+        !strstr(richui.dli_fname,"/richui.so") ||
+        (char *)query-(char *)richui.dli_fbase!=0x53a710) native_failure();
+    void *activate=(char *)richui.dli_fbase+0x51d190;
+    native_trace_function("InputField.ActivateEditors",activate);
+    ((void(*)(void *))activate)(editor);
+}
 static void *native_position_control(void *context,long rect[4],void **module_base){
     void *common=native_control_interface(context,module_base);
     char *frame=*module_base;
@@ -879,6 +898,7 @@ static void build_native_xml(void *self,int edit,NativePagePlacements *layout){
         if(position_control){
             ((void(*)(void*,const long*))((char*)position_module+0x2dd7530))(position_control,rect);
         }
+        if(edit&&native_text_equal(typ,u"TextBox"))native_initialize_input_editor(target);
         if (page_record) {
             if (page_dimensions!=63) native_failure();
             void *page_panel;
@@ -1019,6 +1039,28 @@ static void position_native_default_page(void *form, char *frame) {
 }
 
 static int standalone_completed=0;
+static void native_supply_core_types(void *form,char *frame){
+    static const Guid type_provider_iid={
+        0x936effde,0x1f59,0x4498,{0x81,0x6f,0x8d,0x49,0x5e,0x20,0x58,0x38}
+    };
+    void *richui=dlopen("richui.so",RTLD_NOW|RTLD_NOLOAD);
+    if(!richui)native_failure();
+    struct link_map *map=NULL;
+    const int lookup=dlinfo(richui,RTLD_DI_LINKMAP,&map);
+    uintptr_t base=lookup==0&&map?map->l_addr:0;
+    dlclose(richui);
+    if(!base)native_failure();
+    void *provider=NULL;
+    void *create=(void *)(base+0x4b9a20);
+    native_trace_function("CoreTypesInfoProviderUI.Create",create);
+    if(((uintptr_t(*)(void *,const Guid *,void **))create)(NULL,&type_provider_iid,&provider)||!provider)
+        native_failure();
+    // Форма передает этот контекст контролам при их добавлении.
+    void *set_context=frame+0x286a530;
+    native_trace_function("CustomForm.SetContext",set_context);
+    ((void(*)(void *,void *,const Guid *))set_context)(form,provider,&type_provider_iid);
+    ((release_fn)(*(void ***)provider)[2])(provider);
+}
 static void standalone_action(void *unused){
     (void)unused;
     if(!getenv("OOF_NATIVE_OUTPUT"))return;
@@ -1044,6 +1086,7 @@ static void standalone_action(void *unused){
         native_failure();
     }
     fprintf(stderr,"OOF_STANDALONE initialized=%u\n",ok);
+    native_supply_core_types(root,(char *)module.dli_fbase);
     NativePagePlacements layout={0};
     build_native_xml(fresh,1,&layout);
     if (!layout.explicit_root_pages) position_native_default_page(root, (char *)module.dli_fbase);
