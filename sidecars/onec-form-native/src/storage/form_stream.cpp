@@ -1591,6 +1591,8 @@ struct RecordLayout {
 
 constexpr std::array common_base_layouts{
     RecordLayout{"10", 13},
+    RecordLayout{"13", 15},
+    RecordLayout{"15", 17},
     RecordLayout{"16", 18},
     RecordLayout{"19", 21},
 };
@@ -1629,7 +1631,7 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
     const bool current_version = version == "19";
     const auto layout = std::ranges::find(common_base_layouts, version, &RecordLayout::version);
     if (layout == common_base_layouts.end())
-        fail("OOF1106", child_path(path, 0), "supported common-base version 10, 16, or 19", version,
+        fail("OOF1106", child_path(path, 0), "supported common-base version 10, 13, 15, 16, or 19", version,
             "Common-base version is unsupported");
     require_arity(base, layout->arity, path);
     constexpr std::array state_slots{16U, 17U, 18U, 19U};
@@ -3321,6 +3323,7 @@ DecodedOwnerPages decode_owner_pages(
     const bool owner_version18 = owner_version_is_raw && normalized.items[1].atom == "18";
     const bool owner_version20 = owner_version_is_raw && normalized.items[1].atom == "20";
     const bool owner_version21 = owner_version_is_raw && normalized.items[1].atom == "21";
+    const bool owner_version25 = owner_version_is_raw && normalized.items[1].atom == "25";
     const bool owner_version26 = owner_version_is_raw && normalized.items[1].atom == "26";
     const bool proven_root_owner18_layout = !panel &&
         ((layout.outer_format == OuterFormat::v23 && layout.root_arity == 18 &&
@@ -3331,8 +3334,8 @@ DecodedOwnerPages decode_owner_pages(
         fail("OOF1114", child_path(path, 1), "root owner18/16 with one Page in a proven layout",
             std::to_string(normalized.items.size()), "Поколение корневой панели 18 не соответствует доказанной структуре");
     const bool legacy_root_owner18 = owner_version18 && proven_root_owner18_layout;
-    if (outer27_legacy_tuple && !owner_version20 && !owner_version21 && !owner_version26)
-        fail("OOF1114", child_path(child_path(path, 1), 1), "root owner version 20, 21, or 26 for the proven outer27 tuple",
+    if (outer27_legacy_tuple && !owner_version20 && !owner_version21 && !owner_version25 && !owner_version26)
+        fail("OOF1114", child_path(child_path(path, 1), 1), "root owner version 20, 21, 25, or 26 for the proven outer27 tuple",
             owner_version_is_raw ? normalized.items[1].atom : "non-raw owner version",
             "Root owner version is unsupported for the outer27 legacy layout");
     if (outer27_legacy_tuple && ((owner_version20 && normalized.items.size() != 18) ||
@@ -3413,6 +3416,12 @@ DecodedOwnerPages decode_owner_pages(
             require_exact(normalized.items[18], expected.items[1].items[18],
                 child_path(child_path(path, 1), 18), "Legacy root owner field is unsupported");
     }
+    if (!panel && owner_version25) {
+        require_arity(normalized, expected.items[1].items.size() - 1, child_path(path, 1));
+        // Load reads the final field from generation 26 onwards. Older records retain its constructor value.
+        normalized.items.push_back(expected.items[1].items.back());
+        normalized.items[1] = expected.items[1].items[1];
+    }
     require_arity(normalized, expected.items[1].items.size(), child_path(path, 1));
     std::vector<std::uint32_t> default_controls;
     const auto focus_start = 11 + boundary_page_count * 4;
@@ -3458,6 +3467,16 @@ DecodedOwnerPages decode_owner_pages(
         decoded_panel.properties.set_explicit(model::PropertyId::from_name("UseOnlyVisibleArea"), false);
     const auto picture_path = child_path(child_path(path, 1), incoming_end);
     auto& picture_wrapper = normalized.items[2];
+    if (!panel) {
+        const auto generation = picture_style_version(picture_wrapper);
+        if (generation == 4 || generation == 7) {
+            auto default_style = canonical_style_record(generation);
+            default_style.items[1] = expected.items[1].items[2].items[1];
+            require_exact(normalize_empty_picture_style(picture_wrapper), default_style, picture_path,
+                "Legacy root owner style contains unsupported settings");
+            picture_wrapper = expected.items[1].items[2];
+        }
+    }
     if (picture_wrapper.is_list && picture_wrapper.items.size() == 9) {
         if (panel) require_raw_constant(picture_wrapper.items[0], "8", child_path(picture_path, 0));
         const bool version8 = !picture_wrapper.items[0].is_list &&
@@ -15310,8 +15329,10 @@ Result<StorageLayout> probe_layout(
                 form_version == 16 && style_version == 3 && style_arity == 3) ||
             (outer_format == OuterFormat::v27 && expected_root_arity == 20 &&
                 form_version == 16 && style_version == 3 && style_arity == 3) ||
+            (outer_format == OuterFormat::v27 && style_version == 4 && style_arity == 5) ||
             (outer_format == OuterFormat::v27 && expected_root_arity == 20 &&
-                form_version == 18 && style_version == 8 && style_arity == 9) ||
+                form_version == 18 && ((style_version == 7 && style_arity == 8) ||
+                    (style_version == 8 && style_arity == 9))) ||
             (outer_format == OuterFormat::v27 && expected_root_arity == 20 &&
                 form_version == 18 && style_version == 10 && style_arity == 11);
         if (!known_tuple) {

@@ -25502,6 +25502,53 @@ void test_supported_legacy_root_layout_decoding() {
         "outer marker 23 with root arity 20 must be rejected");
 }
 
+void test_mixed_root_record_generations() {
+    const auto modern = platform_empty_document_payload();
+    const auto baseline = form_stream::decode_document(modern, "MixedGenerations");
+    expect(baseline.ok(), "mixed-generation control fixture must decode with the current layout");
+    const auto canonical_xml = source::serialize_form_xml(baseline.value());
+    expect(canonical_xml.ok(), "mixed-generation control fixture must have named XML");
+
+    struct Generations { std::size_t form; std::size_t caption_style; std::size_t owner_style; std::size_t base; };
+    for (const auto generations : {Generations{16, 4, 4, 13}, Generations{18, 4, 4, 13},
+             Generations{18, 7, 7, 15}, Generations{18, 10, 4, 13}, Generations{18, 4, 10, 19}}) {
+        auto mixed = modern;
+        auto& form = mixed.items[1].items;
+        if (generations.form == 16) {
+            form[0] = list_stream::ListValue::raw_atom("16");
+            form.resize(11);
+        }
+        auto& owner = form[2].items[1].items[1].items;
+        owner[1] = list_stream::ListValue::raw_atom("25");
+        owner.pop_back();
+        owner[0].items[0] = list_stream::ListValue::raw_atom(std::to_string(generations.base));
+        owner[0].items.resize(generations.base + 2);
+        for (const auto& [style, version] : {std::pair{&mixed.items[13], generations.caption_style},
+                 std::pair{&owner[8], generations.owner_style}}) {
+            style->items[0] = list_stream::ListValue::raw_atom(std::to_string(version));
+            style->items.resize(version + 1);
+        }
+
+        const auto decoded = form_stream::decode_document(mixed, "MixedGenerations");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(),
+            "form, caption style, page owner and common base generations must be read independently");
+        const auto xml = source::serialize_form_xml(decoded.value());
+        expect(xml.ok() && xml.value() == canonical_xml.value(),
+            "default fields of older root records must produce the same named XML");
+        const auto fresh = source::parse_form_xml(xml.value());
+        expect(fresh.ok(), "mixed-generation named XML must read without its source stream");
+        const auto rebuilt = form_stream::encode_document(fresh.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(modern),
+            "mixed-generation named XML must rebuild through the current writer");
+
+        if (generations.owner_style == 4 || generations.owner_style == 7) {
+            owner[8].items[1] = list_stream::ListValue::raw_atom("4");
+            expect_failure(form_stream::decode_document(mixed, "MixedGenerations"), "OOF1114", "$/1/2/1/1/8",
+                "legacy owner picture settings without a named property must be reported");
+        }
+    }
+}
+
 void test_legacy_root_named_navigation_properties() {
     for (const bool auto_tab : {false, true}) {
         for (const bool default_control : {false, true}) {
@@ -29305,6 +29352,7 @@ int main() {
         test_chart_gauge_bands_roundtrip_and_native_caches();
         test_chart_empty_render_cache_normalization_and_guards();
         test_supported_legacy_root_layout_decoding();
+        test_mixed_root_record_generations();
         test_legacy_root_named_navigation_properties();
         test_legacy_root_owner20_decoding();
         test_legacy_root_owner18_and_boundary1_decoding();
