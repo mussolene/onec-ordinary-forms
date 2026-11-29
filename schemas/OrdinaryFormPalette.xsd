@@ -64,10 +64,10 @@
             <Event name="OnClose" apiName="OnClose" russianName="ПриЗакрытии"/>
             <Event name="OnOpen" apiName="OnOpen" russianName="ПриОткрытии"/>
             <Event name="OnReopen" apiName="OnReopen" russianName="ПриПовторномОткрытии"/>
-            <Event name="BeforeWrite" apiName="BeforeWrite" russianName="ПередЗаписью" formExtensions="CatalogItemFormExtension DocumentFormExtension"/>
-            <Event name="OnWrite" apiName="OnWrite" russianName="ПриЗаписи" formExtensions="CatalogItemFormExtension DocumentFormExtension"/>
-            <Event name="AfterWrite" apiName="AfterWrite" russianName="ПослеЗаписи" formExtensions="CatalogItemFormExtension DocumentFormExtension"/>
-            <Event name="OnDataChange" apiName="OnDataChange" russianName="ПриИзмененииДанных" formExtensions="CatalogItemFormExtension DocumentFormExtension"/>
+            <Event name="BeforeWrite" apiName="BeforeWrite" russianName="ПередЗаписью" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension"/>
+            <Event name="OnWrite" apiName="OnWrite" russianName="ПриЗаписи" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension"/>
+            <Event name="AfterWrite" apiName="AfterWrite" russianName="ПослеЗаписи" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension"/>
+            <Event name="OnDataChange" apiName="OnDataChange" russianName="ПриИзмененииДанных" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension"/>
             <Event name="BeforeSaveValues" apiName="BeforeSaveValues" russianName="ПередСохранениемЗначений" formExtensions="DataProcessorFormExtension ReportFormExtension"/>
             <Event name="AfterRestoreValues" apiName="AfterRestoreValues" russianName="ПослеВосстановленияЗначений" formExtensions="DataProcessorFormExtension ReportFormExtension"/>
           </Events>
@@ -84,6 +84,10 @@
           <Property name="UsePostingMode" apiName="UsePostingMode" russianName="ИспользоватьРежимПроведения" russianType="ИспользованиеРежимаПроведения" formExtension="DocumentFormExtension" valueCodec="enumeration"/>
           <Property name="AutoTime" apiName="AutoTime" russianName="АвтоВремя" russianType="РежимАвтоВремя" formExtension="DocumentFormExtension" valueCodec="enumeration"/>
           <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" formExtension="DocumentFormExtension" valueCodec="enumeration"/>
+          <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" formExtension="BusinessProcessFormExtension" valueCodec="enumeration"/>
+          <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" formExtension="TaskFormExtension" valueCodec="enumeration"/>
+          <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" formExtension="CharacteristicTypeItemFormExtension" valueCodec="enumeration"/>
+          <Property name="UseForFoldersAndItems" apiName="UseForFoldersAndItems" russianName="ИспользованиеДляГруппИЭлементов" russianType="ИспользованиеГруппИЭлементов" formExtension="CharacteristicTypeItemFormExtension" valueCodec="enumeration"/>
         </SharedProperties>
         <SharedProperties surface="controlExtension">
           <Property name="AutoContextMenu" apiName="AutoContextMenu" russianName="АвтоКонтекстноеМеню" russianType="Булево" valueCodec="boolean"/>
@@ -126,6 +130,16 @@
         <NamedConcept name="AccumulationRegisterRecordListFormExtension" russianName="Расширение формы списка записей регистра накопления"/>
         <NamedConcept name="CharacteristicTypeListFormExtension" russianName="Расширение формы списка видов характеристик"/>
         <NamedConcept name="EnumerationListFormExtension" russianName="Расширение формы списка перечисления"/>
+        <NamedConcept name="ExchangePlanNodeFormExtension" russianName="Расширение формы узла"/>
+        <NamedConcept name="ExchangePlanListFormExtension" russianName="Расширение формы списка узлов"/>
+        <NamedConcept name="BusinessProcessFormExtension" russianName="Расширение формы объекта бизнес-процесс"/>
+        <NamedConcept name="BusinessProcessListFormExtension" russianName="Расширение формы списка бизнес-процессов"/>
+        <NamedConcept name="TaskFormExtension" russianName="Расширение формы задачи"/>
+        <NamedConcept name="TaskListFormExtension" russianName="Расширение формы списка задач"/>
+        <NamedConcept name="InformationRegisterRecordFormExtension" russianName="Расширение формы записи регистра сведений"/>
+        <NamedConcept name="InformationRegisterRecordSetFormExtension" russianName="Расширение формы набора записей регистра сведений"/>
+        <NamedConcept name="CharacteristicTypeItemFormExtension" russianName="Расширение формы элемента вида характеристик"/>
+        <NamedConcept name="FilterCriterionListFormExtension" russianName="Расширение формы списка критерия отбора"/>
         <NamedConcept name="CatalogInputFieldExtension" russianName="Расширение поля ввода справочника"><Properties>
           <Property name="QuickChoice" apiName="QuickChoice" russianName="БыстрыйВыбор" russianType="Булево" valueCodec="boolean"/>
           <Property name="ChoiceFoldersAndItems" apiName="ChoiceFoldersAndItems" russianName="ВыборГруппИЭлементов" russianType="ИспользованиеГруппИЭлементов" valueCodec="enumeration"/>

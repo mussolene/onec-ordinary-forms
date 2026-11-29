@@ -14888,10 +14888,7 @@ void validate_form_extension_context(const model::OrdinaryFormDocument& document
     if (document.form().extension) {
         const auto extension_descriptor = std::ranges::find(model::metamodel::form_extensions,
             *document.form().extension, &model::metamodel::FormExtensionDescriptor::kind);
-        if (extension_descriptor == model::metamodel::form_extensions.end() ||
-            (*document.form().extension != model::FormExtensionKind::catalog_item &&
-             *document.form().extension != model::FormExtensionKind::document &&
-             extension_descriptor->storage != model::metamodel::FormExtensionStorageKind::empty))
+        if (extension_descriptor == model::metamodel::form_extensions.end())
             fail("OOF1122", std::string(path), "declared ordinary-form extension", "unknown extension kind",
                 "Form extension kind is unsupported by the storage codec");
     }
@@ -15581,11 +15578,12 @@ Result<model::OrdinaryFormDocument> decode_document(
                         model::ControlRef{model::ObjectId{result}});
             }
             form_extension = descriptor.kind;
-        } else if (extension_guid == model::metamodel::catalog_item_form_extension.guid ||
-                   extension_guid == model::metamodel::document_form_extension.guid) {
-            const bool document_extension = extension_guid == model::metamodel::document_form_extension.guid;
-            const auto& descriptor = document_extension ? model::metamodel::document_form_extension
-                : model::metamodel::catalog_item_form_extension;
+        } else if (extension_descriptor != model::metamodel::form_extensions.end()) {
+            const auto& descriptor = *extension_descriptor;
+            using StorageKind = model::metamodel::FormExtensionStorageKind;
+            const bool document_extension = descriptor.kind == model::FormExtensionKind::document;
+            const bool hierarchical = descriptor.storage == StorageKind::hierarchical_item;
+            const bool numbered = descriptor.storage == StorageKind::events_and_autonumeration;
             require_arity(extension, 3, "$/3");
             require_raw_constant(extension.items[0], descriptor.guid, "$/3/0");
             require_raw_constant(extension.items[1], "1", "$/3/1");
@@ -15599,9 +15597,12 @@ Result<model::OrdinaryFormDocument> decode_document(
                     fail("OOF1114", "$/3/2/0", "DocumentFormExtension version 0 through 4", std::to_string(version),
                         "DocumentFormExtension settings version is unsupported");
                 require_arity(settings, static_cast<std::size_t>(version) + 2, "$/3/2");
-            } else {
+            } else if (hierarchical) {
                 require_arity(settings, 4, "$/3/2");
                 require_raw_constant(settings.items[0], "2", "$/3/2/0");
+            } else {
+                require_arity(settings, numbered ? 3 : 2, "$/3/2");
+                require_raw_constant(settings.items[0], "1", "$/3/2/0");
             }
             const auto read_ordinal = [](const LV& value, const model::metamodel::PropertyDescriptor& property,
                 std::string_view property_path) {
@@ -15630,10 +15631,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (version >= 2) read_enumeration(3, "UsePostingMode");
                 if (version >= 3) read_enumeration(4, "AutoTime");
                 if (version >= 4) read_enumeration(5, "Autonumeration");
-            } else {
+            } else if (hierarchical) {
                 read_enumeration(1, "UseForFoldersAndItems");
                 extension_named_events = decode_form_events(settings.items[2], "$/3/2/2", descriptor.kind);
                 read_enumeration(3, "Autonumeration");
+            } else {
+                extension_named_events = decode_form_events(settings.items[1], "$/3/2/1", descriptor.kind);
+                if (numbered) read_enumeration(2, "Autonumeration");
             }
             form_extension = descriptor.kind;
         } else {
@@ -17085,17 +17089,20 @@ Result<list_stream::ListValue> encode_document(
                             "AutoTime", "$/DocumentFormExtension/AutoTime"))),
                         raw(std::to_string(form_extension_ordinal(kind, document.form().extension_properties,
                             "Autonumeration", "$/DocumentFormExtension/Autonumeration")))})});
-            } else if (*document.form().extension == model::FormExtensionKind::catalog_item) {
-                const auto use_for_folders = form_extension_ordinal(model::FormExtensionKind::catalog_item,
-                    document.form().extension_properties,
-                    "UseForFoldersAndItems", "$/CatalogItemFormExtension/UseForFoldersAndItems");
-                const auto autonumeration = form_extension_ordinal(model::FormExtensionKind::catalog_item,
-                    document.form().extension_properties,
-                    "Autonumeration", "$/CatalogItemFormExtension/Autonumeration");
-                const auto& descriptor = model::metamodel::catalog_item_form_extension;
-                encoded_extension = list({raw(std::string(descriptor.guid)), raw("1"),
-                    list({raw("2"), raw(std::to_string(use_for_folders)), encode_form_events(document, descriptor.kind),
-                        raw(std::to_string(autonumeration))})});
+            } else if (extension_descriptor != model::metamodel::form_extensions.end()) {
+                using StorageKind = model::metamodel::FormExtensionStorageKind;
+                const auto& descriptor = *extension_descriptor;
+                const bool hierarchical = descriptor.storage == StorageKind::hierarchical_item;
+                const auto ordinal = [&](std::string_view name) {
+                    return raw(std::to_string(form_extension_ordinal(descriptor.kind, document.form().extension_properties,
+                        name, "$/" + std::string(descriptor.xml_name) + "/" + std::string(name))));
+                };
+                std::vector<LV> settings{raw(hierarchical ? "2" : "1")};
+                if (hierarchical) settings.push_back(ordinal("UseForFoldersAndItems"));
+                settings.push_back(encode_form_events(document, descriptor.kind));
+                if (hierarchical || descriptor.storage == StorageKind::events_and_autonumeration)
+                    settings.push_back(ordinal("Autonumeration"));
+                encoded_extension = list({raw(std::string(descriptor.guid)), raw("1"), list(std::move(settings))});
             } else {
                 fail("OOF1122", "$/3", "declared form extension kind", "unknown extension kind",
                     "Form extension kind is unsupported by the storage writer");

@@ -1529,6 +1529,16 @@ enum class FormExtensionKind : std::uint8_t {
     accumulation_register_record_list,
     characteristic_type_list,
     enumeration_list,
+    exchange_plan_node,
+    exchange_plan_list,
+    business_process,
+    business_process_list,
+    task,
+    task_list,
+    information_register_record,
+    information_register_record_set,
+    characteristic_item,
+    filter_criterion_list,
 };
 
 inline constexpr std::size_t max_saved_value_bindings = 100000;

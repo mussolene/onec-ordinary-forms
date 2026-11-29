@@ -201,7 +201,9 @@ struct ControlDescriptor {
     ChildPolicy child_policy = ChildPolicy::forbidden;
 };
 
-enum class FormExtensionStorageKind : std::uint8_t { custom_settings, empty };
+enum class FormExtensionStorageKind : std::uint8_t {
+    custom_settings, empty, events, events_and_autonumeration, hierarchical_item,
+};
 
 struct FormExtensionDescriptor {
     FormExtensionKind kind;
@@ -223,6 +225,7 @@ inline constexpr FormExtensionDescriptor catalog_item_form_extension{
     "c5251418-7f99-4a2f-ba62-7f3c9e7bf914",
     "CatalogItemFormExtension",
     u8"Расширение формы элемента справочника",
+    FormExtensionStorageKind::hierarchical_item,
 };
 
 inline constexpr FormExtensionDescriptor catalog_list_form_extension{
@@ -293,6 +296,36 @@ inline constexpr std::array form_extensions{
     document_list_form_extension, information_register_record_list_form_extension,
     document_form_extension, accumulation_register_record_list_form_extension,
     characteristic_type_list_form_extension, enumeration_list_form_extension,
+    FormExtensionDescriptor{FormExtensionKind::exchange_plan_node,
+        "6c60ed71-a196-4b2e-9344-7e346610f97d", "ExchangePlanNodeFormExtension",
+        u8"Расширение формы узла", FormExtensionStorageKind::events},
+    FormExtensionDescriptor{FormExtensionKind::exchange_plan_list,
+        "3cf35b50-98f7-4d87-be9a-7dd3d78da3b4", "ExchangePlanListFormExtension",
+        u8"Расширение формы списка узлов", FormExtensionStorageKind::empty},
+    FormExtensionDescriptor{FormExtensionKind::business_process,
+        "35d891ce-14b8-4780-be70-7d0b8da797b7", "BusinessProcessFormExtension",
+        u8"Расширение формы объекта бизнес-процесс", FormExtensionStorageKind::events_and_autonumeration},
+    FormExtensionDescriptor{FormExtensionKind::business_process_list,
+        "137e64ae-a76f-44de-bcc7-c6386c694768", "BusinessProcessListFormExtension",
+        u8"Расширение формы списка бизнес-процессов", FormExtensionStorageKind::empty},
+    FormExtensionDescriptor{FormExtensionKind::task,
+        "4e4d55fb-a9c5-4b82-9812-63e14bcb685c", "TaskFormExtension",
+        u8"Расширение формы задачи", FormExtensionStorageKind::events_and_autonumeration},
+    FormExtensionDescriptor{FormExtensionKind::task_list,
+        "9ad84a0d-87fe-46e8-afb6-22c659c547be", "TaskListFormExtension",
+        u8"Расширение формы списка задач", FormExtensionStorageKind::empty},
+    FormExtensionDescriptor{FormExtensionKind::information_register_record,
+        "8aac6b95-2cce-43d4-9c93-d8dcd2d0a6eb", "InformationRegisterRecordFormExtension",
+        u8"Расширение формы записи регистра сведений", FormExtensionStorageKind::events},
+    FormExtensionDescriptor{FormExtensionKind::information_register_record_set,
+        "ab464421-f1ec-4145-8448-db5942239602", "InformationRegisterRecordSetFormExtension",
+        u8"Расширение формы набора записей регистра сведений", FormExtensionStorageKind::events},
+    FormExtensionDescriptor{FormExtensionKind::characteristic_item,
+        "caf71ec7-8789-41ae-863c-7d24bd53a1a2", "CharacteristicTypeItemFormExtension",
+        u8"Расширение формы элемента вида характеристик", FormExtensionStorageKind::hierarchical_item},
+    FormExtensionDescriptor{FormExtensionKind::filter_criterion_list,
+        "f3e3cfa0-1ae3-11d6-a3c7-0050bae0a776", "FilterCriterionListFormExtension",
+        u8"Расширение формы списка критерия отбора", FormExtensionStorageKind::empty},
 };
 
 struct InputFieldExtensionDescriptor {

@@ -797,6 +797,16 @@ void test_document_package_types(
         "AccumulationRegisterRecordListFormExtension",
         "CharacteristicTypeListFormExtension",
         "EnumerationListFormExtension",
+        "ExchangePlanNodeFormExtension",
+        "ExchangePlanListFormExtension",
+        "BusinessProcessFormExtension",
+        "BusinessProcessListFormExtension",
+        "TaskFormExtension",
+        "TaskListFormExtension",
+        "InformationRegisterRecordFormExtension",
+        "InformationRegisterRecordSetFormExtension",
+        "CharacteristicTypeItemFormExtension",
+        "FilterCriterionListFormExtension",
     };
     expect(extension_elements.size() == expected_form_extensions.size(),
         "Form extension choice must expose every registered named extension concept");

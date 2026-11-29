@@ -585,13 +585,17 @@ std::vector<PropertyDescriptor> make_form_extension_property_descriptors() {
         descriptor.extension_kind = kind;
         return descriptor;
     };
-    std::vector<PropertyDescriptor> descriptors{
-        make_descriptor(0, "Autonumeration", "Autonumeration", u8"Автонумерация",
-            u8"АвтонумерацияВФорме", "AutonumerationInForm", autonumeration_members, "AutonumerationInForm.Auto"),
-        make_descriptor(1, "UseForFoldersAndItems", "UseForFoldersAndItems",
+    std::vector<PropertyDescriptor> descriptors;
+    for (const auto kind : {FormExtensionKind::catalog_item, FormExtensionKind::characteristic_item,
+                            FormExtensionKind::business_process, FormExtensionKind::task}) {
+        descriptors.push_back(make_descriptor(0, "Autonumeration", "Autonumeration", u8"Автонумерация",
+            u8"АвтонумерацияВФорме", "AutonumerationInForm", autonumeration_members, "AutonumerationInForm.Auto", kind));
+    }
+    for (const auto kind : {FormExtensionKind::catalog_item, FormExtensionKind::characteristic_item}) {
+        descriptors.push_back(make_descriptor(1, "UseForFoldersAndItems", "UseForFoldersAndItems",
             u8"ИспользованиеДляГруппИЭлементов", u8"ИспользованиеГруппИЭлементов",
-            "FoldersAndItemsUse", folders_and_items_members, "FoldersAndItemsUse.Items"),
-    };
+            "FoldersAndItemsUse", folders_and_items_members, "FoldersAndItemsUse.Items", kind));
+    }
     PropertyDescriptor repost{PropertyId::from_name("RepostOnWrite"), DescriptorOwner::form,
         PropertySurface::form_extension, ControlKind::panel, 0, "RepostOnWrite", "RepostOnWrite",
         u8"ПриЗаписиПерепроводить", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
@@ -669,16 +673,21 @@ std::vector<EventDescriptor> make_form_event_descriptors() {
         {"BeforeSaveValues", u8"ПередСохранениемЗначений", 80000U, FormExtensionKind::data_processor},
         {"AfterRestoreValues", u8"ПослеВосстановленияЗначений", 80001U, FormExtensionKind::data_processor},
     }};
-    static constexpr std::array object_scope{FormExtensionKind::catalog_item, FormExtensionKind::document};
+    static constexpr std::array object_scope{FormExtensionKind::catalog_item, FormExtensionKind::document,
+        FormExtensionKind::characteristic_item, FormExtensionKind::exchange_plan_node,
+        FormExtensionKind::business_process, FormExtensionKind::task,
+        FormExtensionKind::information_register_record, FormExtensionKind::information_register_record_set};
+    static constexpr std::array data_change_scope{FormExtensionKind::catalog_item, FormExtensionKind::document,
+        FormExtensionKind::characteristic_item};
     static constexpr std::array settings_scope{FormExtensionKind::data_processor, FormExtensionKind::report};
     for (const auto& event : extension_events) {
         descriptors.push_back({DescriptorOwner::form, ControlKind::panel, descriptors.size(),
             event.name, event.name, event.russian_name, VersionMask::platform_8_5,
             PersistenceClass::persisted_editable, StorageCodec::event_record,
             "e1692cc2-605b-4535-84dd-28440238746c", event.storage_id,
-            event.extension == FormExtensionKind::catalog_item
-                ? std::span<const FormExtensionKind>{object_scope}
-                : std::span<const FormExtensionKind>{settings_scope}});
+            event.extension == FormExtensionKind::data_processor ? std::span<const FormExtensionKind>{settings_scope} :
+            event.name == "OnDataChange" ? std::span<const FormExtensionKind>{data_change_scope} :
+            std::span<const FormExtensionKind>{object_scope}});
     }
     return descriptors;
 }

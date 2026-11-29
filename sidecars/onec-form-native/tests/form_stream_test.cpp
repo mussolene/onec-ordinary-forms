@@ -27373,7 +27373,6 @@ void test_catalog_item_form_extension_named_round_trip_and_guards() {
     for (std::size_t index = 0; index < catalog_event_names.size(); ++index) {
         catalog_events[index] = model::metamodel::find_form_event(catalog_event_names[index]);
         expect(catalog_events[index] != nullptr &&
-                   catalog_events[index]->extension_kinds.size() == 2 &&
                    model::metamodel::form_event_uses_table(*catalog_events[index], model::FormExtensionKind::catalog_item) &&
                    model::metamodel::form_event_uses_table(*catalog_events[index], model::FormExtensionKind::document) &&
                    !model::metamodel::form_event_uses_table(*catalog_events[index], model::FormExtensionKind::report) &&
@@ -28197,12 +28196,9 @@ void test_document_form_extension_named_round_trip_and_guards() {
 }
 
 void test_empty_form_extensions_named_round_trip_and_guards() {
-    for (const auto* descriptor : {&model::metamodel::catalog_list_form_extension,
-             &model::metamodel::document_list_form_extension,
-             &model::metamodel::information_register_record_list_form_extension,
-             &model::metamodel::accumulation_register_record_list_form_extension,
-             &model::metamodel::characteristic_type_list_form_extension,
-             &model::metamodel::enumeration_list_form_extension}) {
+    for (const auto& extension : model::metamodel::form_extensions) {
+        if (extension.storage != model::metamodel::FormExtensionStorageKind::empty) continue;
+        const auto* descriptor = &extension;
         std::string xml = R"XML(<Form id="1" name="CatalogList" ordinaryFormVersion="2.1"><Height>400</Height><Width>600</Width><MainAttribute attributeId="0"/><CatalogListFormExtension/><Attributes><Attribute id="0" name="CatalogList"><TypeDomain><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/></TypeDomain></Attribute><Attribute id="30" name="Flag"><TypeDomain><Entry term="boolean"/></TypeDomain></Attribute><Attribute id="31" name="Choices"><TypeDomain><Entry term="valueList"/></TypeDomain></Attribute></Attributes><ChildItems>)XML";
         const std::string original_extension = "<CatalogListFormExtension/>";
         xml.replace(xml.find(original_extension), original_extension.size(),
@@ -28284,6 +28280,45 @@ void test_empty_form_extensions_named_round_trip_and_guards() {
         main->stored_data.reset();
         main->type.entries.front().type_uuid = model::UuidValue{"00000000-0000-0000-0000-000000000000"};
         expect(!form_stream::encode_document(parsed.value()), "List form extension must reject null object type identity");
+    }
+}
+
+void test_shared_form_extension_settings_roundtrip() {
+    using Storage = model::metamodel::FormExtensionStorageKind;
+    for (const auto& extension : model::metamodel::form_extensions) {
+        const bool hierarchical = extension.storage == Storage::hierarchical_item;
+        const bool numbered = extension.storage == Storage::events_and_autonumeration;
+        if (!hierarchical && !numbered && extension.storage != Storage::events) continue;
+        std::string xml = R"XML(<Form id="1" name="Form" ordinaryFormVersion="2.1"><MainAttribute attributeId="2"/>)XML";
+        xml += "<" + std::string(extension.xml_name) + ">";
+        if (hierarchical || numbered)
+            xml += R"XML(<Autonumeration type="AutonumerationInForm" member="DontUse"/>)XML";
+        if (hierarchical)
+            xml += R"XML(<UseForFoldersAndItems type="FoldersAndItemsUse" member="Folders"/>)XML";
+        xml += "</" + std::string(extension.xml_name) + ">";
+        xml += R"XML(<Events><AfterWrite id="5">HandleAfterWrite</AfterWrite></Events>
+<Attributes><Attribute id="2" name="Object"><TypeDomain><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/></TypeDomain></Attribute></Attributes></Form>)XML";
+        const auto document = source::parse_form_xml(xml);
+        expect(document.ok(), document ? "parse form extension" : document.diagnostics().front().message);
+        const auto wire = form_stream::encode_document(document.value());
+        expect(wire.ok(), wire ? "encode form extension" : wire.diagnostics().front().message);
+        const auto& recorded = wire.value().items[3];
+        const auto& settings = recorded.items[2];
+        expect(recorded.items[0].atom == extension.guid &&
+            settings.items.size() == (hierarchical ? 4 : numbered ? 3 : 2) &&
+            settings.items[hierarchical ? 2 : 1].items[1].items[0].atom == "80002",
+            "extension must encode its declared layout and its own event table");
+        const auto restored = form_stream::decode_document(wire.value(), "Form");
+        expect(restored.ok() && restored.value().reconstruction_complete(), "shared form extension settings must decode");
+        const auto named = source::serialize_form_xml(restored.value());
+        expect(named.ok() && named.value().find("HandleAfterWrite") != std::string::npos &&
+            named.value().find(std::string(extension.guid)) == std::string::npos,
+            "shared form extension must expose only named settings and events");
+        const auto parsed = source::parse_form_xml(named.value());
+        expect(parsed.ok(), "shared form extension XML must parse again");
+        const auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value().items[3]) == list_stream::dump_compact(recorded),
+            "shared form extension must rebuild the native settings from XML");
     }
 }
 
@@ -28917,6 +28952,7 @@ int main() {
         test_catalog_item_form_extension_named_round_trip_and_guards();
         test_document_form_extension_named_round_trip_and_guards();
         test_empty_form_extensions_named_round_trip_and_guards();
+        test_shared_form_extension_settings_roundtrip();
         test_input_field_reference_extensions_round_trip_and_guards();
         test_catalog_input_field_named_settings_batch();
         test_document_input_context_for_fields_and_columns();

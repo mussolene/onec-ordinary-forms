@@ -3339,7 +3339,7 @@ void test_help_metamodel() {
     expect(coverage.form_event_count == 19, "Form must retain 13 common, four shared CatalogItem/Document and two DataProcessor extension events");
     for (const auto name : {"BeforeWrite", "OnWrite", "AfterWrite", "OnDataChange"}) {
         const auto* descriptor = find_form_event(name);
-        expect(descriptor && descriptor->extension_kinds.size() == 2 &&
+        expect(descriptor &&
             form_event_uses_table(*descriptor, FormExtensionKind::catalog_item) &&
             form_event_uses_table(*descriptor, FormExtensionKind::document) &&
             descriptor->persistence == PersistenceClass::persisted_editable &&
@@ -4824,8 +4824,8 @@ void test_catalog_list_form_extension_model() {
 
 void test_saved_form_settings_model() {
     using namespace oof::model::metamodel;
-    expect(form_extension_property_descriptors().size() == 11,
-        "four form extension owners expose eleven scoped property descriptors");
+    expect(form_extension_property_descriptors().size() == 15,
+        "seven form extension owners expose fifteen scoped property descriptors");
     const auto save = PropertyId::from_name("SaveValues");
     const auto restore = PropertyId::from_name("RestoreValuesOnOpen");
     const auto result = PropertyId::from_name("ReportResult");
