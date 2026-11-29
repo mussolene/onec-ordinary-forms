@@ -1134,7 +1134,20 @@ struct ButtonPayload final : TypedControlPayload<ControlKind::button> {
 struct PictureDecorationPayload final
     : TypedControlPayload<ControlKind::picture_decoration> {};
 struct CheckBoxPayload final : TypedControlPayload<ControlKind::check_box> {};
-struct ChoiceFieldPayload final : TypedControlPayload<ControlKind::choice_field> {};
+struct ChoiceFieldItem {
+    std::uint32_t id = 0;
+    PropertyValue value{UndefinedValue{}};
+    LocalizedStringValue presentation;
+};
+struct ChoiceFieldList {
+    std::vector<ChoiceFieldItem> items;
+    std::int32_t value_column_width = 10;
+    std::int32_t presentation_column_width = 10;
+    std::optional<std::uint32_t> last_assigned_id;
+};
+struct ChoiceFieldPayload final : TypedControlPayload<ControlKind::choice_field> {
+    std::optional<ChoiceFieldList> choices;
+};
 struct RadioButtonPayload final : TypedControlPayload<ControlKind::radio_button> {};
 enum class InputFieldExtensionKind : std::uint8_t {
     catalog,

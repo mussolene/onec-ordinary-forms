@@ -1203,6 +1203,8 @@ void test_control_surfaces_and_property_order(
             if (control.kind == oof::model::ControlKind::spreadsheet_document_field) {
                 expect_element_shape(elements[cursor++], "Document", "SpreadsheetDocumentType", "0", "1");
             }
+            if (control.kind == oof::model::ControlKind::choice_field)
+                expect_element_shape(elements[cursor++], "ChoiceList", "ChoiceFieldListType", "0", "");
             for (const auto& descriptor : metamodel.properties_for(control.kind)) {
                 if (control.kind == oof::model::ControlKind::button && descriptor.api_name == "ActionSource") {
                     continue;
@@ -1261,20 +1263,17 @@ void test_control_surfaces_and_property_order(
             }),
             "reserved Name/Data must not be control property elements");
     }
-    const auto choice_fields = direct_children(sequence_for_type(schema, "ChoiceFieldType"), "element");
-    expect(std::ranges::none_of(choice_fields, [](xmlNodePtr element) {
-        return attribute(element, "name") == "ChoiceList";
-    }), "runtime-only ChoiceList must not appear in the persisted ChoiceField schema");
 }
 
 void test_choice_field_schema_contract(xmlSchemaPtr schema) {
     constexpr std::string_view unbound_choice = R"XML(<Form id="1" name="Choice" ordinaryFormVersion="2.1"><ChildItems><ChoiceField id="2" name="ChoiceField"><Position/></ChoiceField></ChildItems></Form>)XML";
-    constexpr std::string_view runtime_list = R"XML(<Form id="1" name="Choice" ordinaryFormVersion="2.1"><ChildItems><ChoiceField id="2" name="ChoiceField"><DataPath attributeId="3"/><Position/><ChoiceList/></ChoiceField></ChildItems></Form>)XML";
+    constexpr std::string_view persisted_list = R"XML(<Form id="1" name="Choice" ordinaryFormVersion="2.1"><ChildItems><ChoiceField id="2" name="ChoiceField"><Position/><ChoiceList><Item id="0"><Value><Number>2</Number></Value></Item></ChoiceList></ChoiceField></ChildItems></Form>)XML";
+    constexpr std::string_view invalid_list = R"XML(<Form id="1" name="Choice" ordinaryFormVersion="2.1"><ChildItems><ChoiceField id="2" name="ChoiceField"><Position/><ChoiceList><Item id="0"/></ChoiceList></ChoiceField></ChildItems></Form>)XML";
     constexpr std::string_view valid_static = R"XML(<Form id="1" name="Choice" ordinaryFormVersion="2.1"><ChildItems><ChoiceField id="2" name="ChoiceField"><DataPath attributeId="3"/><Position/><Enabled>false</Enabled></ChoiceField></ChildItems></Form>)XML";
     expect(validate_document(schema, unbound_choice) == 0,
         "unbound ChoiceField must satisfy the public XSD");
-    expect(validate_document(schema, runtime_list) != 0,
-        "runtime-only ChoiceList must fail the public ChoiceField XSD");
+    expect(validate_document(schema, persisted_list) == 0 && validate_document(schema, invalid_list) != 0,
+        "ChoiceField ChoiceList schema must require one typed Value per authored item");
     expect(validate_document(schema, valid_static) == 0,
         "named ChoiceField DataPath and proven Boolean properties must satisfy the XSD");
 }

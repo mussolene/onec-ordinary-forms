@@ -1004,6 +1004,15 @@ void append_value_types(std::string& output) {
     <xs:element name="AvailableValues" minOccurs="0"><xs:complexType><xs:sequence><xs:element name="ValueList" type="ValueListValueType"/></xs:sequence></xs:complexType></xs:element>
     <xs:element name="Items" type="ValueListItemsType" minOccurs="0"/>
   </xs:sequence><xs:attribute name="lastAssignedId" type="ValueListIdType" use="optional"/></xs:complexType>
+  <xs:complexType name="ChoiceFieldListType">
+    <xs:sequence><xs:element name="Item" minOccurs="0" maxOccurs="unbounded"><xs:complexType><xs:sequence>
+      <xs:element name="Value" type="TypedValueType"/>
+      <xs:element name="Presentation" type="LocalizedStringValueType" minOccurs="0"/>
+    </xs:sequence><xs:attribute name="id" type="xs:unsignedInt" use="required"/></xs:complexType></xs:element></xs:sequence>
+    <xs:attribute name="valueColumnWidth" type="xs:nonNegativeInteger"/>
+    <xs:attribute name="presentationColumnWidth" type="xs:nonNegativeInteger"/>
+    <xs:attribute name="lastAssignedId" type="xs:unsignedInt"/>
+  </xs:complexType>
   <xs:complexType name="ChartPointType"><xs:sequence><xs:element name="Text" type="xs:string"/><xs:element name="Color" type="ColorValueType"/><xs:element name="Value" type="TypedValueType" minOccurs="0"/></xs:sequence><xs:attribute name="id" type="ObjectIdType" use="required"/></xs:complexType>
   <xs:complexType name="ChartValueType"><xs:sequence><xs:group ref="TypedValueGroup"/><xs:element name="Details" type="TypedValueType" minOccurs="0"/><xs:element name="ToolTip" type="xs:string" minOccurs="0" maxOccurs="1"/></xs:sequence><xs:attribute name="seriesRef" type="ObjectIdType" use="required"/><xs:attribute name="pointRef" type="ObjectIdType" use="required"/></xs:complexType>
   <xs:simpleType name="ChartLastAssignedIdType"><xs:restriction base="xs:unsignedLong"><xs:maxInclusive value="9223372036854775807"/></xs:restriction></xs:simpleType>
@@ -1756,6 +1765,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         }
         output +=
             "      <xs:element name=\"Position\" type=\"PositionType\" minOccurs=\"1\" maxOccurs=\"1\"/>\n";
+        if (control.kind == model::ControlKind::choice_field)
+            output += "      <xs:element name=\"ChoiceList\" type=\"ChoiceFieldListType\" minOccurs=\"0\"/>\n";
         if (control.kind == model::ControlKind::chart) {
             output += "      <xs:group ref=\"ChartPropertiesBeforeBackColor\"/>\n";
             const auto* back_color = metamodel.property(model::ControlKind::chart, "BackColor");

@@ -142,7 +142,10 @@ bool test_tabular_section_path_and_field_owner() {
         metadata_document("InformationRegister", "Ledger", "77777777-7777-4777-8777-777777777777",
             "InformationRegisterRecordSet.Ledger", "88888888-8888-4888-8888-888888888888",
             R"XML(<ChildObjects><Resource uuid="55555555-5555-4555-8555-555555555555">
-              <Properties><Name>Measure</Name><Type><v8:Type>xs:decimal</v8:Type></Type></Properties>
+              <Properties><Name>Measure</Name><Type><v8:Type>xs:decimal</v8:Type>
+                <v8:NumberQualifiers><v8:Digits>15</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>
+                  <v8:AllowedSign>Nonnegative</v8:AllowedSign>
+                </v8:NumberQualifiers></Type></Properties>
             </Resource></ChildObjects>)XML", "RecordSet")};
     const auto context = oof::source::parse_metadata_context(xml);
     if (!expect(context.ok(), "metadata with a tabular section and register resource must load")) return false;
@@ -166,9 +169,11 @@ bool test_tabular_section_path_and_field_owner() {
         "tabular section row fields must stay scoped to the section")) return false;
     const std::array measure{std::string{"Measure"}};
     const auto resource = context.value().resolve_names(object_type("88888888-8888-4888-8888-888888888888"), measure);
-    return expect(resource && resource.value().leaf_type &&
-        resource.value().leaf_type->entries.front().term == TypeDomainTerm::numeric,
-        "information register resource must resolve to its declared type");
+    TypeDomainEntry expected;
+    expected.term = TypeDomainTerm::numeric;
+    expected.numeric = oof::model::NumericQualifiers{15, 2, true};
+    return expect(resource && resource.value().leaf_type == TypeDomainPatternValue{{expected}},
+        "information register resource must retain the platform Nonnegative qualifier");
 }
 
 bool test_characteristic_type_set_alias() {

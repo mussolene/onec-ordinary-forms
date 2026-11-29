@@ -1778,7 +1778,7 @@ void test_check_box_tooltip_xml_round_trip() {
         "CheckBox ToolTip XML must serialize canonically after parsing");
 }
 
-void test_choice_field_static_xml_profile_and_runtime_list_rejection() {
+void test_choice_field_xml_and_runtime_lists() {
     constexpr std::string_view xml = R"XML(
 <Form id="1" name="ChoiceField" ordinaryFormVersion="2.1">
   <Attributes>
@@ -1807,7 +1807,7 @@ void test_choice_field_static_xml_profile_and_runtime_list_rejection() {
     const auto serialized = source::serialize_form_xml(parsed.value());
     expect(serialized.ok() && serialized.value().find("<DataPath attributeId=\"3\"/>") != std::string::npos &&
                serialized.value().find("<ChoiceList") == std::string::npos,
-        "ChoiceField XML must serialize the typed binding without pretending to persist ChoiceList");
+        "ChoiceField XML must serialize the typed binding and omit an absent authored list");
     const auto reparsed = source::parse_form_xml(serialized.value());
     expect(reparsed.ok() && reparsed.value().find_control(model::ObjectId{2}) != nullptr,
         "ChoiceField named static XML must round-trip");
@@ -1829,13 +1829,17 @@ void test_choice_field_static_xml_profile_and_runtime_list_rejection() {
         std::get<model::ValueListRef>(*cold_list.value) != *reference,
         "cold XML reconstruction creates its own empty runtime list");
 
-    constexpr std::string_view runtime_list_xml = R"XML(<Form id="1" name="ChoiceField" ordinaryFormVersion="2.1">
+    constexpr std::string_view empty_list_xml = R"XML(<Form id="1" name="ChoiceField" ordinaryFormVersion="2.1">
       <Attributes><Attribute id="3" name="Choice"><TypeDomain><Entry term="string" length="64" variable="false"/></TypeDomain></Attribute></Attributes>
       <ChildItems><ChoiceField id="2" name="ChoiceField"><DataPath attributeId="3"/><Position/><ChoiceList/></ChoiceField></ChildItems>
     </Form>)XML";
-    const auto runtime_list = source::parse_form_xml(runtime_list_xml);
-    expect_code(runtime_list, "OOF2002",
-        "runtime-only ChoiceList must be rejected from the persisted XML object model");
+    const auto empty_list = source::parse_form_xml(empty_list_xml);
+    expect(empty_list.ok(), "ChoiceField accepts an explicitly empty authored list");
+    if (empty_list) {
+        const auto* field = empty_list.value().find_control(model::ObjectId{2});
+        const auto& choices = std::get<model::ChoiceFieldPayload>(field->payload).choices;
+        expect(choices && choices->items.empty(), "Explicit empty choice list must remain present in the model");
+    }
     constexpr std::string_view input_runtime_list_xml = R"XML(<Form id="1" name="InputField" ordinaryFormVersion="2.1">
       <Attributes><Attribute id="3" name="Choice"><TypeDomain><Entry term="string" length="20" variable="false"/></TypeDomain></Attribute></Attributes>
       <ChildItems><InputField id="2" name="Input"><DataPath attributeId="3"/><Position/><ChoiceList/></InputField></ChildItems>
@@ -5935,7 +5939,7 @@ int main() {
         test_spreadsheet_document_picture_paths();
         test_spreadsheet_language_settings_xml_round_trip();
         test_check_box_tooltip_xml_round_trip();
-        test_choice_field_static_xml_profile_and_runtime_list_rejection();
+        test_choice_field_xml_and_runtime_lists();
         test_control_font_xml_round_trip();
         test_input_field_layout_xml_round_trip();
         test_button_shortcut_xml();

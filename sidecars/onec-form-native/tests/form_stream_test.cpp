@@ -4966,6 +4966,47 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     expect(!form_stream::decode_document(unsupported_legacy, "ChoiceFieldVersion30"),
         "unobserved ChoiceField version 30 tail value must reject");
 
+    const auto native_choices = list_stream::parse(R"OOF({9,{2,
+{0,"Value",{"Pattern"},"Значение",0},
+{1,"Presentation",{"Pattern",{"#",87024738-fc2a-4436-ada1-df79d395c424}},"Представление",17}},
+{2,2,0,0,1,1,{1,2,
+{2,0,2,{"B",1},{"#",87024738-fc2a-4436-ada1-df79d395c424,{2,"ru","Да","en","Yes"}},0},
+{2,4,2,{"N",2.5},{"#",87024738-fc2a-4436-ada1-df79d395c424,{1,"ru","Два с половиной"}},0}},-1,7},{0,0}})OOF");
+    for (const auto version : {"21", "29", "30", "31"}) {
+        auto legacy = empty_type_encoded.value();
+        auto& properties = legacy.items[1].items[2].items[2].items[1].items[2].items[1];
+        properties.items[1].atom = version;
+        const std::string_view generation = version;
+        properties.items.resize(generation == "21" ? 39 : generation == "29" ? 43 : generation == "30" ? 44 : 46);
+        auto choices = native_choices;
+        if (generation == "21") {
+            choices.items[0].atom = "8";
+            choices.items.pop_back();
+        }
+        properties.items[25].atom = "1";
+        properties.items.insert(properties.items.begin() + 26, std::move(choices));
+        const auto loaded = form_stream::decode_document(legacy, "ChoiceList");
+        expect(loaded.ok() && loaded.value().reconstruction_complete(),
+            loaded ? "ChoiceList must be fully represented" : loaded.diagnostics().front().message);
+        if (!loaded) continue;
+        const auto runtime_choices = loaded.value().get_prop_val(
+            {model::ObjectCategory::control, model::ObjectId{2}}, model::PropertyId::from_name("ChoiceList"));
+        const auto* live = runtime_choices.value ? std::get_if<model::ValueListRef>(&*runtime_choices.value) : nullptr;
+        expect(live && live->get() && live->get()->items.size() == 2 &&
+            live->get()->items[0].presentation == model::PropertyValue{std::string{"Да"}},
+            "ChoiceField runtime list must start with the authored choices");
+        const auto xml = source::serialize_form_xml(loaded.value());
+        expect(xml.ok() && xml.value().find("<ChoiceList valueColumnWidth=\"0\" presentationColumnWidth=\"17\" lastAssignedId=\"7\">") != std::string::npos &&
+            xml.value().find("Yes") != std::string::npos, "ChoiceList must expose typed rows, translations, widths and history");
+        if (!xml) continue;
+        const auto parsed = source::parse_form_xml(xml.value());
+        expect(parsed.ok(), "Named ChoiceList XML must parse");
+        if (!parsed) continue;
+        const auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(choice_record(rebuilt.value()).items[2].items[1].items[26]) ==
+            list_stream::dump_compact(native_choices), "ChoiceList must rebuild the native table without drift");
+    }
+
     auto unbound_encoded = form_stream::encode_document(make_document(std::nullopt, true, false, false));
     expect(unbound_encoded.ok(), "unbound ChoiceField default profile must encode");
     auto independent_unbound = unbound_encoded.value();

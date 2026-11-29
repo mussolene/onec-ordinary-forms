@@ -279,7 +279,7 @@ struct TypeParser {
                     if (auto* q = direct_child(type_node, "NumberQualifiers", core_uri)) {
                         entry.numeric.length = numeric_child(q, "Digits", core_uri).value_or(0);
                         entry.numeric.precision = numeric_child(q, "FractionDigits", core_uri).value_or(0);
-                        entry.numeric.non_negative = text_is(q, "AllowedSign", core_uri, "NonNegative");
+                        entry.numeric.non_negative = text_is(q, "AllowedSign", core_uri, "Nonnegative");
                     }
                 } else if (entry.term == model::TypeDomainTerm::string || entry.term == model::TypeDomainTerm::binary) {
                     const auto qname = entry.term == model::TypeDomainTerm::string ? "StringQualifiers" : "BinaryDataQualifiers";

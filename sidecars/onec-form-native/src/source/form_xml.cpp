@@ -2800,6 +2800,7 @@ private:
         }
         auto* dendrogram = std::get_if<model::DendrogramPayload>(&control.payload);
         auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload);
+        auto* choice_field = std::get_if<model::ChoiceFieldPayload>(&control.payload);
         bool type_link_seen = false;
         bool control_events_seen = false;
         bool position_seen = false;
@@ -2812,6 +2813,23 @@ private:
         bool spreadsheet_document_seen = false;
         for (xmlNodePtr child : element_children(node)) {
             const std::string name = node_name(child);
+            if (name == "ChoiceList" && choice_field) {
+                model::ChoiceFieldList list;
+                if (const auto width = optional_attribute(child, "valueColumnWidth"))
+                    list.value_column_width = parse_integer<std::int32_t>(*width, child, "valueColumnWidth", id_text);
+                if (const auto width = optional_attribute(child, "presentationColumnWidth"))
+                    list.presentation_column_width = parse_integer<std::int32_t>(*width, child, "presentationColumnWidth", id_text);
+                if (const auto id = optional_attribute(child, "lastAssignedId"))
+                    list.last_assigned_id = parse_integer<std::uint32_t>(*id, child, "lastAssignedId", id_text);
+                for (auto* item : element_children(child)) {
+                    const auto fields = element_children(item);
+                    const auto item_id = parse_integer<std::uint32_t>(required_attribute(item, "id", id_text), item, "id", id_text);
+                    list.items.push_back({item_id, parse_typed_value(fields.at(0), id_text, typed_budget_),
+                        fields.size() > 1 ? parse_localized_string(fields[1]) : model::LocalizedStringValue{}});
+                }
+                choice_field->choices = std::move(list);
+                continue;
+            }
             if (name == "LevelLines" && descriptor->kind == model::ControlKind::panel) {
                 std::get<model::PanelPayload>(control.payload).level_lines = parse_level_lines(child, id_text);
                 continue;
@@ -5998,6 +6016,26 @@ private:
                 write_property(*action_source, entry->value, id);
         }
         write_position(control.position, id);
+        if (const auto* field = std::get_if<model::ChoiceFieldPayload>(&control.payload); field && field->choices) {
+            const auto& choices = *field->choices;
+            XmlAttributes attributes;
+            if (choices.value_column_width != 10) attributes.emplace_back("valueColumnWidth", std::to_string(choices.value_column_width));
+            if (choices.presentation_column_width != 10)
+                attributes.emplace_back("presentationColumnWidth", std::to_string(choices.presentation_column_width));
+            if (choices.last_assigned_id && (choices.items.empty() ||
+                std::ranges::max_element(choices.items, {}, &model::ChoiceFieldItem::id)->id != *choices.last_assigned_id))
+                attributes.emplace_back("lastAssignedId", std::to_string(*choices.last_assigned_id));
+            writer_.open("ChoiceList", attributes);
+            for (const auto& item : choices.items) {
+                writer_.open("Item", {{"id", std::to_string(item.id)}});
+                writer_.open("Value");
+                write_typed_value_node(item.value, id);
+                writer_.close("Value");
+                if (!item.presentation.items.empty()) write_localized("Presentation", item.presentation, id);
+                writer_.close("Item");
+            }
+            writer_.close("ChoiceList");
+        }
         if (const auto* spreadsheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload);
             spreadsheet != nullptr && (!spreadsheet->cells.empty() || !spreadsheet->rows.empty() ||
                 !spreadsheet->columns.empty() || !spreadsheet->column_sets.empty() ||

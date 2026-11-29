@@ -2220,9 +2220,22 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
             property == PropertyId::from_name("ChoiceList")) {
             auto found = runtime_choice_lists_.find(control.id);
             if (found == runtime_choice_lists_.end()) {
-                const auto empty = ValueListRef::create(ValueListValue{});
-                if (!empty) return {PropertyReadStatus::unsupported_surface, std::nullopt};
-                found = runtime_choice_lists_.emplace(control.id, *empty).first;
+                ValueListValue initial;
+                if (const auto* field = std::get_if<ChoiceFieldPayload>(&control.payload); field && field->choices) {
+                    const auto& choices = *field->choices;
+                    initial.last_assigned_id = choices.last_assigned_id;
+                    initial.items.reserve(choices.items.size());
+                    for (const auto& item : choices.items) {
+                        const auto& translations = item.presentation.items;
+                        auto caption = std::ranges::find(translations, "ru", &LocalizedStringItem::language);
+                        if (caption == translations.end()) caption = translations.begin();
+                        initial.items.push_back({item.id, item.value,
+                            caption == translations.end() ? std::string{} : caption->text, false, std::nullopt});
+                    }
+                }
+                const auto list = ValueListRef::create(initial);
+                if (!list) return {PropertyReadStatus::unsupported_surface, std::nullopt};
+                found = runtime_choice_lists_.emplace(control.id, *list).first;
             }
             return {PropertyReadStatus::computed_value, PropertyValue{found->second}};
         }
@@ -3447,6 +3460,19 @@ ValidationReport OrdinaryFormDocument::validate() const {
         const auto resolve = [&](PropertyId id) { return metamodel::find_property(control, id); };
         check_property_values(control.properties(), resolve);
         check_property_values(control.extension_properties, resolve);
+        if (const auto* field = std::get_if<ChoiceFieldPayload>(&control.payload); field && field->choices) {
+            const auto& choices = *field->choices;
+            std::set<std::uint32_t> ids;
+            bool valid = choices.value_column_width >= 0 && choices.presentation_column_width >= 0;
+            for (const auto& item : choices.items) {
+                check_typed_value(item.value);
+                valid = valid && ids.insert(item.id).second && valid_localized_string(item.presentation) &&
+                    (!choices.last_assigned_id || *choices.last_assigned_id >= item.id);
+            }
+            if (!valid)
+                add_violation(report, InvariantCode::invalid_property, control.id, {},
+                    "ChoiceList has invalid column widths, item IDs or presentations");
+        }
         if (const auto* chart = persisted_chart(control)) {
             if (control.kind() != ControlKind::chart)
                 check_property_values(chart->properties, [](PropertyId id) {

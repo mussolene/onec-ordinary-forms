@@ -935,8 +935,8 @@ void validate_localized_languages(
     for (std::size_t index = 0; index < value.items.size(); ++index) {
         const auto& language = value.items[index].language;
         if (!languages.insert(language).second) {
-            fail("OOF1122", child_path(path, index), "one localized title item per language", language,
-                "Localized Page title contains a duplicate language");
+            fail("OOF1122", child_path(path, index), "one localized item per language", language,
+                "Localized text contains a duplicate language");
         }
     }
 }
@@ -5841,6 +5841,123 @@ model::ValueListValue decode_value_list_body(const LV& value, std::string_view p
         fail("OOF1114", std::string(path), "history covering all live item IDs", {}, "ValueList history precedes a live item ID");
     if (last_id != max_id) result.last_assigned_id = static_cast<std::uint64_t>(last_id);
     return result;
+}
+
+constexpr std::string_view choice_presentation_guid = "87024738-fc2a-4436-ada1-df79d395c424";
+
+LV choice_list_columns(std::int32_t value_width, std::int32_t presentation_width) {
+    return list({raw("2"), list({raw("0"), string_value("Value"), list({string_value("Pattern")}),
+        string_value("Значение"), raw(std::to_string(value_width))}),
+        list({raw("1"), string_value("Presentation"), list({string_value("Pattern"),
+            list({string_value("#"), raw(std::string(choice_presentation_guid))})}),
+            string_value("Представление"), raw(std::to_string(presentation_width))})});
+}
+
+model::ChoiceFieldList decode_choice_list(const LV& value, std::string_view path) {
+    const auto version = integer_atom<std::uint32_t>(at(value, 0, path), child_path(path, 0));
+    if (version != 8 && version != 9)
+        fail("OOF1106", child_path(path, 0), "ChoiceList generation 8 or 9", std::to_string(version),
+            "ChoiceList generation is unsupported");
+    require_arity(value, version == 8 ? 3 : 4, path);
+    if (version == 9)
+        require_exact(value.items[3], list({raw("0"), raw("0")}), child_path(path, 3),
+            "ChoiceList contains unsupported table settings");
+    const auto column_path = child_path(path, 1);
+    const auto& columns = value.items[1];
+    require_arity(columns, 3, column_path);
+    model::ChoiceFieldList result;
+    const auto read_width = [&](std::size_t index) {
+        const auto entry_path = child_path(column_path, index);
+        const auto width_path = child_path(entry_path, 4);
+        const auto width = integer_atom<std::int32_t>(at(columns.items[index], 4, entry_path), width_path);
+        if (width < 0)
+            fail("OOF1114", width_path, "nonnegative choice column width", std::to_string(width),
+                "ChoiceList column width is out of range");
+        return width;
+    };
+    result.value_column_width = read_width(1);
+    result.presentation_column_width = read_width(2);
+    require_exact(columns, choice_list_columns(result.value_column_width, result.presentation_column_width),
+        column_path, "ChoiceList must have native Value and Presentation columns");
+    const auto table_path = child_path(path, 2);
+    const auto& table = value.items[2];
+    require_arity(table, 9, table_path);
+    constexpr std::array<std::string_view, 6> header{"2", "2", "0", "0", "1", "1"};
+    for (std::size_t index = 0; index < header.size(); ++index)
+        require_raw_constant(table.items[index], header[index], child_path(table_path, index));
+    require_raw_constant(table.items[7], "-1", child_path(table_path, 7));
+    const auto rows_path = child_path(table_path, 6);
+    const auto& rows = table.items[6];
+    require_raw_constant(at(rows, 0, rows_path), "1", child_path(rows_path, 0));
+    const auto count = integer_atom<std::uint32_t>(at(rows, 1, rows_path), child_path(rows_path, 1));
+    if (count > model::max_typed_value_nodes)
+        fail("OOF1122", rows_path, "bounded number of choices", std::to_string(count), "ChoiceList exceeds the resource budget");
+    require_arity(rows, count + 2, rows_path);
+    model::TypedValueBudget budget;
+    std::int64_t highest_id = -1;
+    std::set<std::uint32_t> ids;
+    result.items.reserve(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto row_path = child_path(rows_path, index + 2);
+        const auto& row = rows.items[index + 2];
+        require_arity(row, 6, row_path);
+        require_raw_constant(row.items[0], "2", child_path(row_path, 0));
+        require_raw_constant(row.items[2], "2", child_path(row_path, 2));
+        require_raw_constant(row.items[5], "0", child_path(row_path, 5));
+        const auto item_id = integer_atom<std::uint32_t>(row.items[1], child_path(row_path, 1));
+        if (!ids.insert(item_id).second)
+            fail("OOF1122", row_path, "unique choice item IDs", std::to_string(item_id), "ChoiceList item ID is duplicated");
+        highest_id = std::max(highest_id, static_cast<std::int64_t>(item_id));
+        const auto item_path = child_path(row_path, 3);
+        auto item = decode_typed_value_node(row.items[3], item_path, 0, budget);
+        if (!item) fail("OOF1122", item_path, "named choice value", {}, "ChoiceList item value is unsupported");
+        const auto presentation_path = child_path(row_path, 4);
+        const auto& presentation = row.items[4];
+        require_arity(presentation, 3, presentation_path);
+        require_exact(presentation.items[0], string_value("#"), child_path(presentation_path, 0),
+            "ChoiceList presentation is not a localized object");
+        require_raw_constant(presentation.items[1], choice_presentation_guid, child_path(presentation_path, 1));
+        const auto& text = presentation.items[2];
+        const auto text_path = child_path(presentation_path, 2);
+        const auto languages = integer_atom<std::uint32_t>(at(text, 0, text_path), child_path(text_path, 0));
+        if (languages > model::max_localized_text_items)
+            fail("OOF1122", text_path, "bounded translations", std::to_string(languages),
+                "ChoiceList presentation has too many translations");
+        require_arity(text, 1 + languages * 2, text_path);
+        model::LocalizedStringValue title;
+        for (std::size_t language = 0; language < languages; ++language)
+            title.items.push_back({string_atom(text.items[1 + language * 2], child_path(text_path, 1 + language * 2)),
+                normalize_model_line_endings(string_atom(text.items[2 + language * 2], child_path(text_path, 2 + language * 2)))});
+        validate_localized_languages(title, text_path);
+        result.items.push_back({item_id, std::move(*item), std::move(title)});
+    }
+    const auto history_path = child_path(table_path, 8);
+    const auto last_id = integer_atom<std::int64_t>(table.items[8], history_path);
+    if (last_id < highest_id || last_id > std::numeric_limits<std::uint32_t>::max())
+        fail("OOF1114", history_path, "history covering all live choices", std::to_string(last_id),
+            "ChoiceList history ID is out of range");
+    if (last_id != highest_id) result.last_assigned_id = static_cast<std::uint32_t>(last_id);
+    return result;
+}
+
+LV encode_choice_list(const model::ChoiceFieldList& value, std::string_view path) {
+    std::vector<LV> rows{raw("1"), raw(std::to_string(value.items.size()))};
+    rows.reserve(value.items.size() + 2);
+    std::int64_t highest_id = -1;
+    for (const auto& item : value.items) {
+        highest_id = std::max(highest_id, static_cast<std::int64_t>(item.id));
+        std::vector<LV> translation{raw(std::to_string(item.presentation.items.size()))};
+        for (const auto& text : item.presentation.items) {
+            translation.push_back(string_value(text.language));
+            translation.push_back(string_value(normalize_storage_line_endings(text.text)));
+        }
+        rows.push_back(list({raw("2"), raw(std::to_string(item.id)), raw("2"),
+            encoded_typed_value(item.value, path), wrap_typed_object(choice_presentation_guid, list(std::move(translation))), raw("0")}));
+    }
+    const auto last_id = value.last_assigned_id ? static_cast<std::int64_t>(*value.last_assigned_id) : highest_id;
+    return list({raw("9"), choice_list_columns(value.value_column_width, value.presentation_column_width),
+        list({raw("2"), raw("2"), raw("0"), raw("0"), raw("1"), raw("1"), list(std::move(rows)),
+            raw("-1"), raw(std::to_string(last_id))}), list({raw("0"), raw("0")})});
 }
 
 LV encode_named_control_picture(
@@ -11388,18 +11505,26 @@ DecodedControl decode_choice_field(
         fail("OOF1122", child_path(path, 1), "positive int64 ChoiceField ID", std::to_string(raw_id),
             "ChoiceField ID is invalid");
     }
-    if (linked_attribute != nullptr && linked_attribute->type && !linked_attribute->required_type().entries.empty() &&
-        !is_single_string_type_domain(linked_attribute->required_type())) {
-        fail("OOF1122", "$/2/3", "link to an empty TypeDomain or single String Attribute", linked_attribute->name,
-            "ChoiceField DataPath must target an empty TypeDomain or single String attribute");
-    }
-
     auto info = record.items[2];
     const auto info_path = child_path(path, 2);
     require_arity(info, 3, info_path);
     require_raw_constant(info.items[0], "2", child_path(info_path, 0));
     auto& info_properties = info.items[1];
     const auto info_properties_path = child_path(info_path, 1);
+    std::optional<model::ChoiceFieldList> choices;
+    const auto list_flag_path = child_path(info_properties_path, 25);
+    if (bool_atom(at(info_properties, 25, info_properties_path), list_flag_path)) {
+        choices = decode_choice_list(at(info_properties, 26, info_properties_path), child_path(info_properties_path, 26));
+        info_properties.items.erase(info_properties.items.begin() + 26);
+        info_properties.items[25] = raw("0");
+    }
+    if (linked_attribute && linked_attribute->type) {
+        const auto& type = *linked_attribute->type;
+        if (!type.entries.empty() && !is_single_string_type_domain(type) &&
+            !(choices && (is_single_boolean_type_domain(type) || is_single_numeric_type_domain(type))))
+            fail("OOF1122", "$/2/3", "empty or String attribute, or Boolean or Number with a ChoiceList", linked_attribute->name,
+                "ChoiceField DataPath type is unsupported");
+    }
     const auto version = read_editor_properties(info_properties, model::ControlKind::choice_field, info_properties_path);
     if (version == "30" && (linked_attribute == nullptr || !linked_attribute->type))
         fail("OOF1122", info_properties_path, "bound ChoiceField with empty or String TypeDomain", {},
@@ -11462,7 +11587,9 @@ DecodedControl decode_choice_field(
         "ChoiceField cannot contain storage children");
 
     std::vector<DecodedControl::PicturePropertyAsset> decoded_picture_assets;
-    model::ControlNode control{model::ObjectId{raw_id}, name, model::ChoiceFieldPayload{}};
+    model::ChoiceFieldPayload field;
+    field.choices = std::move(choices);
+    model::ControlNode control{model::ObjectId{raw_id}, name, std::move(field)};
     decode_control_metadata(metadata, metadata_path, control);
     apply_common_control_base(control.properties(), common);
     if (choice_button) control.properties().set_explicit(model::PropertyId::from_name("ChoiceButton"), true);
@@ -12193,14 +12320,14 @@ LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload
         default_format.properties.set_explicit(model::PropertyId::from_name("Width"), model::DecimalValue{"72"});
     document_info.items[4] = value_codec::encode_spreadsheet_format(default_format, resources);
     std::vector<LV> formats;
+    std::unordered_map<std::string, std::uint64_t> format_ids;
     const auto format_reference = [&](const model::SpreadsheetDocumentFormat& format) {
         if (format.properties.empty()) return std::uint64_t{0};
         auto encoded = value_codec::encode_spreadsheet_format(format, resources);
-        const auto key = list_stream::dump_compact(encoded);
-        for (std::size_t i = 0; i < formats.size(); ++i)
-            if (list_stream::dump_compact(formats[i]) == key) return static_cast<std::uint64_t>(i + 1);
-        formats.push_back(std::move(encoded));
-        return static_cast<std::uint64_t>(formats.size());
+        const auto [entry, inserted] = format_ids.try_emplace(
+            list_stream::dump_compact(encoded), static_cast<std::uint64_t>(formats.size() + 1));
+        if (inserted) formats.push_back(std::move(encoded));
+        return entry->second;
     };
     std::map<std::uint32_t, std::vector<const model::SpreadsheetDocumentCell*>> rows;
     std::map<std::uint32_t, const model::SpreadsheetDocumentFormat*> row_formats;
@@ -14489,15 +14616,19 @@ LV encode_choice_field(
             "ChoiceField uses a storage concept outside the supported profile");
     }
     require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture"}, "$/ChoiceField");
+    const auto& choices = std::get<model::ChoiceFieldPayload>(control.payload).choices;
     if (control.data_path) {
         const auto attribute = resolve_attribute_reference(document, *control.data_path);
         if (!attribute) {
             fail("OOF1123", "$/ChoiceField/DataPath", "existing linked Attribute",
                 std::to_string(control.data_path->attribute.id().value()), "ChoiceField DataPath does not resolve");
         }
-        if (attribute->type && !attribute->required_type().entries.empty() && !is_single_string_type_domain(attribute->required_type())) {
-            fail("OOF1122", "$/ChoiceField/DataPath", "linked empty TypeDomain or single String Attribute",
-                attribute->name, "ChoiceField DataPath must target an empty TypeDomain or single String attribute");
+        if (attribute->type) {
+            const auto& type = *attribute->type;
+            if (!type.entries.empty() && !is_single_string_type_domain(type) &&
+                !(choices && (is_single_boolean_type_domain(type) || is_single_numeric_type_domain(type))))
+                fail("OOF1122", "$/ChoiceField/DataPath", "empty or String attribute, or Boolean or Number with a ChoiceList",
+                    attribute->name, "ChoiceField DataPath type is unsupported");
         }
     }
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
@@ -14526,6 +14657,11 @@ LV encode_choice_field(
     choice_info.items[1].items[28] = encode_named_control_picture(document, control, "Picture", "$/ChoiceField/Picture");
     choice_info.items[1].items[29] = encode_named_control_picture(
         document, control, "ChoiceButtonPicture", "$/ChoiceField/ChoiceButtonPicture");
+    if (choices) {
+        auto& properties = choice_info.items[1].items;
+        properties[25] = raw("1");
+        properties.insert(properties.begin() + 26, encode_choice_list(*choices, "$/ChoiceField/ChoiceList"));
+    }
     return list({
         raw(std::string(descriptor.guid)),
         raw(std::to_string(control.id.value())),
