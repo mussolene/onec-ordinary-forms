@@ -1588,8 +1588,9 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     output += "      </xs:choice>\n";
     for (const auto name : model::metamodel::table_column_input_properties) {
         if (name == "Font") continue;
-        output += "      <xs:element name=\"" + std::string(name) +
-            "\" type=\"" + (name == "BorderColor" ? "ColorValueType" : "xs:boolean") + "\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+        const auto* descriptor = metamodel.property(model::ControlKind::input_field, name);
+        if (!descriptor) throw std::logic_error("missing InputField column editor descriptor");
+        append_property_element(output, *descriptor, "      ");
     }
     output +=
         "      <xs:element name=\"Caption\" type=\"xs:string\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"

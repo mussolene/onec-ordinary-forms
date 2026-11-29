@@ -275,6 +275,7 @@
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" valueCodec="color"/>
+              <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" designerOnly="true" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
               <Property name="ActionSource" apiName="ActionSource" russianName="ИсточникДействий" russianType="" valueCodec="action-source-reference"/>
             </Properties>
             <Events>
@@ -866,6 +867,8 @@
               <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" valueCodec="color"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" authoringId="19" authoringDefault="automatic" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" authoringId="20" authoringDefault="automatic" valueCodec="color"/>
             </Properties>
             <Events>
               <Event name="Click" apiName="Click" russianName="Нажатие"/>
@@ -1616,6 +1619,11 @@
           <Property name="PasswordMode" apiName="PasswordMode" russianName="РежимПароля" russianType="Булево" valueCodec="boolean"/>
           <Property name="TextEdit" apiName="TextEdit" russianName="РедактированиеТекста" russianType="Булево" valueCodec="boolean"/>
           <Property name="BorderColor" apiName="BorderColor" russianName="ЦветРамки" russianType="Цвет" valueCodec="color"/>
+          <Property name="HorizontalAlign" apiName="HorizontalAlign" russianName="ГоризонтальноеПоложение" russianType="ГоризонтальноеПоложение" valueCodec="enumeration"/>
+          <Property name="VerticalAlign" apiName="VerticalAlign" russianName="ВертикальноеПоложение" russianType="ВертикальноеПоложение" valueCodec="enumeration"/>
+          <Property name="ChoiceListHeight" apiName="ChoiceListHeight" russianName="ВысотаСпискаВыбора" russianType="Число" valueCodec="integer32"/>
+          <Property name="ChoiceListWidth" apiName="ChoiceListWidth" russianName="ШиринаСпискаВыбора" russianType="Число" valueCodec="integer32"/>
+          <Property name="IncompleteChoiceMode" apiName="IncompleteChoiceMode" russianName="РежимВыбораНезаполненного" russianType="РежимВыбораНезаполненного" valueCodec="enumeration"/>
           <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
           <Property name="Caption" russianName="Заголовок"/>
           <Property name="ToolTip" russianName="Подсказка"/>

@@ -1729,6 +1729,8 @@ bool valid_table_column_editor_property(
             mm::table_column_input_properties.end()) {
         if (descriptor.api_name == "BorderColor") return std::holds_alternative<model::ColorValue>(value);
         if (descriptor.api_name == "Font") return std::holds_alternative<model::FontValue>(value);
+        if (descriptor.value_codec == mm::ValueCodec::integer32) return std::holds_alternative<std::int64_t>(value);
+        if (descriptor.value_codec == mm::ValueCodec::enumeration) return std::holds_alternative<model::EnumerationValue>(value);
         return std::holds_alternative<bool>(value);
     }
     if (kind == model::ControlKind::input_field) return false;

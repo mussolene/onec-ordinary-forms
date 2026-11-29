@@ -1494,6 +1494,8 @@ constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::input_field, "FieldBackColor", 7, ControlColorDefault::automatic},
     {model::ControlKind::label_decoration, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::label_decoration, "BackColor", 2, ControlColorDefault::automatic},
+    {model::ControlKind::label_decoration, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::label_decoration, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::list_box, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::list_box, "FieldBackColor", 7, ControlColorDefault::automatic},
     {model::ControlKind::picture_decoration, "TextColor", 3, ControlColorDefault::automatic},
@@ -2105,9 +2107,11 @@ LV canonical_button_properties(
     const model::ColorValue& button_text_color,
     const model::ColorValue& button_back_color,
     const model::FontValue& font,
-    const model::ShortcutValue& shortcut) {
+    const model::ShortcutValue& shortcut,
+    bool transparent = false) {
     auto properties = list({
-        canonical_button_base(enabled, tool_tip, &border_color, &button_text_color, &button_back_color, &font),
+        canonical_button_base(enabled, tool_tip, &border_color, &button_text_color, &button_back_color, &font,
+            "$/Button", model::ControlKind::button, transparent),
         raw("14"),
         encoded_localized_text(caption, "$/Button/Caption"),
         raw(std::to_string(horizontal_align)),
@@ -2626,6 +2630,43 @@ struct InputFieldLayoutValues {
     std::int32_t incomplete_choice_mode = 0;
 };
 
+InputFieldLayoutValues decode_input_field_layout(const LV& payload, std::string_view path) {
+    const auto ordinal = [&](std::size_t slot, std::int32_t maximum, std::string_view name) {
+        const auto field_path = child_path(path, slot);
+        const auto value = integer_atom<std::int32_t>(payload.items[slot], field_path);
+        if (value < 0 || value > maximum)
+            fail("OOF1114", field_path, "valid " + std::string(name) + " ordinal",
+                std::to_string(value), "InputField." + std::string(name) + " storage value is unsupported");
+        return value;
+    };
+    return {ordinal(17, 4, "HorizontalAlign"), ordinal(18, 2, "VerticalAlign"),
+        integer_atom<std::int32_t>(payload.items[31], child_path(path, 31)),
+        integer_atom<std::int32_t>(payload.items[32], child_path(path, 32)),
+        ordinal(37, 1, "IncompleteChoiceMode")};
+}
+
+void apply_input_field_layout(model::PropertySet& properties, const InputFieldLayoutValues& layout) {
+    if (layout.horizontal_align != 4) {
+        constexpr std::array<std::string_view, 5> members{"Left", "Center", "Right", "Justify", "Auto"};
+        properties.set_explicit(model::PropertyId::from_name("HorizontalAlign"),
+            model::EnumerationValue{"HorizontalAlign", std::string(members[layout.horizontal_align])});
+    }
+    if (layout.vertical_align != 0) {
+        constexpr std::array<std::string_view, 3> members{"Top", "Center", "Bottom"};
+        properties.set_explicit(model::PropertyId::from_name("VerticalAlign"),
+            model::EnumerationValue{"VerticalAlign", std::string(members[layout.vertical_align])});
+    }
+    if (layout.choice_list_height != 0)
+        properties.set_explicit(model::PropertyId::from_name("ChoiceListHeight"),
+            static_cast<std::int64_t>(layout.choice_list_height));
+    if (layout.choice_list_width != 0)
+        properties.set_explicit(model::PropertyId::from_name("ChoiceListWidth"),
+            static_cast<std::int64_t>(layout.choice_list_width));
+    if (layout.incomplete_choice_mode == 1)
+        properties.set_explicit(model::PropertyId::from_name("IncompleteChoiceMode"),
+            model::EnumerationValue{"IncompleteChoiceMode", "OnActivate"});
+}
+
 InputFieldFlagValues decode_input_field_flags(
     const LV& info, std::string_view path, InputFieldPairMode pair_mode) {
     static_cast<void>(bool_atom(info.items[2].items[0].items[12],
@@ -2662,11 +2703,21 @@ InputFieldFlagValues decode_input_field_flags(
 
 // Временный редактор пересоздается из настроек поля и активного контекста.
 // В режиме выбора его длина не является квалификатором сохраняемого ValueType.
-void normalize_input_field_runtime_state(LV& info, const LV& expected, std::string_view path) {
+void normalize_input_field_runtime_state(LV& info, const LV& expected,
+    const model::TypeDomainPatternValue& type, std::string_view path) {
     auto& payload = info.items[2].items[0];
     const auto payload_path = child_path(child_path(path, 2), 0);
     static_cast<void>(bool_atom(payload.items[12], child_path(payload_path, 12)));
     payload.items[12] = expected.items[2].items[0].items[12];
+    if (type.entries.size() == 1) {
+        const auto& entry = type.entries.front();
+        const bool qualifier = bool_atom(payload.items[16], child_path(payload_path, 16));
+        // Квалификатор сохраняется в типе. Старые настройки редактора могут
+        // хранить его копию для неотрицательного числа или строки фиксированной длины.
+        if ((entry.term == model::TypeDomainTerm::numeric && entry.numeric.non_negative) ||
+            (entry.term == model::TypeDomainTerm::string && !entry.string.variable && qualifier))
+            payload.items[16] = expected.items[2].items[0].items[16];
+    }
     if (bool_atom(info.items[9], child_path(path, 9))) {
         static_cast<void>(integer_atom<std::uint32_t>(payload.items[14], child_path(payload_path, 14)));
         payload.items[14] = expected.items[2].items[0].items[14];
@@ -2741,6 +2792,7 @@ LV canonical_input_field_info(
     } else if (is_supported_input_numeric_type_domain(type)) {
         value.items[2].items[0].items[14] = raw(std::to_string(type.entries.front().numeric.length));
         value.items[2].items[0].items[15] = raw(std::to_string(type.entries.front().numeric.length == 0 ? 0 : type.entries.front().numeric.precision));
+        value.items[2].items[0].items[16] = raw(type.entries.front().numeric.non_negative ? "1" : "0");
     } else if (is_supported_input_date_type_domain(type) || generic_reference || extension) {
         value.items[2].items[0].items[14] = raw("0");
     } else {
@@ -3638,6 +3690,21 @@ std::int32_t explicit_enum_storage_value(
     const model::PropertySet& values, std::string_view owner, std::string_view name,
     std::string_view expected_type, std::int32_t default_value,
     std::initializer_list<std::pair<std::string_view, std::int32_t>> members);
+
+std::int32_t explicit_integer(const model::PropertySet& properties, std::string_view name,
+    std::int32_t default_value, std::string_view property_path);
+
+InputFieldLayoutValues explicit_input_field_layout(const model::PropertySet& properties,
+    std::string_view path) {
+    return {explicit_enum_storage_value(properties, "InputField", "HorizontalAlign", "HorizontalAlign", 4,
+            {{"Left", 0}, {"Center", 1}, {"Right", 2}, {"Justify", 3}, {"Auto", 4}}),
+        explicit_enum_storage_value(properties, "InputField", "VerticalAlign", "VerticalAlign", 0,
+            {{"Top", 0}, {"Center", 1}, {"Bottom", 2}}),
+        explicit_integer(properties, "ChoiceListHeight", 0, std::string(path) + "/ChoiceListHeight"),
+        explicit_integer(properties, "ChoiceListWidth", 0, std::string(path) + "/ChoiceListWidth"),
+        explicit_enum_storage_value(properties, "InputField", "IncompleteChoiceMode", "IncompleteChoiceMode", 0,
+            {{"OnEnterPressed", 0}, {"OnActivate", 1}})};
+}
 
 CatalogInputFieldSettings catalog_input_settings_from_properties(
     const model::PropertySet& properties,
@@ -4736,9 +4803,10 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const bool read_only = explicit_bool(control.properties, "ReadOnly", false);
         const auto border_color = explicit_control_color(control.properties, "BorderColor");
         const auto font = explicit_control_font(control.properties, std::string(path) + "/Font");
+        const auto layout = explicit_input_field_layout(control.properties, path);
         LV info = canonical_input_field_info(
             control.extension ? value_type : empty_type, enabled, read_only, flags, InputFieldTextValues{},
-            InputFieldLayoutValues{}, &font, &border_color, {}, control.extension, catalog_settings);
+            layout, &font, &border_color, {}, control.extension, catalog_settings);
         if (control.links.type_link) {
             if (!document) fail("OOF1123", std::string(path), "document for TypeLink", {}, "Editor link context is missing");
             info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*control.links.type_link, document->form(), path)});
@@ -4750,6 +4818,8 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         } else {
             info.items[2].items[0].items[14] = raw("0");
         }
+        if (is_single_numeric_type_domain(value_type))
+            info.items[2].items[0].items[16] = raw(value_type.entries.front().numeric.non_negative ? "1" : "0");
         if (!explicit_bool(control.properties, "ListChoiceMode", false)) {
             if (value_type.entries.size() == 1 &&
                 value_type.entries.front().term == model::TypeDomainTerm::value_list) {
@@ -7918,7 +7988,8 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     read_common_control_base(base, base_path, [&] {
         return canonical_button_base(true);
     }, {warnings, raw_id, "Button", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(base, base_path, CommonControlBaseCapabilities{true, true, model::ControlKind::button});
+    const auto common = decode_common_control_base(base, base_path, CommonControlBaseCapabilities{
+        true, true, model::ControlKind::button, std::nullopt, model::ControlKind::button});
     const bool enabled = common.enabled;
     const auto& tool_tip = common.tool_tip;
     const auto& border_color = *common.border_color;
@@ -7934,7 +8005,8 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     normalized_base.items[17] = raw("2");
     normalize_control_base_appearance(normalized_base, model::ControlKind::button, base_path);
     if (list_stream::dump_compact(normalized_base) != list_stream::dump_compact(
-        canonical_button_base(enabled, tool_tip, &border_color, &button_text_color, &button_back_color, &font)))
+        canonical_button_base(enabled, tool_tip, &border_color, &button_text_color, &button_back_color, &font,
+            "$/Button", model::ControlKind::button, common.transparent)))
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, base_path, "Button");
     const auto caption = decoded_localized_text(
         properties.items[2],
@@ -7990,7 +8062,7 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     if (list_stream::dump_compact(normalized_properties) != list_stream::dump_compact(
         canonical_button_properties(enabled, caption, horizontal_align, vertical_align, picture_location,
             picture_size, menu_mode, multi_line, tool_tip, border_color, button_text_color,
-            button_back_color, font, shortcut)))
+            button_back_color, font, shortcut, common.transparent)))
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "Button");
 
     const auto click_handler = decode_button_event(
@@ -9268,9 +9340,6 @@ void apply_chart_render_cache(const LV& actual, LV& expected,
         normalize(render_start + 9);
     }
 }
-
-std::int32_t explicit_integer(const model::PropertySet& properties, std::string_view name,
-    std::int32_t default_value, std::string_view property_path);
 
 // Area coordinates are decimal fractions. Keep the complement exact when
 // converting the platform's right and bottom insets.
@@ -12977,33 +13046,12 @@ DecodedControl decode_input_field(
     const auto shortcut = decode_named_shortcut(payload.items[33], child_path(payload_path, 33));
     const std::string format = decoded_single_language_text(
         payload.items[34], child_path(payload_path, 34));
-    const auto horizontal_align = integer_atom<std::int32_t>(
-        payload.items[17], child_path(payload_path, 17));
-    if (horizontal_align < 0 || horizontal_align > 4) {
-        fail("OOF1114", child_path(payload_path, 17), "HorizontalAlign storage value 0 through 4",
-            std::to_string(horizontal_align), "InputField.HorizontalAlign storage value is unsupported");
-    }
-    const auto vertical_align = integer_atom<std::int32_t>(
-        payload.items[18], child_path(payload_path, 18));
-    if (vertical_align < 0 || vertical_align > 2) {
-        fail("OOF1114", child_path(payload_path, 18), "VerticalAlign storage value 0 through 2",
-            std::to_string(vertical_align), "InputField.VerticalAlign storage value is unsupported");
-    }
-    const auto choice_list_height = integer_atom<std::int32_t>(
-        payload.items[31], child_path(payload_path, 31));
-    const auto choice_list_width = integer_atom<std::int32_t>(
-        payload.items[32], child_path(payload_path, 32));
+    const auto layout_values = decode_input_field_layout(payload, payload_path);
     const auto type_link_index = integer_atom<std::int32_t>(info.items[7], child_path(info_path, 7));
     if (type_link_index < 0 || type_link_index == std::numeric_limits<std::int32_t>::max())
         fail("OOF1114", child_path(info_path, 7), "zero-based TypeLinkItem in 0..2147483646", {},
             "InputField TypeLinkItem index is outside its supported range");
     links.type_link = decode_input_field_link_collection(info.items[8], document, child_path(info_path, 8));
-    const auto incomplete_choice_mode = integer_atom<std::int32_t>(
-        payload.items[37], child_path(payload_path, 37));
-    if (incomplete_choice_mode < 0 || incomplete_choice_mode > 1) {
-        fail("OOF1114", child_path(payload_path, 37), "IncompleteChoiceMode storage value 0 or 1",
-            std::to_string(incomplete_choice_mode), "InputField.IncompleteChoiceMode storage value is unsupported");
-    }
     const bool inactive_reference_pair = input_extension.has_value() && list_choice_mode;
     const bool composite_reference = control_type.entries.size() == 2 && model::input_field_reference_type_compatible(control_type);
     const auto input_field_flags = decode_input_field_flags(info, info_path,
@@ -13034,8 +13082,6 @@ DecodedControl decode_input_field(
                 "Composite InputField cache fields describe incompatible editors");
     }
     const InputFieldTextValues text_values{tool_tip, format, mask};
-    const InputFieldLayoutValues layout_values{horizontal_align, vertical_align, choice_list_height, choice_list_width,
-        incomplete_choice_mode};
     auto named_events = decode_control_event_collection(info.items[4], child_path(info_path, 4),
         model::ControlKind::input_field);
     std::array<std::optional<model::PropertyValue>, 2> input_bounds;
@@ -13097,7 +13143,7 @@ DecodedControl decode_input_field(
     const auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
         input_extension, catalog_settings);
-    normalize_input_field_runtime_state(normalized_info, expected_info, info_path);
+    normalize_input_field_runtime_state(normalized_info, expected_info, control_type, info_path);
     if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(expected_info))
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "InputField");
 
@@ -13142,28 +13188,7 @@ DecodedControl decode_input_field(
     if (shortcut != model::ShortcutValue{}) control.properties().set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
     if (!format.empty()) control.properties().set_explicit(model::PropertyId::from_name("Format"), format);
     if (!mask.empty()) control.properties().set_explicit(model::PropertyId::from_name("Mask"), mask);
-    if (horizontal_align != 4) {
-        constexpr std::array<std::string_view, 5> members{"Left", "Center", "Right", "Justify", "Auto"};
-        control.properties().set_explicit(model::PropertyId::from_name("HorizontalAlign"),
-            model::EnumerationValue{"HorizontalAlign", std::string(members[static_cast<std::size_t>(horizontal_align)])});
-    }
-    if (vertical_align != 0) {
-        constexpr std::array<std::string_view, 3> members{"Top", "Center", "Bottom"};
-        control.properties().set_explicit(model::PropertyId::from_name("VerticalAlign"),
-            model::EnumerationValue{"VerticalAlign", std::string(members[static_cast<std::size_t>(vertical_align)])});
-    }
-    if (choice_list_height != 0) {
-        control.properties().set_explicit(model::PropertyId::from_name("ChoiceListHeight"),
-            static_cast<std::int64_t>(choice_list_height));
-    }
-    if (choice_list_width != 0) {
-        control.properties().set_explicit(model::PropertyId::from_name("ChoiceListWidth"),
-            static_cast<std::int64_t>(choice_list_width));
-    }
-    if (incomplete_choice_mode == 1) {
-        control.properties().set_explicit(model::PropertyId::from_name("IncompleteChoiceMode"),
-            model::EnumerationValue{"IncompleteChoiceMode", "OnActivate"});
-    }
+    apply_input_field_layout(control.properties(), layout_values);
     for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
         if (input_field_flags[index] != input_field_flag_mappings[index].default_value) {
             control.properties().set_explicit(
@@ -13323,6 +13348,7 @@ model::TableColumn decode_table_column(
             const auto base_path = editor_path + "/base";
             auto& payload = editor_info.items[2].items[0];
             read_input_field_payload(payload, payload_path);
+            apply_input_field_layout(column.control->properties, decode_input_field_layout(payload, payload_path));
             auto& base = payload.items[0];
             read_common_control_base(base, base_path, [&] {
                 return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
@@ -13472,7 +13498,7 @@ model::TableColumn decode_table_column(
                     "Table Column outer link disagrees with its InputField link");
         }
         if (editor_kind == model::ControlKind::input_field)
-            normalize_input_field_runtime_state(editor_info, canonical_editor, editor_path);
+            normalize_input_field_runtime_state(editor_info, canonical_editor, column_type, editor_path);
         LV shape_editor = editor_info;
         if (input_field_pair_absent) shape_editor.items[3] = canonical_editor.items[3];
         require_list_stream_shape(shape_editor, canonical_editor, editor_path,
@@ -13907,7 +13933,8 @@ LV encode_button(
     }
     require_allowed_properties(control.properties(),
         {"Caption", "Enabled", "MultiLine", "ToolTip", "HorizontalAlign", "VerticalAlign",
-            "PictureLocation", "PictureSize", "MenuMode", "BorderColor", "ButtonTextColor", "ButtonBackColor", "BackColor", "TextColor", "Font", "Shortcut", "Picture"}, "$/Button");
+            "PictureLocation", "PictureSize", "MenuMode", "BorderColor", "ButtonTextColor", "ButtonBackColor", "BackColor", "TextColor", "Font", "Shortcut", "Picture",
+            "Transparent"}, "$/Button");
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto caption = explicit_localized_text(control.properties(), "Caption", "$/Button");
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/Button");
@@ -13933,7 +13960,8 @@ LV encode_button(
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::button);
     auto button_properties = canonical_button_properties(enabled, caption, horizontal_align, vertical_align,
         picture_location, picture_size, menu_mode, multi_line, tool_tip,
-        border_color, button_text_color, button_back_color, font, shortcut);
+        border_color, button_text_color, button_back_color, font, shortcut,
+        explicit_bool(control.properties(), "Transparent", false));
     encode_named_control_colors(button_properties.items[0], model::ControlKind::button, control.properties(), "$/Button");
     button_properties.items[5] = raw(explicit_bool(control.extension_properties, "DefaultButton", false) ? "1" : "0");
     button_properties.items[8] = encode_named_control_picture(document, control, "Picture", "$/Button/Picture");
@@ -14132,7 +14160,9 @@ LV encode_label(const model::OrdinaryFormDocument& document, const model::Contro
         fail("OOF1122", "$/LabelDecoration", "plain LabelDecoration", control.name, "LabelDecoration uses a storage concept outside the executable slice");
     }
     require_allowed_properties(
-        control.properties(), {"Caption", "Format", "Picture", "LabelPictureLocation", "PictureSize", "Hyperlink", "Shortcut", "HorizontalAlign", "VerticalAlign", "MarkNegatives", "ScrollingText", "Enabled", "ToolTip", "BorderColor", "Font", "TextColor", "BackColor", "Border", "Transparent"}, "$/LabelDecoration");
+        control.properties(), {"Caption", "Format", "Picture", "LabelPictureLocation", "PictureSize", "Hyperlink", "Shortcut",
+            "HorizontalAlign", "VerticalAlign", "MarkNegatives", "ScrollingText", "Enabled", "ToolTip", "BorderColor", "Font",
+            "TextColor", "BackColor", "FieldBackColor", "FieldTextColor", "Border", "Transparent"}, "$/LabelDecoration");
     const auto caption = explicit_localized_text(control.properties(), "Caption", "$/LabelDecoration");
     const bool hyperlink = explicit_bool(control.properties(), "Hyperlink", false);
     const auto shortcut = explicit_named_shortcut(control.properties(), "$/LabelDecoration/Shortcut");
@@ -14906,16 +14936,7 @@ LV encode_input_field(
         explicit_bool(control.properties(), "ListChoiceMode", false)))
         fail("OOF1122", "$/InputField/Mask", "single-string InputField without ListChoiceMode", {},
             "InputField Mask is unavailable for this editor");
-    const InputFieldLayoutValues layout_values{
-        explicit_enum_storage_value(control.properties(), "InputField", "HorizontalAlign", "HorizontalAlign", 4,
-            {{"Left", 0}, {"Center", 1}, {"Right", 2}, {"Justify", 3}, {"Auto", 4}}),
-        explicit_enum_storage_value(control.properties(), "InputField", "VerticalAlign", "VerticalAlign", 0,
-            {{"Top", 0}, {"Center", 1}, {"Bottom", 2}}),
-        explicit_integer(control.properties(), "ChoiceListHeight", 0, "$/InputField/ChoiceListHeight"),
-        explicit_integer(control.properties(), "ChoiceListWidth", 0, "$/InputField/ChoiceListWidth"),
-        explicit_enum_storage_value(control.properties(), "InputField", "IncompleteChoiceMode", "IncompleteChoiceMode", 0,
-            {{"OnEnterPressed", 0}, {"OnActivate", 1}}),
-    };
+    const auto layout_values = explicit_input_field_layout(control.properties(), "$/InputField");
     const auto font = explicit_control_font(control.properties(), "$/InputField/Font");
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "InputField");
     const auto shortcut = explicit_named_shortcut(control.properties(), "$/InputField/Shortcut");

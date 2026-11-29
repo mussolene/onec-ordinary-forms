@@ -834,7 +834,8 @@ bool table_column_editor_property_allowed(ControlKind kind, std::string_view nam
 }
 
 bool table_column_editor_property_value_supported(
-    ControlKind kind, std::string_view name, const PropertyValue& value) {
+    ControlKind kind, const metamodel::PropertyDescriptor& property, const PropertyValue& value) {
+    const auto name = property.api_name;
     if (name == "Enabled") {
         return std::holds_alternative<bool>(value) &&
             (kind == ControlKind::input_field || std::get<bool>(value));
@@ -843,8 +844,16 @@ bool table_column_editor_property_value_supported(
         return std::holds_alternative<ColorValue>(value);
     if (kind == ControlKind::input_field && name == "Font")
         return std::holds_alternative<FontValue>(value);
-    if (kind == ControlKind::input_field && table_column_editor_property_allowed(kind, name))
+    if (kind == ControlKind::input_field && table_column_editor_property_allowed(kind, name)) {
+        if (property.value_codec == metamodel::ValueCodec::integer32) {
+            const auto* integer = std::get_if<std::int64_t>(&value);
+            return integer && *integer >= std::numeric_limits<std::int32_t>::min() &&
+                *integer <= std::numeric_limits<std::int32_t>::max();
+        }
+        if (property.value_codec == metamodel::ValueCodec::enumeration)
+            return std::holds_alternative<EnumerationValue>(value);
         return std::holds_alternative<bool>(value);
+    }
     if (name == "Caption" || name == "ToolTip") {
         return std::holds_alternative<std::string>(value) && std::get<std::string>(value).empty();
     }
@@ -4915,7 +4924,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (!table_column_editor_property_allowed(column.control->kind,
                             property == nullptr ? std::string_view{} : property->api_name) ||
                         !property_value_matches(*property, entry.value) ||
-                        !table_column_editor_property_value_supported(column.control->kind, property->api_name, entry.value)) {
+                        !table_column_editor_property_value_supported(column.control->kind, *property, entry.value)) {
                         invalid_table("Table Column editor has an incompatible, unsupported, or nondefault property");
                         return;
                     }

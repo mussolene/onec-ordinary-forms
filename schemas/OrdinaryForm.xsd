@@ -2247,6 +2247,11 @@
       <xs:element name="PasswordMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextEdit" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="HorizontalAlign" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="VerticalAlign" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ChoiceListHeight" type="xs:int" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ChoiceListWidth" type="xs:int" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="IncompleteChoiceMode" type="InputIncompleteChoiceModeValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Caption" type="xs:string" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ToolTip" type="xs:string" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
@@ -2549,6 +2554,7 @@
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ButtonEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -3224,6 +3230,8 @@
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="LabelDecorationEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

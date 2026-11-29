@@ -1244,6 +1244,15 @@ void apply_proven_storage_overrides(
     }
     classify_property(command_bar, "Buttons", StorageCodec::control_info, DefaultKind::none, "");
     std::ranges::find(command_bar, "Buttons", &PropertyDescriptor::api_name)->value_codec = ValueCodec::command_bar_buttons;
+    PropertyDescriptor button_transparent{PropertyId::from_name("Transparent"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::button,
+        std::ranges::max_element(button, {}, &PropertyDescriptor::order)->order + 1,
+        "Transparent", "Transparent", u8"Прозрачный фон", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+        ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+        StorageCodec::control_base, {DefaultKind::boolean, "false"}};
+    button_transparent.designer_only = true;
+    button_transparent.authoring_id = 16;
+    button.push_back(button_transparent);
     classify_property(
         button,
         "Caption",
@@ -1442,6 +1451,19 @@ void apply_proven_storage_overrides(
         ValueCodec::localized_text;
     classify_property(label_decoration, "Font", StorageCodec::control_base,
         DefaultKind::font, "automatic");
+    for (const auto& [name, russian_name, authoring_id] : std::array{
+             std::tuple{"FieldBackColor", u8"Цвет фона поля", 19U},
+             std::tuple{"FieldTextColor", u8"Цвет текста поля", 20U}}) {
+        PropertyDescriptor color{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::label_decoration,
+            std::ranges::max_element(label_decoration, {}, &PropertyDescriptor::order)->order + 1,
+            name, name, russian_name, u8"Цвет", ValueKind::color, ValueCodec::color,
+            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_base, {DefaultKind::color, "automatic"}};
+        color.designer_only = true;
+        color.authoring_id = authoring_id;
+        label_decoration.push_back(color);
+    }
     classify_property(
         label_decoration,
         "HorizontalAlign",

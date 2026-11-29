@@ -1815,8 +1815,8 @@ void test_table_column_choice_and_check_box_profiles() {
         auto* owner = const_cast<model::ControlNode*>(with_width.find_control(model::ObjectId{3}));
         std::get<model::TablePayload>(owner->payload).columns[column_index].control->properties.set_explicit(
             model::PropertyId::from_name("ChoiceListWidth"), std::int64_t{17});
-        expect(!form_stream::encode_document(with_width),
-            "standalone ChoiceListWidth support must not silently expand TableColumnEditor contracts");
+        expect(form_stream::encode_document(with_width).ok() == (column_index == 0),
+            "ChoiceListWidth must use the shared InputField codec only on the InputField column editor");
     }
     auto localized_editor_tooltip = make_document();
     auto* localized_editor_table = const_cast<model::ControlNode*>(

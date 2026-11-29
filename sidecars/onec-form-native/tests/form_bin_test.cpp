@@ -508,6 +508,45 @@ void test_module_newlines_are_canonical_at_container_boundary() {
     expect(empty_decoded.ok() && empty_decoded.value().module().text.empty(), "empty module must remain empty");
 }
 
+void test_common_appearance_and_editor_qualifiers_round_trip() {
+    constexpr auto input = R"XML(<Form id="1" name="CommonProperties" ordinaryFormVersion="2.1">
+      <Attributes>
+        <Attribute id="20" name="Quantity"><TypeDomain><Entry term="numeric" length="8" precision="2" nonNegative="true"/></TypeDomain></Attribute>
+        <Attribute id="21" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute>
+      </Attributes>
+      <ChildItems>
+        <Button id="2" name="Run"><Position/><Transparent>true</Transparent></Button>
+        <LabelDecoration id="3" name="Label"><Position/>
+          <HorizontalAlign type="HorizontalAlign" member="Left"/>
+          <FieldBackColor kind="styleReference" styleName="StyleColors.FieldBackColor"/>
+          <FieldTextColor kind="absolute" red="19" green="10" blue="66"/>
+        </LabelDecoration>
+        <InputField id="4" name="Quantity"><DataPath attributeId="20"/><Position/></InputField>
+        <Table id="5" name="Rows"><DataPath attributeId="21"/><Position/><Columns>
+          <Column name="Amount"><DataPath>Amount</DataPath><Header/>
+            <Control type="InputField">
+              <ValueType><Entry term="numeric" length="8" precision="2" nonNegative="true"/></ValueType>
+              <HorizontalAlign type="HorizontalAlign" member="Right"/>
+              <VerticalAlign type="VerticalAlign" member="Bottom"/>
+              <ChoiceListHeight>7</ChoiceListHeight><ChoiceListWidth>40</ChoiceListWidth>
+              <IncompleteChoiceMode type="IncompleteChoiceMode" member="OnActivate"/>
+            </Control>
+          </Column>
+        </Columns></Table>
+      </ChildItems>
+    </Form>)XML";
+    const auto document = source::parse_form_xml(input);
+    expect(document.ok(), document ? "named properties must parse" : document.diagnostics().front().message);
+    const auto bin = oof::save_form_bin(document.value());
+    expect(bin.ok(), bin ? "named properties must build" : bin.diagnostics().front().message);
+    const auto read = oof::load_form_bin(bin.value(), "CommonProperties");
+    expect(read.ok() && read.value().reconstruction_complete(), "fresh form must read completely");
+    const auto expected = source::serialize_form_xml(document.value());
+    const auto actual = source::serialize_form_xml(read.value());
+    expect(expected.ok() && actual.ok() && expected.value() == actual.value(),
+        "button transparency, label field colors and both editor types must round-trip from XML alone");
+}
+
 void test_module_utf8_validation() {
     auto document = button_document();
     const std::string valid = "Процедура Проверка()\n// Ω " "\xf0\x9f\x92\xa1" "\nКонецПроцедуры\n";
@@ -588,6 +627,7 @@ int main() {
         test_product_composition_roundtrip();
         test_label_pictures_roundtrip();
         test_button_base_state_normalization();
+        test_common_appearance_and_editor_qualifiers_round_trip();
         test_unknown_logical_file_is_rejected();
         test_module_newlines_are_canonical_at_container_boundary();
         test_module_utf8_validation();
