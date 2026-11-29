@@ -273,7 +273,7 @@ void test_twelve_button_platform85_normalization() {
         "twelve Button identities, named properties and module must survive the independent rebuild");
 }
 
-void test_generated_submenu_platform85_normalization() {
+void test_generated_submenu_platform85_round_trip() {
     model::Form form;
     form.id = model::ObjectId{1};
     form.name = "GeneratedSubmenu";
@@ -338,7 +338,10 @@ void test_generated_submenu_platform85_normalization() {
         loaded.value().collections().controls.size() == 12,
         "generated submenu source must normalize with all twelve controls");
     const auto xml = source::serialize_form_xml(loaded.value());
-    expect(xml.ok() && xml.value().find("<Text>Действия</Text>") != std::string::npos &&
+    expect(xml.ok() && xml.value().find("<AutomaticText>") != std::string::npos &&
+        xml.value().find("<Item language=\"ru\">Действия</Item>") != std::string::npos &&
+        xml.value().find("<Generation context=\"Form\"/>") != std::string::npos &&
+        xml.value().find("<Buttons commandGroup=\"Actions\">") != std::string::npos &&
         xml.value().find("<CommandBarButton name=\"Run\" type=\"Action\"") != std::string::npos,
         "named XML must retain submenu text and nested action");
     auto parsed = source::parse_form_xml(xml.value());
@@ -388,8 +391,19 @@ void test_generated_submenu_platform85_normalization() {
         expect(variant_loaded.ok() && variant_loaded.value().reconstruction_complete(),
             "generated submenu variant must normalize to a complete named model");
         const auto variant_xml = source::serialize_form_xml(variant_loaded.value());
-        expect(variant_xml.ok() && variant_xml.value() == xml.value(),
-            "generated submenu variant must retain the same named buttons and properties");
+        expect(variant_xml.ok() && variant_xml.value() != xml.value(),
+            "generation variants must be visible as distinct named submenu properties");
+        if (alternative_marker)
+            expect(variant_xml.value().find("<Generation context=\"Form\"/>") != std::string::npos,
+                "the displayed submenu can use its own collection");
+        if (zero_context_flag)
+            expect(variant_xml.value().find("<Generation context=\"Form\" automaticContext=\"false\"/>") != std::string::npos,
+                "the explicit context variant must remain distinct");
+        if (existing_context_reference)
+            expect(variant_xml.value().find("<Generation context=\"CommandSource\" sourceId=\"55\"/>") != std::string::npos &&
+                variant_xml.value().find("<CommandSource id=\"55\">") != std::string::npos &&
+                variant_xml.value().find("<Buttons commandGroup=\"Actions\">") != std::string::npos,
+                "a collection can supply the context while remaining the displayed command source");
         auto variant_parsed = source::parse_form_xml(variant_xml.value());
         expect(variant_parsed.ok(), "generated submenu variant XML must parse independently");
         variant_parsed.value().set_module(variant_loaded.value().module());
@@ -570,7 +584,7 @@ void test_module_utf8_validation() {
 int main() {
     try {
         test_twelve_button_platform85_normalization();
-        test_generated_submenu_platform85_normalization();
+        test_generated_submenu_platform85_round_trip();
         test_product_composition_roundtrip();
         test_label_pictures_roundtrip();
         test_button_base_state_normalization();

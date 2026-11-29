@@ -624,11 +624,35 @@ struct AutomaticButtonsPlacement {
     friend bool operator==(const AutomaticButtonsPlacement&, const AutomaticButtonsPlacement&) = default;
 };
 
+enum class PlatformCommandGroup {
+    actions,
+    create_based_on,
+    go_to,
+    sorting,
+    filter_history,
+    filter_by_kind,
+    document_time,
+    business_process_time,
+    task_time,
+    add,
+};
+
 struct CommandBarButtonsState {
     bool auto_fill = false;
     std::optional<AutomaticButtonsPlacement> placement;
     std::vector<std::string> included_buttons;
+    std::optional<PlatformCommandGroup> platform_group;
     friend bool operator==(const CommandBarButtonsState&, const CommandBarButtonsState&) = default;
+};
+
+enum class SubmenuGenerationContext { form, command_bar, command_source };
+
+struct SubmenuGeneration {
+    SubmenuGenerationContext context = SubmenuGenerationContext::form;
+    std::optional<ObjectId> source;
+    bool automatic_context = true;
+    bool standard_context = false;
+    friend bool operator==(const SubmenuGeneration&, const SubmenuGeneration&) = default;
 };
 
 struct CommandBarButton {
@@ -636,6 +660,7 @@ struct CommandBarButton {
     CommandBarButtonKind type = CommandBarButtonKind::action;
     CommandBarButtonOrder order = CommandBarButtonOrder::none;
     std::optional<std::string> text;
+    LocalizedStringValue automatic_text;
     std::optional<std::string> explanation;
     std::optional<std::string> tooltip;
     bool enabled = true;
@@ -650,6 +675,7 @@ struct CommandBarButton {
     std::vector<CommandBarButton> buttons;
     CommandBarButtonsState buttons_state;
     std::optional<ObjectId> command_source;
+    std::optional<SubmenuGeneration> generation;
     std::uint64_t automatic_insertion_locks = 1;
     bool default_button = false;
     ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_2_ordinary_app;
@@ -662,6 +688,7 @@ struct CommandSource {
     ObjectId id;
     std::vector<CommandBarButton> buttons;
     CommandBarButtonsState buttons_state;
+    bool standard_context = false;
 };
 
 struct StoredDefaultAction {

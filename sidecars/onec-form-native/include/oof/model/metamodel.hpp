@@ -466,6 +466,49 @@ struct StandardMenuCommandDescriptor {
     std::uint32_t storage_id;
 };
 
+struct PlatformCommandGroupDescriptor {
+    PlatformCommandGroup kind;
+    std::string_view public_name;
+    std::u8string_view russian_name;
+    std::string_view storage_namespace;
+    std::uint32_t storage_id;
+};
+
+inline constexpr std::string_view form_command_namespace = "b78f2e80-ec68-11d4-9dcf-0050bae2bc79";
+inline constexpr std::array platform_command_groups{
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::actions, "Actions", u8"Действия", form_command_namespace, 55},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::create_based_on, "CreateBasedOn", u8"На основании", "875faa24-ba4b-4731-9f11-7a7cea99ef16", 5},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::go_to, "GoTo", u8"Перейти", "875faa24-ba4b-4731-9f11-7a7cea99ef16", 6},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::sorting, "Sorting", u8"Сортировка", "875faa24-ba4b-4731-9f11-7a7cea99ef16", 15},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::filter_history, "FilterHistory", u8"История отборов", "875faa24-ba4b-4731-9f11-7a7cea99ef16", 16},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::filter_by_kind, "FilterByKind", u8"Отбор по виду", "cbcbb11d-a355-470e-990c-87f7bbfb2146", 3},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::document_time, "DocumentTime", u8"Установить время документа", "cbcbb11d-a355-470e-990c-87f7bbfb2146", 4},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::business_process_time, "BusinessProcessTime", u8"Установить время бизнес-процесса", "916a70f2-51b5-4b87-8687-6f3909caa51e", 2},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::task_time, "TaskTime", u8"Установить время задачи", "916a70f2-51b5-4b87-8687-6f3909caa51e", 5},
+    PlatformCommandGroupDescriptor{PlatformCommandGroup::add, "Add", u8"Добавить", "206a2abe-8e83-45dc-95d3-0d325b6339f5", 1},
+};
+
+[[nodiscard]] constexpr const PlatformCommandGroupDescriptor* find_platform_command_group(
+    PlatformCommandGroup group) noexcept {
+    for (const auto& descriptor : platform_command_groups)
+        if (descriptor.kind == group) return &descriptor;
+    return nullptr;
+}
+
+[[nodiscard]] constexpr const PlatformCommandGroupDescriptor* find_platform_command_group(
+    std::string_view public_name) noexcept {
+    for (const auto& descriptor : platform_command_groups)
+        if (descriptor.public_name == public_name) return &descriptor;
+    return nullptr;
+}
+
+[[nodiscard]] constexpr const PlatformCommandGroupDescriptor* find_platform_command_group(
+    std::string_view storage_namespace, std::uint64_t storage_id) noexcept {
+    for (const auto& descriptor : platform_command_groups)
+        if (descriptor.storage_namespace == storage_namespace && descriptor.storage_id == storage_id) return &descriptor;
+    return nullptr;
+}
+
 inline constexpr std::array standard_menu_commands{
     StandardMenuCommandDescriptor{StandardMenuCommand::close, "Close", u8"Закрыть", 142},
     StandardMenuCommandDescriptor{StandardMenuCommand::save_values, "SaveValues", u8"СохранитьЗначения", 143},

@@ -1465,11 +1465,26 @@
           <Property name="Text" russianName="Текст"/><Property name="Explanation" russianName="Пояснение"/><Property name="ToolTip" russianName="Подсказка"/>
           <Property name="Enabled" russianName="Доступность"/><Property name="Checked" russianName="Пометка"/><Property name="ChangesData" russianName="ИзменяетДанные"/>
           <Property name="DefaultButton" russianName="КнопкаПоУмолчанию"/>
-          <Property name="AutomaticInsertionLocks" russianName="Счетчик удержаний автоматического объекта" source="IAutomaticDesignObject"/>
-          <Property name="Representation" russianName="Отображение"/><Property name="ClientInterfaceVariant" russianName="ВариантИнтерфейсаКлиентскогоПриложения" source="IClientInterfaceForCommand"/><Property name="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" source="IClientInterfaceForCommand"/><Property name="CommandControlKind" russianName="ВидЭлементаКоманды" source="IToolSource"/><Property name="Shortcut" russianName="СочетаниеКлавиш"/><Property name="Picture" russianName="Картинка"/><Property name="Action" russianName="Действие"/><Property name="StandardAction" russianName="СтандартноеДействие"/><Property name="Order" russianName="ПорядокКнопок"/><Property name="Buttons" russianName="Кнопки"/>
+          <Property name="AutomaticText" russianName="Автоматический текст"/><Property name="AutomaticInsertionLocks" russianName="Счетчик удержаний автоматического объекта" source="IAutomaticDesignObject"/>
+          <Property name="Representation" russianName="Отображение"/><Property name="ClientInterfaceVariant" russianName="ВариантИнтерфейсаКлиентскогоПриложения" source="IClientInterfaceForCommand"/><Property name="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" source="IClientInterfaceForCommand"/><Property name="CommandControlKind" russianName="ВидЭлементаКоманды" source="IToolSource"/><Property name="Shortcut" russianName="СочетаниеКлавиш"/><Property name="Picture" russianName="Картинка"/><Property name="Action" russianName="Действие"/><Property name="StandardAction" russianName="СтандартноеДействие"/><Property name="Order" russianName="ПорядокКнопок"/><Property name="Generation" russianName="Формирование"/><Property name="Buttons" russianName="Кнопки"/>
         </Properties></NamedConcept>
         <NamedConcept name="CommandSource" russianName="Источник команд" evidenceRefs="ev_96d3f83b0c704d5aab19384e030f7a90"><Properties>
-          <Property name="Buttons" russianName="Кнопки" source="DesignedBandSource"/>
+          <Property name="Buttons" russianName="Кнопки" source="DesignedBandSource"/><Property name="standardContext" russianName="Контекст стандартных команд"/>
+        </Properties></NamedConcept>
+        <NamedConcept name="StandardCommandGroup" russianName="Стандартная группа команд"><Properties>
+          <Property name="Actions" russianName="Действия"/>
+          <Property name="CreateBasedOn" russianName="На основании"/>
+          <Property name="GoTo" russianName="Перейти"/>
+          <Property name="Sorting" russianName="Сортировка"/>
+          <Property name="FilterHistory" russianName="История отборов"/>
+          <Property name="FilterByKind" russianName="Отбор по виду"/>
+          <Property name="DocumentTime" russianName="Установить время документа"/>
+          <Property name="BusinessProcessTime" russianName="Установить время бизнес-процесса"/>
+          <Property name="TaskTime" russianName="Установить время задачи"/>
+          <Property name="Add" russianName="Добавить"/>
+        </Properties></NamedConcept>
+        <NamedConcept name="Generation" russianName="Формирование подменю" evidenceRefs="ev_76083148d7de46d4ad24ca0985b583a4"><Properties>
+          <Property name="context" russianName="Контекст"/><Property name="sourceId" russianName="Источник команд"/><Property name="automaticContext" russianName="Автоматический контекст"/><Property name="standardContext" russianName="Контекст стандартных команд"/>
         </Properties></NamedConcept>
         <NamedConcept name="StoredDefaultAction" russianName="Сохраненное действие по умолчанию" evidenceRefs="ev_96d3f83b0c704d5aab19384e030f7a90"><Properties>
           <Property name="Button" russianName="Кнопка"/><Property name="selected" russianName="Выбрано формой"/>

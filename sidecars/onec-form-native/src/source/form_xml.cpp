@@ -3232,6 +3232,8 @@ private:
                 for (auto* source : element_children(child)) {
                     model::CommandSource value;
                     value.id = parse_object_id(required_attribute(source, "id", id_text), source, "id", id_text);
+                    if (const auto standard = optional_attribute(source, "standardContext"))
+                        value.standard_context = parse_boolean(*standard, source, "standardContext", id_text);
                     for (auto* buttons : element_children(source))
                         value.buttons = parse_command_bar_buttons(buttons, id_text, value.buttons_state);
                     sources.push_back(std::move(value));
@@ -3761,6 +3763,7 @@ private:
             if (!seen.insert(name).second) fail("OOF2003", child, std::string(owner), name, "field at most once", name, "Duplicate button menu field");
             if (name == "AutomaticInsertionLocks") item.automatic_insertion_locks = parse_integer<std::uint64_t>(node_text(child), child, name, owner);
             else if (name == "Text") item.text = node_text(child);
+            else if (name == "AutomaticText") item.automatic_text = parse_localized_string(child);
             else if (name == "Explanation") item.explanation = node_text(child);
             else if (name == "ToolTip") item.tooltip = node_text(child);
             else if (name == "Enabled") item.enabled = parse_boolean(node_text(child), child, "Enabled", owner);
@@ -3847,6 +3850,32 @@ private:
                 else if (order == "Ascending") item.order = model::CommandBarButtonOrder::ascending;
                 else if (order == "Descending") item.order = model::CommandBarButtonOrder::descending;
                 else fail("OOF2003", child, std::string(owner), name, "DontOrder, Ascending, or Descending", order, "Unknown submenu order");
+            }
+            else if (name == "Generation") {
+                for (auto* attribute = child->properties; attribute != nullptr; attribute = attribute->next) {
+                    const std::string_view attribute_name(reinterpret_cast<const char*>(attribute->name));
+                    if (attribute_name != "context" && attribute_name != "sourceId" &&
+                        attribute_name != "automaticContext" && attribute_name != "standardContext")
+                        fail("OOF2003", child, std::string(owner), name, "declared generation attributes", std::string(attribute_name),
+                            "Unknown Generation attribute");
+                }
+                if (!element_children(child).empty() || !trim_ascii(node_text(child)).empty())
+                    fail("OOF2003", child, std::string(owner), name, "empty Generation element", "content",
+                        "Generation has no nested fields");
+                model::SubmenuGeneration generation;
+                const auto context = required_attribute(child, "context", owner);
+                if (context == "Form") generation.context = model::SubmenuGenerationContext::form;
+                else if (context == "CommandBar") generation.context = model::SubmenuGenerationContext::command_bar;
+                else if (context == "CommandSource") generation.context = model::SubmenuGenerationContext::command_source;
+                else fail("OOF2003", child, std::string(owner), name, "Form, CommandBar, or CommandSource", context,
+                    "Unknown submenu generation context");
+                if (const auto source = optional_attribute(child, "sourceId"))
+                    generation.source = parse_object_id(*source, child, "sourceId", owner);
+                if (const auto automatic = optional_attribute(child, "automaticContext"))
+                    generation.automatic_context = parse_boolean(*automatic, child, "automaticContext", owner);
+                if (const auto standard = optional_attribute(child, "standardContext"))
+                    generation.standard_context = parse_boolean(*standard, child, "standardContext", owner);
+                item.generation = std::move(generation);
             }
             else if (name == "Buttons") item.buttons = parse_command_bar_buttons(child, owner, item.buttons_state);
             else if (name == "CommandSourceRef")
@@ -3957,9 +3986,17 @@ private:
         state = {};
         for (xmlAttrPtr attr = node->properties; attr != nullptr; attr = attr->next) {
             const std::string name(reinterpret_cast<const char*>(attr->name));
-            if (name != "autoFill")
-                fail("OOF2003", node, std::string(owner), name, "autoFill attribute", name, "Unknown Buttons attribute");
-            state.auto_fill = parse_boolean(required_attribute(node, "autoFill", owner), node, "autoFill", owner);
+            if (name == "autoFill")
+                state.auto_fill = parse_boolean(required_attribute(node, name, owner), node, name, owner);
+            else if (name == "commandGroup") {
+                const auto value = required_attribute(node, name, owner);
+                const auto* group = model::metamodel::find_platform_command_group(value);
+                if (!group)
+                    fail("OOF2003", node, std::string(owner), name, "known platform command group", value, "Unknown commandGroup");
+                state.platform_group = group->kind;
+            } else {
+                fail("OOF2003", node, std::string(owner), name, "autoFill or commandGroup attribute", name, "Unknown Buttons attribute");
+            }
         }
         std::vector<model::CommandBarButton> result;
         std::set<std::string> names;
@@ -5483,8 +5520,14 @@ private:
 
     void write_command_bar_buttons(const std::vector<model::CommandBarButton>& buttons, std::string_view owner, const model::CommandBarButtonsState& state) {
         if (buttons.empty() && state == model::CommandBarButtonsState{}) return;
-        if (state.auto_fill) writer_.open("Buttons", {{"autoFill", "true"}});
-        else writer_.open("Buttons");
+        XmlAttributes attributes;
+        if (state.auto_fill) attributes.emplace_back("autoFill", "true");
+        if (state.platform_group) {
+            const auto* group = model::metamodel::find_platform_command_group(*state.platform_group);
+            if (!group) serialization_fail(std::string(owner), "commandGroup", "known platform command group", {}, "Unknown commandGroup");
+            attributes.emplace_back("commandGroup", group->public_name);
+        }
+        writer_.open("Buttons", attributes);
         if (state.placement || !state.included_buttons.empty()) {
             writer_.open("AutomaticButtons");
             if (state.placement) {
@@ -5503,6 +5546,7 @@ private:
             if (item.automatic_insertion_locks != 1)
                 writer_.text("AutomaticInsertionLocks", std::to_string(item.automatic_insertion_locks));
             if (item.text) writer_.text("Text", *item.text);
+            if (!item.automatic_text.items.empty()) write_localized("AutomaticText", item.automatic_text, owner);
             if (item.explanation) writer_.text("Explanation", *item.explanation);
             if (item.tooltip) writer_.text("ToolTip", *item.tooltip);
             if (!item.enabled) writer_.text("Enabled", "false");
@@ -5562,6 +5606,15 @@ private:
             }
             if (item.type == model::CommandBarButtonKind::submenu && item.order != model::CommandBarButtonOrder::none) {
                 writer_.text("Order", item.order == model::CommandBarButtonOrder::ascending ? "Ascending" : "Descending");
+            }
+            if (const auto& generation = item.generation) {
+                const char* context = generation->context == model::SubmenuGenerationContext::form ? "Form" :
+                    generation->context == model::SubmenuGenerationContext::command_bar ? "CommandBar" : "CommandSource";
+                XmlAttributes attributes{{"context", context}};
+                if (generation->source) attributes.emplace_back("sourceId", object_id_text(*generation->source));
+                if (!generation->automatic_context) attributes.emplace_back("automaticContext", "false");
+                if (generation->standard_context) attributes.emplace_back("standardContext", "true");
+                writer_.empty("Generation", attributes);
             }
             if (item.command_source)
                 writer_.empty("CommandSourceRef", {{"sourceId", object_id_text(*item.command_source)}});
@@ -6075,7 +6128,9 @@ private:
                     std::map<model::ObjectId, const model::CommandSource*> ordered;
                     for (const auto& source : bar->command_sources) ordered.emplace(source.id, &source);
                     for (const auto& [source_id, source] : ordered) {
-                        writer_.open("CommandSource", {{"id", object_id_text(source_id)}});
+                        XmlAttributes attributes{{"id", object_id_text(source_id)}};
+                        if (source->standard_context) attributes.emplace_back("standardContext", "true");
+                        writer_.open("CommandSource", attributes);
                         write_command_bar_buttons(source->buttons, id, source->buttons_state);
                         writer_.close("CommandSource");
                     }

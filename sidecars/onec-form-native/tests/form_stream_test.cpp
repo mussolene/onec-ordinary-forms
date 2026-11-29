@@ -6436,8 +6436,18 @@ void test_automatic_button_text_without_explicit_text_round_trip() {
     const auto submenu_action_count = static_cast<std::size_t>(std::stoul(submenu_menu.items[4].atom));
     submenu_menu.items[6 + submenu_action_count].items[6].items[4] =
         list_stream::parse(R"({1,3,{"#","Auto"},{"ru","Русский"},{"en","English"}})");
-    expect_failure(form_stream::decode_document(submenu_stream.value(), "AutomaticMenuText"), "OOF1115",
-        "$/1/2/2/1/2/1/12", "Переводы подменю без явного Text нельзя терять как вычисляемую подпись действия");
+    const auto localized = form_stream::decode_document(submenu_stream.value(), "AutomaticMenuText");
+    expect(localized.ok() && localized.value().reconstruction_complete(), "Переводы подменю без явного Text должны читаться");
+    const auto localized_xml = source::serialize_form_xml(localized.value());
+    expect(localized_xml.ok() && localized_xml.value().find("<AutomaticText>") != std::string::npos &&
+        localized_xml.value().find("<DefaultText>Auto</DefaultText>") != std::string::npos,
+        "XML должен сохранять автоматическую подпись и все ее переводы");
+    const auto localized_parsed = source::parse_form_xml(localized_xml.value());
+    expect(localized_parsed.ok(), "Автоматическая подпись подменю должна читаться из XML");
+    const auto localized_rebuilt = form_stream::encode_document(localized_parsed.value());
+    expect(localized_rebuilt.ok() &&
+        list_stream::dump_compact(localized_rebuilt.value()) == list_stream::dump_compact(submenu_stream.value()),
+        "Подпись подменю должна собираться из XML с признаком автоматического текста");
 }
 
 void test_command_bar_owner_pair_and_strict_profile() {
@@ -6966,7 +6976,7 @@ void test_standard_actions_share_a_named_submenu() {
           </StandardAction>
         </CommandBarButton>
         <CommandBarButton name="Parent" type="Submenu">
-          <Buttons><CommandBarButton name="Child" type="Submenu"/></Buttons>
+          <Buttons><CommandBarButton name="Child" type="Submenu"><Generation context="Form" standardContext="true"/></CommandBarButton></Buttons>
         </CommandBarButton>
       </Buttons>
     </CommandBar>
@@ -6983,6 +6993,15 @@ void test_standard_actions_share_a_named_submenu() {
     const auto after = source::serialize_form_xml(decoded.value());
     expect(before.ok() && after.ok() && before.value() == after.value(),
         "standard actions and ContextMenu must preserve the same nested target after a new build");
+
+    auto implicit = xml;
+    const std::string generation = R"XML(<Generation context="Form" standardContext="true"/>)XML";
+    implicit.erase(implicit.find(generation), generation.size());
+    const auto implicit_model = source::parse_form_xml(implicit);
+    expect(implicit_model.ok(), "existing StandardAction submenu XML must still open");
+    const auto implicit_bin = form_stream::encode_document(implicit_model.value());
+    expect(implicit_bin.ok() && list_stream::dump_compact(implicit_bin.value()) == list_stream::dump_compact(encoded.value()),
+        "StandardAction implies form generation when the submenu has no explicit Generation");
 
     auto invalid = xml;
     const auto start = invalid.find("<StandardAction");
