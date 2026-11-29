@@ -7086,6 +7086,39 @@ void test_standard_actions_share_a_named_submenu() {
     expect(expected_platform_xml.ok() && actual_platform_xml.ok() &&
         actual_platform_xml.value() == expected_platform_xml.value(),
         "same-number registered menu collections must resolve to distinct named submenu paths");
+
+    const std::string detached_groups_xml = R"XML(
+<Form id="1" name="DetachedSubmenu" ordinaryFormVersion="2.1">
+  <ChildItems><CommandBar id="5" name="Menu"><Position/>
+    <Buttons><CommandBarButton name="Direct" type="Action">
+      <StandardAction command="FilterList" context="CommandSource" commandBarId="5" contextSourceId="16" source="Form"/>
+    </CommandBarButton></Buttons>
+    <CommandSources><CommandSource id="16"><Buttons commandGroup="FilterHistory">
+      <CommandBarButton name="Nested" type="Action">
+        <StandardAction command="SortFields" context="CommandSource" commandBarId="5" contextSourceId="16" source="Form">
+          <Button name="SortMenu"/>
+        </StandardAction>
+      </CommandBarButton>
+      <CommandBarButton name="SortMenu" type="Submenu"><Buttons commandGroup="Sorting"/></CommandBarButton>
+    </Buttons></CommandSource></CommandSources>
+  </CommandBar></ChildItems>
+</Form>)XML";
+    const auto detached = source::parse_form_xml(detached_groups_xml);
+    expect(detached.ok(), detached ? "read detached collections" : detached.diagnostics().front().message);
+    const auto detached_wire = form_stream::encode_document(detached.value());
+    expect(detached_wire.ok(), detached_wire ? "write detached collections" : detached_wire.diagnostics().front().message);
+    const auto detached_restored = form_stream::decode_document(detached_wire.value(), "DetachedSubmenu");
+    expect(detached_restored.ok() && detached_restored.value().reconstruction_complete(),
+        detached_restored ? "detached collections must fully reconstruct" : detached_restored.diagnostics().front().message);
+    const auto expected_detached_xml = source::serialize_form_xml(detached.value());
+    const auto actual_detached_xml = source::serialize_form_xml(detached_restored.value());
+    expect(expected_detached_xml.ok() && actual_detached_xml.ok() &&
+        actual_detached_xml.value() == expected_detached_xml.value(),
+        "direct and nested contexts must retain the same source and path after a new build");
+    auto dangling_source = detached_groups_xml;
+    const std::string source_id = "contextSourceId=\"16\"";
+    dangling_source.replace(dangling_source.find(source_id), source_id.size(), "contextSourceId=\"99\"");
+    expect(!source::parse_form_xml(dangling_source), "standard action ContextSourceId must resolve");
 }
 
 void test_standard_menu_action_default_context_and_control_source() {

@@ -618,12 +618,20 @@ bool property_api_enumeration_matches(
     return false;
 }
 
-bool submenu_reference_resolves(const OrdinaryFormDocument& document, const CommandBarButtonRef& reference) noexcept {
+bool submenu_reference_resolves(const OrdinaryFormDocument& document, const CommandBarButtonRef& reference,
+    std::optional<ObjectId> source_id = std::nullopt) noexcept {
     const auto* owner = document.find_control(reference.owner.id());
-    if (owner == nullptr || reference.path.empty()) return false;
+    if (owner == nullptr || (!source_id && reference.path.empty())) return false;
     const auto* bar = std::get_if<CommandBarPayload>(&owner->payload);
     if (bar == nullptr) return false;
     const auto* items = &bar->buttons;
+    if (source_id) {
+        const auto source = std::ranges::find(bar->command_sources, *source_id, &CommandSource::id);
+        if (source == bar->command_sources.end()) return false;
+        if (reference.path.empty())
+            return source->standard_context || source->buttons_state.platform_group.has_value();
+        items = &source->buttons;
+    }
     for (const auto& name : reference.path) {
         if (name.empty()) return false;
         const CommandBarButton* match = nullptr;
@@ -4073,7 +4081,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (!event.handler.empty() || event.action_metadata || !control ||
                 control->kind() != ControlKind::button || event.name != "Click" ||
                 action.command != StandardMenuCommand::close || action.context != StandardMenuActionContext::form ||
-                action.command_bar.id().value() != 0 || action.submenu ||
+                action.command_bar.id().value() != 0 || action.submenu || action.context_source ||
                 action.source != StandardMenuActionSource::all_sources ||
                 action.source_control.id().value() != 0)
                 add_violation(report, InvariantCode::invalid_property, event.id, event.id,
@@ -4244,6 +4252,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         if (metamodel::find_standard_menu_command(standard.command) == nullptr) {
                             invalid("unknown StandardAction command");
                         }
+                        if (standard.context_source.has_value() != (standard.context == StandardMenuActionContext::command_source))
+                            invalid("StandardAction contextSourceId requires CommandSource context");
                         switch (standard.context) {
                             case StandardMenuActionContext::command_bar: {
                                 const auto* command_bar = find_control(standard.command_bar.id());
@@ -4252,10 +4262,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 break;
                             }
                             case StandardMenuActionContext::submenu:
+                            case StandardMenuActionContext::command_source:
                                 if (!standard.submenu || standard.submenu->owner.id() != control.id ||
                                     standard.command_bar.id().value() != 0 ||
-                                    !submenu_reference_resolves(*this, *standard.submenu))
-                                    invalid("StandardAction Submenu context requires a named submenu of the same CommandBar");
+                                    !submenu_reference_resolves(*this, *standard.submenu, standard.context_source))
+                                    invalid("StandardAction collection must resolve in the same CommandBar");
                                 break;
                             case StandardMenuActionContext::default_context:
                             case StandardMenuActionContext::form:

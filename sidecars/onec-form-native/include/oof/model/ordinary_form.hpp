@@ -613,7 +613,7 @@ enum class StandardMenuCommand : std::uint8_t {
     forward,
 };
 enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control, missing_control };
-enum class StandardMenuActionContext : std::uint8_t { command_bar, default_context, form, submenu };
+enum class StandardMenuActionContext : std::uint8_t { command_bar, default_context, form, submenu, command_source };
 
 struct StandardMenuAction {
     StandardMenuCommand command = StandardMenuCommand::close;
@@ -622,6 +622,7 @@ struct StandardMenuAction {
     StandardMenuActionContext context = StandardMenuActionContext::command_bar;
     ControlRef source_control;
     std::optional<CommandBarButtonRef> submenu = std::nullopt;
+    std::optional<ObjectId> context_source = std::nullopt;
     friend bool operator==(const StandardMenuAction&, const StandardMenuAction&) = default;
 };
 
