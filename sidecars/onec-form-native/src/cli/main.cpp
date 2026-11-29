@@ -843,7 +843,7 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
     std::set<fs::path> consumed;
     oof::Diagnostics diagnostics;
     const bool exporting = command == "dump";
-    bool export_failed = false;
+    bool conversion_failed = false;
     std::size_t converted = 0;
     for (const auto& relative : files) {
         const auto name = relative.filename();
@@ -870,32 +870,28 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
                 const auto result = dump_form(source, destination, metadata, types);
                 append_form_diagnostics(diagnostics, result.diagnostics(), relative);
                 if (!result) {
-                    export_failed = true;
+                    conversion_failed = true;
                     continue;
                 }
             } else {
                 const auto result = build_form(source, destination, xml, metadata, types);
                 append_form_diagnostics(diagnostics, result.diagnostics(), relative);
                 if (!result) {
-                    print_diagnostics(diagnostics, json);
-                    return 1;
+                    conversion_failed = true;
+                    continue;
                 }
                 for (const auto& sidecar : result.value()) consumed.insert(sidecar.lexically_relative(root));
             }
         } catch (const std::exception& error) {
             const auto issues = cli_failure("OOF0004", relative.generic_string(), "convertible form", {}, error.what());
             diagnostics.insert(diagnostics.end(), issues.begin(), issues.end());
-            if (exporting) {
-                export_failed = true;
-                continue;
-            }
-            print_diagnostics(diagnostics, json);
-            return 1;
+            conversion_failed = true;
+            continue;
         }
         consumed.insert(relative);
         ++converted;
     }
-    if (export_failed) {
+    if (conversion_failed) {
         print_diagnostics(diagnostics, json);
         return 1;
     }
