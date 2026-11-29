@@ -572,7 +572,11 @@ void test_font() {
         expect(decoded == value && codec::encode_font(decoded) == modern,
             "native-confirmed Font7 payload must preserve typed properties and write Font8");
     }
-    for (const auto intermediate : {"{7,3,512,1,100}", "{7,3,64,1,100}",
+    const auto intermediate_automatic = codec::decode_font("{7,3,512,1,93}");
+    expect(intermediate_automatic.scale_override && intermediate_automatic.scale == 93 &&
+               codec::encode_font(intermediate_automatic) == "{8,3,512,1,93}",
+        "Designer retains an explicit scale override on an automatic Font7");
+    for (const auto intermediate : {"{7,3,64,1,100}",
              "{7,3,0,1}", "{7,3,0,1,100,0}", "{7,3,0,2,100}",
              "{7,3,0,1,2147483648}"}) {
         expect_rejected([intermediate] { static_cast<void>(codec::decode_font(intermediate)); },
@@ -1017,6 +1021,16 @@ void test_spreadsheet_format_rejections() {
 }
 
 void test_native_absolute_font_hints() {
+    const auto legacy_weight = codec::decode_font(
+        "{6,0,7,110,0,0,0,0,0,0,0,0,0,0,0,34,\"Arial\",1}");
+    expect(legacy_weight.bold == std::optional<bool>{false} && legacy_weight.bold_explicit &&
+               codec::encode_font(legacy_weight) == "{8,0,7,110,0,0,0,400,0,0,0,0,0,0,0,34,\"Arial\",1,100,0}",
+        "Designer normalizes a version 6 zero weight to explicit regular");
+    const auto legacy_scale = codec::decode_font(
+        "{7,0,575,110,0,0,0,700,0,1,0,0,0,0,0,34,\"Arial\",1,93}");
+    expect(legacy_scale.scale == 93 && legacy_scale.scale_override &&
+               codec::encode_font(legacy_scale) == "{8,0,575,110,0,0,0,700,0,1,0,0,0,0,0,34,\"Arial\",1,93,0}",
+        "Designer retains an explicit version 7 scale and all named font values");
     const auto font = codec::decode_font(
         "{8,0,959,110,0,0,0,700,0,1,0,0,0,0,0,34,\"Arial\",1,100,0}");
     model::FontValue expected;

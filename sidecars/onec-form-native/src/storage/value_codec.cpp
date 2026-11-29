@@ -131,7 +131,7 @@ struct FontLayout {
 
 constexpr std::array font_layouts{
     FontLayout{6, false, false, false},
-    FontLayout{7, true, false, false},
+    FontLayout{7, true, true, false},
     FontLayout{8, true, true, true},
 };
 
@@ -875,7 +875,9 @@ model::FontValue read_font(list_stream::ListInStream& in) {
     }
     const std::uint32_t flags = in.read_uint32();
     const std::uint32_t basic_flags = 1U | 2U | 4U | 8U | 16U | 32U;
-    const std::uint32_t allowed_flags = layout->scale_override_allowed ? basic_flags | 128U | 256U | 512U : basic_flags;
+    const std::uint32_t allowed_flags = basic_flags |
+        (layout->scale_override_allowed ? 512U : 0U) |
+        (layout->has_line_height ? 128U | 256U : 0U);
     if ((flags & ~allowed_flags) != 0) throw std::runtime_error("Font contains unknown presence flags");
     const auto height = in.read_uint32();
     if (height > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
@@ -884,7 +886,9 @@ model::FontValue read_font(list_stream::ListInStream& in) {
     if (in.read_uint32() != 0) throw std::runtime_error("Font width is unsupported");
     if (in.read_uint32() != 0) throw std::runtime_error("Font nonzero escapement is unsupported");
     if (in.read_uint32() != 0) throw std::runtime_error("Font orientation is unsupported");
-    const auto weight = in.read_uint32();
+    const auto stored_weight = in.read_uint32();
+    // Designer сохраняет нулевой LOGFONT версии 6 как обычное начертание.
+    const auto weight = version == 6 && stored_weight == 0 ? 400U : stored_weight;
     const bool italic = in.read_bool();
     const bool underline = in.read_bool();
     const bool strikeout = in.read_bool();
