@@ -11,6 +11,7 @@ extern void native_failure(void);
 extern int native_try(void (*)(void *),void *);
 extern void native_form_attributes(FILE *,void *,void *,int);
 extern void native_form_type_value(FILE *,void *);
+extern void native_read_authoring_root(void *);
 extern void native_trace_function(const char *,const void *);
 extern int native_context_find(void *,const uint16_t *,int);
 
@@ -31,6 +32,7 @@ static method6_fn orig_080 = 0;
 static int inside_dsgnfrm = 0;
 static int create_formdocument = 0;
 static int proxy_formdocument_factory = 0;
+static int read_authoring_root = 0;
 static void *native_customform_factory = 0;
 static void *native_authoring_factory = 0;
 static void *native_authoring_create = 0;
@@ -86,6 +88,8 @@ static void load_readable_ranges(void) {
     create_formdocument = create_env && create_env[0] && create_env[0] != '0';
     const char *proxy_env = getenv("OOF_PROXY_FORMDOCUMENT_FACTORY");
     proxy_formdocument_factory = proxy_env && proxy_env[0] && proxy_env[0] != '0';
+    const char *authoring = getenv("OOF_NATIVE_AUTHORING");
+    read_authoring_root = authoring && strcmp(authoring, "1") == 0;
 }
 
 static uintptr_t readable_span_end(uintptr_t value) {
@@ -284,7 +288,7 @@ static int is_formdocument_guid(uintptr_t value) {
         return 0;
     }
     const Guid *g = (const Guid *)value;
-    if (getenv("OOF_NATIVE_COMMANDS")) {
+    if (getenv("OOF_NATIVE_COMMANDS") || read_authoring_root) {
         return g->a == 0xd5ca80b3u && g->b == 0x5363u && g->c == 0x41a9u &&
                memcmp(g->d, (unsigned char[]){0xb7,0x1b,0x99,0xbd,0x9b,0x17,0xf3,0x5a}, 8) == 0;
     }
@@ -728,6 +732,7 @@ static uintptr_t persist_call(int is_load,void *self,uintptr_t a,uintptr_t b,uin
     uintptr_t result;
     native_trace_function(is_load?"IPersist.Load":"IPersist.Save",(const void *)(is_load?p->load:p->save));
     result=(is_load?p->load:p->save)(self,a,b,c,d,e);
+    if(is_load && read_authoring_root && native_try(native_read_authoring_root,self))_exit(1);
     if(is_load && getenv("OOF_NATIVE_COLD") && native_try(verify_native_xml,self))_exit(1);
     return result;
 }
@@ -912,7 +917,7 @@ static uintptr_t hook_formdocument_create(void *factory, void *outer, const Guid
     uintptr_t hr = original_create
                        ? original_create(factory, outer, iid, out)
                        : 0xffffffffu;
-    if(hr==0 && getenv("OOF_NATIVE_COMMANDS"))install_persist(out?*out:0);
+    if(hr==0 && (getenv("OOF_NATIVE_COMMANDS") || read_authoring_root))install_persist(out?*out:0);
     char iid_buf[64];
     char buf[1400];
     guid_text((uintptr_t)iid, iid_buf, sizeof(iid_buf));
@@ -1041,7 +1046,7 @@ static int module_is_dsgnfrm(void *module) {
     }
     void *vptr = *(void **)module;
     const char *obj = obj_name_for(vptr);
-    return strstr(obj,"dsgnfrm.so") || (getenv("OOF_NATIVE_COMMANDS") && strstr(obj,"frame.so"));
+    return strstr(obj,"dsgnfrm.so") || ((getenv("OOF_NATIVE_COMMANDS") || read_authoring_root) && strstr(obj,"frame.so"));
 }
 
 void oof_register_all(void *self, void *process, void *registrar)
@@ -1052,7 +1057,6 @@ void oof_register_all(void *self, void *process, void *registrar) {
     if (!fn) {
         return;
     }
-
     if (!module_is_dsgnfrm(self) || !registrar) {
         fn(self, process, registrar);
         if(self){const char *owner=obj_name_for(*(void **)self);const char *n=strrchr(owner,'/');(void)n;if(strstr(owner,"devtool.so")){if(getenv("OOF_NATIVE_OUTPUT"))standalone_save();}}
