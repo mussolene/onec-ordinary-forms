@@ -474,6 +474,12 @@
   <xs:complexType name="ChartTitleAreaType"><xs:sequence><xs:element name="Text" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/><xs:element name="Placement" type="ChartTitleAreaPlacementType" minOccurs="0"/><xs:element name="Left" type="ChartAreaCoordinateType" minOccurs="0"/><xs:element name="Top" type="ChartAreaCoordinateType" minOccurs="0"/><xs:element name="Right" type="ChartAreaCoordinateType" minOccurs="0"/><xs:element name="Bottom" type="ChartAreaCoordinateType" minOccurs="0"/><xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/><xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/><xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/><xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/><xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/><xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/></xs:sequence></xs:complexType>
 
   <xs:simpleType name="ChartValueTypeName"><xs:restriction base="xs:string"><xs:enumeration value="String"/><xs:enumeration value="Number"/><xs:enumeration value="Boolean"/><xs:enumeration value="Date"/><xs:enumeration value="UUID"/><xs:enumeration value="Array"/><xs:enumeration value="Structure"/><xs:enumeration value="Map"/><xs:enumeration value="ValueTable"/><xs:enumeration value="Color"/><xs:enumeration value="Font"/><xs:enumeration value="Type"/></xs:restriction></xs:simpleType>
+  <xs:complexType name="EnumerationReferenceValueType">
+    <xs:attribute name="typeUuid" type="UuidValueType" use="required"/>
+    <xs:attribute name="valueUuid" type="UuidValueType" use="optional"/>
+    <xs:attribute name="typeName" type="xs:string" use="optional"/>
+    <xs:attribute name="member" type="xs:NCName" use="optional"/>
+  </xs:complexType>
   <xs:group name="TypedValueGroup"><xs:choice>
     <xs:element name="String" type="xs:string"/>
     <xs:element name="Number" type="xs:decimal"/>
@@ -482,6 +488,7 @@
     <xs:element name="Undefined" type="UndefinedValueType"/>
     <xs:element name="Null" type="xs:string"/>
     <xs:element name="UUID" type="UuidValueType"/>
+    <xs:element name="EnumerationReference" type="EnumerationReferenceValueType"/>
     <xs:element name="Type" type="ChartValueTypeName"/>
     <xs:element name="Color" type="ColorValueType"/>
     <xs:element name="Font" type="FontValueType"/>
@@ -2792,7 +2799,7 @@
       <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Position" type="PositionType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="VerticalAlign" type="ControlVerticalAlignValueType" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="SelectionValue" type="xs:decimal" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="SelectionValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HorizontalAlign" type="IndicatorHorizontalAlignValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>

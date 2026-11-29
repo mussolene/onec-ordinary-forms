@@ -964,6 +964,12 @@ void append_value_types(std::string& output) {
     output += "\n";
 
     output += R"XSD(  <xs:simpleType name="ChartValueTypeName"><xs:restriction base="xs:string"><xs:enumeration value="String"/><xs:enumeration value="Number"/><xs:enumeration value="Boolean"/><xs:enumeration value="Date"/><xs:enumeration value="UUID"/><xs:enumeration value="Array"/><xs:enumeration value="Structure"/><xs:enumeration value="Map"/><xs:enumeration value="ValueTable"/><xs:enumeration value="Color"/><xs:enumeration value="Font"/><xs:enumeration value="Type"/></xs:restriction></xs:simpleType>
+  <xs:complexType name="EnumerationReferenceValueType">
+    <xs:attribute name="typeUuid" type="UuidValueType" use="required"/>
+    <xs:attribute name="valueUuid" type="UuidValueType" use="optional"/>
+    <xs:attribute name="typeName" type="xs:string" use="optional"/>
+    <xs:attribute name="member" type="xs:NCName" use="optional"/>
+  </xs:complexType>
   <xs:group name="TypedValueGroup"><xs:choice>
     <xs:element name="String" type="xs:string"/>
     <xs:element name="Number" type="xs:decimal"/>
@@ -972,6 +978,7 @@ void append_value_types(std::string& output) {
     <xs:element name="Undefined" type="UndefinedValueType"/>
     <xs:element name="Null" type="xs:string"/>
     <xs:element name="UUID" type="UuidValueType"/>
+    <xs:element name="EnumerationReference" type="EnumerationReferenceValueType"/>
     <xs:element name="Type" type="ChartValueTypeName"/>
     <xs:element name="Color" type="ColorValueType"/>
     <xs:element name="Font" type="FontValueType"/>

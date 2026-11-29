@@ -1199,6 +1199,10 @@ model::PictureRef parse_picture_reference(
         parse_object_id(node_text(node), node, property, object_id)}, std::nullopt};
 }
 
+struct XmlTypedValueContext : model::TypedValueBudget {
+    const MetadataContext* metadata = nullptr;
+};
+
 void consume_typed_value_budget(model::TypedValueBudget& budget, std::size_t depth,
     xmlNodePtr node, std::string_view owner) {
     if (depth > model::max_typed_value_depth || budget.nodes >= model::max_typed_value_nodes)
@@ -1236,12 +1240,37 @@ xmlNodePtr single_typed_child(xmlNodePtr node, std::string_view owner, std::stri
 }
 
 model::PropertyValue parse_typed_node(xmlNodePtr field, std::string_view owner,
-    model::TypedValueBudget& budget, std::size_t depth = 0) {
+    XmlTypedValueContext& budget, std::size_t depth = 0) {
     consume_typed_value_budget(budget, depth, field, owner);
     const auto kind = node_name(field);
     if (kind == "Color") return parse_color(field);
     if (kind == "Font") return parse_font(field);
     if (kind == "Border") return parse_border(field);
+    if (kind == "EnumerationReference") {
+        model::EnumerationReferenceValue reference{
+            model::UuidValue{canonical_uuid(required_attribute(field, "typeUuid", owner))}, std::nullopt};
+        if (auto value = optional_attribute(field, "valueUuid"))
+            reference.value_uuid = model::UuidValue{canonical_uuid(*value)};
+        const auto* type = budget.metadata ? budget.metadata->lookup_type(reference.type_uuid) : nullptr;
+        if (type && !type->name.starts_with("EnumRef."))
+            fail("OOF2003", field, std::string(owner), kind, "enumeration reference type", type->name,
+                "Enumeration reference type belongs to a different metadata kind");
+        if (const auto name = optional_attribute(field, "typeName"); name && type && *name != type->name)
+            fail("OOF2003", field, std::string(owner), kind, type->name, *name,
+                "Enumeration type name does not match its UUID");
+        if (const auto name = optional_attribute(field, "member")) {
+            const auto* member = type ? budget.metadata->lookup_member(type->owner_id, std::string_view(*name)) : nullptr;
+            const auto* uuid = member ? std::get_if<model::UuidValue>(&member->key) : nullptr;
+            if ((type && !uuid) || (!uuid && !reference.value_uuid))
+                fail("OOF2003", field, std::string(owner), kind, "member declared by the metadata type or its UUID", *name,
+                    "Enumeration member cannot be resolved");
+            if (uuid && reference.value_uuid && *reference.value_uuid != *uuid)
+                fail("OOF2003", field, std::string(owner), kind, uuid->canonical, reference.value_uuid->canonical,
+                    "Enumeration member name does not match its UUID");
+            if (uuid) reference.value_uuid = *uuid;
+        }
+        return reference;
+    }
     if (kind == "FormattedString") return parse_formatted_string(field, true);
     if (kind == "TypeDescription") {
         for (auto* child = field->children; child != nullptr; child = child->next) {
@@ -1429,7 +1458,7 @@ model::PropertyValue parse_typed_node(xmlNodePtr field, std::string_view owner,
         "Unsupported typed value kind");
 }
 
-model::PropertyValue parse_typed_value(xmlNodePtr node, std::string_view owner, model::TypedValueBudget& budget) {
+model::PropertyValue parse_typed_value(xmlNodePtr node, std::string_view owner, XmlTypedValueContext& budget) {
     return parse_typed_node(single_typed_child(node, owner), owner, budget);
 }
 
@@ -1438,7 +1467,7 @@ model::PropertyValue parse_property_value(
     xmlNodePtr node,
     mm::ValueCodec codec,
     std::string_view object_id,
-    model::TypedValueBudget& typed_budget,
+    XmlTypedValueContext& typed_budget,
     bool allows_undefined = false
 ) {
     const std::string property = node_name(node);
@@ -1884,7 +1913,7 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
     return false;
 }
 
-model::ChartTrendline parse_chart_trendline(xmlNodePtr node, model::ObjectId id, std::string_view owner, model::TypedValueBudget& typed_budget) {
+model::ChartTrendline parse_chart_trendline(xmlNodePtr node, model::ObjectId id, std::string_view owner, XmlTypedValueContext& typed_budget) {
     if (node->properties) fail("OOF2003", node, std::string(owner), "Trendline", "ordered named Trendline without attributes", {}, "Trendline does not expose runtime identity attributes");
     model::ChartTrendline trend; trend.id = id;
     std::set<std::string> seen;
@@ -1912,7 +1941,7 @@ void consume_chart_budget(std::size_t& budget, std::size_t count, xmlNodePtr nod
         fail("OOF2003", node, std::string(owner), "Chart", "bounded document Chart collections", {}, "Chart collections exceed the document resource budget");
     budget += count;
 }
-void parse_chart_series_fields(xmlNodePtr node, mm::ChartSeriesObject object, std::string_view owner, std::size_t& budget, model::TypedValueBudget& typed_budget) {
+void parse_chart_series_fields(xmlNodePtr node, mm::ChartSeriesObject object, std::string_view owner, std::size_t& budget, XmlTypedValueContext& typed_budget) {
     std::set<std::string> seen;
     for (auto* child : element_children(node)) {
         const auto name = node_name(child);
@@ -4162,7 +4191,7 @@ private:
     std::shared_ptr<const MetadataContext> metadata_context_;
     ParsedObjects objects_;
     std::size_t chart_budget_ = 0;
-    model::TypedValueBudget typed_budget_;
+    XmlTypedValueContext typed_budget_{{}, metadata_context_.get()};
 };
 
 using XmlAttributes = std::vector<std::pair<std::string, std::string>>;
@@ -4849,6 +4878,20 @@ private:
         if (std::holds_alternative<model::UndefinedValue>(value)) writer_.text("Undefined", "undefined");
         else if (std::holds_alternative<model::NullValue>(value)) writer_.empty("Null");
         else if (const auto* item = std::get_if<model::UuidValue>(&value)) writer_.text("UUID", canonical_uuid(item->canonical));
+        else if (const auto* item = std::get_if<model::EnumerationReferenceValue>(&value)) {
+            XmlAttributes attributes{{"typeUuid", item->type_uuid.canonical}};
+            if (item->value_uuid) attributes.emplace_back("valueUuid", item->value_uuid->canonical);
+            if (const auto& metadata = document_.metadata_context()) {
+                if (const auto* type = metadata->lookup_type(item->type_uuid)) {
+                    attributes.emplace_back("typeName", type->name);
+                    if (item->value_uuid) {
+                        const auto* member = metadata->lookup_member(type->owner_id, MetadataMemberKey{*item->value_uuid});
+                        if (member) attributes.emplace_back("member", member->name);
+                    }
+                }
+            }
+            writer_.empty("EnumerationReference", attributes);
+        }
         else if (const auto* item = std::get_if<model::PlatformTypeValue>(&value)) {
             const auto descriptors = mm::platform_value_type_descriptors();
             if (std::ranges::find(descriptors, item->name, &mm::PlatformValueTypeDescriptor::name) == descriptors.end())

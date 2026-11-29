@@ -1871,6 +1871,64 @@ void test_choice_field_xml_and_runtime_lists() {
         "runtime-only InputField ChoiceList must not be accepted as stored XML state");
 }
 
+void test_configuration_enumeration_references_share_the_value_codec() {
+    const model::UuidValue type{"11111111-1111-4111-8111-111111111111"};
+    const model::UuidValue owner{"22222222-2222-4222-8222-222222222222"};
+    const model::UuidValue first{"33333333-3333-4333-8333-333333333333"};
+    const model::UuidValue second{"44444444-4444-4444-8444-444444444444"};
+    auto registry = oof::MetadataContext::create({{type, owner, "EnumRef.Status", "Ref"}},
+        {{owner, "First", first, {}, {}}, {owner, "Second", second, {}, {}}});
+    expect(registry.ok(), "configuration enumeration metadata must be loadable");
+    auto metadata = std::make_shared<const oof::MetadataContext>(registry.take_value());
+    const std::string xml = R"XML(<Form id="1" name="EnumValues" ordinaryFormVersion="2.1">
+      <Attributes><Attribute id="10" name="Status"><TypeDomain>
+        <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+      </TypeDomain></Attribute></Attributes>
+      <ChildItems>
+        <RadioButton id="2" name="First">
+          <DataPath attributeId="10"/><FirstInGroup>true</FirstInGroup>
+          <ValueType><Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/></ValueType>
+          <Position/><SelectionValue>
+            <EnumerationReference typeUuid="11111111-1111-4111-8111-111111111111" member="First"/>
+          </SelectionValue>
+        </RadioButton>
+        <RadioButton id="3" name="Second"><Position/><SelectionValue>
+          <EnumerationReference typeUuid="11111111-1111-4111-8111-111111111111" member="Second"/>
+        </SelectionValue></RadioButton>
+        <ChoiceField id="4" name="StatusChoice"><DataPath attributeId="10"/><Position/><ChoiceList>
+          <Item id="1"><Value><EnumerationReference typeUuid="11111111-1111-4111-8111-111111111111" member="First"/></Value></Item>
+          <Item id="2"><Value><EnumerationReference typeUuid="11111111-1111-4111-8111-111111111111"/></Value></Item>
+        </ChoiceList></ChoiceField>
+      </ChildItems>
+    </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml, metadata);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto property = model::PropertyId::from_name("SelectionValue");
+    const auto key = model::OrdinaryFormDocument::ObjectKey{model::ObjectCategory::control, model::ObjectId{2}};
+    auto reference = parsed.value().get_prop_val(key, property);
+    expect(reference.value && *reference.value == model::PropertyValue{model::EnumerationReferenceValue{type, first}},
+        "using the typed codec must preserve GetPropVal for enumeration selection values");
+    const auto packed = oof::storage::form_stream::encode_document(parsed.value());
+    expect(packed.ok(), packed ? "" : packed.diagnostics().front().message);
+    const auto readback = oof::storage::form_stream::decode_document(packed.value(), "EnumValues", metadata);
+    expect(readback && readback.value().reconstruction_complete(), readback ? "" : readback.diagnostics().front().message);
+    const auto exported = source::serialize_form_xml(readback.value());
+    expect(exported && exported.value().find("typeName=\"EnumRef.Status\" member=\"First\"") != std::string::npos &&
+        exported.value().find("typeName=\"EnumRef.Status\" member=\"Second\"") != std::string::npos,
+        "reopened enumeration values must show configuration names");
+    const auto standalone = source::parse_form_xml(exported.value());
+    expect(standalone.ok(), standalone ? "" : standalone.diagnostics().front().message);
+    const auto replay = oof::storage::form_stream::encode_document(standalone.value());
+    expect(replay && oof::storage::list_stream::dump_compact(replay.value()) ==
+        oof::storage::list_stream::dump_compact(packed.value()),
+        "enumeration values must rebuild without configuration metadata once their identities are declared");
+    auto edited = parsed.value();
+    const model::EnumerationReferenceValue selection{type, second};
+    expect(edited.set_prop_val(key, property, selection) == model::PropertyMutationStatus::applied &&
+        edited.get_prop_val(key, property).value == model::PropertyValue{selection},
+        "SetPropVal must accept and retain a configured enumeration selection");
+}
+
 void test_control_font_xml_round_trip() {
     const auto make_document = [](std::optional<model::FontValue> font) {
         model::Form form;
@@ -3508,9 +3566,9 @@ void test_inherited_property_has_one_surface() {
   <ChildItems>
     <RadioButton id="20" name="Head"><DataPath attributeId="10"/><FirstInGroup>true</FirstInGroup>
       <ValueType><Entry term="numeric" length="10" precision="0" nonNegative="true"/></ValueType>
-      <Position/><SelectionValue>1</SelectionValue>
+      <Position/><SelectionValue><Number>1</Number></SelectionValue>
     </RadioButton>
-    <RadioButton id="21" name="Member"><Position/><SelectionValue>0</SelectionValue></RadioButton>
+    <RadioButton id="21" name="Member"><Position/><SelectionValue><Number>0</Number></SelectionValue></RadioButton>
   </ChildItems>
 </Form>)XML";
     const auto numeric_group = source::parse_form_xml(numeric_group_xml);
@@ -3521,8 +3579,8 @@ void test_inherited_property_has_one_surface() {
     expect(selected_value && std::get<model::DecimalValue>(selected_value->value).canonical == "1",
         "RadioButton SelectionValue must use the existing DecimalValue model");
     const auto canonical_group = source::serialize_form_xml(numeric_group.value());
-    expect(canonical_group.ok() && canonical_group.value().find("<SelectionValue>1</SelectionValue>") != std::string::npos,
-        "RadioButton SelectionValue must serialize as named xs:decimal text");
+    expect(canonical_group.ok() && canonical_group.value().find("<Number>1</Number>") != std::string::npos,
+        "RadioButton SelectionValue must serialize through the shared typed value schema");
 
     expect_code(
         source::parse_form_xml(
@@ -6027,6 +6085,7 @@ int main() {
         test_spreadsheet_language_settings_xml_round_trip();
         test_check_box_tooltip_xml_round_trip();
         test_choice_field_xml_and_runtime_lists();
+        test_configuration_enumeration_references_share_the_value_codec();
         test_control_font_xml_round_trip();
         test_input_field_layout_xml_round_trip();
         test_button_shortcut_xml();

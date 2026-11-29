@@ -337,6 +337,13 @@ struct EnumerationValue {
     friend bool operator==(const EnumerationValue&, const EnumerationValue&) = default;
 };
 
+struct EnumerationReferenceValue {
+    UuidValue type_uuid;
+    std::optional<UuidValue> value_uuid;
+
+    friend bool operator==(const EnumerationReferenceValue&, const EnumerationReferenceValue&) = default;
+};
+
 struct LineValue {
     EnumerationValue type{"ChartLineType", "Solid"};
     std::int32_t width = 1;
@@ -866,7 +873,8 @@ using PropertyValueVariant = std::variant<
     TableColumnsRef,
     CalendarSelectedDatesRef,
     ValueListItemRef,
-    RuntimeCollectionRef>;
+    RuntimeCollectionRef,
+    EnumerationReferenceValue>;
 
 struct PropertyValue : PropertyValueVariant {
     using Variant = PropertyValueVariant;

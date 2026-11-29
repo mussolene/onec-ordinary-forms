@@ -588,7 +588,8 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 if (namespace_uri(member) != md_uri) continue;
                 const auto kind = local_name(member);
                 const bool register_field = register_owner && (kind == "Dimension" || kind == "Resource");
-                if (kind != "Attribute" && kind != "TabularSection" && !register_field) continue;
+                const bool enum_value = object_kind == "Enum" && kind == "EnumValue";
+                if (kind != "Attribute" && kind != "TabularSection" && !register_field && !enum_value) continue;
                 if (object_types.empty())
                     fail("$/ChildObjects", "GeneratedType for object owner", local_name(metadata_object),
                         "Metadata members have no generated object owner");

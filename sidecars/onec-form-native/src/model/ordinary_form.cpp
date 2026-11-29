@@ -291,9 +291,7 @@ bool property_value_matches(
                         descriptor.extension_kind == FormExtensionKind::report && descriptor.api_name == "ReportResult" &&
                         expected == metamodel::ValueCodec::control_reference) ||
                        (descriptor.control_kind == ControlKind::chart && descriptor.api_name == "ActivePoint" &&
-                        expected == metamodel::ValueCodec::chart_point_reference) ||
-                       (descriptor.control_kind == ControlKind::radio_button &&
-                        descriptor.api_name == "SelectionValue" && expected == metamodel::ValueCodec::decimal);
+                        expected == metamodel::ValueCodec::chart_point_reference);
             } else if constexpr (std::is_same_v<Value, bool>) {
                 return expected == metamodel::ValueCodec::boolean;
             } else if constexpr (std::is_same_v<Value, std::int64_t>) {
@@ -1111,6 +1109,9 @@ bool validate_typed_value_node(const PropertyValue& value, TypedValueBudget& bud
             (void)storage::value_codec::date_to_platform(item.canonical);
             return true;
         } else if constexpr (std::is_same_v<Value, UuidValue>) return valid_typed_uuid(item.canonical);
+        else if constexpr (std::is_same_v<Value, EnumerationReferenceValue>)
+            return canonical_nonzero_uuid(item.type_uuid.canonical) &&
+                (!item.value_uuid || canonical_nonzero_uuid(item.value_uuid->canonical));
         else if constexpr (std::is_same_v<Value, PlatformTypeValue>) {
             const auto types = metamodel::platform_value_type_descriptors();
             return std::ranges::find(types, item.name, &metamodel::PlatformValueTypeDescriptor::name) != types.end();
@@ -1171,6 +1172,9 @@ std::optional<std::string> typed_map_key(const PropertyValue& value) {
         else if constexpr (std::is_same_v<Value, std::string>) return "S" + item;
         else if constexpr (std::is_same_v<Value, DateValue>) return "D" + item.canonical;
         else if constexpr (std::is_same_v<Value, UuidValue>) return "#" + item.canonical;
+        else if constexpr (std::is_same_v<Value, EnumerationReferenceValue>)
+            return "E" + item.type_uuid.canonical + "/" +
+                (item.value_uuid ? item.value_uuid->canonical : std::string{});
         else if constexpr (std::is_same_v<Value, PlatformTypeValue>) return "T" + item.name;
         else return std::nullopt;
     }, value);
@@ -1219,7 +1223,8 @@ RuntimeValueValidation validate_runtime_value(const PropertyValue& value) noexce
             std::is_same_v<Value, bool> || std::is_same_v<Value, std::int64_t> ||
             std::is_same_v<Value, DecimalValue> || std::is_same_v<Value, std::string> ||
             std::is_same_v<Value, FormattedStringValue> || std::is_same_v<Value, DateValue> ||
-            std::is_same_v<Value, UuidValue> || std::is_same_v<Value, PlatformTypeValue> ||
+            std::is_same_v<Value, UuidValue> || std::is_same_v<Value, EnumerationReferenceValue> ||
+            std::is_same_v<Value, PlatformTypeValue> ||
             std::is_same_v<Value, ColorValue> || std::is_same_v<Value, FontValue> ||
             std::is_same_v<Value, BorderValue> || std::is_same_v<Value, TypeDomainPatternValue>) {
             TypedValueBudget budget;
@@ -1827,6 +1832,16 @@ std::optional<TypeDomainPatternValue> effective_input_type(
     return type ? std::optional{*type} : std::nullopt;
 }
 
+bool input_limit_applicable(const OrdinaryFormDocument& document, const ControlNode& control,
+    const metamodel::PropertyDescriptor& descriptor) {
+    if (control.kind() != ControlKind::input_field ||
+        (descriptor.api_name != "MinValue" && descriptor.api_name != "MaxValue")) return true;
+    const auto type = effective_input_type(document, control);
+    const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
+    return type && type->entries.size() == 1 && type->entries.front().term == TypeDomainTerm::numeric &&
+        !(list_mode && std::get_if<bool>(&list_mode->value) && std::get<bool>(list_mode->value));
+}
+
 bool supports_string_input_property(const TypeDomainPatternValue& type, std::string_view property) {
     if (type.entries.size() == 1) return type.entries.front().term == TypeDomainTerm::string;
     if (type.entries.size() != 2 || property == "Mask") return false;
@@ -2302,13 +2317,8 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
             return {PropertyReadStatus::unsupported_surface, std::nullopt};
         if (descriptor->api_name == "Name")
             return {PropertyReadStatus::computed_value, PropertyValue{control.name}};
-        if (descriptor->value_codec == metamodel::ValueCodec::typed_value) {
-            const auto type = effective_input_type(*this, control);
-            const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
-            if (!type || type->entries.size() != 1 || type->entries.front().term != TypeDomainTerm::numeric ||
-                (list_mode != nullptr && std::get_if<bool>(&list_mode->value) && std::get<bool>(list_mode->value)))
-                return {PropertyReadStatus::unsupported_surface, std::nullopt};
-        }
+        if (!input_limit_applicable(*this, control, *descriptor))
+            return {PropertyReadStatus::unsupported_surface, std::nullopt};
         if (is_string_input_property(*descriptor) ||
             (control.kind() == ControlKind::input_field && descriptor->api_name == "TypeRestriction")) {
             const auto type = effective_input_type(*this, control);
@@ -2962,13 +2972,8 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         descriptor->persistence == metamodel::PersistenceClass::version_specific) {
         return PropertyMutationStatus::unsupported_surface;
     }
-    if (descriptor->value_codec == metamodel::ValueCodec::typed_value && property_control != nullptr) {
-        const auto type = effective_input_type(*this, *property_control);
-        const auto* list_mode = property_control->properties().find(PropertyId::from_name("ListChoiceMode"));
-        if (!type || type->entries.size() != 1 || type->entries.front().term != TypeDomainTerm::numeric ||
-            (list_mode != nullptr && std::get_if<bool>(&list_mode->value) && std::get<bool>(list_mode->value)))
-            return PropertyMutationStatus::unsupported_surface;
-    }
+    if (property_control && !input_limit_applicable(*this, *property_control, *descriptor))
+        return PropertyMutationStatus::unsupported_surface;
     if (is_positive_int32_property(*descriptor)) {
         std::optional<std::int32_t> normalized;
         if (const auto* integer = std::get_if<std::int64_t>(&value)) normalized = normalize_positive_int32(std::to_string(*integer));
@@ -3383,13 +3388,8 @@ PropertyMutationStatus OrdinaryFormDocument::reset_prop_val(ObjectKey owner, Pro
         return PropertyMutationStatus::unsupported_surface;
     }
 
-    if (descriptor->value_codec == metamodel::ValueCodec::typed_value && property_control != nullptr) {
-        const auto type = effective_input_type(*this, *property_control);
-        const auto* list_mode = property_control->properties().find(PropertyId::from_name("ListChoiceMode"));
-        if (!type || type->entries.size() != 1 || type->entries.front().term != TypeDomainTerm::numeric ||
-            (list_mode != nullptr && std::get_if<bool>(&list_mode->value) && std::get<bool>(list_mode->value)))
-            return PropertyMutationStatus::unsupported_surface;
-    }
+    if (property_control && !input_limit_applicable(*this, *property_control, *descriptor))
+        return PropertyMutationStatus::unsupported_surface;
 
     if (position_control != nullptr) {
         if (descriptor->api_name == "DefaultControl") {

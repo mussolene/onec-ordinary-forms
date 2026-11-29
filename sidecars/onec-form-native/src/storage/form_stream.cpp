@@ -622,6 +622,7 @@ constexpr std::string_view typed_map_guid = "3d48feae-a9c6-4c5a-a099-9eb6477630c
 constexpr std::string_view typed_fixed_map_guid = "220455ea-6c85-4513-996f-bbe79ed07774";
 constexpr std::string_view typed_value_list_guid = "4772b3b4-f4a3-49c0-a1a5-8cb5961511a3";
 constexpr std::string_view typed_formatted_string_guid = "140b5ff4-37b1-4df5-b5ec-a0bfd2b94f8f";
+constexpr std::string_view typed_enumeration_reference_guid = "5c14e26f-099b-4d37-84a6-b433d87400da";
 constexpr std::string_view value_list_item_factory = "1e512aab-1b41-4ef6-9375-f0137be9dd91";
 
 LV encode_value_list_body(const model::ValueListValue& value, std::string_view path);
@@ -649,6 +650,11 @@ LV encode_typed_value_node(const model::PropertyValue& value, std::string_view p
     if (const auto* uuid = std::get_if<model::UuidValue>(&value)) {
         const auto canonical = uuid_atom(raw(uuid->canonical), path).canonical;
         return list({string_value("#"), raw("fc01b5df-97fe-449b-83d4-218a090e681e"), raw(canonical)});
+    }
+    if (const auto* reference = std::get_if<model::EnumerationReferenceValue>(&value)) {
+        return wrap_typed_object(typed_enumeration_reference_guid,
+            list({raw("0"), raw(reference->type_uuid.canonical),
+                  raw(reference->value_uuid ? reference->value_uuid->canonical : std::string(null_uuid))}));
     }
     if (const auto* color = std::get_if<model::ColorValue>(&value))
         return list({string_value("#"), raw(std::string(typed_color_guid)), raw("2"), encode_control_color(*color, path)});
@@ -731,6 +737,20 @@ std::optional<model::PropertyValue> decode_typed_value_node(const LV& value, std
     }
     if (kind == "#") {
         const auto type = uuid_atom(at(value, 1, path), child_path(path, 1)).canonical;
+        if (type == typed_enumeration_reference_guid) {
+            require_arity(value, 3, path);
+            const auto payload_path = child_path(path, 2);
+            const auto& payload = value.items[2];
+            require_arity(payload, 3, payload_path);
+            require_raw_constant(payload.items[0], "0", child_path(payload_path, 0));
+            auto type_id = uuid_atom(payload.items[1], child_path(payload_path, 1));
+            auto member_id = uuid_atom(payload.items[2], child_path(payload_path, 2));
+            if (type_id.canonical == null_uuid)
+                fail("OOF1122", payload_path, "concrete enumeration type", "empty type",
+                    "Enumeration reference lacks its configuration type");
+            return model::EnumerationReferenceValue{std::move(type_id),
+                member_id.canonical == null_uuid ? std::nullopt : std::optional{std::move(member_id)}};
+        }
         if (type == "fc01b5df-97fe-449b-83d4-218a090e681e") {
             require_arity(value, 3, path);
             return model::PropertyValue{uuid_atom(value.items[2], child_path(path, 2))};
@@ -2273,11 +2293,9 @@ LV canonical_label_properties(
     });
 }
 
-LV encoded_radio_selection_value(const std::optional<model::DecimalValue>& value);
-
 LV canonical_radio_button_info(
     const model::TypeDomainPatternValue& value_type,
-    std::optional<model::DecimalValue> selection_value,
+    const std::optional<model::PropertyValue>& selection_value,
     bool enabled,
     model::PropertyValue caption,
     model::PropertyValue tool_tip,
@@ -2304,7 +2322,7 @@ LV canonical_radio_button_info(
         encoded_type_domain(value_type, "$/RadioButton/ValueType"),
         list({std::move(properties), raw("4"), raw("0"), raw("0"), raw("0"), raw("0")}),
         raw("0"),
-        encoded_radio_selection_value(selection_value),
+        encoded_typed_value(selection_value.value_or(model::UndefinedValue{}), "$/RadioButton/SelectionValue"),
         list({raw("0")}),
     });
 }
@@ -3974,36 +3992,6 @@ bool decimal_fits_numeric_qualifiers(
     return qualifiers.precision <= qualifiers.length &&
            integer_digits <= qualifiers.length - qualifiers.precision &&
            fraction.size() <= qualifiers.precision;
-}
-
-LV encoded_radio_selection_value(const std::optional<model::DecimalValue>& value) {
-    if (!value) return list({string_value("U")});
-    try {
-        return list({string_value("N"), raw(value_codec::canonical_decimal(value->canonical))});
-    } catch (const std::invalid_argument& error) {
-        fail("OOF1122", "$/RadioButton/SelectionValue", "xs:decimal", value->canonical, error.what());
-    }
-}
-
-std::optional<model::DecimalValue> decoded_radio_selection_value(
-    const LV& value,
-    std::string_view path) {
-    require_list(value, path);
-    if (value.items.size() == 1 && string_atom(value.items[0], child_path(path, 0)) == "U") {
-        return std::nullopt;
-    }
-    require_arity(value, 2, path);
-    if (string_atom(value.items[0], child_path(path, 0)) != "N") {
-        fail("OOF1122", std::string(path), "numeric SelectionValue", describe(value),
-            "RadioButton SelectionValue is outside the numeric observed profile");
-    }
-    try {
-        return model::DecimalValue{value_codec::canonical_decimal(
-            raw_atom(value.items[1], child_path(path, 1)))};
-    } catch (const std::invalid_argument&) {
-        fail("OOF1122", std::string(path), "canonical numeric SelectionValue", describe(value),
-            "RadioButton SelectionValue has an invalid numeric atom");
-    }
 }
 
 bool is_single_boolean_type_domain(const model::TypeDomainPatternValue& value) {
@@ -8741,10 +8729,6 @@ DecodedControl decode_radio_button(
     require_arity(info, 6, info_path);
     require_raw_constant(info.items[0], "4", child_path(info_path, 0));
     const auto value_type = type_domain(info.items[1], child_path(info_path, 1));
-    if (!value_type.entries.empty() && !is_single_numeric_type_domain(value_type)) {
-        fail("OOF1122", child_path(info_path, 1), "empty or single Numeric ValueType", describe(info.items[1]),
-            "RadioButton ValueType is outside the supported numeric profile");
-    }
     if (linked_attribute != nullptr && value_type != linked_attribute->required_type()) {
         fail("OOF1122", child_path(info_path, 1), "ValueType matching linked Attribute", describe(info.items[1]),
             "RadioButton ValueType differs from its linked Attribute type");
@@ -8781,13 +8765,16 @@ DecodedControl decode_radio_button(
     if (vertical_align < 0 || vertical_align > 2)
         fail("OOF1114", child_path(properties_path, 5), "VerticalAlign storage value 0, 1, or 2",
             std::to_string(vertical_align), "RadioButton.VerticalAlign storage value is unsupported");
-    const auto selection_value = decoded_radio_selection_value(info.items[4], child_path(info_path, 4));
-    const bool inherited_group_selection = selection_value && value_type.entries.empty() && linked_attribute == nullptr;
-    if (selection_value && !inherited_group_selection && (!is_single_numeric_type_domain(value_type) ||
-        !decimal_fits_numeric_qualifiers(selection_value->canonical, value_type.entries.front().numeric))) {
-        fail("OOF1122", child_path(info_path, 4), "SelectionValue within numeric ValueType qualifiers",
-            describe(info.items[4]), "RadioButton SelectionValue does not fit its numeric ValueType");
-    }
+    const auto selection_path = child_path(info_path, 4);
+    const auto selection_value = decoded_typed_value(info.items[4], selection_path);
+    if (!selection_value)
+        fail("OOF1122", selection_path, "supported typed value", describe(info.items[4]),
+            "RadioButton SelectionValue is unsupported");
+    if (const auto* numeric = std::get_if<model::DecimalValue>(&*selection_value);
+        numeric && is_single_numeric_type_domain(value_type) &&
+        !decimal_fits_numeric_qualifiers(numeric->canonical, value_type.entries.front().numeric))
+        fail("OOF1122", selection_path, "SelectionValue within numeric ValueType qualifiers",
+            numeric->canonical, "RadioButton SelectionValue does not fit its numeric ValueType");
     auto normalized_info = info;
     auto normalized_properties = properties;
     normalized_properties.items[1] = raw("7");
@@ -8835,7 +8822,8 @@ DecodedControl decode_radio_button(
     }
     if (caption != model::PropertyValue{std::string{}})
         control.properties().set_explicit(model::PropertyId::from_name("Caption"), caption);
-    if (selection_value) control.properties().set_explicit(model::PropertyId::from_name("SelectionValue"), *selection_value);
+    if (!std::holds_alternative<model::UndefinedValue>(*selection_value))
+        control.properties().set_explicit(model::PropertyId::from_name("SelectionValue"), *selection_value);
     if (!value_type.entries.empty()) control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), value_type);
     if (linked_attribute != nullptr) control.data_path = linked_attribute->data_path;
     control.position = std::move(decoded_geometry.position);
@@ -8882,40 +8870,34 @@ void validate_radio_group(
     const auto* head_selection_entry = head.properties().find(model::PropertyId::from_name("SelectionValue"));
     const model::TypeDomainPatternValue* head_type = head_type_entry == nullptr ? nullptr :
         std::get_if<model::TypeDomainPatternValue>(&head_type_entry->value);
-    const model::DecimalValue* head_selection = head_selection_entry == nullptr ? nullptr :
-        std::get_if<model::DecimalValue>(&head_selection_entry->value);
-    const bool has_numeric_effective_type = head.data_path && head_type != nullptr &&
-        is_single_numeric_type_domain(*head_type);
+    const auto* head_selection = head_selection_entry ? &head_selection_entry->value : nullptr;
+    const bool has_effective_type = head.data_path && head_type && !head_type->entries.empty();
+    const bool is_numeric = has_effective_type && is_single_numeric_type_domain(*head_type);
     for (std::size_t index = 1; index < group.size(); ++index) {
         const auto& member = *group[index];
         const auto* member_type_entry = member.extension_properties.find(model::PropertyId::from_name("ValueType"));
         const auto* member_selection_entry = member.properties().find(model::PropertyId::from_name("SelectionValue"));
-        const auto* member_type = member_type_entry == nullptr ? nullptr :
-            std::get_if<model::TypeDomainPatternValue>(&member_type_entry->value);
-        const auto* member_selection = member_selection_entry == nullptr ? nullptr :
-            std::get_if<model::DecimalValue>(&member_selection_entry->value);
-        const bool value_fits_effective_type = member_selection != nullptr &&
-            (has_numeric_effective_type
-                ? decimal_fits_numeric_qualifiers(member_selection->canonical, head_type->entries.front().numeric)
-                : value_codec::canonical_decimal(member_selection->canonical) == "0");
-        const bool member_type_is_supported = member_type == nullptr || member_type->entries.empty() ||
-            (has_numeric_effective_type && *member_type == *head_type);
-        if (member.data_path || !member_type_is_supported || !value_fits_effective_type) {
-            fail("OOF1122", std::string(path), "group member with Pattern ValueType and SelectionValue fitting the group head type",
-                member.name, "RadioButton group member differs from the observed group value type");
-        }
+        const auto* member_type = member_type_entry
+            ? std::get_if<model::TypeDomainPatternValue>(&member_type_entry->value) : nullptr;
+        const auto* numeric = member_selection_entry
+            ? std::get_if<model::DecimalValue>(&member_selection_entry->value) : nullptr;
+        const bool value_fits_effective_type = member_selection_entry && (has_effective_type
+            ? !numeric || !is_numeric || decimal_fits_numeric_qualifiers(numeric->canonical, head_type->entries.front().numeric)
+            : numeric && value_codec::canonical_decimal(numeric->canonical) == "0");
+        const bool member_type_is_supported = !member_type || member_type->entries.empty() ||
+            (has_effective_type && *member_type == *head_type);
+        if (member.data_path || !member_type_is_supported || !value_fits_effective_type)
+            fail("OOF1122", std::string(path), "group member with its inherited ValueType and a typed SelectionValue",
+                member.name, "RadioButton group member differs from its owning group");
     }
     if (head.data_path) {
-        if (head_type == nullptr || !is_single_numeric_type_domain(*head_type) || head_selection == nullptr) {
-            fail("OOF1122", std::string(path), "numeric head ValueType, DataPath, and SelectionValue",
-                head.name, "RadioButton group head is missing its numeric binding profile");
-        }
+        if (!has_effective_type || !head_selection)
+            fail("OOF1122", std::string(path), "head with bound ValueType and SelectionValue",
+                head.name, "RadioButton group head is missing its binding or selection value");
         const auto attribute = resolve_attribute_reference(document, *head.data_path);
-        if (!attribute || attribute->required_type() != *head_type ||
-            !decimal_fits_numeric_qualifiers(head_selection->canonical, head_type->entries.front().numeric)) {
-            fail("OOF1122", std::string(path), "head numeric Attribute and matching SelectionValue",
-                head.name, "RadioButton group head numeric values do not agree");
-        }
+        if (!attribute || attribute->required_type() != *head_type)
+            fail("OOF1122", std::string(path), "head Attribute matching ValueType",
+                head.name, "RadioButton group head ValueType and binding disagree");
         return;
     }
     if ((head_type != nullptr && !head_type->entries.empty()) || head_selection != nullptr) {
@@ -14884,13 +14866,6 @@ LV encode_radio_button(
     }
     require_allowed_properties(control.properties(),
         {"Enabled", "Caption", "ToolTip", "SelectionValue", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/RadioButton");
-    bool first_in_group = false;
-    if (const auto* entry = control.extension_properties.find(model::PropertyId::from_name("FirstInGroup"))) {
-        const auto* value = std::get_if<bool>(&entry->value);
-        if (value == nullptr) fail("OOF1122", "$/RadioButton/FirstInGroup", "Boolean", "different value kind",
-            "RadioButton FirstInGroup must be Boolean");
-        first_in_group = *value;
-    }
     model::TypeDomainPatternValue value_type;
     if (const auto* entry = control.extension_properties.find(model::PropertyId::from_name("ValueType"))) {
         const auto* value = std::get_if<model::TypeDomainPatternValue>(&entry->value);
@@ -14909,40 +14884,21 @@ LV encode_radio_button(
     });
     if (unsupported_extension) fail("OOF1122", "$/RadioButton", "supported RadioButton extensions", "other property",
         "RadioButton has an unsupported extension property");
-    if (!value_type.entries.empty() && !is_single_numeric_type_domain(value_type)) {
-        fail("OOF1122", "$/RadioButton/ValueType", "empty or single Numeric TypeDomainPattern", "other type",
-            "RadioButton ValueType is outside the supported numeric profile");
-    }
-    std::optional<model::DecimalValue> selection_value;
-    if (const auto* entry = control.properties().find(model::PropertyId::from_name("SelectionValue"))) {
-        const auto* value = std::get_if<model::DecimalValue>(&entry->value);
-        if (value == nullptr) fail("OOF1122", "$/RadioButton/SelectionValue", "DecimalValue", "different value kind",
-            "RadioButton SelectionValue must be DecimalValue");
-        try { selection_value = model::DecimalValue{value_codec::canonical_decimal(value->canonical)}; }
-        catch (const std::invalid_argument& error) {
-            fail("OOF1122", "$/RadioButton/SelectionValue", "xs:decimal", value->canonical, error.what());
-        }
-    }
-    if (control.data_path && !is_single_numeric_type_domain(value_type)) {
-        fail("OOF1122", "$/RadioButton/DataPath", "numeric ValueType with DataPath", "missing or non-numeric type",
-            "RadioButton DataPath requires a numeric ValueType");
-    }
+    std::optional<model::PropertyValue> selection_value;
+    if (const auto* entry = control.properties().find(model::PropertyId::from_name("SelectionValue")))
+        selection_value = entry->value;
     if (control.data_path) {
         const auto attribute = resolve_attribute_reference(document, *control.data_path);
-        if (!attribute || attribute->required_type() != value_type) {
-            fail("OOF1122", "$/RadioButton/DataPath", "existing Attribute with matching numeric ValueType",
+        if (!attribute || attribute->required_type() != value_type)
+            fail("OOF1122", "$/RadioButton/DataPath", "existing Attribute with matching ValueType",
                 std::to_string(control.data_path->attribute.id().value()),
-                "RadioButton DataPath does not resolve to an Attribute with the same numeric type");
-        }
+                "RadioButton DataPath does not resolve to an Attribute with the same type");
     }
-    if (selection_value) {
-        const bool contextual_member = value_type.entries.empty() && !first_in_group;
-        if (!contextual_member && (!is_single_numeric_type_domain(value_type) ||
-            !decimal_fits_numeric_qualifiers(selection_value->canonical, value_type.entries.front().numeric))) {
-            fail("OOF1122", "$/RadioButton/SelectionValue", "SelectionValue within numeric ValueType qualifiers",
-                selection_value->canonical, "RadioButton SelectionValue does not fit its numeric ValueType");
-        }
-    }
+    const auto* numeric = selection_value ? std::get_if<model::DecimalValue>(&*selection_value) : nullptr;
+    if (numeric && is_single_numeric_type_domain(value_type) &&
+        !decimal_fits_numeric_qualifiers(numeric->canonical, value_type.entries.front().numeric))
+        fail("OOF1122", "$/RadioButton/SelectionValue", "SelectionValue within numeric ValueType qualifiers",
+            numeric->canonical, "RadioButton SelectionValue does not fit its numeric ValueType");
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto caption = explicit_localized_text(control.properties(), "Caption", "$/RadioButton");
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/RadioButton");

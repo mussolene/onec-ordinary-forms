@@ -1347,7 +1347,7 @@ void apply_proven_storage_overrides(
     classify_property(radio_button, "Caption", StorageCodec::control_info, DefaultKind::string, "");
     std::ranges::find(radio_button, "Caption", &PropertyDescriptor::api_name)->value_codec = ValueCodec::localized_text;
     classify_property(radio_button, "SelectionValue", StorageCodec::control_info, DefaultKind::undefined, "undefined");
-    std::ranges::find(radio_button, "SelectionValue", &PropertyDescriptor::api_name)->value_codec = ValueCodec::decimal;
+    std::ranges::find(radio_button, "SelectionValue", &PropertyDescriptor::api_name)->value_codec = ValueCodec::typed_value;
     classify_property(radio_button, "TitleLocation", StorageCodec::control_info,
         DefaultKind::enumeration, "TitleRight");
     classify_property(radio_button, "HorizontalAlign", StorageCodec::control_info,
