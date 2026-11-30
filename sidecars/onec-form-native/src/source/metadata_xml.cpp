@@ -310,11 +310,14 @@ struct TypeParser {
                 unresolved = model::QualifiedName{name};
                 continue;
             }
-            if (auto known = generated.find(local); known != generated.end()) {
+            const auto generated_type = generated.find(local);
+            const auto platform_types = MetadataContext::platform_bindings().types();
+            const auto platform_type = std::ranges::find(platform_types, local, &MetadataTypeDescriptor::name);
+            if (generated_type != generated.end() || platform_type != platform_types.end()) {
                 // GeneratedType category describes its metadata interface. The
                 // serialized type domain identifies every nominal type by UUID.
                 entry.term = model::TypeDomainTerm::object;
-                entry.type_uuid = known->second.type_id;
+                entry.type_uuid = generated_type != generated.end() ? generated_type->second.type_id : platform_type->type_id;
                 append_entry(domain, std::move(entry), path);
                 continue;
             }

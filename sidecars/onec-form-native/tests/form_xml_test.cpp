@@ -2869,7 +2869,7 @@ void test_builtin_table_source_matrix() {
             expect(!source::parse_form_xml(xml), "a built-in table source must reject a foreign data type");
         }
     }
-    expect(recognized_sources == 12, "all twelve observed built-in table controllers should share the codec");
+    expect(recognized_sources == 13, "all thirteen observed built-in table controllers should share the codec");
 }
 
 void test_tabular_section_table_xml_only_roundtrip() {

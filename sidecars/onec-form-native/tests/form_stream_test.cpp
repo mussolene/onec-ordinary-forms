@@ -29907,6 +29907,44 @@ void test_platform_member_binding_round_trip() {
     expect(edited_attributes && edited_attributes.value().links[0].member_keys ==
         std::vector<oof::MetadataMemberKey>{std::int64_t{0}, std::int64_t{3}},
         "changing only the member name must update the serialized binding");
+
+    const std::string mixed_xml = R"XML(<Form id="1" name="MixedOwners" ordinaryFormVersion="2.1">
+      <Attributes><Attribute id="2" name="Object">
+        <TypeDomain><Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/></TypeDomain>
+      </Attribute></Attributes>
+      <ChildItems><Table id="3" name="Filter">
+        <DataPath attributeId="2">
+          <Member uuid="22222222-2222-4222-8222-222222222222">
+            <TypeDomain><Entry term="object" typeUuid="0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059"/></TypeDomain>
+          </Member>
+          <Member name="Filter">
+            <TypeDomain><Entry term="object" typeUuid="4652c4ec-1d1d-4af4-b835-e33fcb43af8c"/></TypeDomain>
+          </Member>
+        </DataPath>
+        <Position/><Columns/><ReportFilterTableExtension/>
+      </Table></ChildItems>
+    </Form>)XML";
+    const auto mixed = source::parse_form_xml(mixed_xml);
+    expect(mixed.ok(), mixed ? "" : mixed.diagnostics().front().message);
+    const auto mixed_stream = form_stream::encode_document(mixed.value());
+    expect(mixed_stream.ok(), mixed_stream ? "" : mixed_stream.diagnostics().front().message);
+    const auto mixed_decoded = form_stream::decode_document(mixed_stream.value(), "MixedOwners");
+    expect(mixed_decoded.ok() && mixed_decoded.value().reconstruction_complete(),
+        mixed_decoded ? "the platform member should be fully reconstructed" : mixed_decoded.diagnostics().front().message);
+    const auto& recovered = mixed_decoded.value().find_control(model::ObjectId{3})->data_path;
+    expect(recovered == mixed.value().find_control(model::ObjectId{3})->data_path,
+        "an independent stored collection type identifies the platform owner of a numeric suffix");
+    const auto mixed_rebuilt = form_stream::encode_document(mixed_decoded.value());
+    expect(mixed_rebuilt.ok() && list_stream::dump_compact(mixed_rebuilt.value()) ==
+        list_stream::dump_compact(mixed_stream.value()),
+        "a named mixed binding must rebuild without configuration metadata");
+
+    const std::string member = "<Member name=\"Filter\">";
+    auto incompatible_xml = mixed_xml;
+    incompatible_xml.replace(incompatible_xml.find(member), member.size(), "<Member name=\"Order\">");
+    const auto incompatible = source::parse_form_xml(incompatible_xml);
+    expect(incompatible && !form_stream::encode_document(incompatible.value()),
+        "changing the leaf name without making the editor and type compatible must be rejected");
 }
 
 void test_table_current_data_binding_round_trip() {

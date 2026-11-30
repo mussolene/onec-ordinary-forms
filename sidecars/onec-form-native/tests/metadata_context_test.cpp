@@ -177,6 +177,7 @@ bool test_xml_cross_document_and_shared_owner() {
     const std::string child_attrs = "<ChildObjects>" +
         attribute_xml("Value", "44444444-4444-4444-8444-444444444444", "<v8:Type>xs:boolean</v8:Type>") +
         attribute_xml("Other", "55555555-5555-4555-8555-555555555555", "<v8:Type>xs:string</v8:Type>") +
+        attribute_xml("Builder", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "<v8:Type>cfg:ReportBuilder</v8:Type>") +
         "</ChildObjects>";
     const std::array xml{
         metadata_document("Catalog", "Root", "99999999-9999-4999-8999-999999999999", "CatalogObject.Root",
@@ -193,6 +194,12 @@ bool test_xml_cross_document_and_shared_owner() {
     const std::array names{std::string{"Child"}, std::string{"Value"}};
     auto path = context.value().resolve_names(object_type("11111111-1111-4111-8111-111111111111"), names);
     if (!expect(path.ok(), "XML cross-document member path did not resolve")) return false;
+    const std::array mixed_names{std::string{"Child"}, std::string{"Builder"}, std::string{"Order"}};
+    const auto mixed_path = context.value().resolve_names(object_type("11111111-1111-4111-8111-111111111111"), mixed_names);
+    if (!expect(mixed_path && mixed_path.value().member_types[1] == object_type("0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059") &&
+            mixed_path.value().leaf_type == object_type("0bbd3a56-3629-40a6-bf30-f3ea76d721a5"),
+            "XML metadata must resolve from configuration attributes into the registered platform member family"))
+        return false;
     const auto* owner_type = context.value().lookup_type(UuidValue{"22222222-2222-4222-8222-222222222222"});
     if (!expect(owner_type && context.value().lookup_member(owner_type->owner_id, "Other") != nullptr,
         "shared generated owner did not expose all of its direct members")) return false;

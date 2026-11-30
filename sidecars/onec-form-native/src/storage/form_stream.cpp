@@ -179,7 +179,7 @@ const MetadataContext* platform_binding_context(const model::TypeDomainPatternVa
 std::optional<model::TypeDomainPatternValue> decode_binding_members(
     const model::OrdinaryFormDocument& document, const model::TypeDomainPatternValue& root_type,
     std::span<const MetadataMemberKey> keys, model::DataPath& path, std::string_view storage_path,
-    bool strict_configuration = true) {
+    bool strict_configuration = true, const model::TypeDomainPatternValue* stored_leaf = nullptr) {
     if (keys.empty()) return std::nullopt;
     const auto* platform = platform_binding_context(root_type);
     const auto* context = platform;
@@ -189,18 +189,45 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
         std::ranges::find(standard_members, *first_key, &StandardMemberDescriptor::storage_identity) ==
             standard_members.end())) context = document.metadata_context().get();
     std::optional<MetadataPath> resolved;
+    std::size_t resolved_start = 0;
+    std::optional<model::TypeDomainPatternValue> suffix_owner;
     if (context) {
         auto result = context->resolve_keys(root_type, keys);
         if (result) resolved = result.take_value();
         else if (strict_configuration || platform)
             throw DecodeFailure(result.diagnostics().front());
+    } else if (stored_leaf && !first_key) {
+        const auto first_numeric = std::ranges::find_if(keys, [](const auto& key) {
+            return std::holds_alternative<std::int64_t>(key);
+        });
+        const auto start = static_cast<std::size_t>(first_numeric - keys.begin());
+        if (start < keys.size()) {
+            const auto tail = keys.subspan(start);
+            const auto& registry = MetadataContext::platform_bindings();
+            // A stored editor type can identify a platform suffix only if the entire
+            // suffix resolves to that type from exactly one registered owner.
+            for (const auto& owner : registry.types()) {
+                model::TypeDomainEntry entry;
+                entry.term = model::TypeDomainTerm::object;
+                entry.type_uuid = owner.type_id;
+                model::TypeDomainPatternValue owner_type{{std::move(entry)}};
+                auto candidate = registry.resolve_keys(owner_type, tail);
+                if (!candidate || candidate.value().leaf_type != *stored_leaf) continue;
+                if (resolved)
+                    fail("OOF1123", std::string(storage_path), "unique platform owner for typed binding suffix", {},
+                        "Stored binding suffix has several platform owners");
+                resolved = candidate.take_value();
+                resolved_start = start;
+                suffix_owner = std::move(owner_type);
+            }
+        }
     }
     for (std::size_t index = 0; index < keys.size(); ++index) {
         const auto& key = keys[index];
         const auto* uuid = std::get_if<model::UuidValue>(&key);
         std::string name;
-        if (resolved) {
-            name = resolved->members[index];
+        if (resolved && index >= resolved_start) {
+            name = resolved->members[index - resolved_start];
         } else if (uuid) {
             standard_members = {};
         } else {
@@ -215,7 +242,17 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
                 fail("OOF1123", std::string(storage_path), "terminal standard member or CatalogItem.Parent", name,
                     "Only CatalogItem.Parent can precede another standard member");
         }
-        path.members.emplace_back(std::move(name), uuid ? std::optional{*uuid} : std::nullopt);
+        model::DataPathMember member{std::move(name), uuid ? std::optional{*uuid} : std::nullopt};
+        if (stored_leaf && uuid && resolved && index + 1 < keys.size() &&
+            std::holds_alternative<std::int64_t>(keys[index + 1])) {
+            if (index + 1 == resolved_start) {
+                member.type = std::move(suffix_owner);
+            } else if (index >= resolved_start) {
+                const auto& type = resolved->member_types[index - resolved_start];
+                if (type && platform_binding_context(*type)) member.type = type;
+            }
+        }
+        path.members.push_back(std::move(member));
     }
     return resolved ? std::move(resolved->leaf_type) : std::nullopt;
 }
@@ -245,6 +282,10 @@ std::vector<MetadataMemberKey> encode_binding_members(
             if (member.uuid && keys[index] != MetadataMemberKey{*member.uuid})
                 fail("OOF1123", "$/DataPath/Member", "member UUID matching its owner and name", member.name,
                     "Named metadata member conflicts with its UUID");
+            const auto& type = resolved.value().member_types[index];
+            if (member.type && type && *member.type != *type)
+                fail("OOF1123", "$/DataPath/Member", "member type matching its owner", member.name,
+                    "Named member TypeDomain conflicts with the metadata context");
         }
         return keys;
     }
@@ -254,6 +295,23 @@ std::vector<MetadataMemberKey> encode_binding_members(
         if (member.uuid) {
             keys.emplace_back(*member.uuid);
             standard_members = {};
+            if (index + 1 < path.members.size() && member.type && platform_binding_context(*member.type) &&
+                !path.members[index + 1].uuid) {
+                std::vector<std::string> names;
+                for (const auto& tail : std::span(path.members).subspan(index + 1)) {
+                    if (tail.uuid)
+                        fail("OOF1123", "$/DataPath/Member", "platform member of the typed owner", tail.name,
+                            "A platform binding suffix cannot contain a configuration member");
+                    names.push_back(tail.name);
+                }
+                const auto resolved = MetadataContext::platform_bindings().resolve_names(*member.type, names);
+                if (!resolved) throw DecodeFailure(resolved.diagnostics().front());
+                if (const auto& leaf_type = path.members.back().type; leaf_type && resolved.value().leaf_type != leaf_type)
+                    fail("OOF1123", "$/DataPath/Member", "leaf type matching the platform member", path.members.back().name,
+                        "Named platform member disagrees with its TypeDomain");
+                keys.insert(keys.end(), resolved.value().keys.begin(), resolved.value().keys.end());
+                return keys;
+            }
             continue;
         }
         const auto standard = std::ranges::find(standard_members, member.name,
@@ -17687,6 +17745,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                             fail("OOF1122", "$/2/3", "null-UUID attribute link", describe(record),
                                 "Control DataPath link uses an unsupported target");
                         }
+                        std::optional<model::TypeDomainPatternValue> stored_type;
+                        if (!link.member_keys.empty() && (guid == input_descriptor.guid || radio_button_guid ||
+                            guid == model::metamodel::descriptor_for(model::ControlKind::table).guid)) {
+                            const auto info_path = child_path(record_path, 2);
+                            stored_type = type_domain(at(at(record, 2, record_path), 1, info_path),
+                                child_path(info_path, 1));
+                        }
                         std::optional<model::TypeDomainPatternValue> resolved_type;
                         bool platform_path = false;
                         if (link.attribute_id.object_id == form_controls_path_root) {
@@ -17713,20 +17778,16 @@ Result<model::OrdinaryFormDocument> decode_document(
                                 model::DataPath{model::AttributeRef{model::ObjectId{
                                     static_cast<std::uint64_t>(root.id.object_id)}}, {}}});
                             resolved_type = decode_binding_members(
-                                document, root.type, link.member_keys, binding->data_path, "$/2/3");
+                                document, root.type, link.member_keys, binding->data_path, "$/2/3", true,
+                                stored_type ? &*stored_type : nullptr);
                             platform_path = platform_binding_context(root.type) != nullptr;
                         }
                         if (!binding->data_path.members.empty()) {
                             for (const auto& member : binding->data_path.members)
                                 if (!member.name.empty()) binding->name += "." + member.name;
-                            binding->type.reset();
-                            if (guid == input_descriptor.guid || radio_button_guid ||
-                                guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
-                                const auto info_path = child_path(record_path, 2);
-                                binding->type = type_domain(at(at(record, 2, record_path), 1, info_path),
-                                    child_path(info_path, 1));
-                            } else if (guid == checkbox_descriptor.guid || calendar_field_guid ||
-                                       track_bar_guid || guid == list_box_descriptor.guid) {
+                            binding->type = std::move(stored_type);
+                            if (guid == checkbox_descriptor.guid || calendar_field_guid ||
+                                track_bar_guid || guid == list_box_descriptor.guid) {
                                 model::TypeDomainEntry entry;
                                 if (guid == checkbox_descriptor.guid) entry.term = model::TypeDomainTerm::boolean;
                                 else if (calendar_field_guid) {

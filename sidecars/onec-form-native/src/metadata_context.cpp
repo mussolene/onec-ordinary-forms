@@ -131,6 +131,8 @@ const MetadataContext& MetadataContext::platform_bindings() {
             {report_builder, 1, "AvailableFields", "4d599114-9432-447f-ab67-2d9aafbce68e"},
             {report_builder, 2, "Order", "0bbd3a56-3629-40a6-bf30-f3ea76d721a5"},
             {report_builder, 3, "SelectedFields", "12cf13c1-b5a6-4d5b-b089-f8faad42f56d"},
+            {report_builder, 4, "RowDimensions", "c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"},
+            {report_builder, 5, "ColumnDimensions", "c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"},
         };
         std::vector<MetadataTypeDescriptor> types;
         std::vector<MetadataMemberDescriptor> members;
@@ -282,6 +284,7 @@ Result<MetadataPath> MetadataContext::resolve(
         return path_failure("$/Path", "path depth within configured limit", std::to_string(count),
             "Metadata path exceeds its bounded depth");
     MetadataPath result;
+    result.member_types.resize(count);
     if (by_name) result.members.assign(names.begin(), names.end());
     if (!by_name) result.keys.assign(keys.begin(), keys.end());
     if (count == 0) {
@@ -335,6 +338,8 @@ Result<MetadataPath> MetadataContext::resolve(
             }
             if (property->name == "Use")
                 result.leaf_type = model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}};
+            if (field) result.member_types[field_index] = field->type;
+            result.member_types[property_index] = result.leaf_type;
             return Result<MetadataPath>::success(std::move(result));
         }
         const MetadataMemberDescriptor* member = by_name
@@ -345,6 +350,7 @@ Result<MetadataPath> MetadataContext::resolve(
                 "Metadata member does not resolve in the current owner context");
         if (by_name) result.keys.push_back(member->key);
         else result.members.push_back(member->name);
+        result.member_types[index] = member->type;
         if (index + 1 == count) {
             result.leaf_type = member->type;
             result.unresolved_type = member->unresolved_type;

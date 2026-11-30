@@ -42,6 +42,7 @@ struct MetadataPath {
     std::vector<MetadataMemberKey> keys;
     std::optional<model::TypeDomainPatternValue> leaf_type;
     std::optional<model::QualifiedName> unresolved_type;
+    std::vector<std::optional<model::TypeDomainPatternValue>> member_types;
 
     friend bool operator==(const MetadataPath&, const MetadataPath&) = default;
 };

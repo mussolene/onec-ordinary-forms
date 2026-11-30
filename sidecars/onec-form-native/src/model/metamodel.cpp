@@ -3467,6 +3467,11 @@ constexpr std::array report_selected_fields_fields{
     TableSourceFieldDescriptor{"Field", 0, u8"Поле"},
 };
 
+constexpr std::array report_dimensions_fields{
+    TableSourceFieldDescriptor{"Field", 0, u8"Поле"},
+    TableSourceFieldDescriptor{"Type", 1, u8"Тип"},
+};
+
 constexpr std::array composition_settings_fields{
     TableSourceFieldDescriptor{"Title", 0, u8"Заголовок"},
     TableSourceFieldDescriptor{"Selection", 1, u8"Выбор"},
@@ -3603,6 +3608,9 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_selected_fields, "72ef1f4c-2696-40ac-ac9a-9aee494a1b07",
             "ReportSelectedFieldsTableExtension", u8"Выбранные поля построителя отчета", report_selected_fields_fields, {}, {},
             BuiltinTableSourceLayout{{"12cf13c1-b5a6-4d5b-b089-f8faad42f56d"}, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::report_dimensions, "788d52cc-d78d-4830-bf07-f880b1a63efe",
+            "ReportDimensionsTableExtension", u8"Измерения построителя отчета", report_dimensions_fields, {}, {},
+            BuiltinTableSourceLayout{{"c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"}, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_settings, "64bbd0e1-5ca6-4df7-aeb6-7a8e825ea9d1",
             "DataCompositionSettingsTableExtension", u8"Настройки компоновки данных", composition_settings_fields, {}, {},
             BuiltinTableSourceLayout{{"3c72ff56-7e04-4385-bc03-92d4bd6c351c"}, 3, composition_settings_properties}},

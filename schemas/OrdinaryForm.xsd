@@ -2682,6 +2682,8 @@
 </xs:sequence></xs:complexType>
   <xs:complexType name="ReportSelectedFieldsTableExtensionType"><xs:sequence>
 </xs:sequence></xs:complexType>
+  <xs:complexType name="ReportDimensionsTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
   <xs:complexType name="DataCompositionSettingsTableExtensionType"><xs:sequence>
     <xs:element name="OnDataInaccessibility" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="DetailedSettings" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3501,6 +3503,7 @@
       <xs:element name="ReportAvailableFieldsTableExtension" type="ReportAvailableFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReportOrderTableExtension" type="ReportOrderTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReportSelectedFieldsTableExtension" type="ReportSelectedFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ReportDimensionsTableExtension" type="ReportDimensionsTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DataCompositionSettingsTableExtension" type="DataCompositionSettingsTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DataCompositionParametersTableExtension" type="DataCompositionParametersTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DataCompositionFilterTableExtension" type="DataCompositionFilterTableExtensionType" minOccurs="0" maxOccurs="1"/>

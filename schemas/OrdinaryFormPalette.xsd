@@ -233,6 +233,12 @@
           <Field name="Field" russianName="Поле"/>
         </Fields><Events>
         </Events></NamedConcept>
+        <NamedConcept name="ReportDimensionsTableExtension" russianName="Измерения построителя отчета"><Properties>
+        </Properties><Fields>
+          <Field name="Field" russianName="Поле"/>
+          <Field name="Type" russianName="Тип"/>
+        </Fields><Events>
+        </Events></NamedConcept>
         <NamedConcept name="DataCompositionSettingsTableExtension" russianName="Настройки компоновки данных"><Properties>
           <Property name="OnDataInaccessibility" apiName="OnDataInaccessibility" russianName="При недоступности данных" russianType="ДействиеПриНедоступностиДанных" valueCodec="enumeration"/>
           <Property name="DetailedSettings" apiName="DetailedSettings" russianName="Подробная настройка" russianType="Булево" valueCodec="boolean"/>
