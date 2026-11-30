@@ -3083,12 +3083,6 @@ std::size_t geometry_slot(model::BindingCoordinate coordinate) {
     return geometry_coordinates.size();
 }
 
-struct DecodedGeometry {
-    model::Position position;
-    IncomingAnchorLists incoming;
-    std::uint32_t ordinal = 0;
-};
-
 void validate_geometry_context(const GeometryContext& context, std::string_view path) {
     if (const auto* panel = std::get_if<model::ControlRef>(&context.owner);
         panel != nullptr && (panel->id().value() == 0 ||
@@ -3120,12 +3114,14 @@ GeometryIncomingAnchor decode_incoming_anchor(
     return GeometryIncomingAnchor{source_id, source_edge};
 }
 
-IncomingAnchorLists decode_incoming_anchor_lists(
+// The document writer derives the reverse index from direct anchors. The
+// low-level geometry API can also return it for stream inspection.
+void decode_incoming_anchor_lists(
     const LV& value,
     std::size_t& cursor,
-    std::string_view path) {
-    IncomingAnchorLists incoming;
-    for (std::size_t edge = 0; edge < incoming.size(); ++edge) {
+    std::string_view path,
+    IncomingAnchorLists* incoming = nullptr) {
+    for (std::size_t edge = 0; edge < geometry_coordinates.size(); ++edge) {
         if (cursor >= value.items.size()) {
             fail("OOF1103", child_path(path, cursor), "incoming anchor count", "missing", "Geometry anchor count is missing");
         }
@@ -3136,17 +3132,18 @@ IncomingAnchorLists decode_incoming_anchor_lists(
             fail("OOF1102", std::string(path), "complete incoming anchor records", "truncated", "Geometry anchor records exceed the record boundary");
         }
         for (std::uint32_t item = 0; item < count; ++item) {
-            incoming[edge].push_back(decode_incoming_anchor(value.items[cursor], child_path(path, cursor)));
+            const auto anchor = decode_incoming_anchor(value.items[cursor], child_path(path, cursor));
+            if (incoming) (*incoming)[edge].push_back(anchor);
             ++cursor;
         }
     }
-    return incoming;
 }
 
-DecodedGeometry decode_geometry(
+model::Position decode_geometry(
     const LV& geometry,
     std::string_view path,
-    const GeometryContext& context) {
+    const GeometryContext& context,
+    IncomingAnchorLists* incoming = nullptr) {
     validate_geometry_context(context, path);
     require_list(geometry, path);
     if (geometry.items.size() < 23) {
@@ -3169,8 +3166,7 @@ DecodedGeometry decode_geometry(
         fail("OOF1120", std::string(path), "int32 dimensions", describe(geometry), "Control geometry overflows int32");
     }
 
-    DecodedGeometry decoded;
-    auto& position = decoded.position;
+    model::Position position;
     if (left != 0) position.left.set(left);
     if (top != 0) position.top.set(top);
     if (width != 0) position.width.set(static_cast<std::int32_t>(width));
@@ -3242,7 +3238,7 @@ DecodedGeometry decode_geometry(
     }
 
     std::size_t cursor = 12;
-    decoded.incoming = decode_incoming_anchor_lists(geometry, cursor, path);
+    decode_incoming_anchor_lists(geometry, cursor, path, incoming);
     if (geometry.items.size() != cursor + 5) {
         fail("OOF1102", std::string(path), "dynamic incoming records followed by five tail values", describe(geometry),
             "Geometry record has an unexpected trailing shape");
@@ -3252,8 +3248,8 @@ DecodedGeometry decode_geometry(
         fail("OOF1114", child_path(path, cursor), "geometry page index matching its owner context",
             std::to_string(page), "Geometry page index does not match its owner context");
     }
-    decoded.ordinal = integer_atom<std::uint32_t>(geometry.items[cursor + 1], child_path(path, cursor + 1));
-    if (decoded.ordinal != context.sibling_ordinal) {
+    const auto ordinal = integer_atom<std::uint32_t>(geometry.items[cursor + 1], child_path(path, cursor + 1));
+    if (ordinal != context.sibling_ordinal) {
         fail("OOF1114", child_path(path, cursor + 1), "logical child ordinal", describe(geometry),
             "Geometry child ordinal is inconsistent");
     }
@@ -3266,7 +3262,7 @@ DecodedGeometry decode_geometry(
     const bool manual_vertical = bool_atom(geometry.items[cursor + 4], child_path(path, cursor + 4));
     if (manual_horizontal) position.bindings.manual_horizontal.set(true);
     if (manual_vertical) position.bindings.manual_vertical.set(true);
-    return decoded;
+    return position;
 }
 
 struct GeometryPageOrdinal { std::uint32_t page; std::uint32_t ordinal; };
@@ -7437,7 +7433,6 @@ struct DecodedTableColumnEvent {
 struct DecodedControl {
     model::ControlNode control;
     std::optional<DecodedControlEvent> click_handler;
-    IncomingAnchorLists incoming;
     std::optional<model::PictureAsset> picture_asset;
     std::vector<model::PictureAsset> menu_assets;
     std::vector<DecodedControlEvent> named_events{};
@@ -7682,8 +7677,8 @@ DecodedControl decode_default_complex_control(
     if (kind == model::ControlKind::pivot_chart && pivot_chart_type == 0)
         control.properties().set_explicit(model::PropertyId::from_name("PivotChartType"),
             model::EnumerationValue{"PivotChartType", "Column"});
-    control.position = std::move(geometry.position);
-    return {std::move(control), std::nullopt, std::move(geometry.incoming), std::nullopt, {}, std::move(named_events)};
+    control.position = std::move(geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
 }
 
 LV canonical_empty_gantt_info() {
@@ -8227,9 +8222,9 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     decode_control_metadata(metadata, metadata_path, control);
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5), "Gantt storage children are unsupported");
     control.name = name;
-    const auto geometry = decode_geometry(record.items[3], child_path(path, 3), context);
-    control.position = geometry.position;
-    return {std::move(control), std::nullopt, geometry.incoming, std::nullopt, {}, std::move(named_events)};
+    auto geometry = decode_geometry(record.items[3], child_path(path, 3), context);
+    control.position = std::move(geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
 }
 
 struct CommandBarDefaultAction {
@@ -8338,7 +8333,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     report_unrepresented_fields(normalized, expected, properties_path, "CommandBar",
         raw_id, warnings, reconstruction_complete);
 
-    const auto geometry = decode_geometry(record.items[3], child_path(path, 3), context);
+    auto geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto action_source = integer_atom<std::uint32_t>(metadata.items[2], child_path(metadata_path, 2));
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5), "CommandBar cannot contain storage children");
 
@@ -8366,8 +8361,8 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     payload.buttons_state = std::move(menu.state);
     payload.command_sources = std::move(menu.sources);
     payload.stored_default_action = std::move(menu.stored_default_action);
-    control.position = geometry.position;
-    DecodedControl result{std::move(control), std::nullopt, geometry.incoming, std::nullopt, std::move(menu.assets)};
+    control.position = std::move(geometry);
+    DecodedControl result{std::move(control), std::nullopt, std::nullopt, std::move(menu.assets)};
     result.menu_root_key = menu_group_key(root_group_owner, root_group_id);
     result.menu_paths = std::move(menu.paths);
     return result;
@@ -8444,8 +8439,8 @@ DecodedControl decode_usual_group(const LV& record, std::string_view path, const
         control.properties().set_explicit(model::PropertyId::from_name("Border"), border);
     if (caption != model::PropertyValue{std::string{}})
         control.properties().set_explicit(model::PropertyId::from_name("Caption"), caption);
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {}};
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}};
 }
 
 DecodedControl decode_button(const LV& record, std::string_view path, const GeometryContext& context,
@@ -8652,7 +8647,7 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     if (multi_line) {
         control.properties().set_explicit(model::PropertyId::from_name("MultiLine"), true);
     }
-    control.position = std::move(decoded_geometry.position);
+    control.position = std::move(decoded_geometry);
     if (picture && picture->reference) {
         control.properties().set_explicit(model::PropertyId::from_name("Picture"),
             *picture->reference);
@@ -8663,7 +8658,7 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
         std::get<model::ButtonPayload>(control.payload).buttons = std::move(menu.entries);
         std::get<model::ButtonPayload>(control.payload).buttons_state = std::move(menu.state);
     }
-    DecodedControl result{std::move(control), click_handler, std::move(decoded_geometry.incoming), std::move(picture_asset), std::move(menu.assets)};
+    DecodedControl result{std::move(control), click_handler, std::move(picture_asset), std::move(menu.assets)};
     result.menu_paths = std::move(menu.paths);
     return result;
 }
@@ -8832,8 +8827,8 @@ DecodedControl decode_picture_decoration(
         control.properties().set_explicit(model::PropertyId::from_name("Picture"),
             *picture->reference);
     }
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::move(picture_asset), {},
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::move(picture_asset), {},
         std::move(named_events)};
 }
 
@@ -8882,7 +8877,7 @@ DecodedControl decode_splitter(
     if (list_stream::dump_compact(normalized_properties) != list_stream::dump_compact(
         canonical_splitter_properties(true, orientation_storage, std::string{}, border_color, back_color)))
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "Splitter");
-    const auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
+    auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
     const auto metadata_path = child_path(path, 4);
     require_arity(metadata, 6, metadata_path);
@@ -8900,8 +8895,8 @@ DecodedControl decode_splitter(
         model::PropertyId::from_name("Orientation"), model::EnumerationValue{"Orientation", orientation_member});
     if (back_color.kind != model::ColorKind::automatic) control.properties().set_explicit(
         model::PropertyId::from_name("BackColor"), back_color);
-    control.position = decoded_geometry.position;
-    return {std::move(control), std::nullopt, decoded_geometry.incoming, std::nullopt, {}};
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}};
 }
 
 DecodedControl decode_radio_button(
@@ -9021,8 +9016,8 @@ DecodedControl decode_radio_button(
         control.properties().set_explicit(model::PropertyId::from_name("SelectionValue"), *selection_value);
     if (!value_type.entries.empty()) control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), value_type);
     if (linked_attribute != nullptr) control.data_path = linked_attribute->data_path;
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {},
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {},
         std::move(named_events)};
 }
 
@@ -9217,8 +9212,8 @@ DecodedControl decode_html_document_field(
             model::PropertyId::from_name("Output"),
             model::EnumerationValue{"Output", std::string(members[static_cast<std::size_t>(output)])});
     }
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {}, std::move(named_events)};
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
 }
 
 std::optional<LV> upgrade_label_properties(const LV& properties, std::string_view path) {
@@ -9402,8 +9397,8 @@ DecodedControl decode_label(
     if (picture && picture->reference)
         control.properties().set_explicit(model::PropertyId::from_name("Picture"),
             *picture->reference);
-    control.position = std::move(decoded_geometry.position);
-    DecodedControl decoded{std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {},
+    control.position = std::move(decoded_geometry);
+    DecodedControl decoded{std::move(control), std::nullopt, std::nullopt, {},
         std::move(named_events)};
     if (picture && !picture->reference)
         decoded.picture_property_assets.push_back({"Picture", model::PictureAsset{
@@ -11283,9 +11278,9 @@ DecodedControl decode_chart(const LV& record, std::string_view path, const Geome
         string_atom(at(at(record, 5, path), 1, child_path(path, 5)), child_path(child_path(path, 5), 1)),
         std::move(decoded.payload)};
     decode_control_metadata(at(record, 5, path), child_path(path, 5), control);
-    const auto geometry = decode_geometry(at(record, 4, path), child_path(path, 4), context);
-    control.position = geometry.position;
-    return {std::move(control), std::nullopt, geometry.incoming, std::nullopt, {}, std::move(decoded.events)};
+    auto geometry = decode_geometry(at(record, 4, path), child_path(path, 4), context);
+    control.position = std::move(geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}, std::move(decoded.events)};
 }
 
 LV canonical_control_base_properties(bool enabled, model::PropertyValue tool_tip,
@@ -11499,8 +11494,8 @@ DecodedControl decode_progress_bar(
             model::EnumerationValue{"Orientation", std::string(members[static_cast<std::size_t>(orientation)])});
     }
     if (linked_attribute) control.data_path = linked_attribute->data_path;
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {}};
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}};
 }
 
 DecodedControl decode_track_bar(
@@ -11635,8 +11630,8 @@ DecodedControl decode_track_bar(
         control.properties().set_explicit(model::PropertyId::from_name("Orientation"),
             model::EnumerationValue{"Orientation", std::string(members[static_cast<std::size_t>(orientation)])});
     }
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {},
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {},
         std::move(named_events)};
 }
 
@@ -11721,8 +11716,8 @@ DecodedControl decode_list_box(
     if (show_picture) control.properties().set_explicit(model::PropertyId::from_name("ShowPicture"), true);
     if (show_check_box) control.properties().set_explicit(model::PropertyId::from_name("ShowCheckBox"), true);
     if (read_only == false) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {}, std::move(named_events)};
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
 }
 
 DecodedControl decode_check_box(
@@ -11833,8 +11828,8 @@ DecodedControl decode_check_box(
     }
     if (caption != model::PropertyValue{std::string{}})
         control.properties().set_explicit(model::PropertyId::from_name("Caption"), caption);
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {},
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {},
         std::move(named_events)};
 }
 
@@ -11955,8 +11950,8 @@ DecodedControl decode_choice_field(
                 picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
         }
     }
-    control.position = std::move(decoded_geometry.position);
-    DecodedControl decoded{std::move(control), std::nullopt, std::move(decoded_geometry.incoming),
+    control.position = std::move(decoded_geometry);
+    DecodedControl decoded{std::move(control), std::nullopt,
         std::nullopt, {}, std::move(named_events)};
     decoded.picture_property_assets = std::move(decoded_picture_assets);
     return decoded;
@@ -11998,8 +11993,8 @@ DecodedControl decode_text_document_field(
     if (border_color != model::ColorValue{}) control.properties().set_explicit(model::PropertyId::from_name("BorderColor"), border_color);
     if (font != model::FontValue{}) control.properties().set_explicit(model::PropertyId::from_name("Font"), font);
     if (border != control_border_default(model::ControlKind::text_document_field)) control.properties().set_explicit(model::PropertyId::from_name("Border"), border);
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {}};
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}};
 }
 
 DecodedControl decode_calendar_field(
@@ -12129,8 +12124,8 @@ DecodedControl decode_calendar_field(
         model::PropertyId::from_name("EnableStartDrag"), true);
     if (enable_drag) control.properties().set_explicit(
         model::PropertyId::from_name("EnableDrag"), true);
-    control.position = std::move(decoded_geometry.position);
-    return {std::move(control), std::nullopt, std::move(decoded_geometry.incoming), std::nullopt, {},
+    control.position = std::move(decoded_geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {},
         std::move(named_events)};
 }
 
@@ -12565,8 +12560,8 @@ DecodedControl decode_dendrogram(
         control.properties().set_explicit(model::PropertyId::from_name("Orientation"), model::EnumerationValue{
             "DendrogramOrientation", "Down"});
     }
-    control.position = std::move(geometry.position);
-    return {std::move(control), std::nullopt, std::move(geometry.incoming), std::nullopt, {}, std::move(named_events)};
+    control.position = std::move(geometry);
+    return {std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
 }
 
 
@@ -13566,8 +13561,8 @@ DecodedControl decode_spreadsheet_document_field(
     decode_control_metadata(metadata, metadata_path, control);
     std::get<model::SpreadsheetDocumentFieldPayload>(control.payload) = std::move(payload);
     control.properties() = std::move(sheet_properties);
-    control.position = std::move(geometry.position);
-    DecodedControl decoded{std::move(control), std::nullopt, std::move(geometry.incoming), std::nullopt, {}, std::move(named_events)};
+    control.position = std::move(geometry);
+    DecodedControl decoded{std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
     decoded.format_assets = std::move(document.assets);
     return decoded;
 }
@@ -13908,8 +13903,8 @@ DecodedControl decode_input_field(
                 picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
         }
     }
-    control.position = std::move(decoded_geometry.position);
-    DecodedControl decoded{std::move(control), std::nullopt, std::move(decoded_geometry.incoming),
+    control.position = std::move(decoded_geometry);
+    DecodedControl decoded{std::move(control), std::nullopt,
         std::nullopt, {}, std::move(named_events)};
     decoded.picture_property_assets = std::move(decoded_picture_assets);
     return decoded;
@@ -14358,7 +14353,7 @@ DecodedControl decode_table(
 
     model::ControlNode control{model::ObjectId{raw_id}, name, model::TablePayload{}};
     control.data_path = linked_attribute.data_path;
-    control.position = geometry.position;
+    control.position = std::move(geometry);
     control.properties() = std::move(source_properties);
     decode_control_metadata(record.items[4], metadata_path, control);
     if (tree_source && !tree_mode) control.properties().set_explicit(model::PropertyId::from_name("Tree"), false);
@@ -14487,7 +14482,7 @@ DecodedControl decode_table(
     report_unrepresented_fields(normalized_info, canonical_info, info_path, "Table", raw_id, warnings, reconstruction_complete);
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5),
         "Table cannot contain storage children");
-    DecodedControl decoded{std::move(control), std::nullopt, std::move(geometry.incoming), std::nullopt, {},
+    DecodedControl decoded{std::move(control), std::nullopt, std::nullopt, {},
         std::move(named_events)};
     decoded.column_events = std::move(column_events);
     decoded.table_source_bindings = std::move(source_bindings);
@@ -16471,8 +16466,9 @@ Result<ControlGeometry> decode_control_geometry(
     const GeometryContext& context) {
     return capture_decode_failure<ControlGeometry>([&geometry, &context] {
         validate_geometry_context(context, "$/Position");
-        auto decoded = decode_geometry(geometry, "$", context);
-        return ControlGeometry{std::move(decoded.position), std::move(decoded.incoming)};
+        ControlGeometry decoded;
+        decoded.position = decode_geometry(geometry, "$", context, &decoded.incoming);
+        return decoded;
     });
 }
 
@@ -17147,7 +17143,6 @@ Result<model::OrdinaryFormDocument> decode_document(
             std::vector<std::vector<DecodedControl>> decoded(ordered.size());
             std::vector<bool> found_default(default_controls.size(), false);
             std::unordered_set<std::uint64_t> owner_child_ids;
-            std::unordered_map<std::uint64_t, std::string> child_record_paths;
             const auto decode_child = [&](const RecordSlot& slot, std::size_t page_index) {
                 const auto& record = *slot.record;
                 const auto& record_path = slot.path;
@@ -17308,7 +17303,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                         child_path(child_path(record_path, 2), 2), model::ControlKind::panel);
                     model::ControlNode panel{panel_ref.id(), name, model::PanelPayload{}};
                     decode_control_metadata(info, child_path(record_path, 4), panel);
-                    panel.position = std::move(geometry.position);
+                    panel.position = std::move(geometry);
                     panel.payload = std::move(panel_owner.panel);
                     for (const auto& page : panel_owner.pages) panel.children.push_back(model::PageRef{page.id});
                     decode_child_table(at(record, 5, record_path), panel_owner.pages, GeometryOwner{panel_ref},
@@ -17317,7 +17312,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     const auto picture = decode_button_picture(*panel_owner.picture, child_path(record_path, 2) + "/Picture");
                     if (picture && picture->reference)
                         panel.properties().set_explicit(model::PropertyId::from_name("Picture"), *picture->reference);
-                    child = DecodedControl{std::move(panel), std::nullopt, std::move(geometry.incoming), std::nullopt, {}, std::move(named_events)};
+                    child = DecodedControl{std::move(panel), std::nullopt, std::nullopt, {}, std::move(named_events)};
                     if (picture && !picture->reference)
                         child.picture_property_assets.push_back({"Picture", model::PictureAsset{{}, "Items/" + name + "/Picture." + std::string(picture_format_extension(picture->format)), picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
                 } else {
@@ -17326,7 +17321,6 @@ Result<model::OrdinaryFormDocument> decode_document(
                 const auto child_id = child.control.id.value();
                 if (!owner_child_ids.insert(child_id).second) fail("OOF1122", std::string(path), "unique immediate child Control IDs",
                     std::to_string(child_id), "Owner child table contains a duplicate Control ID");
-                child_record_paths.emplace(child_id, record_path);
                 if (!child.menu_root_key.empty())
                     command_bar_contexts[child.menu_root_key].push_back(model::ObjectId{child_id});
                 const auto focus_group = default_controls.size() == 1 ? std::size_t{0} : page_index;
@@ -17352,7 +17346,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             for (std::size_t index = 0; index < default_controls.size(); ++index)
                 if (default_controls[index] != std::numeric_limits<std::uint32_t>::max() && !found_default[index])
                     fail("OOF1114", std::string(path), "DefaultControl in its immediate owner page", std::to_string(default_controls[index]), "DefaultControl reference is missing or belongs to another page");
-            for (const auto& page_controls : decoded) for (const auto& child : page_controls) {
+            for (auto& page_controls : decoded) for (auto& child : page_controls) {
                 for (const auto& binding : child.control.position.bindings.anchors) {
                     (void)source_platform_edge(binding.coordinate, "$/Position/Bindings/coordinate");
                     (void)target_dependency_bucket(
@@ -17375,29 +17369,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     validate_target(binding.target);
                     if (binding.proportional) validate_target(binding.proportional->target);
                 }
-            }
-            for (const auto& page_controls : decoded) for (const auto& child : page_controls) {
-                const auto geometry_path = child_path(child_record_paths.at(child.control.id.value()),
-                    control_geometry_slot(model::metamodel::descriptor_for(child.control.kind()).guid));
-                bool unrepresented_self_dependency = false;
-                if (child.control.kind() == model::ControlKind::command_bar &&
-                    std::holds_alternative<FormGeometryOwner>(owner)) {
-                    const auto& anchors = child.control.position.bindings.anchors;
-                    const bool bottom_to_form = std::any_of(anchors.begin(), anchors.end(), [](const auto& binding) {
-                        return binding.coordinate == model::BindingCoordinate::bottom && !binding.target &&
-                            binding.target_coordinate == model::BindingCoordinate::bottom && !binding.proportional;
-                    });
-                    const GeometryIncomingAnchor self_bottom{child.control.id.value(), 1};
-                    const auto& top = child.incoming[0];
-                    // Designer preserves this extra CommandBar dependency while GetLink still
-                    // returns Form.Bottom. Its unrepresented state must not imply exact recovery.
-                    if (bottom_to_form && std::count(top.begin(), top.end(), self_bottom) != 0)
-                        unrepresented_self_dependency = true;
-                }
-                if (unrepresented_self_dependency)
-                    warn_incomplete_profile(warnings, reconstruction_complete, child.control.id.value(),
-                        child_path(geometry_path, 0), "CommandBar");
-                pending_controls.push_back(child);
+                pending_controls.push_back(std::move(child));
             }
         };
         decode_child_table(root_panel.items[2], root_pages, GeometryOwner{FormGeometryOwner{}}, root_owner.default_controls, "$/1/2/2");
@@ -18057,7 +18029,7 @@ Result<list_stream::ListValue> encode_document(
                     auto panel_properties = encode_owner_pages(document, panel_owner.pages, panel_owner.incoming,
                         std::get<model::PanelPayload>(control->payload), true, panel_ref);
                     std::size_t picture_cursor = 2;
-                    static_cast<void>(decode_incoming_anchor_lists(panel_properties.items[1], picture_cursor, child_path(path, ordinal)));
+                    decode_incoming_anchor_lists(panel_properties.items[1], picture_cursor, child_path(path, ordinal));
                     panel_properties.items[1].items[picture_cursor].items[2] = encode_named_control_picture(document, *control, "Picture", child_path(path, ordinal) + "/Panel/Picture");
                     panel_properties.items[2] = encode_control_event_collection(document, *control, child_path(path, ordinal) + "/Panel/Events");
                     const auto& panel_descriptor = model::metamodel::descriptor_for(model::ControlKind::panel);

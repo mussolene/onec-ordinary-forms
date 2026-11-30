@@ -21752,7 +21752,7 @@ void test_separator_inactive_representation_projection() {
     }
 }
 
-void test_command_bar_unrepresented_self_dependency() {
+void test_geometry_rebuilds_reverse_index_from_direct_bindings() {
     const auto make_document = [](bool command_bar, bool has_binding,
                                   model::BindingCoordinate target, bool proportional, bool nested = false) {
         model::Form form;
@@ -21812,17 +21812,20 @@ void test_command_bar_unrepresented_self_dependency() {
     auto extra = encoded.value();
     add_incoming(extra.items[1].items[2].items[2].items[1].items[3], 0, 2, 1);
     const auto decoded = form_stream::decode_document(extra, "SelfDependency");
-    expect(decoded.ok() && !decoded.value().reconstruction_complete() &&
-               std::any_of(decoded.diagnostics().begin(), decoded.diagnostics().end(), [](const auto& item) {
-                   return item.code == "OOF1140" && item.severity == oof::DiagnosticSeverity::warning;
-               }), "the observed extra CommandBar dependency must warn about incomplete reconstruction");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(),
+        "A redundant reverse index entry must allow complete reconstruction");
     const auto* control = decoded.value().find_control(model::ObjectId{2});
     expect(control != nullptr && control->position.bindings.anchors.size() == 1 &&
                !control->position.bindings.anchors.front().target &&
                control->position.bindings.anchors.front().target_coordinate == model::BindingCoordinate::bottom,
         "the named primary Form.Bottom binding must remain unchanged");
-    const auto rebuilt = form_stream::encode_document(decoded.value());
-    expect(!rebuilt.ok(), "Непредставленная зависимость CommandBar должна запрещать сборку");
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml.ok(), "A form containing a redundant reverse entry must export named XML");
+    const auto parsed = source::parse_form_xml(xml.value());
+    expect(parsed.ok(), "The named source must parse independently");
+    const auto rebuilt = form_stream::encode_document(parsed.value());
+    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "An XML-only build must produce the index derived from the direct anchors");
     const auto baseline = form_stream::decode_document(encoded.value(), "SelfDependency");
     expect(baseline.ok() && baseline.value().reconstruction_complete(),
         "the canonical CommandBar graph must remain complete");
@@ -21866,13 +21869,13 @@ void test_command_bar_unrepresented_self_dependency() {
     auto duplicate = extra;
     add_incoming(duplicate.items[1].items[2].items[2].items[1].items[3], 0, 2, 1);
     const auto duplicate_decoded = form_stream::decode_document(duplicate, "SelfDependency");
-    expect(duplicate_decoded.ok() && !duplicate_decoded.value().reconstruction_complete(),
-        "duplicate unrepresented self tuples must remain partial");
+    expect(duplicate_decoded.ok() && duplicate_decoded.value().reconstruction_complete(),
+        "Well-formed duplicate reverse entries can be regenerated from the direct anchors");
     auto unrelated = extra;
     add_incoming(unrelated.items[1].items[2].items[2].items[1].items[3], 1, 2, 1);
     const auto unrelated_decoded = form_stream::decode_document(unrelated, "SelfDependency");
-    expect(unrelated_decoded.ok() && !unrelated_decoded.value().reconstruction_complete(),
-        "extra derived tuples must not hide an unrepresented self dependency");
+    expect(unrelated_decoded.ok() && unrelated_decoded.value().reconstruction_complete(),
+        "Independent stale entries must not affect reconstruction of direct anchors");
     auto bad_count = extra;
     bad_count.items[1].items[2].items[2].items[1].items[3].items[12] = list_stream::ListValue::raw_atom("2");
     expect(!form_stream::decode_document(bad_count, "SelfDependency"), "inconsistent incoming counts must be rejected");
@@ -21884,8 +21887,11 @@ void test_command_bar_unrepresented_self_dependency() {
     owner.items[3] = list_stream::ListValue::raw_atom("0");
     owner.items.erase(owner.items.begin() + 4);
     const auto missing_owner_decoded = form_stream::decode_document(missing_owner_tuple, "SelfDependency");
-    expect(missing_owner_decoded.ok() && !missing_owner_decoded.value().reconstruction_complete(),
-        "the missing derived owner tuple must not hide an unrepresented self dependency");
+    const auto missing_owner_rebuilt = missing_owner_decoded ? form_stream::encode_document(missing_owner_decoded.value()) :
+        oof::Result<list_stream::ListValue>::failure(missing_owner_decoded.diagnostics());
+    expect(missing_owner_rebuilt.ok() && list_stream::dump_compact(missing_owner_rebuilt.value()) ==
+            list_stream::dump_compact(encoded.value()),
+        "A missing derived owner entry must be regenerated from the direct anchor");
 }
 
 void test_anchor_bindings_round_trip_and_fanout() {
@@ -29927,7 +29933,7 @@ int main() {
         test_recursive_panel_pages_keep_owner_geometry_separate();
         test_manual_bindings_are_not_silently_discarded();
         test_anchor_bindings_round_trip_and_fanout();
-        test_command_bar_unrepresented_self_dependency();
+        test_geometry_rebuilds_reverse_index_from_direct_bindings();
         test_separator_inactive_representation_projection();
         test_center_target_coordinates();
         test_page_boundary_position_codec();
