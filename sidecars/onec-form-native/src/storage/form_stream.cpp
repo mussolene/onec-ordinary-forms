@@ -4127,7 +4127,9 @@ DecodedOwnerPages decode_owner_pages(
     const bool owner_version25 = owner_version_is_raw && normalized.items[1].atom == "25";
     const bool owner_version26 = owner_version_is_raw && normalized.items[1].atom == "26";
     const bool proven_root_owner18_layout = !panel &&
-        ((layout.outer_format == OuterFormat::v23 && layout.root_arity == 18 &&
+        (((layout.outer_format == OuterFormat::v19 || layout.outer_format == OuterFormat::v20) &&
+            layout.kind == LayoutKind::form_section_16) ||
+         (layout.outer_format == OuterFormat::v23 && layout.root_arity == 18 &&
             layout.kind == LayoutKind::form_section_16 && layout.page_style_section_version == 3) ||
          (layout.outer_format == OuterFormat::v27 && layout.root_arity == 20 &&
             layout.kind == LayoutKind::form_section_18 && layout.page_style_section_version == 10));
@@ -7342,7 +7344,7 @@ constexpr std::array menu_action_layouts{
 };
 
 DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::string_view control_name,
-    Diagnostics& warnings, bool& reconstruction_complete,
+    Diagnostics& warnings, bool& reconstruction_complete, FormReadMode mode,
                                std::string_view root_marker = menu_owner_guid, std::uint64_t root_group_id = 0,
                                std::uint64_t default_item_id = 0, std::string_view default_item_owner = {},
                                model::ObjectId command_bar_id = {}, bool default_selected = false, bool secondary = false) {
@@ -7667,23 +7669,34 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             std::string target_marker;
             std::uint64_t target_id = 0;
             if (type == 0) {
-                if (raw_atom(action.items[3], child_path(action_path, 3)) == standard_menu_action_guid) {
-                    bool save_values_alias = false;
-                    entry.standard_action = decode_standard_menu_action(
-                        action.items[4], child_path(action_path, 4), save_values_alias, &local_submenus);
-                    if (save_values_alias) {
-                        reconstruction_complete = false;
-                        warnings.push_back({"OOF1145", DiagnosticSeverity::warning, std::to_string(id),
-                            child_path(action_path, 4), "StandardAction", "canonical SaveValues tuple",
-                            "verified SaveValues tuple alias", "SaveValues tuple alias is named but its general storage equivalence is not established; it is canonicalized on write."});
+                try {
+                    if (raw_atom(action.items[3], child_path(action_path, 3)) == standard_menu_action_guid) {
+                        bool save_values_alias = false;
+                        entry.standard_action = decode_standard_menu_action(
+                            action.items[4], child_path(action_path, 4), save_values_alias, &local_submenus);
+                        if (save_values_alias) {
+                            reconstruction_complete = false;
+                            warnings.push_back({"OOF1145", DiagnosticSeverity::warning, std::to_string(id),
+                                child_path(action_path, 4), "StandardAction", "canonical SaveValues tuple",
+                                "verified SaveValues tuple alias", "SaveValues tuple alias is named but its general storage equivalence is not established; it is canonicalized on write."});
+                        }
+                    } else if (raw_atom(action.items[3], child_path(action_path, 3)) == menu_reference_guid) {
+                        require_exact(action.items[4], list({raw("1"), raw(std::string(standard_menu_default_context_marker)),
+                            raw(std::to_string(std::numeric_limits<std::int32_t>::max()))}),
+                            child_path(action_path, 4), "Unassigned menu action has an unsupported source reference");
+                    } else {
+                        require_raw_constant(action.items[3], menu_action_guid, child_path(action_path, 3));
+                        entry.action = decode_menu_action(action.items[4], child_path(action_path, 4));
                     }
-                } else if (raw_atom(action.items[3], child_path(action_path, 3)) == menu_reference_guid) {
-                    require_exact(action.items[4], list({raw("1"), raw(std::string(standard_menu_default_context_marker)),
-                        raw(std::to_string(std::numeric_limits<std::int32_t>::max()))}),
-                        child_path(action_path, 4), "Unassigned menu action has an unsupported source reference");
-                } else {
-                    require_raw_constant(action.items[3], menu_action_guid, child_path(action_path, 3));
-                    entry.action = decode_menu_action(action.items[4], child_path(action_path, 4));
+                } catch (const DecodeFailure& error) {
+                    if (mode == FormReadMode::strict) throw;
+                    auto issue = error.diagnostic();
+                    issue.severity = DiagnosticSeverity::warning;
+                    if (command_bar_id) issue.object_id = std::to_string(command_bar_id.value());
+                    issue.property = "Buttons/Action";
+                    issue.message = "Menu action omitted from draft: " + issue.message;
+                    warnings.push_back(std::move(issue));
+                    reconstruction_complete = false;
                 }
             } else {
                 const auto action_kind = raw_atom(action.items[3], child_path(action_path, 3));
@@ -8757,7 +8770,7 @@ CommandBarDefaultAction decode_command_bar_default_action(const LV& properties, 
 
 DecodedControl decode_command_bar(const LV& record, std::string_view path, const GeometryContext& context, model::ObjectId form_id,
     std::uint32_t selected_owner_id,
-    Diagnostics& warnings, bool& reconstruction_complete) {
+    Diagnostics& warnings, bool& reconstruction_complete, FormReadMode mode) {
     require_arity(record, 6, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::command_bar);
     require_raw_constant(record.items[0], descriptor.guid, child_path(path, 0));
@@ -8821,7 +8834,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     const bool secondary = bool_atom(properties.items[5], child_path(properties_path, 5));
     const bool default_selected = raw_id == selected_owner_id;
     const auto default_action = decode_command_bar_default_action(properties, properties_path, default_selected);
-    auto menu = decode_button_menu(properties.items[7], child_path(properties_path, 7), name, warnings, reconstruction_complete,
+    auto menu = decode_button_menu(properties.items[7], child_path(properties_path, 7), name, warnings, reconstruction_complete, mode,
         root_group_owner, root_group_id, default_action.id, default_action.owner, model::ObjectId{raw_id}, default_selected, secondary);
 
     auto normalized = properties;
@@ -8953,7 +8966,7 @@ DecodedControl decode_usual_group(const LV& record, std::string_view path, const
 
 DecodedControl decode_button(const LV& record, std::string_view path, const GeometryContext& context,
     model::ObjectId form_id,
-    Diagnostics& warnings, bool& reconstruction_complete) {
+    Diagnostics& warnings, bool& reconstruction_complete, FormReadMode mode) {
     require_arity(record, 6, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::button);
     require_raw_constant(record.items[0], descriptor.guid, child_path(path, 0));
@@ -9162,7 +9175,8 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     }
     DecodedMenu menu;
     if (menu_mode != 0) {
-        menu = decode_button_menu(properties.items[12], child_path(properties_path, 12), name, warnings, reconstruction_complete);
+        menu = decode_button_menu(properties.items[12], child_path(properties_path, 12), name,
+            warnings, reconstruction_complete, mode);
         std::get<model::ButtonPayload>(control.payload).buttons = std::move(menu.entries);
         std::get<model::ButtonPayload>(control.payload).buttons_state = std::move(menu.state);
     }
@@ -17051,28 +17065,24 @@ Result<OuterFormat> probe_outer_format(
             fail(
                 "OOF1110",
                 child_path(path, 0),
-                "format marker 26 or 27",
+                "ordinary-form format marker",
                 "missing",
                 "Form stream has no format marker");
         }
         const std::string marker_path = child_path(path, 0);
         const std::uint32_t marker = integer_atom<std::uint32_t>(payload.items[0], marker_path);
-        if (marker == 23) {
-            return OuterFormat::v23;
-        }
-        if (marker == 25) {
-            return OuterFormat::v25;
-        }
-        if (marker == 26) {
-            return OuterFormat::v26;
-        }
-        if (marker == 27) {
-            return OuterFormat::v27;
+        switch (marker) {
+            case 19: return OuterFormat::v19;
+            case 20: return OuterFormat::v20;
+            case 23: return OuterFormat::v23;
+            case 25: return OuterFormat::v25;
+            case 26: return OuterFormat::v26;
+            case 27: return OuterFormat::v27;
         }
         fail(
             "OOF1111",
             marker_path,
-            "supported format marker 23, 25, 26, or 27",
+            "supported format marker 19, 20, 23, 25, 26, or 27",
             std::to_string(marker),
             "Ordinary-form stream format is unsupported");
     });
@@ -17088,6 +17098,8 @@ Result<StorageLayout> probe_layout(
         }
         const auto outer_format = outer.value();
         const std::size_t expected_root_arity =
+            outer_format == OuterFormat::v19 ? 13 :
+            outer_format == OuterFormat::v20 ? 14 :
             outer_format == OuterFormat::v23 || outer_format == OuterFormat::v25 ? 18 :
             outer_format == OuterFormat::v26 ? 19 : 20;
         require_arity(payload, expected_root_arity, path);
@@ -17098,9 +17110,6 @@ Result<StorageLayout> probe_layout(
             at(form_section, 0, form_path),
             child_path(form_path, 0));
 
-        const std::string page_style_path = child_path(path, 13);
-        const auto& page_style_section = at(payload, 13, path);
-        require_list(page_style_section, page_style_path);
         if (form_version == 16) {
             require_arity(form_section, 11, form_path);
         } else if (form_version == 18) {
@@ -17111,17 +17120,17 @@ Result<StorageLayout> probe_layout(
                 "Ordinary-form nested storage layout is unsupported");
         }
 
-        const std::uint32_t style_version = integer_atom<std::uint32_t>(
-            at(page_style_section, 0, page_style_path), child_path(page_style_path, 0));
-        const std::size_t style_arity = page_style_section.items.size();
+        std::uint32_t style_version = 0;
+        std::size_t style_arity = 0;
+        if (expected_root_arity > 13) {
+            const auto style_path = child_path(path, 13);
+            const auto& style = at(payload, 13, path);
+            style_version = integer_atom<std::uint32_t>(at(style, 0, style_path), child_path(style_path, 0));
+            style_arity = style.items.size();
+        }
         const bool known_tuple =
-            ((outer_format == OuterFormat::v23 || outer_format == OuterFormat::v25) &&
-                expected_root_arity == 18 &&
-                form_version == 16 && style_version == 3 && style_arity == 3) ||
-            (outer_format == OuterFormat::v26 && expected_root_arity == 19 &&
-                form_version == 16 && style_version == 3 && style_arity == 3) ||
-            (outer_format == OuterFormat::v27 && expected_root_arity == 20 &&
-                form_version == 16 && style_version == 3 && style_arity == 3) ||
+            (outer_format == OuterFormat::v19 && form_version == 16) ||
+            (form_version == 16 && style_version == 3 && style_arity == 3) ||
             (outer_format == OuterFormat::v27 && style_version == 4 && style_arity == 5) ||
             (outer_format == OuterFormat::v27 && expected_root_arity == 20 &&
                 form_version == 18 && ((style_version == 7 && style_arity == 8) ||
@@ -17560,7 +17569,7 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
                         const auto& metadata = at(record, 4, record_path);
                         const auto name = string_atom(at(metadata, 1, record_path + "/4"), record_path + "/4/1");
                         (void)decode_button_menu(at(properties, 7, properties_path), child_path(properties_path, 7),
-                            name, warnings, complete, root_owner, root_id, 0, {}, model::ObjectId{id});
+                            name, warnings, complete, FormReadMode::strict, root_owner, root_id, 0, {}, model::ObjectId{id});
                         append_storage_diagnostics(diagnostics, warnings);
                     });
                 } else if (descriptor->kind == Kind::spreadsheet_document_field && context) {
@@ -17591,6 +17600,12 @@ Result<model::OrdinaryFormDocument> decode_document(
     bool reconstruction_complete = true;
     auto decoded = capture_decode_failure<model::OrdinaryFormDocument>(
         [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context, mode] {
+        const auto report_draft_loss = [&](Diagnostic issue) {
+            if (mode == FormReadMode::strict) throw DecodeFailure(std::move(issue));
+            reconstruction_complete = false;
+            issue.severity = DiagnosticSeverity::warning;
+            warnings.push_back(std::move(issue));
+        };
         std::size_t decoded_chart_collection_items = 0;
         const auto layout = probe_layout(payload);
         if (!layout) {
@@ -17737,39 +17752,38 @@ Result<model::OrdinaryFormDocument> decode_document(
             if (configuration_style->canonical == null_uuid)
                 fail("OOF1114", "$/12/1", "non-null configuration style UUID", std::string(null_uuid), "Form Style reference cannot use the null UUID");
         }
-        const auto& root_style = payload.items[13];
         std::optional<DecodedPictureDescriptor> caption_picture;
-        if (layout.value().page_style_section_version == 3) {
+        if (layout.value().page_style_section_arity != 0) {
+            const auto& root_style = payload.items[13];
+            const auto style_version = layout.value().page_style_section_version;
             auto normalized_root_style = root_style;
-            if (root_style.items[2].is_list) {
+            if (style_version == 3) {
+                if (root_style.items[2].is_list) {
+                    caption_picture = decode_button_picture(root_style.items[2], "$/13/2");
+                    normalized_root_style.items[2] = raw("0");
+                }
+            } else {
                 caption_picture = decode_button_picture(root_style.items[2], "$/13/2");
-                normalized_root_style.items[2] = raw("0");
+                normalized_root_style = normalize_empty_picture_style(root_style);
+                normalized_root_style.items[2] = canonical_button_picture();
             }
-            require_exact(normalized_root_style, canonical_style_record(3), "$/13",
-                "Legacy page-style record contains unsupported settings");
-        } else {
-            require_arity(root_style, layout.value().page_style_section_arity, "$/13");
-            caption_picture = decode_button_picture(root_style.items[2], "$/13/2");
-            auto normalized_root_style = normalize_empty_picture_style(root_style);
-            normalized_root_style.items[2] = canonical_button_picture();
-            require_exact(normalized_root_style,
-                canonical_style_record(layout.value().page_style_section_version), "$/13",
+            require_exact(normalized_root_style, canonical_style_record(style_version), "$/13",
                 "Unsupported page-style record");
         }
-        const auto appearance_mode = integer_atom<std::int32_t>(payload.items[14], "$/14");
+        // The older root layouts retain the window defaults for omitted properties.
+        const auto root_arity = layout.value().root_arity;
+        const auto appearance_mode = root_arity > 14 ? integer_atom<std::int32_t>(payload.items[14], "$/14") : 1;
         if (appearance_mode < 0 || appearance_mode > 2)
             fail("OOF1114", "$/14", "WindowAppearanceModeVariant ordinal 0..2", std::to_string(appearance_mode), "Unsupported window appearance mode");
-        const auto window_appearance_change = integer_atom<std::int32_t>(payload.items[15], "$/15");
+        const auto window_appearance_change = root_arity > 15 ? integer_atom<std::int32_t>(payload.items[15], "$/15") : 2;
         if (window_appearance_change < 0 || window_appearance_change > 2)
             fail("OOF1114", "$/15", "WindowAppearanceModeChange ordinal 0..2", std::to_string(window_appearance_change), "Unsupported window appearance change mode");
-        const bool avoid_owner = bool_atom(payload.items[16], "$/16");
+        const bool avoid_owner = root_arity > 16 && bool_atom(payload.items[16], "$/16");
         if (center_window && avoid_owner)
             fail("OOF1114", "$/Form/WindowLocation", "at most one location flag", "both flags set", "Conflicting window location modes");
-        const bool desktop_mode = bool_atom(payload.items[17], "$/17");
-        const bool allow_close = layout.value().root_arity < 19
-            ? true
-            : bool_atom(payload.items[18], "$/18");
-        if (layout.value().root_arity == 20) {
+        const bool desktop_mode = root_arity > 17 && bool_atom(payload.items[17], "$/17");
+        const bool allow_close = root_arity < 19 || bool_atom(payload.items[18], "$/18");
+        if (root_arity == 20) {
             require_raw_constant(payload.items[19], "1", "$/19");
         }
 
@@ -18008,6 +18022,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                                  GeometryOwner owner,
                                  const std::vector<std::uint32_t>& default_controls, std::string_view path) {
             const auto errors_at_entry = control_errors.size();
+            const auto report_child_error = [&](Diagnostic issue) {
+                if (mode == FormReadMode::draft) report_draft_loss(std::move(issue));
+                else control_errors.push_back(std::move(issue));
+            };
             require_list(child_table, path);
             if (child_table.items.empty()) fail("OOF1103", child_path(path, 0), "control count", "missing", "Control table has no count");
             const auto count = child_table.items.size() - 1;
@@ -18017,7 +18035,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                         "Control table count does not match its records");
                 }
             } catch (const DecodeFailure& error) {
-                control_errors.push_back(error.diagnostic());
+                report_child_error(error.diagnostic());
             }
             struct RecordSlot { const LV* record; std::string path; std::uint32_t ordinal; };
             std::vector<std::vector<std::optional<RecordSlot>>> ordered(pages.size());
@@ -18051,13 +18069,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                     page_records[page_ordinal.ordinal] = RecordSlot{&record, record_path, page_ordinal.ordinal};
                     ++page_counts[page_ordinal.page];
                 } catch (const DecodeFailure& error) {
-                    control_errors.push_back(error.diagnostic());
+                    report_child_error(error.diagnostic());
                 }
             }
             if (control_errors.size() == errors_at_entry) {
                 for (std::size_t page_index = 0; page_index < ordered.size(); ++page_index) {
                     if (ordered[page_index].size() != page_counts[page_index]) {
-                        control_errors.push_back({"OOF1114", DiagnosticSeverity::error, {}, std::string(path), {},
+                        report_child_error({"OOF1114", DiagnosticSeverity::error, {}, std::string(path), {},
                             "contiguous page-local ChildItems ordinals", std::to_string(page_index),
                             "Page child ordinals do not form a permutation"});
                     }
@@ -18071,10 +18089,14 @@ Result<model::OrdinaryFormDocument> decode_document(
                 const auto& record_path = slot.path;
                 const GeometryContext context{owner, static_cast<std::uint32_t>(page_index), slot.ordinal};
                 const std::string guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
+                const auto record_id = integer_atom<std::uint64_t>(record.items[1], child_path(record_path, 1));
+                if (owner_child_ids.contains(record_id))
+                    fail("OOF1122", record_path, "unique immediate child Control IDs", std::to_string(record_id),
+                        "Owner child table contains a duplicate Control ID");
                 DecodedControl child;
                 if (guid == model::metamodel::descriptor_for(model::ControlKind::chart).guid) child = decode_chart(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
-                else if (guid == button_descriptor.guid) child = decode_button(record, record_path, context, document.form().id, warnings, reconstruction_complete);
-                else if (guid == command_bar_descriptor.guid) child = decode_command_bar(record, record_path, context, document.form().id, default_owner_id, warnings, reconstruction_complete);
+                else if (guid == button_descriptor.guid) child = decode_button(record, record_path, context, document.form().id, warnings, reconstruction_complete, mode);
+                else if (guid == command_bar_descriptor.guid) child = decode_command_bar(record, record_path, context, document.form().id, default_owner_id, warnings, reconstruction_complete, mode);
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::usual_group).guid)
                     child = decode_usual_group(record, record_path, context, warnings, reconstruction_complete);
 
@@ -18253,15 +18275,15 @@ Result<model::OrdinaryFormDocument> decode_document(
                     panel.position = std::move(geometry);
                     panel.payload = std::move(panel_owner.panel);
                     for (const auto& page : panel_owner.pages) panel.children.push_back(model::PageRef{page.id});
-                    decode_child_table(at(record, 5, record_path), panel_owner.pages, GeometryOwner{panel_ref},
-                        panel_owner.default_controls, child_path(record_path, 5));
-                    for (auto& page : panel_owner.pages) nested_pages.push_back(std::move(page));
                     const auto picture = decode_button_picture(*panel_owner.picture, child_path(record_path, 2) + "/Picture");
                     if (picture && picture->reference)
                         panel.properties().set_explicit(model::PropertyId::from_name("Picture"), *picture->reference);
                     child = DecodedControl{std::move(panel), std::nullopt, std::nullopt, {}, std::move(named_events)};
                     if (picture && !picture->reference)
                         child.picture_property_assets.push_back({"Picture", model::PictureAsset{{}, "Items/" + name + "/Picture." + std::string(picture_format_extension(picture->format)), picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
+                    decode_child_table(at(record, 5, record_path), panel_owner.pages, GeometryOwner{panel_ref},
+                        panel_owner.default_controls, child_path(record_path, 5));
+                    for (auto& page : panel_owner.pages) nested_pages.push_back(std::move(page));
                 } else {
                     fail("OOF1122", record_path, "supported leaf controls or Panel", guid, "Control payload is unsupported");
                 }
@@ -18275,6 +18297,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                     child.control.position.default_control.set(true);
                     found_default[focus_group] = true;
                 }
+                if (mode == FormReadMode::draft) {
+                    auto& tab_order = child.control.position.tab_order;
+                    const auto original = tab_order.value().value_or(static_cast<std::int32_t>(slot.ordinal + 1));
+                    const auto retained_ordinal = decoded[page_index].size() + 1;
+                    if (static_cast<std::size_t>(original) == retained_ordinal) tab_order.reset();
+                    else tab_order.set(original);
+                }
                 actual_max_id = std::max(actual_max_id, child_id);
                 pages[page_index].children.push_back(model::ControlRef{child.control.id});
                 decoded[page_index].push_back(std::move(child));
@@ -18282,19 +18311,28 @@ Result<model::OrdinaryFormDocument> decode_document(
             for (std::size_t page_index = 0; page_index < ordered.size(); ++page_index) {
                 for (const auto& slot : ordered[page_index]) {
                     if (!slot) continue;
-                    try {
+                    auto checked = capture_decode_failure<bool>([&] {
                         decode_child(*slot, page_index);
-                    } catch (const DecodeFailure& error) {
-                        control_errors.push_back(error.diagnostic());
+                        return true;
+                    });
+                    if (checked) continue;
+                    auto issue = checked.diagnostics().front();
+                    if (mode == FormReadMode::draft) {
+                        if (issue.path == "$") issue.path = slot->path;
+                        if (issue.object_id.empty()) issue.object_id = slot->record->items[1].atom;
+                        issue.message = "Control omitted from draft: " + issue.message;
                     }
+                    report_child_error(std::move(issue));
                 }
             }
             if (control_errors.size() != errors_at_entry) return;
             for (std::size_t index = 0; index < default_controls.size(); ++index)
                 if (default_controls[index] != std::numeric_limits<std::uint32_t>::max() && !found_default[index])
-                    fail("OOF1114", std::string(path), "DefaultControl in its immediate owner page", std::to_string(default_controls[index]), "DefaultControl reference is missing or belongs to another page");
+                    report_draft_loss({"OOF1114", DiagnosticSeverity::error, {}, std::string(path), "DefaultControl",
+                        "DefaultControl in its immediate owner page", std::to_string(default_controls[index]),
+                        "DefaultControl reference is missing or belongs to another page"});
             for (auto& page_controls : decoded) for (auto& child : page_controls) {
-                for (const auto& binding : child.control.position.bindings.anchors) {
+                std::erase_if(child.control.position.bindings.anchors, [&](const auto& binding) {
                     (void)source_platform_edge(binding.coordinate, "$/Position/Bindings/coordinate");
                     (void)target_dependency_bucket(
                         target_platform_edge(binding.target_coordinate, "$/Position/Bindings/targetCoordinate"),
@@ -18303,26 +18341,28 @@ Result<model::OrdinaryFormDocument> decode_document(
                         (void)target_dependency_bucket(
                             target_platform_edge(binding.proportional->coordinate, "$/Position/Bindings/targetCoordinate"),
                             "$/Position/Bindings/targetCoordinate");
-                    const auto validate_target = [&](const std::optional<model::ControlRef>& target) {
+                    const auto valid_target = [&](const std::optional<model::ControlRef>& target) {
                         const bool is_form_owner = std::holds_alternative<FormGeometryOwner>(owner) && !target;
                         const auto* panel_owner = std::get_if<model::ControlRef>(&owner);
                         const bool is_panel_owner = panel_owner && target && target->id() == panel_owner->id();
-                        if (is_form_owner || is_panel_owner) return;
-                        if (!target || !owner_child_ids.contains(target->id().value())) {
-                            fail("OOF1114", std::string(path), "binding target in the same owner child graph",
-                                target ? std::to_string(target->id().value()) : "Form target", "Binding target is dangling or outside its owner");
-                        }
+                        return is_form_owner || is_panel_owner || (target && owner_child_ids.contains(target->id().value()));
                     };
-                    validate_target(binding.target);
-                    if (binding.proportional) validate_target(binding.proportional->target);
-                }
+                    if (valid_target(binding.target) && (!binding.proportional || valid_target(binding.proportional->target)))
+                        return false;
+                    report_draft_loss({"OOF1114", DiagnosticSeverity::error, std::to_string(child.control.id.value()),
+                        std::string(path), "Position/Bindings", "binding targets in the same owner child graph",
+                        "dangling or outside owner", "Binding target is dangling or outside its owner"});
+                    return true;
+                });
                 pending_controls.push_back(std::move(child));
             }
         };
         decode_child_table(root_panel.items[2], root_pages, GeometryOwner{FormGeometryOwner{}}, root_owner.default_controls, "$/1/2/2");
         if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
         if (consumed_link_ids.size() != links_by_control.size()) {
-            fail("OOF1122", "$/2/3", "one matching link per decoded DataPath control", std::to_string(links_by_control.size() - consumed_link_ids.size()), "Attribute-link table contains unconsumed links");
+            report_draft_loss({"OOF1122", DiagnosticSeverity::error, {}, "$/2/3", "DataPath",
+                "one matching link per decoded DataPath control", std::to_string(links_by_control.size() - consumed_link_ids.size()),
+                "Attribute-link table contains unconsumed links"});
         }
 
         if (actual_max_id >= std::numeric_limits<std::uint32_t>::max()) {
@@ -18334,8 +18374,25 @@ Result<model::OrdinaryFormDocument> decode_document(
                 "Attribute slot count cannot represent the decoded object IDs");
         }
         if (actual_max_id != declared_id_bound)
-            fail("OOF1123", "$/1/1/1", "reserved IDs matching decoded form objects", {},
-                "Declared object ID reservation differs from the decoded object graph");
+            report_draft_loss({"OOF1123", DiagnosticSeverity::error, {}, "$/1/1/1", {},
+                "reserved IDs matching decoded form objects", {}, "Declared object ID reservation differs from the decoded object graph"});
+        if (mode == FormReadMode::draft && !reconstruction_complete) {
+            // Derive synthetic identities from the retained graph, as in a fresh readback.
+            std::vector<model::Page*> pages;
+            for (auto& page : root_pages) pages.push_back(&page);
+            for (auto& page : nested_pages) pages.push_back(&page);
+            std::ranges::sort(pages, {}, &model::Page::id);
+            std::unordered_map<std::uint64_t, model::ObjectId> projected_ids;
+            next_page_id = actual_max_id + 1;
+            for (auto* page : pages) {
+                const model::ObjectId id{next_page_id++};
+                projected_ids.emplace(page->id.value(), id);
+                page->id = id;
+            }
+            for (auto& child : pending_controls) for (auto& item : child.control.children)
+                if (auto* page = std::get_if<model::PageRef>(&item))
+                    *page = model::PageRef{projected_ids.at(page->id().value())};
+        }
         if (implicit_default_page) {
             for (const auto& child : root_pages[0].children) form.children.push_back(child);
         } else {
@@ -18378,39 +18435,46 @@ Result<model::OrdinaryFormDocument> decode_document(
             const auto reserved_control_id = std::max(stored_max_id, declared_id_bound);
             for (std::size_t i = 0; i < count; ++i) {
                 const auto base = 1 + 5 * i;
-                const auto control_id = integer_atom<std::uint64_t>(table.items[base], child_path("$/11", base));
-                const auto owner_id = integer_atom<std::uint32_t>(table.items[base + 1], child_path("$/11", base + 1));
-                const auto marker = uuid_atom(table.items[base + 2], child_path("$/11", base + 2)).canonical;
-                const auto item_id = integer_atom<std::uint32_t>(table.items[base + 3], child_path("$/11", base + 3));
-                const auto automatic = bool_atom(table.items[base + 4], child_path("$/11", base + 4));
-                if (control_id > reserved_control_id || !seen.insert(control_id).second)
-                    fail("OOF1123", "$/11", "unique form or reserved control ID", std::to_string(control_id), "Context menu owner is invalid");
-                const bool default_context = owner_id == std::numeric_limits<std::uint32_t>::max();
-                if (default_context && (marker != standard_menu_default_context_marker ||
-                    item_id != std::numeric_limits<std::int32_t>::max()))
-                    fail("OOF1114", "$/11", "default context menu", "unknown", "Default context menu record is invalid");
-                if (control_id != 0 && !controls.contains(control_id)) {
-                    // CustomForm stores this table independently of the live control collection.
-                    // Its property getters look up only the ID of the current control.
-                    warnings.push_back({"OOF1144", DiagnosticSeverity::info, std::to_string(control_id),
-                        child_path("$/11", base), "ContextMenu", "active control or form", "absent control",
-                        "Inactive context menu row is omitted from the named form."});
-                    continue;
-                }
-                auto& properties = control_id == 0 ? form.properties : controls.at(control_id)->control.extension_properties;
-                if (!automatic) properties.set_explicit(model::PropertyId::from_name("AutoContextMenu"), false);
-                if (!default_context) {
-                    if (!controls.contains(owner_id) || controls.at(owner_id)->control.kind() != model::ControlKind::command_bar)
-                        fail("OOF1123", "$/11", "existing CommandBar", std::to_string(owner_id), "Context menu target is invalid");
-                    auto* owner = controls.at(owner_id);
-                    const auto target_key = menu_group_key(marker, item_id);
-                    if (owner->menu_root_key == target_key)
-                        properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::ControlRef{model::ObjectId{owner_id}});
-                    else {
-                        if (!owner->menu_paths.contains(target_key))
-                            fail("OOF1123", "$/11", "known menu button", "missing or ambiguous", "Context menu button is invalid");
-                        properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::CommandBarButtonRef{model::ControlRef{model::ObjectId{owner_id}}, owner->menu_paths.at(target_key)});
+                try {
+                    const auto control_id = integer_atom<std::uint64_t>(table.items[base], child_path("$/11", base));
+                    const auto owner_id = integer_atom<std::uint32_t>(table.items[base + 1], child_path("$/11", base + 1));
+                    const auto marker = uuid_atom(table.items[base + 2], child_path("$/11", base + 2)).canonical;
+                    const auto item_id = integer_atom<std::uint32_t>(table.items[base + 3], child_path("$/11", base + 3));
+                    const auto automatic = bool_atom(table.items[base + 4], child_path("$/11", base + 4));
+                    if (control_id > reserved_control_id || !seen.insert(control_id).second)
+                        fail("OOF1123", "$/11", "unique form or reserved control ID", std::to_string(control_id), "Context menu owner is invalid");
+                    const bool default_context = owner_id == std::numeric_limits<std::uint32_t>::max();
+                    if (default_context && (marker != standard_menu_default_context_marker ||
+                        item_id != std::numeric_limits<std::int32_t>::max()))
+                        fail("OOF1114", "$/11", "default context menu", "unknown", "Default context menu record is invalid");
+                    if (control_id != 0 && !controls.contains(control_id)) {
+                        // CustomForm stores this table independently of the live control collection.
+                        // Its property getters look up only the ID of the current control.
+                        warnings.push_back({"OOF1144", DiagnosticSeverity::info, std::to_string(control_id),
+                            child_path("$/11", base), "ContextMenu", "active control or form", "absent control",
+                            "Inactive context menu row is omitted from the named form."});
+                        continue;
                     }
+                    auto& properties = control_id == 0 ? form.properties : controls.at(control_id)->control.extension_properties;
+                    if (!automatic) properties.set_explicit(model::PropertyId::from_name("AutoContextMenu"), false);
+                    if (!default_context) {
+                        if (!controls.contains(owner_id) || controls.at(owner_id)->control.kind() != model::ControlKind::command_bar)
+                            fail("OOF1123", "$/11", "existing CommandBar", std::to_string(owner_id), "Context menu target is invalid");
+                        auto* owner = controls.at(owner_id);
+                        const auto target_key = menu_group_key(marker, item_id);
+                        if (owner->menu_root_key == target_key)
+                            properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::ControlRef{model::ObjectId{owner_id}});
+                        else {
+                            if (!owner->menu_paths.contains(target_key))
+                                fail("OOF1123", "$/11", "known menu button", "missing or ambiguous", "Context menu button is invalid");
+                            properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::CommandBarButtonRef{model::ControlRef{model::ObjectId{owner_id}}, owner->menu_paths.at(target_key)});
+                        }
+                    }
+                } catch (const DecodeFailure& error) {
+                    auto issue = error.diagnostic();
+                    if (issue.path == "$/11") issue.path = child_path("$/11", base);
+                    issue.property = "ContextMenu";
+                    report_draft_loss(std::move(issue));
                 }
             }
         }
@@ -18632,6 +18696,9 @@ Result<model::OrdinaryFormDocument> decode_document(
         validate_radio_groups(document);
         const auto report = document.validate();
         if (!report.ok()) {
+            for (const auto& issue : report.violations)
+                control_errors.push_back({"OOF1123", DiagnosticSeverity::error, std::to_string(issue.source.value()), "$", {},
+                    "valid OrdinaryFormDocument", std::to_string(issue.target.value()), issue.message});
             fail(
                 "OOF1123",
                 "$",
@@ -18641,7 +18708,9 @@ Result<model::OrdinaryFormDocument> decode_document(
         }
         validate_form_extension_context(document, "$/2/0");
         if (default_selected_owner_id(document) != default_owner_id)
-            fail("OOF1114", "$/1/1/2", "owner of the unique named DefaultButton", std::to_string(default_owner_id), "Default action owner is dangling or inconsistent");
+            report_draft_loss({"OOF1114", DiagnosticSeverity::error, {}, "$/1/1/2", "DefaultButton",
+                "owner of the unique named DefaultButton", std::to_string(default_owner_id),
+                "Default action owner is dangling or inconsistent"});
         document.set_reconstruction_complete(reconstruction_complete);
         return document;
     });

@@ -18,6 +18,8 @@
 namespace oof::storage::form_stream {
 
 enum class OuterFormat : std::uint8_t {
+    v19 = 19,
+    v20 = 20,
     v23 = 23,
     v25 = 25,
     v26 = 26,

@@ -2561,8 +2561,15 @@ void test_table_input_field_value_type_round_trip() {
     }
     expect(!form_stream::encode_document(draft.value()), "strict encode must reject the incomplete form");
     draft_columns[0] = list_stream::ListValue::raw_atom("1");
-    expect(!form_stream::decode_document(damaged_draft.value(), "MalformedColumnCollection", {}, oof::FormReadMode::draft),
-        "invalid collection boundaries must remain a hard failure in draft mode");
+    const auto missing_table = form_stream::decode_document(damaged_draft.value(), "MalformedColumnCollection", {},
+        oof::FormReadMode::draft);
+    expect(missing_table.ok() && !missing_table.value().reconstruction_complete() &&
+               !missing_table.value().find_control(model::ObjectId{3}) &&
+               std::ranges::any_of(missing_table.diagnostics(), [](const auto& issue) {
+                   return issue.code == "OOF1114" && issue.severity == oof::DiagnosticSeverity::warning &&
+                       issue.message.starts_with("Control omitted from draft");
+               }),
+        "invalid column boundaries must omit the owning Table and describe the reason");
 
     auto residual_table = encoded.value();
     table_record = find_record_with_guid(residual_table,
@@ -4113,6 +4120,26 @@ void test_multiple_top_level_buttons_round_trip() {
         rejected.diagnostics()[1].path == "$/1/2/2/1/2/1/1" &&
         rejected.diagnostics()[2].path == "$/1/2/2/3/2/1/1",
         "a bad position and two unsupported controls must be reported together");
+
+    const auto draft = form_stream::decode_document(multiple_problems, "Main", {}, oof::FormReadMode::draft);
+    expect(draft.ok() && !draft.value().reconstruction_complete() &&
+               draft.value().collections().controls.empty() && draft.value().form().events.size() == 1,
+        "Draft must keep the readable Form and its event when the children cannot be decoded");
+    expect(std::ranges::all_of(rejected.diagnostics(), [&](const auto& failure) {
+        return std::ranges::any_of(draft.diagnostics(), [&](const auto& issue) {
+            return issue.path == failure.path && issue.code == failure.code &&
+                issue.severity == oof::DiagnosticSeverity::warning;
+        });
+    }), "Draft must report all three child failures as warnings");
+
+    const auto partial = form_stream::decode_document(wrong_sibling_index, "Main", {}, oof::FormReadMode::draft);
+    expect(partial.ok() && !partial.value().reconstruction_complete() &&
+               partial.value().collections().controls.size() == 2 && partial.value().validate().ok(),
+        "Draft must preserve both independent siblings in the named graph");
+    auto available = partial.value();
+    available.set_reconstruction_complete(true);
+    const auto rebuilt_draft = form_stream::encode_document(available);
+    expect(rebuilt_draft.ok(), "The retained named projection must rebuild with reassigned ordinals");
 
     auto damaged_header = encoded.value();
     damaged_header.items[0] = list_stream::ListValue::raw_atom("0");
@@ -26914,14 +26941,14 @@ void test_legacy_root_owner18_and_boundary1_decoding() {
     const auto expected_xml = source::serialize_form_xml(canonical.value());
     expect(expected_xml.ok(), "Современный эталон должен записываться в именованный XML");
 
-    for (const auto base_version : {10U, 19U}) for (const bool legacy_outer : {false, true}) {
+    for (const auto base_version : {10U, 19U}) for (const auto outer_version : {19U, 20U, 23U, 27U}) {
         auto old = current.value();
-        if (legacy_outer) {
-            old.items[0] = list_stream::ListValue::raw_atom("23");
+        if (outer_version != 27) {
+            old.items[0] = list_stream::ListValue::raw_atom(std::to_string(outer_version));
             old.items[1].items[0] = list_stream::ListValue::raw_atom("16");
             old.items[1].items.resize(11);
             old.items[13] = list_stream::parse("{3,0,0}");
-            old.items.resize(18);
+            old.items.resize(outer_version == 19 ? 13 : outer_version == 20 ? 14 : 18);
         }
         auto& owner = old.items[1].items[2].items[1].items[1];
         std::size_t incoming_end = 2;
@@ -26931,7 +26958,7 @@ void test_legacy_root_owner18_and_boundary1_decoding() {
             auto& row = owner.items[10 + shift + edge];
             row.items[0] = list_stream::ListValue::raw_atom("1"); row.items.pop_back();
         }
-        if (!legacy_outer && base_version == 19) {
+        if (outer_version == 27 && base_version == 19) {
             const auto boundaries_only = form_stream::decode_document(old, "Owner18");
             expect(boundaries_only.ok() && boundaries_only.value().reconstruction_complete() &&
                        source::serialize_form_xml(boundaries_only.value()).value() == expected_xml.value(),
