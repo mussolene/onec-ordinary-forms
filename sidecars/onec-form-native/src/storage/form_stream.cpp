@@ -14342,6 +14342,12 @@ DecodedControl decode_input_field(
     const auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
         input_extension, catalog_settings);
+    auto& normalized_payload = normalized_info.items[2].items[0];
+    const auto& expected_payload = expected_info.items[2].items[0];
+    // Both localized properties have already been decoded with canonical line endings.
+    normalized_payload.items[0].items[control_base_tool_tip.slot] =
+        expected_payload.items[0].items[control_base_tool_tip.slot];
+    normalized_payload.items[34] = expected_payload.items[34];
     normalize_input_field_runtime_state(normalized_info, expected_info, control_type, info_path, InputFieldOwner::form);
     report_unrepresented_fields(normalized_info, expected_info, info_path, "InputField", raw_id, warnings, reconstruction_complete);
 

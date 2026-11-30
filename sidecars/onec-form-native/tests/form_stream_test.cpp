@@ -18232,6 +18232,21 @@ void test_input_field_tooltip_and_format_round_trip() {
         if (tool_tip) payload.items[0].items[12] = std::move(value);
         else payload.items[34] = std::move(value);
     };
+    const auto multiline = expect_round_trip(TextProperties{"Первая\nВторая", "Формат\nСтрока", true},
+        "multiline InputField text must retain its named content");
+    auto lf_storage = multiline;
+    for (const bool tool_tip : {true, false}) {
+        const auto text = tool_tip ? "Первая\nВторая" : "Формат\nСтрока";
+        set_localized_record(lf_storage, tool_tip, list_stream::parse(value_codec::encode_localized_string(
+            model::LocalizedStringValue{{{"ru", text}}})));
+    }
+    const auto loaded_lf = form_stream::decode_document(lf_storage, "InputStrings");
+    expect(loaded_lf && loaded_lf.value().reconstruction_complete(),
+        "LF storage of named InputField text must allow complete reconstruction");
+    const auto rebuilt_lf = form_stream::encode_document(loaded_lf.value());
+    expect(rebuilt_lf && list_stream::dump_compact(rebuilt_lf.value()) == list_stream::dump_compact(multiline),
+        "LF and CRLF InputField storage must rebuild the same form");
+
     for (const bool tool_tip : {true, false}) {
         const auto property_name = tool_tip ? "ToolTip" : "Format";
         const auto property_path = tool_tip ? "$/1/2/2/1/2/2/0/0/12" : "$/1/2/2/1/2/2/0/34";
