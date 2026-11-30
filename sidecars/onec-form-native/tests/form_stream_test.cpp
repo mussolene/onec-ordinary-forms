@@ -26090,11 +26090,26 @@ void test_mixed_root_record_generations() {
         expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(modern),
             "mixed-generation named XML must rebuild through the current writer");
 
-        if (generations.owner_style == 4 || generations.owner_style == 7) {
-            owner[8].items[1] = list_stream::ListValue::raw_atom("4");
-            expect_failure(form_stream::decode_document(mixed, "MixedGenerations"), "OOF1114", "$/1/2/1/1/8",
-                "legacy owner picture settings without a named property must be reported");
-        }
+        owner[8].items[1] = list_stream::ListValue::raw_atom("0");
+        const auto styled = form_stream::decode_document(mixed, "MixedGenerations");
+        expect(styled.ok() && styled.value().reconstruction_complete(),
+            "mixed generations must preserve the root owner's PictureSize");
+        const auto size_xml = source::serialize_form_xml(styled.value());
+        expect(size_xml.ok() && size_xml.value().find(
+            R"XML(<PictureSize type="PictureSize" member="RealSize"/>)XML") != std::string::npos,
+            "root Panel PictureSize must have a named XML representation");
+        const auto from_xml = source::parse_form_xml(size_xml.value());
+        expect(from_xml.ok(), "root Panel PictureSize must parse without the source binary");
+        const auto styled_stream = form_stream::encode_document(from_xml.value());
+        expect(styled_stream.ok(), "root Panel PictureSize must rebuild from XML");
+        auto expected_style = modern;
+        expected_style.items[1].items[2].items[1].items[1].items[8].items[1] = list_stream::ListValue::raw_atom("0");
+        expect(list_stream::dump_compact(styled_stream.value()) == list_stream::dump_compact(expected_style),
+            "the writer must preserve root Panel PictureSize in the current generation");
+
+        owner[8].items[1] = list_stream::ListValue::raw_atom("6");
+        expect_failure(form_stream::decode_document(mixed, "MixedGenerations"), "OOF1114", "$/1/2/1/1/8/1",
+            "unsupported PictureSize slots must remain diagnosed");
     }
 }
 
@@ -26278,7 +26293,7 @@ void test_legacy_root_owner18_and_boundary1_decoding() {
             if (corruption == 3) invalid_owner.items[10 + shift].items.push_back(list_stream::ListValue::raw_atom("0"));
             if (corruption == 4) invalid_owner.items[10 + shift].items[0] = list_stream::ListValue::raw_atom("3");
             if (corruption == 5) invalid_owner.items[9 + shift] = list_stream::ListValue::raw_atom("5");
-            if (corruption == 6) invalid_owner.items[2 + shift].items[1] = list_stream::ListValue::raw_atom("2");
+            if (corruption == 6) invalid_owner.items[2 + shift].items[1] = list_stream::ListValue::raw_atom("6");
             if (corruption == 7) invalid_owner.items[0].items[0] = list_stream::ListValue::raw_atom("15");
             expect(!form_stream::decode_document(invalid, "Owner18"),
                 "Неизвестные версии, длины, оформление и счетчик пяти границ должны отклоняться");
@@ -26384,7 +26399,7 @@ void test_legacy_root_owner20_decoding() {
 
     auto bad_style = legacy_payload;
     bad_style.items[1].items[2].items[1].items[1].items[8].items[1] =
-        list_stream::ListValue::raw_atom("2");
+        list_stream::ListValue::raw_atom("6");
     expect(!form_stream::decode_document(bad_style, "BadLegacyRootOwnerStyle"),
         "legacy root owner20 must reject an unknown style setting");
     auto bad_base = legacy_payload;
@@ -26459,7 +26474,7 @@ void test_legacy_panel_owner_generations() {
     expect(current_model.ok() && current_model.value().reconstruction_complete(), "the current Panel matrix must decode completely");
     const auto expected_xml = source::serialize_form_xml(current_model.value());
     expect(expected_xml.ok(), "the current Panel matrix must serialize as named XML");
-    for (const auto owner_version : {20U, 21U}) for (const auto base_version : {10U, 16U, 19U}) {
+    for (const auto owner_version : {20U, 21U, 25U}) for (const auto base_version : {10U, 16U, 19U}) {
         auto old = current.value(); unsigned count = 0;
         for (auto& record : old.items[1].items[2].items[2].items) {
             if (!record.is_list || record.items.size() != 6) continue;
@@ -26476,9 +26491,13 @@ void test_legacy_panel_owner_generations() {
             base.items[0] = list_stream::ListValue::raw_atom(std::to_string(base_version));
             base.items.resize(base_version == 10 ? 13 : base_version == 16 ? 18 : 21);
             owner.items[1] = list_stream::ListValue::raw_atom(std::to_string(owner_version));
-            auto& style = owner.items[2]; style.items.resize(3); style.items[0] = list_stream::ListValue::raw_atom("3");
-            style.items[2].items.resize(8); style.items[2].items[0] = list_stream::ListValue::raw_atom("3");
-            owner.items.resize(owner.items.size() - (owner_version == 20 ? 7 : 6));
+            if (owner_version == 25) {
+                owner.items.pop_back();
+            } else {
+                auto& style = owner.items[2]; style.items.resize(3); style.items[0] = list_stream::ListValue::raw_atom("3");
+                style.items[2].items.resize(8); style.items[2].items[0] = list_stream::ListValue::raw_atom("3");
+                owner.items.resize(owner.items.size() - (owner_version == 20 ? 7 : 6));
+            }
             owner.items.insert(owner.items.begin() + 2, incoming.begin(), incoming.end()); ++count;
         }
         expect(count == 12, "every owner/base combination must cover all twelve Panels");
@@ -26503,7 +26522,7 @@ void test_legacy_panel_owner_generations() {
         }
         auto unrepresented = old;
         auto& owner = unrepresented.items[1].items[2].items[2].items[1].items[2].items[1];
-        owner.items[owner.items.size() - (owner_version == 20 ? 1 : 2)] = list_stream::ListValue::raw_atom("63");
+        owner.items[owner.items.size() - (owner_version == 21 ? 2 : 1)] = list_stream::ListValue::raw_atom("63");
         const auto partial = form_stream::decode_document(unrepresented, "LegacyPanelOwners");
         expect(partial.ok() && !partial.value().reconstruction_complete(), "upgrading known Panel generations must not hide unknown provided values");
     }
@@ -26605,13 +26624,15 @@ void test_legacy_root_owner21_decoding() {
     for (const auto bad : {"2147483648", "1.5"}) {
         auto invalid = legacy_payload;
         invalid.items[1].items[2].items[1].items[1].items[8].items[2].items[4] = list_stream::ListValue::raw_atom(bad);
-        expect(!form_stream::decode_document(invalid, "Empty"),
-            "Даже неактивный размер должен иметь допустимый тип платформенного int32");
+        const auto decoded = form_stream::decode_document(invalid, "Empty");
+        expect(decoded.ok() && !decoded.value().reconstruction_complete(),
+            "Неактивный размер за пределами платформенного int32 должен отмечать неполную модель");
     }
     auto nonempty_picture = legacy_payload;
     nonempty_picture.items[1].items[2].items[1].items[1].items[8].items[2].items[1] = list_stream::ListValue::raw_atom("1");
-    expect(!form_stream::decode_document(nonempty_picture, "Empty"),
-        "Содержимое непустой картинки нельзя отбросить как неактивные размеры");
+    const auto incomplete_picture = form_stream::decode_document(nonempty_picture, "Empty");
+    expect(incomplete_picture.ok() && !incomplete_picture.value().reconstruction_complete(),
+        "Непредставленная картинка корневой панели должна отмечать неполную модель");
 
     auto styled_back_color = legacy_payload;
     styled_back_color.items[1].items[2].items[1].items[1].items[0].items[2] =
@@ -26647,7 +26668,7 @@ void test_legacy_root_owner21_decoding() {
 
     auto bad_style = legacy_payload;
     bad_style.items[1].items[2].items[1].items[1].items[8].items[1] =
-        list_stream::ListValue::raw_atom("2");
+        list_stream::ListValue::raw_atom("6");
     expect(!form_stream::decode_document(bad_style, "BadLegacyRootOwner21Style"),
         "legacy root owner21 must reject an unknown style setting");
     auto bad_base = legacy_payload;

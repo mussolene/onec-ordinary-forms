@@ -2556,7 +2556,7 @@ struct Metamodel::Impl {
             std::string_view{"AutoTabOrder"}, std::string_view{"BorderColor"},
             std::string_view{"TextColor"}, std::string_view{"BackColor"},
             std::string_view{"SeparateByPage"}, std::string_view{"AutoLink"},
-            std::string_view{"UseOnlyVisibleArea"}};
+            std::string_view{"UseOnlyVisibleArea"}, std::string_view{"PictureSize"}};
         for (const auto& descriptor : panel_properties) {
             if (std::ranges::find(root_panel_names, descriptor.api_name) == root_panel_names.end())
                 continue;

@@ -3554,6 +3554,9 @@ struct DecodedOwnerPages {
     std::vector<std::uint32_t> default_controls;
 };
 
+constexpr std::array<std::string_view, 8> panel_picture_size_members{
+    "RealSize", "Stretch", "Proportionally", "Tile", "AutoSize", "", "", "ByFontSize"};
+
 DecodedOwnerPages decode_owner_pages(
     const LV& envelope,
     const StorageLayout& layout,
@@ -3733,13 +3736,8 @@ DecodedOwnerPages decode_owner_pages(
         const auto font_path = child_path(source_base_path, 4);
         canonical_base.items[4] = encode_control_font(decode_control_font(source_base.items[4], font_path), font_path);
 
-        const auto legacy_style = parse_constant("{3,1,{3,0,{0},\"\",-1,-1,1,0}}");
-        require_exact(normalize_empty_picture_style(normalized.items[2]),
-            legacy_style, child_path(child_path(path, 1), 2),
-            "Legacy root owner style contains unsupported settings");
         normalized.items[0] = std::move(canonical_base);
         normalized.items[1] = expected.items[1].items[1];
-        normalized.items[2] = expected.items[1].items[2];
         // Поколения 18, 20 и 21 опускают только доказанные служебные поля современного конструктора.
         const auto first_omitted_slot = normalized.items.size();
         normalized.items.insert(normalized.items.end(),
@@ -3754,7 +3752,7 @@ DecodedOwnerPages decode_owner_pages(
             require_exact(normalized.items[18], expected.items[1].items[18],
                 child_path(child_path(path, 1), 18), "Legacy root owner field is unsupported");
     }
-    if (!panel && owner_version25) {
+    if (owner_version25) {
         require_arity(normalized, expected.items[1].items.size() - 1, child_path(path, 1));
         // Load reads the final field from generation 26 onwards. Older records retain its constructor value.
         normalized.items.push_back(expected.items[1].items.back());
@@ -3825,32 +3823,34 @@ DecodedOwnerPages decode_owner_pages(
         }
     } else {
         const auto picture_generation = picture_style_version(picture_wrapper);
-        const auto& current_style = expected.items[1].items[2];
-        if (picture_generation == 4 || picture_generation == 7) {
-            auto default_style = canonical_style_record(picture_generation);
-            default_style.items[1] = current_style.items[1];
-            require_exact(normalize_empty_picture_style(picture_wrapper), default_style, picture_path,
-                "Legacy root owner style contains unsupported settings");
-            picture_wrapper = current_style;
-        } else if (picture_generation == 8 && picture_wrapper.items.size() == 9 &&
-            std::equal(picture_wrapper.items.begin() + 1, picture_wrapper.items.end(),
-                current_style.items.begin() + 1, same_list_value)) {
-            picture_wrapper = current_style;
+        if (picture_generation == 3 || picture_generation == 4 || picture_generation == 7 || picture_generation == 8) {
+            auto default_style = picture_generation == 3
+                ? parse_constant("{3,1,{3,0,{0},\"\",-1,-1,1,0}}")
+                : canonical_style_record(picture_generation);
+            default_style.items[1] = at(picture_wrapper, 1, picture_path);
+            const auto stored_style = picture_generation == 8
+                ? picture_wrapper : normalize_empty_picture_style(picture_wrapper);
+            require_arity(stored_style, default_style.items.size(), picture_path);
+            report_unrepresented_fields(stored_style, default_style, picture_path, "Form", owner_id,
+                warnings, reconstruction_complete);
+            picture_wrapper = expected.items[1].items[2];
+            picture_wrapper.items[1] = std::move(default_style.items[1]);
         }
     }
+    const auto size_path = child_path(picture_path, 1);
+    const auto size = integer_atom<std::size_t>(at(picture_wrapper, 1, picture_path), size_path);
+    if (size >= panel_picture_size_members.size() || panel_picture_size_members[size].empty())
+        fail("OOF1114", size_path, "Panel PictureSize 0 through 4 or 7", std::to_string(size), "Panel picture size is unsupported");
+    if (size != 1)
+        decoded_panel.properties.set_explicit(model::PropertyId::from_name("PictureSize"),
+            model::EnumerationValue{"PictureSize", std::string(panel_picture_size_members[size])});
+    expected.items[1].items[2].items[1] = picture_wrapper.items[1];
     if (panel) {
         const auto base_path = child_path(child_path(path, 1), 0);
         const auto common = decode_common_control_base(normalized.items[0], base_path,
             CommonControlBaseCapabilities{true, false, {}, model::ControlKind::panel, model::ControlKind::panel});
         apply_common_control_base(decoded_panel.properties, common);
         require_arity(picture_wrapper, 11, picture_path);
-        const auto size = integer_atom<std::int32_t>(picture_wrapper.items[1], child_path(picture_path, 1));
-        if (size < 0 || size > 7 || size == 5 || size == 6)
-            fail("OOF1114", child_path(picture_path, 1), "Panel PictureSize 0 through 4 or 7", std::to_string(size), "Panel picture size is unsupported");
-        if (size != 1) {
-            constexpr std::array members{"RealSize", "Stretch", "Proportionally", "Tile", "AutoSize", "", "", "ByFontSize"};
-            decoded_panel.properties.set_explicit(model::PropertyId::from_name("PictureSize"), model::EnumerationValue{"PictureSize", members.at(size)});
-        }
         const auto location_index = normalized.items.size() - 9;
         const auto location = integer_atom<std::int32_t>(normalized.items[location_index], child_path(path, location_index));
         if (location < 1 || location > 5)
@@ -3859,7 +3859,6 @@ DecodedOwnerPages decode_owner_pages(
             constexpr std::array members{"", "Left", "Top", "Right", "Bottom", "Center"};
             decoded_panel.properties.set_explicit(model::PropertyId::from_name("PanelPictureLocation"), model::EnumerationValue{"PanelPictureLocation", members.at(location)});
         }
-        expected.items[1].items[2].items[1] = picture_wrapper.items[1];
         expected.items[1].items[2].items[2] = picture_wrapper.items[2];
         expected.items[1].items[location_index] = normalized.items[location_index];
         panel_picture = picture_wrapper.items[2];
@@ -3985,9 +3984,18 @@ LV encode_owner_pages(
         canonical_root_panel_payload(width, height, pages, owner, separate);
     if (panel) require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
         "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, "$/Panel");
-    else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea"}, "$/Panel");
+    else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "PictureSize"}, "$/Panel");
     envelope.items[1].items[13] = raw(explicit_bool(properties, "AutoTabOrder", true) ? "1" : "0");
     envelope.items[1].items[12] = raw(explicit_bool(properties, "AutoLink", !panel) ? "1" : "0");
+    if (const auto* size_entry = properties.find(model::PropertyId::from_name("PictureSize"))) {
+        const auto* size = std::get_if<model::EnumerationValue>(&size_entry->value);
+        const auto member = size && size->type_name == "PictureSize" && !size->member.empty()
+            ? std::ranges::find(panel_picture_size_members, size->member) : panel_picture_size_members.end();
+        if (member == panel_picture_size_members.end())
+            fail("OOF1122", "$/Panel/PictureSize", "supported PictureSize member", "invalid member",
+                "Panel picture size is unsupported");
+        envelope.items[1].items[8].items[1] = raw(std::to_string(member - panel_picture_size_members.begin()));
+    }
     if (panel) {
         CommonControlBaseFields common;
         common.enabled = explicit_bool(properties, "Enabled", true);
@@ -3998,11 +4006,8 @@ LV encode_owner_pages(
         common.named_transparent_control = model::ControlKind::panel;
         common.transparent = explicit_bool(properties, "Transparent", false);
         encode_common_control_base(envelope.items[1].items[0], common, "$/Panel");
-        const auto picture_size = explicit_enum_storage_value(properties, "Panel", "PictureSize", "PictureSize", 1,
-            {{"RealSize", 0}, {"Stretch", 1}, {"Proportionally", 2}, {"Tile", 3}, {"AutoSize", 4}, {"ByFontSize", 7}});
         const auto picture_location = explicit_enum_storage_value(properties, "Panel", "PanelPictureLocation", "PanelPictureLocation", 5,
             {{"Left", 1}, {"Top", 2}, {"Right", 3}, {"Bottom", 4}, {"Center", 5}});
-        envelope.items[1].items[8].items[1] = raw(std::to_string(picture_size));
         envelope.items[1].items[envelope.items[1].items.size() - 9] = raw(std::to_string(picture_location));
         if (scroll) {
             envelope.items[1].items[9] = raw("13");
