@@ -2575,7 +2575,7 @@ void test_value_tree_table_xml_contract() {
         "ValueTable must reject the parent-change action");
 }
 
-void test_table_column_visible_and_empty_tree_xml() {
+void test_table_column_visibility_and_empty_collections_xml() {
     const auto xml = [](std::string_view type, std::string_view columns) {
         return std::string(R"XML(<Form id="1" name="ColumnVisibility" ordinaryFormVersion="2.1"><Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term=")XML") +
             std::string(type) + R"XML("/></TypeDomain></Attribute></Attributes><ChildItems><Table id="3" name="Table"><DataPath attributeId="2"/><Position/>)XML" +
@@ -2622,24 +2622,21 @@ void test_table_column_visible_and_empty_tree_xml() {
         R"XML(<Columns><Column name="Incomplete"><Header/></Column></Columns>)XML")),
         "a column must still declare DataPath or Source");
 
-    auto empty_tree = source::parse_form_xml(xml("valueTree", "<Columns/>"));
-    expect(empty_tree.ok(), "ValueTree Table must accept a named empty Columns collection");
-    const auto* tree = empty_tree.value().find_control(model::ObjectId{3});
-    expect(tree && std::get<model::TablePayload>(tree->payload).columns.empty(),
-        "empty ValueTree Columns must remain empty in the model");
-    const auto native = oof::storage::form_stream::encode_document(empty_tree.value());
-    expect(native.ok(), "empty ValueTree Columns must encode without a baseline");
-    const auto decoded = oof::storage::form_stream::decode_document(native.value(), "EmptyTreeTable");
-    expect(decoded.ok() && decoded.value().reconstruction_complete(),
-        "empty ValueTree Columns must decode completely");
-    const auto serialized = source::serialize_form_xml(decoded.value());
-    expect(serialized.ok(), "empty ValueTree Columns must serialize into named XML");
-    const auto again = source::parse_form_xml(serialized.value());
-    expect(again.ok() && std::get<model::TablePayload>(again.value()
-        .find_control(model::ObjectId{3})->payload).columns.empty(),
-        "empty ValueTree Columns must survive XML and native roundtrip");
-    expect(!source::parse_form_xml(xml("valueTable", "<Columns/>")),
-        "empty ValueTable Columns must be rejected by the current model contract");
+    for (const auto source_type : {"valueTree", "valueTable"}) {
+        const auto source_document = source::parse_form_xml(xml(source_type, "<Columns/>"));
+        expect(source_document.ok(), "ValueTree and ValueTable must accept a named empty Columns collection");
+        const auto* table = source_document.value().find_control(model::ObjectId{3});
+        expect(table && std::get<model::TablePayload>(table->payload).columns.empty(),
+            "an empty Columns collection must remain empty in the model");
+        const auto native = oof::storage::form_stream::encode_document(source_document.value());
+        expect(native.ok(), "empty Columns must encode without a baseline");
+        const auto decoded = oof::storage::form_stream::decode_document(native.value(), "ColumnVisibility");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(), "empty Columns must decode completely");
+        const auto before = source::serialize_form_xml(source_document.value());
+        const auto after = source::serialize_form_xml(decoded.value());
+        expect(before.ok() && after.ok() && before.value() == after.value(),
+            "the complete Table, including its empty Columns, must survive named XML and native roundtrip");
+    }
 }
 
 void test_table_fixed_column_xml() {
@@ -6163,7 +6160,7 @@ int main() {
         test_table_choice_mode_runtime_only();
         test_table_row_selection_mode_xml();
         test_value_tree_table_xml_contract();
-        test_table_column_visible_and_empty_tree_xml();
+        test_table_column_visibility_and_empty_collections_xml();
         test_table_fixed_column_xml();
         test_table_columns_named_profile();
         test_neutral_localized_text_xml();

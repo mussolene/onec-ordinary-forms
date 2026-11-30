@@ -5946,7 +5946,7 @@ LV canonical_table_control_info(
     const model::OrdinaryFormDocument* document = nullptr, model::ObjectId table_id = {},
     const model::PropertySet* source_properties = nullptr) {
     const bool tree_source = is_single_value_tree_type_domain(source_type);
-    if ((!tree_source && !source_extension && columns.empty()) || columns.size() > 256) {
+    if (columns.size() > 256) {
         fail("OOF1122", std::string(path) + "/Columns", "supported Table Column count",
             std::to_string(columns.size()), "Table Columns collection is outside the supported profile");
     }
@@ -14518,7 +14518,7 @@ DecodedControl decode_table(
     const auto columns_path = child_path(child_path(child_path(info_path, 2), 1), 23);
     const auto& stored_columns = properties.items[23];
     require_list(stored_columns, columns_path);
-    if (stored_columns.items.empty() || (!tree_source && !source_extension && stored_columns.items.size() < 2) || stored_columns.items.size() > 257 ||
+    if (stored_columns.items.empty() || stored_columns.items.size() > 257 ||
         integer_atom<std::size_t>(stored_columns.items[0], columns_path) != stored_columns.items.size() - 1) {
         fail("OOF1114", columns_path, "matching supported Table Column count",
             std::to_string(stored_columns.items.size()), "Table Column collection is malformed");
