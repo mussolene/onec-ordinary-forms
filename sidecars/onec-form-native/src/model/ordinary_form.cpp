@@ -1366,6 +1366,17 @@ bool input_field_reference_type_compatible(
         return type.entries.size() == 1 && entry.term == TypeDomainTerm::object && entry.type_uuid &&
             entry.type_uuid->canonical == metamodel::type_description_value_guid;
     }
+    if (extension == InputFieldExtensionKind::data_composition_field) {
+        const auto is_field = [](const TypeDomainEntry& entry) {
+            return entry.term == TypeDomainTerm::object && entry.type_uuid &&
+                entry.type_uuid->canonical == metamodel::data_composition_field_value_guid;
+        };
+        return std::ranges::count_if(type.entries, is_field) == 1 &&
+            std::ranges::all_of(type.entries, [&](const TypeDomainEntry& entry) {
+                return is_field(entry) || entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||
+                    entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
+            });
+    }
     auto editor_entries = type.entries | std::views::filter([allow_string_context](const auto& entry) {
         return !allow_string_context || entry.term != TypeDomainTerm::value_list;
     });
@@ -1380,6 +1391,14 @@ bool input_field_reference_type_compatible(
     return object != editor_entries.end() && std::ranges::all_of(editor_entries, [&](const auto& entry) {
         return &entry == &*object || entry.term == TypeDomainTerm::string;
     });
+}
+
+bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,
+    std::optional<InputFieldExtensionKind> extension) noexcept {
+    return type.entries.empty() || (extension == InputFieldExtensionKind::data_composition_field &&
+        std::ranges::any_of(type.entries, [](const TypeDomainEntry& entry) {
+            return entry.term == TypeDomainTerm::string && entry.string.length == 0;
+        }));
 }
 
 InvariantError::InvariantError(ValidationReport report)
@@ -5091,9 +5110,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (column.control->default_string_length) {
                     const auto* mode = column.control->properties.find(PropertyId::from_name("ListChoiceMode"));
                     if (column.control->kind != ControlKind::input_field ||
-                        (column.control->value_type && !column.control->value_type->entries.empty()) ||
+                        (column.control->value_type && !input_field_default_string_length_applies(
+                            *column.control->value_type, column.control->extension)) ||
                         (mode && mode->value == PropertyValue{true}) || *column.control->default_string_length == 0U)
-                        invalid_table("DefaultStringLength requires an untyped InputField in text mode and a positive length");
+                        invalid_table("DefaultStringLength requires a compatible text editor and a positive length");
                 }
                 column.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
                     if (column.control->kind == ControlKind::input_field &&

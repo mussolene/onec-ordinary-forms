@@ -2814,6 +2814,21 @@ const list_stream::ListValue& input_field_flag_value(
 using InputFieldFlagValues = std::array<bool, input_field_flag_mappings.size()>;
 
 enum class InputFieldPairMode { payload_only, require_matching_pair, scalar_definition };
+constexpr std::string_view input_field_scalar_context_guid = "9a7643d2-19e9-45e2-8893-280bc9195a97";
+
+template<typename Visitor>
+void read_input_field_contexts(const LV& contexts, std::string_view path, Visitor visit) {
+    require_list(contexts, path);
+    if (contexts.items.empty())
+        fail("OOF1102", std::string(path), "counted InputField contexts", "empty", "InputField context count is absent");
+    require_raw_constant(contexts.items[0], std::to_string(contexts.items.size() - 1), child_path(path, 0));
+    for (std::size_t index = 1; index < contexts.items.size(); ++index) {
+        const auto& pair = contexts.items[index];
+        const auto pair_path = child_path(path, index);
+        require_arity(pair, 2, pair_path);
+        visit(pair, uuid_atom(pair.items[0], child_path(pair_path, 0)).canonical, pair_path);
+    }
+}
 
 bool is_single_numeric_type_domain(const model::TypeDomainPatternValue& value) {
     return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::numeric;
@@ -2906,6 +2921,8 @@ LV input_field_reference_pair(model::InputFieldExtensionKind kind,
             settings = parse_constant("{3,00000000-0000-0000-0000-000000000000}"); break;
         case model::InputFieldExtensionKind::type_description:
             settings = parse_constant("{2,1,0}"); break;
+        case model::InputFieldExtensionKind::data_composition_field:
+            settings = list({raw("1")}); break;
     }
     return list({raw(std::string(descriptor->guid)), std::move(settings)});
 }
@@ -3001,12 +3018,18 @@ InputFieldFlagValues decode_input_field_flags(
     static_cast<void>(bool_atom(info.items[2].items[0].items[12],
         child_path(child_path(child_path(path, 2), 0), 12)));
     const auto paired_path = child_path(path, 3);
+    const LV* scalar = nullptr;
+    std::string scalar_path;
     if (pair_mode != InputFieldPairMode::payload_only) {
-        require_list(info.items[3], paired_path);
-        if (info.items[3].items.size() < 2)
+        read_input_field_contexts(info.items[3], paired_path, [&](const LV& pair, std::string_view guid, std::string_view pair_path) {
+            if (guid != input_field_scalar_context_guid) return;
+            if (scalar) fail("OOF1122", std::string(pair_path), "one scalar context", "duplicate", "InputField scalar context is duplicated");
+            scalar = &pair.items[1];
+            scalar_path = child_path(pair_path, 1);
+            require_arity(*scalar, 7, scalar_path);
+        });
+        if (!scalar)
             fail("OOF1102", paired_path, "scalar InputField context", "absent", "InputField scalar context is absent");
-        require_arity(info.items[3].items[1], 2, child_path(paired_path, 1));
-        require_arity(info.items[3].items[1].items[1], 7, child_path(child_path(paired_path, 1), 1));
     }
     InputFieldFlagValues flags{};
     for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
@@ -3016,10 +3039,8 @@ InputFieldFlagValues decode_input_field_flags(
                 child_path(child_path(child_path(child_path(path, 2), 0), 0), mapping.slot) :
                 child_path(child_path(child_path(path, 2), 0), mapping.slot);
         flags[index] = bool_atom(input_field_flag_value(info, mapping), flag_path) != mapping.inverted;
-        if (pair_mode != InputFieldPairMode::payload_only && mapping.paired_slot != no_paired_slot) {
-            const auto paired_value = bool_atom(
-                info.items[3].items[1].items[1].items[mapping.paired_slot],
-                child_path(child_path(child_path(child_path(path, 3), 1), 1), mapping.paired_slot));
+        if (scalar && mapping.paired_slot != no_paired_slot) {
+            const auto paired_value = bool_atom(scalar->items[mapping.paired_slot], child_path(scalar_path, mapping.paired_slot));
             if (pair_mode == InputFieldPairMode::scalar_definition) flags[index] = paired_value;
             else if (paired_value != flags[index]) {
                 fail("OOF1122", flag_path, "matching paired InputField Boolean", paired_value ? "1" : "0",
@@ -3209,7 +3230,8 @@ LV canonical_input_field_info(
         (owner == InputFieldOwner::form && generic_reference && !plain_reference && !extension && !list_choice_mode))
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
             "Reference extension is inapplicable in list-choice mode");
-    const bool composite_reference = generic_reference &&
+    const bool data_composition_field = extension == model::InputFieldExtensionKind::data_composition_field;
+    const bool composite_reference = !data_composition_field && generic_reference &&
         input_type_has_term(type, model::TypeDomainTerm::string);
     if (composite_reference && list_choice_mode) {
         const auto string = std::ranges::find(type.entries, model::TypeDomainTerm::string, &model::TypeDomainEntry::term);
@@ -3223,14 +3245,14 @@ LV canonical_input_field_info(
     }
     value.items[1] = encoded_type_domain(type, "$/InputField/TypeDomain");
     std::vector<LV> contexts{raw("0")};
-    if ((!extension && !plain_reference && (!value_list_context || type.entries.size() > 1)) || composite_reference)
+    if (extension && !model::input_field_reference_type_compatible(type, extension))
+        fail("OOF1122", "$/InputField/ValueType", "ValueType compatible with the reference extension", "incompatible type",
+            "Reference InputField extension requires a compatible nominal type");
+    if (data_composition_field) contexts.push_back(input_field_reference_pair(*extension));
+    if ((!extension && !plain_reference && (!value_list_context || type.entries.size() > 1)) || composite_reference ||
+        (data_composition_field && type.entries.size() > 1))
         contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
-    if (extension) {
-        if (!model::input_field_reference_type_compatible(type, extension))
-            fail("OOF1122", "$/InputField/ValueType", "ValueType compatible with the reference extension", "incompatible type",
-                "Reference InputField extension requires a compatible nominal type");
-        contexts.push_back(input_field_reference_pair(*extension, catalog_settings));
-    }
+    if (extension && !data_composition_field) contexts.push_back(input_field_reference_pair(*extension, catalog_settings));
     if (value_list_context) contexts.push_back(value_list_input_field_context("$/InputField/ValueType"));
     contexts[0] = raw(std::to_string(contexts.size() - 1));
     value.items[3] = list(std::move(contexts));
@@ -14186,45 +14208,38 @@ DecodedControl decode_input_field(
     CatalogInputFieldSettings catalog_settings;
     model::InputFieldLinks links;
     auto& pairs = info.items[3];
-    require_list(pairs, child_path(info_path, 3));
-    if (pairs.items.empty())
-        fail("OOF1102", child_path(info_path, 3), "counted InputField contexts", "empty", "InputField context count is absent");
-    require_raw_constant(pairs.items[0], std::to_string(pairs.items.size() - 1), child_path(child_path(info_path, 3), 0));
     bool scalar_pair_present = false;
     bool list_pair_present = false;
     bool value_list_pair_present = false;
-    for (std::size_t index = 1; index < pairs.items.size(); ++index) {
-        const auto& pair = pairs.items[index];
-        const auto pair_path = child_path(child_path(info_path, 3), index);
-        require_arity(pair, 2, pair_path);
-        const auto guid = uuid_atom(pair.items[0], child_path(pair_path, 0)).canonical;
-        if (guid == "9a7643d2-19e9-45e2-8893-280bc9195a97") {
-            if (scalar_pair_present)
-                fail("OOF1122", pair_path, "one scalar context", "duplicate", "InputField scalar context is duplicated");
-            scalar_pair_present = true;
-        } else if (guid == "763308b0-510d-4302-8689-9d9f2a562598") {
-            if (list_pair_present)
-                fail("OOF1122", pair_path, "one list-choice context", "duplicate", "InputField list-choice context is duplicated");
-            list_pair_present = true;
-            require_exact(pair, parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"), pair_path,
-                "InputField list-choice context settings are unsupported");
-        } else if (guid == value_list_editor_type_guid) {
-            if (value_list_pair_present || !value_list_type || list_choice_mode)
-                fail("OOF1122", pair_path, "one ValueList context for a ValueList type",
-                    "incompatible context", "InputField ValueList context is inapplicable or duplicated");
-            value_list_pair_present = true;
-            require_exact(pair, value_list_input_field_context(pair_path), pair_path,
-                "InputField ValueList editor type restriction is unsupported");
-        } else {
-            const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, guid,
-                &model::metamodel::InputFieldExtensionDescriptor::guid);
-            if (descriptor == std::end(model::metamodel::input_field_extensions) || descriptor->column_only || input_extension)
-                fail("OOF1122", pair_path, "one declared reference context", guid,
-                    "InputField context is unknown or duplicated");
-            input_extension = descriptor->kind;
-            catalog_settings = decode_input_field_reference_pair(pair, *input_extension, document, links, pair_path);
-        }
-    }
+    read_input_field_contexts(pairs, child_path(info_path, 3),
+        [&](const LV& pair, const std::string& guid, const std::string& pair_path) {
+            if (guid == input_field_scalar_context_guid) {
+                if (scalar_pair_present)
+                    fail("OOF1122", pair_path, "one scalar context", "duplicate", "InputField scalar context is duplicated");
+                scalar_pair_present = true;
+            } else if (guid == "763308b0-510d-4302-8689-9d9f2a562598") {
+                if (list_pair_present)
+                    fail("OOF1122", pair_path, "one list-choice context", "duplicate", "InputField list-choice context is duplicated");
+                list_pair_present = true;
+                require_exact(pair, parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"), pair_path,
+                    "InputField list-choice context settings are unsupported");
+            } else if (guid == value_list_editor_type_guid) {
+                if (value_list_pair_present || !value_list_type || list_choice_mode)
+                    fail("OOF1122", pair_path, "one ValueList context for a ValueList type",
+                        "incompatible context", "InputField ValueList context is inapplicable or duplicated");
+                value_list_pair_present = true;
+                require_exact(pair, value_list_input_field_context(pair_path), pair_path,
+                    "InputField ValueList editor type restriction is unsupported");
+            } else {
+                const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, guid,
+                    &model::metamodel::InputFieldExtensionDescriptor::guid);
+                if (descriptor == std::end(model::metamodel::input_field_extensions) || descriptor->column_only || input_extension)
+                    fail("OOF1122", pair_path, "one declared reference context", guid,
+                        "InputField context is unknown or duplicated");
+                input_extension = descriptor->kind;
+                catalog_settings = decode_input_field_reference_pair(pair, *input_extension, document, links, pair_path);
+            }
+    });
     if (value_list_pair_present) {
         const auto rank = [](const LV& pair) {
             if (pair.items[0].atom == "9a7643d2-19e9-45e2-8893-280bc9195a97") return 0;
@@ -14651,29 +14666,38 @@ model::TableColumn decode_table_column(
                 if (same_list_value(editor_info.items[3], legacy) || same_list_value(editor_info.items[3], current))
                     editor_info.items[3] = list({raw("0")});
             }
-            if (editor_info.items[3].items.size() == 1) {
-                require_exact(editor_info.items[3], list({raw("0")}), paired_path,
-                    "Table Column InputField has an unsupported empty paired record");
-                input_field_pair_absent = true;
-            } else {
-                require_arity(editor_info.items[3], 2, paired_path);
-                require_raw_constant(editor_info.items[3].items[0], "1", child_path(paired_path, 0));
-                require_arity(editor_info.items[3].items[1], 2, child_path(paired_path, 1));
-                const auto context_guid = uuid_atom(editor_info.items[3].items[1].items[0],
-                    child_path(child_path(paired_path, 1), 0)).canonical;
-                const auto extension = std::ranges::find(model::metamodel::input_field_extensions, context_guid,
-                    &model::metamodel::InputFieldExtensionDescriptor::guid);
-                if (bool_atom(editor_info.items[9], child_path(editor_path, 9))) {
-                    require_exact(editor_info.items[3].items[1],
-                        parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"),
-                        child_path(paired_path, 1), "Table Column list-choice context is unsupported");
-                } else if (extension != std::end(model::metamodel::input_field_extensions)) {
+            const bool list_choice = bool_atom(editor_info.items[9], child_path(editor_path, 9));
+            const bool value_list = embedded_type.entries.size() == 1 &&
+                embedded_type.entries.front().term == model::TypeDomainTerm::value_list;
+            input_field_pair_absent = editor_info.items[3].items.size() == 1;
+            read_input_field_contexts(editor_info.items[3], paired_path,
+                [&](const LV& pair, const std::string& guid, const std::string& pair_path) {
+                    if (list_choice) {
+                        require_arity(editor_info.items[3], 2, paired_path);
+                        require_exact(pair, parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"),
+                            pair_path, "Table Column list-choice context is unsupported");
+                        return;
+                    }
+                    if (value_list) {
+                        require_arity(editor_info.items[3], 2, paired_path);
+                        require_exact(pair, value_list_input_field_context(pair_path), pair_path,
+                            "Table Column ValueList editor type restriction is unsupported");
+                        return;
+                    }
+                    if (guid == input_field_scalar_context_guid) {
+                        input_field_scalar_pair = true;
+                        return;
+                    }
+                    const auto extension = std::ranges::find(model::metamodel::input_field_extensions, guid,
+                        &model::metamodel::InputFieldExtensionDescriptor::guid);
+                    if (extension == std::end(model::metamodel::input_field_extensions) || column.control->extension)
+                        fail("OOF1122", pair_path, "one declared reference context", guid,
+                            "Table Column InputField context is unknown or duplicated");
                     if (!model::input_field_reference_type_compatible(embedded_type, extension->kind, false))
                         fail("OOF1122", paired_path, "nominal ValueType compatible with the reference editor", "incompatible type",
                             "Table Column reference extension requires its named type");
-                    const auto catalog_settings = decode_input_field_reference_pair(
-                        editor_info.items[3].items[1], extension->kind, document,
-                        column.control->links, child_path(paired_path, 1));
+                    const auto catalog_settings = decode_input_field_reference_pair(pair, extension->kind, document,
+                        column.control->links, pair_path);
                     column.control->extension = extension->kind;
                     if (extension->kind == model::InputFieldExtensionKind::catalog) {
                         if (catalog_settings.quick_choice)
@@ -14688,34 +14712,11 @@ model::TableColumn decode_table_column(
                                     std::string(members[static_cast<std::size_t>(catalog_settings.choice_folders_and_items)])});
                         }
                     }
-                } else if (embedded_type.entries.size() == 1 &&
-                    embedded_type.entries.front().term == model::TypeDomainTerm::value_list) {
-                    require_exact(editor_info.items[3], list({raw("1"), value_list_input_field_context(
-                        child_path(editor_path, 1))}), paired_path,
-                        "Table Column ValueList editor type restriction is unsupported");
-                } else if (is_scalar_input_field_type_domain(embedded_type)) {
-                    InputFieldFlagValues defaults{};
-                    for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
-                        defaults[index] = input_field_flag_mappings[index].default_value;
-                    }
-                    const model::TypeDomainPatternValue empty_type;
-                    const LV standard_info = canonical_input_field_info(
-                        empty_type, true, false, defaults, InputFieldTextValues{}, InputFieldLayoutValues{});
-                    const auto& standard_pair = standard_info.items[3];
-                    require_arity(standard_pair, 2, paired_path);
-                    require_arity(standard_pair.items[1], 2, child_path(paired_path, 1));
-                    require_arity(editor_info.items[3].items[1], 2, child_path(paired_path, 1));
-                    require_exact(editor_info.items[3].items[1].items[0], standard_pair.items[1].items[0],
-                        child_path(child_path(paired_path, 1), 0),
-                        "Table Column InputField paired type descriptor is unsupported");
-                    input_field_scalar_pair = true;
-                } else {
-                    fail("OOF1122", paired_path,
-                        "absent pair or proven scalar/ValueList InputField pair",
-                        describe(editor_info.items[3]),
-                        "Table Column InputField paired metadata does not match its named ValueType");
-                }
-            }
+                });
+            if (input_field_scalar_pair && !is_scalar_input_field_type_domain(embedded_type) &&
+                column.control->extension != model::InputFieldExtensionKind::data_composition_field)
+                fail("OOF1122", paired_path, "scalar context compatible with the named ValueType",
+                    describe(editor_info.items[3]), "Table Column InputField paired metadata does not match its named ValueType");
             const auto flags = decode_input_field_flags(editor_info, editor_path,
                 input_field_scalar_pair ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only);
             for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
@@ -14728,14 +14729,13 @@ model::TableColumn decode_table_column(
             for (auto& event : decode_control_event_collection(editor_info.items[4], child_path(editor_path, 4), editor_kind))
                 column_events.push_back({column.name, std::move(event)});
             editor_info.items[4] = list({raw("0")});
-            if (!embedded_type.entries.empty()) {
-                column.control->value_type = std::move(embedded_type);
-            } else if (!bool_atom(editor_info.items[9], child_path(editor_path, 9)) &&
+            if (!list_choice && model::input_field_default_string_length_applies(embedded_type, column.control->extension) &&
                 same_list_value(payload.items[input_field_mode_slot], raw("0"))) {
                 const auto length = integer_atom<std::uint32_t>(payload.items[input_field_length_slot],
                     child_path(payload_path, input_field_length_slot));
                 if (length != 0U) column.control->default_string_length = length;
             }
+            if (!embedded_type.entries.empty()) column.control->value_type = std::move(embedded_type);
             const bool read_only = bool_atom(editor_info.items[2].items[0].items[13], editor_path);
             if (read_only) column.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
         } else {

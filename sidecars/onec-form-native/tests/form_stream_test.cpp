@@ -30079,6 +30079,35 @@ void test_default_choice_lists_in_report_editors() {
     }
 }
 
+void test_data_composition_field_column_editor() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="CompositionFieldEditor" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Field"><DataPath>Field</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="object" typeUuid="913e8016-6e90-47a0-b2a0-4513f4edad61"/>
+              <Entry term="string"/><Entry term="boolean"/>
+            </ValueType><DefaultStringLength>31</DefaultStringLength>
+            <DataCompositionFieldInputFieldExtension/>
+          </Control></Column>
+        </Columns></Table></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto editor = table_column_editor_info(encoded.value(), 0);
+    expect(list_stream::dump_compact(editor.items[3]) ==
+        R"({2,{2c3db0a5-5d79-4ed8-9a54-d15f19619e39,{1}},{9a7643d2-19e9-45e2-8893-280bc9195a97,{4,{"U"},{"U"},0,"",0,0}}})",
+        "the native editor collection must contain the data composition controller and scalar controller");
+    expect(editor.items[2].items[0].items[14].atom == "31",
+        "default string length must remain independent of the compound ValueType");
+    const auto reopened = form_stream::decode_document(encoded.value(), "CompositionFieldEditor");
+    expect(reopened && reopened.value().reconstruction_complete(), "the compound editor must restore completely");
+    expect(source::serialize_form_xml(reopened.value()).value() == source::serialize_form_xml(parsed.value()).value(),
+        "the named extension, type, and default string length must survive reconstruction");
+}
+
 void test_report_filter_check_data_index() {
     const auto parsed = source::parse_form_xml(R"XML(
       <Form id="1" name="ReportCheckData" ordinaryFormVersion="2.1">
@@ -30544,6 +30573,7 @@ int main() {
         test_attribute_id_zero_form_bin_round_trip();
         test_platform_member_binding_round_trip();
         test_default_choice_lists_in_report_editors();
+        test_data_composition_field_column_editor();
         test_report_filter_check_data_index();
         test_metadata_member_binding_shared_round_trip();
         test_table_current_data_binding_round_trip();

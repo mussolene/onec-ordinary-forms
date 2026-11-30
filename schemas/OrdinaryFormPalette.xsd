@@ -149,6 +149,7 @@
         <NamedConcept name="EnumInputFieldExtension" russianName="Расширение поля ввода перечисления"/>
         <NamedConcept name="DocumentInputFieldExtension" russianName="Расширение поля ввода документа"/>
         <NamedConcept name="TypeDescriptionInputFieldExtension" russianName="Расширение поля ввода описания типов"/>
+        <NamedConcept name="DataCompositionFieldInputFieldExtension" russianName="Расширение ввода поля компоновки данных"/>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
         </Properties><Events>

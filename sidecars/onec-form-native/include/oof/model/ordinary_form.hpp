@@ -1182,12 +1182,15 @@ enum class InputFieldExtensionKind : std::uint8_t {
     enumeration,
     document,
     type_description,
+    data_composition_field,
 };
 [[nodiscard]] bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
     std::optional<InputFieldExtensionKind> extension = std::nullopt,
     bool allow_string_context = true
 ) noexcept;
+[[nodiscard]] bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,
+    std::optional<InputFieldExtensionKind> extension) noexcept;
 
 struct InputFieldPayload final : TypedControlPayload<ControlKind::input_field> {
     std::optional<InputFieldExtensionKind> extension;
