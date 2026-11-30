@@ -361,6 +361,9 @@ struct InputFieldExtensionDescriptor {
 };
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
+inline constexpr std::string_view data_composition_group_type_guid = "b1668747-cd01-442e-84b7-15a47d05c599";
+inline constexpr std::string_view data_composition_order_type_guid = "af4a19b5-da3d-406f-be0c-81143e400452";
+inline constexpr std::string_view data_composition_appearance_fields_value_guid = "95a67d64-f655-4481-be98-d71154609507";
 struct TableSourceFieldDescriptor {
     std::string_view name;
     std::int64_t storage_identity;
@@ -476,6 +479,8 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
         "TypeDescriptionInputFieldExtension", u8"Расширение поля ввода описания типов", true},
     {InputFieldExtensionKind::data_composition_field, "2c3db0a5-5d79-4ed8-9a54-d15f19619e39",
         "DataCompositionFieldInputFieldExtension", u8"Расширение ввода поля компоновки данных", true},
+    {InputFieldExtensionKind::data_composition_appearance_fields, "dc0fe323-5f5b-4fdb-aeca-e91ae136a5ea",
+        "DataCompositionAppearanceFieldsInputFieldExtension", u8"Расширение ввода полей оформления компоновки данных", true},
 };
 
 inline constexpr std::string_view frontend_standard_command_namespace = "6b7291bf-bcd2-41af-bac7-414d47cc6e6a";

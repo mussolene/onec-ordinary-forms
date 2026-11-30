@@ -30091,6 +30091,15 @@ void test_data_composition_field_column_editor() {
             </ValueType><DefaultStringLength>31</DefaultStringLength>
             <DataCompositionFieldInputFieldExtension/>
           </Control></Column>
+          <Column name="Order"><DataPath>Order</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="string"/>
+              <Entry term="object" typeUuid="af4a19b5-da3d-406f-be0c-81143e400452"/>
+            </ValueType><DefaultStringLength>255</DefaultStringLength>
+          </Control></Column>
+          <Column name="Appearance"><DataPath>Appearance</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="object" typeUuid="95a67d64-f655-4481-be98-d71154609507"/></ValueType>
+            <DataCompositionAppearanceFieldsInputFieldExtension/>
+          </Control></Column>
         </Columns></Table></ChildItems>
       </Form>)XML");
     expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
@@ -30102,6 +30111,12 @@ void test_data_composition_field_column_editor() {
         "the native editor collection must contain the data composition controller and scalar controller");
     expect(editor.items[2].items[0].items[14].atom == "31",
         "default string length must remain independent of the compound ValueType");
+    auto order_editor = table_column_editor_info(encoded.value(), 1);
+    expect(order_editor.items[3].items.size() == 3 &&
+            order_editor.items[3].items[1].items[0].atom == "11af0e19-bbd1-4216-989e-434c4556afc6",
+        "the system enum type must provide its default list and scalar context");
+    order_editor.items[3] = list_stream::parse("{0}");
+    replace_table_column_editor_info(encoded.value(), 1, order_editor);
     const auto reopened = form_stream::decode_document(encoded.value(), "CompositionFieldEditor");
     expect(reopened && reopened.value().reconstruction_complete(), "the compound editor must restore completely");
     expect(source::serialize_form_xml(reopened.value()).value() == source::serialize_form_xml(parsed.value()).value(),

@@ -1183,12 +1183,14 @@ enum class InputFieldExtensionKind : std::uint8_t {
     document,
     type_description,
     data_composition_field,
+    data_composition_appearance_fields,
 };
 [[nodiscard]] bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
     std::optional<InputFieldExtensionKind> extension = std::nullopt,
     bool allow_string_context = true
 ) noexcept;
+[[nodiscard]] bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,
     std::optional<InputFieldExtensionKind> extension) noexcept;
 

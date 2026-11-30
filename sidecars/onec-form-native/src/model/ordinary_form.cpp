@@ -1361,10 +1361,13 @@ bool input_field_reference_type_compatible(
             canonical_nonzero_uuid(entry.type_uuid->canonical);
     };
     if (type.entries.empty()) return false;
-    if (extension == InputFieldExtensionKind::type_description) {
+    if (extension == InputFieldExtensionKind::type_description ||
+        extension == InputFieldExtensionKind::data_composition_appearance_fields) {
         const auto& entry = type.entries.front();
+        const auto guid = extension == InputFieldExtensionKind::type_description ? metamodel::type_description_value_guid :
+            metamodel::data_composition_appearance_fields_value_guid;
         return type.entries.size() == 1 && entry.term == TypeDomainTerm::object && entry.type_uuid &&
-            entry.type_uuid->canonical == metamodel::type_description_value_guid;
+            entry.type_uuid->canonical == guid;
     }
     if (extension == InputFieldExtensionKind::data_composition_field) {
         const auto is_field = [](const TypeDomainEntry& entry) {
@@ -1393,9 +1396,22 @@ bool input_field_reference_type_compatible(
     });
 }
 
+bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept {
+    if (type.entries.empty() || type.entries.size() > 2) return false;
+    const auto object = std::ranges::find(type.entries, TypeDomainTerm::object, &TypeDomainEntry::term);
+    if (object == type.entries.end() || !object->type_uuid) return false;
+    if (type.entries.size() == 1)
+        return object->type_uuid->canonical == metamodel::data_composition_group_type_guid;
+    return object->type_uuid->canonical == metamodel::data_composition_order_type_guid &&
+        std::ranges::any_of(type.entries, [](const auto& entry) {
+            return entry.term == TypeDomainTerm::string && entry.string.length == 0;
+        });
+}
+
 bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,
     std::optional<InputFieldExtensionKind> extension) noexcept {
-    return type.entries.empty() || (extension == InputFieldExtensionKind::data_composition_field &&
+    return type.entries.empty() || ((extension == InputFieldExtensionKind::data_composition_field ||
+        input_field_has_default_system_enum(type)) &&
         std::ranges::any_of(type.entries, [](const TypeDomainEntry& entry) {
             return entry.term == TypeDomainTerm::string && entry.string.length == 0;
         }));
