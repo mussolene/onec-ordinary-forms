@@ -1882,19 +1882,23 @@ void normalize_common_base_value_encodings(LV& base, std::string_view path) {
 
 using RecordLayout = model::metamodel::StorageRecordLayout;
 
-std::string_view read_control_property_generation(const LV& properties, std::size_t version_slot,
-    const model::metamodel::ControlDescriptor& control, std::string_view path) {
-    const auto layouts = control.property_generations;
+std::string_view read_property_record_generation(const LV& properties, std::size_t version_slot,
+    std::span<const RecordLayout> layouts, std::string_view owner, std::string_view path) {
     const auto version_path = child_path(path, version_slot);
     const auto version = raw_atom(at(properties, version_slot, path), version_path);
     const auto first = std::ranges::find(layouts, version, &RecordLayout::version);
     if (first == layouts.end())
         fail("OOF1106", version_path, "supported property record generation", version,
-            std::string(control.public_name) + " properties version is unsupported");
+            std::string(owner) + " properties version is unsupported");
     if (std::ranges::none_of(layouts, [&](const auto& layout) {
             return layout.version == version && (layout.arity == 0 || layout.arity == properties.items.size());
         })) require_arity(properties, first->arity, path);
     return first->version;
+}
+
+std::string_view read_control_property_generation(const LV& properties, std::size_t version_slot,
+    const model::metamodel::ControlDescriptor& control, std::string_view path) {
+    return read_property_record_generation(properties, version_slot, control.property_generations, control.public_name, path);
 }
 
 enum class CommonControlBaseStatePolicy {
@@ -6437,16 +6441,11 @@ void decode_tabular_section_table_source(const LV& source, model::PropertySet& p
     }
 }
 
-constexpr std::array register_list_sources{
-    model::TableSourceExtensionKind::information_register_list,
-    model::TableSourceExtensionKind::accumulation_register_list,
-};
-
 LV encode_register_list_table_source(const model::PropertySet& properties,
-    model::TableSourceExtensionKind kind, std::string_view path) {
-    const auto descriptors = model::metamodel::table_source_property_descriptors(kind);
+    const model::metamodel::TableSourceExtensionDescriptor& source, std::string_view path) {
+    const auto descriptors = model::metamodel::table_source_property_descriptors(source.kind);
     const auto extra = descriptors.size() - 2;
-    std::vector<LV> values{raw(extra == 0 ? "3" : "6")};
+    std::vector<LV> values{raw(std::string(source.register_list_generations.back().version))};
     for (std::size_t i = 0; i < extra; ++i)
         values.push_back(encode_table_source_property(properties, descriptors[i], child_path(path, values.size())));
     values.push_back(list({raw("1"), raw("0")}));
@@ -6457,15 +6456,16 @@ LV encode_register_list_table_source(const model::PropertySet& properties,
 }
 
 void decode_register_list_table_source(const LV& source, model::PropertySet& properties,
-    model::TableSourceExtensionKind kind, std::string_view path) {
-    const auto descriptors = model::metamodel::table_source_property_descriptors(kind);
+    const model::metamodel::TableSourceExtensionDescriptor& extension, std::string_view path) {
+    (void)read_property_record_generation(source, 0, extension.register_list_generations, extension.xml_name, path);
+    const auto descriptors = model::metamodel::table_source_property_descriptors(extension.kind);
     const auto extra = descriptors.size() - 2;
-    require_arity(source, extra + 3, path);
-    require_raw_constant(source.items[0], extra == 0 ? "3" : "6", child_path(path, 0));
     for (std::size_t i = 0; i < extra; ++i)
         decode_table_source_property(source.items[i + 1], properties, descriptors[i], child_path(path, i + 1));
     require_exact(source.items[extra + 1], list({raw("1"), raw("0")}), child_path(path, extra + 1),
         "Register list source contains unsupported events");
+    // Older records omit the whole settings block and keep the constructor values.
+    if (source.items.size() == extra + 2) return;
     const auto settings_path = child_path(path, extra + 2);
     const auto& settings = source.items[extra + 2];
     require_arity(settings, 3, settings_path);
@@ -6544,10 +6544,10 @@ LV canonical_table_control_info(
             const model::PropertySet defaults;
             source = list({raw(std::string(model::metamodel::tabular_section_table_extension.guid)),
                 encode_tabular_section_table_source(source_properties ? *source_properties : defaults, path)});
-        } else if (std::ranges::find(register_list_sources, *source_extension) != register_list_sources.end()) {
+        } else if (extension && !extension->register_list_generations.empty()) {
             const model::PropertySet defaults;
             source = list({raw(std::string(extension->guid)),
-                encode_register_list_table_source(source_properties ? *source_properties : defaults, *source_extension, path)});
+                encode_register_list_table_source(source_properties ? *source_properties : defaults, *extension, path)});
         } else fail("OOF1122", std::string(path), "known Table source extension", "unknown kind",
             "Table source extension is unsupported");
     }
@@ -15373,8 +15373,7 @@ DecodedControl decode_table(
     const auto* source_property_layout = source_descriptor && source_descriptor->property_layout
         ? &*source_descriptor->property_layout : nullptr;
     const bool tabular_section_source = source_extension == model::TableSourceExtensionKind::tabular_section;
-    const bool register_list_source = source_extension &&
-        std::ranges::find(register_list_sources, *source_extension) != register_list_sources.end();
+    const bool register_list_source = source_descriptor && !source_descriptor->register_list_generations.empty();
     const auto& bound_type = linked_attribute.required_type();
     const bool tree_source = is_single_value_tree_type_domain(bound_type);
     const bool supported_source = source_descriptor ? source_descriptor->accepts_type(bound_type)
@@ -15419,7 +15418,7 @@ DecodedControl decode_table(
     } else if (tabular_section_source) {
         decode_tabular_section_table_source(info.items[3].items[1], source_properties, child_path(child_path(info_path, 3), 1));
     } else if (register_list_source) {
-        decode_register_list_table_source(info.items[3].items[1], source_properties, *source_extension,
+        decode_register_list_table_source(info.items[3].items[1], source_properties, *source_descriptor,
             child_path(child_path(info_path, 3), 1));
     } else if (tree_source) {
         const auto mode_path = child_path(info_path, 3);

@@ -3120,6 +3120,21 @@ void test_register_list_table_xml_only_roundtrip() {
         const auto after = source::serialize_form_xml(decoded.value());
         expect(before.ok() && after.ok() && before.value() == after.value(),
             "named props, built-in field and independent CheckData survive without metadata or Form.bin");
+        if (information) {
+            auto legacy = encoded.value();
+            auto& source = legacy.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(3).items.at(1);
+            source.items.pop_back();
+            expect(!oof::storage::form_stream::decode_document(legacy, "RegisterList"),
+                "generation six requires the settings block");
+            source.items[0] = oof::storage::list_stream::ListValue::raw_atom("5");
+            const auto older = oof::storage::form_stream::decode_document(legacy, "RegisterList");
+            expect(older && older.value().reconstruction_complete(), "generation five must keep the original settings");
+            const auto rebuilt = oof::storage::form_stream::encode_document(older.value());
+            expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
+            const auto& modern = rebuilt.value().items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(3).items.at(1);
+            expect(oof::storage::list_stream::dump_compact(modern) == "{6,1,2,0,{1,0},{3,1,{0,1}}}",
+                "generation five must rebuild with known constructor values for both missing settings");
+        }
     }
 }
 

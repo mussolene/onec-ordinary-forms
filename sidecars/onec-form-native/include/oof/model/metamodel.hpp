@@ -407,6 +407,7 @@ struct TableSourceExtensionDescriptor {
     TypeDomainTerm source_term = TypeDomainTerm::object;
     TableSourceColumnLayout column_layout = TableSourceColumnLayout::list;
     std::string_view column_owner_category{};
+    std::span<const StorageRecordLayout> register_list_generations{};
 
     [[nodiscard]] bool accepts_type(const TypeDomainPatternValue& type) const noexcept;
 };
@@ -425,6 +426,10 @@ inline constexpr std::array register_list_fields{
     TableSourceFieldDescriptor{"Period", -2, u8"Период"}, TableSourceFieldDescriptor{"Recorder", -3, u8"Регистратор"},
     TableSourceFieldDescriptor{"LineNumber", -4, u8"НомерСтроки"}, TableSourceFieldDescriptor{"Active", -5, u8"Активность"},
 };
+inline constexpr std::array information_register_list_generations{
+    StorageRecordLayout{"5", 5}, StorageRecordLayout{"6", 6},
+};
+inline constexpr std::array accumulation_register_list_generations{StorageRecordLayout{"3", 3}};
 inline constexpr TableSourceExtensionDescriptor document_list_table_extension{
     TableSourceExtensionKind::document_list,
     "8d9c2111-ed81-11d5-b9b6-0050bae0a95d",
@@ -459,14 +464,16 @@ inline constexpr TableSourceExtensionDescriptor information_register_list_table_
     "4b4bf134-a7d5-4277-bb6b-8b3a07fc1527",
     "InformationRegisterListTableExtension",
     u8"Расширение табличного поля списка записей регистра сведений",
-    register_list_fields, "InformationRegisterList.",
+    register_list_fields, "InformationRegisterList.", {}, {}, TypeDomainTerm::object,
+    TableSourceColumnLayout::list, {}, information_register_list_generations,
 };
 inline constexpr TableSourceExtensionDescriptor accumulation_register_list_table_extension{
     TableSourceExtensionKind::accumulation_register_list,
     "9b4b78c0-21ff-11d6-a3c7-0050bae0a776",
     "AccumulationRegisterListTableExtension",
     u8"Расширение табличного поля списка записей регистра накопления",
-    register_list_fields, "AccumulationRegisterList.",
+    register_list_fields, "AccumulationRegisterList.", {}, {}, TypeDomainTerm::object,
+    TableSourceColumnLayout::list, {}, accumulation_register_list_generations,
 };
 inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::catalog, "8585207b-9ca7-425b-9385-e8fd67c4e148",
