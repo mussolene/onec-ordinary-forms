@@ -30921,7 +30921,8 @@ void test_table_current_data_binding_round_trip() {
         {{owner_id, "First", first, text, {}}, {owner_id, "Second", second, text, {}}});
     expect(metadata.ok(), "synthetic Table row owner must be available");
     const auto context = std::make_shared<oof::MetadataContext>(metadata.take_value());
-    const auto make_xml = [](std::string_view name, const std::optional<model::UuidValue>& uuid) {
+    const auto make_xml = [](std::string_view name, const std::optional<model::UuidValue>& uuid,
+                             std::string_view editor_type = {}) {
         return std::string(R"XML(
 <Form id="1" name="CurrentRow" ordinaryFormVersion="2.1">
   <MainAttribute attributeId="0"/>
@@ -30936,7 +30937,7 @@ void test_table_current_data_binding_round_trip() {
       <DataPath tableId="3"><Member name=")XML") + std::string(name) + "\"" +
             (uuid ? " uuid=\"" + uuid->canonical + "\"" : "") + R"XML(>
         <TypeDomain><Entry term="string" length=")XML" + (uuid ? "25" : "9") + R"XML("/></TypeDomain>
-      </Member></DataPath>
+      </Member></DataPath>)XML" + std::string(editor_type) + R"XML(
       <Position/>
     </InputField>
     <Table id="3" name="RowsTable">
@@ -30957,7 +30958,9 @@ void test_table_current_data_binding_round_trip() {
     }};
     for (const auto& [name, field] : fields) {
         const auto* uuid = std::get_if<model::UuidValue>(&field);
-        const auto parsed = source::parse_form_xml(make_xml(name, uuid ? std::optional{*uuid} : std::nullopt));
+        const auto editor = name == "Second"
+            ? "<ValueType><Entry term=\"string\" length=\"37\"/></ValueType>" : "";
+        const auto parsed = source::parse_form_xml(make_xml(name, uuid ? std::optional{*uuid} : std::nullopt, editor));
         expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
         const auto stream = form_stream::encode_document(parsed.value());
         expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
@@ -30976,6 +30979,25 @@ void test_table_current_data_binding_round_trip() {
         const auto xml = source::serialize_form_xml(loaded.value());
         expect(xml.ok() && xml.value().find("<DataPath tableId=\"3\">") != std::string::npos,
             "Table row binding must be serialized in the public DataPath");
+        if (uuid) {
+            const auto* input = loaded.value().find_control(model::ObjectId{4});
+            const auto expected = parsed.value().input_field_editor_type(*parsed.value().find_control(model::ObjectId{4}));
+            const auto value_type = model::PropertyId::from_name("ValueType");
+            expect(input->data_path->members.back().type == text &&
+                input->extension_properties.contains(value_type) == (expected != text) &&
+                loaded.value().input_field_editor_type(*input) == expected,
+                "CurrentData must retain the indexed field type and retain a distinct editor type");
+            const auto detached = form_stream::decode_document(stream.value(), "CurrentRow");
+            expect(detached.ok(), detached ? "" : detached.diagnostics().front().message);
+            const auto* detached_input = detached.value().find_control(model::ObjectId{4});
+            expect(detached_input->data_path->members.back().uuid == *uuid &&
+                !detached_input->data_path->members.back().type &&
+                detached.value().input_field_editor_type(*detached_input) == expected,
+                "CurrentData without metadata must retain the editor and UUID without guessing the field type");
+            const auto encoded = form_stream::encode_document(detached.value());
+            expect(encoded && list_stream::dump_compact(encoded.value()) == list_stream::dump_compact(stream.value()),
+                "detached CurrentData must rebuild identically");
+        }
     }
     const auto inconsistent = source::parse_form_xml(make_xml("First", second), context);
     expect(inconsistent.ok() && !form_stream::encode_document(inconsistent.value()),
@@ -31093,7 +31115,12 @@ void test_metadata_member_binding_shared_round_trip() {
             if (expected.uuid) expect(actual.name.empty(), "BIN must not invent names absent from its UUID tokens");
             else expect(actual.name == expected.name, "known standard names must be decoded by their own codec");
         }
-        if (index < 8 && !paths[index].members.empty())
+        if (control->kind() == model::ControlKind::input_field && !paths[index].members.empty() &&
+            paths[index].members.back().uuid) {
+            expect(!control->data_path->members.back().type &&
+                loaded.value().input_field_editor_type(*control) == paths[index].members.back().type,
+                "an editor domain must not become the unresolved metadata field type");
+        } else if (index < 8 && !paths[index].members.empty())
             expect(control->data_path->members.back().type == paths[index].members.back().type,
                 "typed controls must recover their actual stored or invariant leaf type");
     }
@@ -31213,6 +31240,34 @@ void test_metadata_member_binding_shared_round_trip() {
     const auto rebuilt_editor = oof::save_form_bin(parsed_editor.value());
     expect(rebuilt_editor.ok() && rebuilt_editor.value() == independent_bytes.value(),
         "the two types must rebuild without a configuration index");
+    const auto indexless_editor = oof::load_form_bin(independent_bytes.value(), "IndependentEditor");
+    expect(indexless_editor.ok() && indexless_editor.value().reconstruction_complete(),
+        "the binary with separate editor and binding types must load without metadata");
+    const auto* indexless_field = indexless_editor.value().find_control(model::ObjectId{2});
+    expect(indexless_field && indexless_field->data_path &&
+        indexless_field->data_path->members.front().uuid == text_key &&
+        !indexless_field->data_path->members.front().type &&
+        indexless_editor.value().input_field_editor_type(*indexless_field) == editor_type,
+        "the persisted editor type and unresolved field identity must remain independent");
+    const auto type_property = model::PropertyId::from_name("ValueType");
+    const model::OrdinaryFormDocument::ObjectKey field_owner{model::ObjectCategory::control, model::ObjectId{2}};
+    expect(read_editor.value().get_prop_val(field_owner, type_property).value == model::PropertyValue{string_type} &&
+        indexless_editor.value().get_prop_val(field_owner, type_property).status == model::PropertyReadStatus::unsupported_surface,
+        "the runtime ValueType exposes the bound field type when it is known");
+    const auto indexless_xml = source::serialize_form_xml(indexless_editor.value());
+    expect(indexless_xml.ok(), "the indexless editor state must serialize");
+    const auto indexless_parsed = source::parse_form_xml(indexless_xml.value());
+    expect(indexless_parsed.ok(), "the indexless editor XML must parse");
+    const auto indexless_rebuilt = oof::save_form_bin(indexless_parsed.value());
+    expect(indexless_rebuilt.ok() && indexless_rebuilt.value() == independent_bytes.value(),
+        "the indexless XML must rebuild both the editor and its binding byte for byte");
+    const auto known_editor_projection = source::serialize_form_xml(read_editor.value(), nullptr,
+        source::FormXmlMetadataAnnotations::omit);
+    const auto unknown_editor_projection = source::serialize_form_xml(indexless_editor.value(), nullptr,
+        source::FormXmlMetadataAnnotations::omit);
+    expect(known_editor_projection && unknown_editor_projection &&
+        known_editor_projection.value() == unknown_editor_projection.value(),
+        "draft comparison must compare the persisted editor separately from its metadata binding");
     model::Form context_form;
     context_form.id = model::ObjectId{1};
     context_form.name = "NoResolverFallback";

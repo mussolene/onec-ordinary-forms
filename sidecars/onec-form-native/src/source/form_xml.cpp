@@ -6554,8 +6554,20 @@ private:
             for (const auto& extension : input_field->extensions)
                 write_input_field_extension(extension, control.properties(), input_field->links, id);
         }
+        const auto* extension_properties = &control.extension_properties;
+        std::optional<model::PropertySet> persisted_editor_properties;
+        const auto value_type = model::PropertyId::from_name("ValueType");
+        if (metadata_annotations_ == FormXmlMetadataAnnotations::omit && control.kind() == model::ControlKind::input_field &&
+            control.data_path && !control.data_path->members.empty() && control.data_path->members.back().uuid &&
+            !extension_properties->contains(value_type)) {
+            if (auto editor_type = document_.input_field_editor_type(control)) {
+                persisted_editor_properties = *extension_properties;
+                persisted_editor_properties->set_explicit(value_type, std::move(*editor_type));
+                extension_properties = &*persisted_editor_properties;
+            }
+        }
         write_property_set(
-            control.extension_properties,
+            *extension_properties,
             metamodel_.control_extension_properties(),
             id,
             true,

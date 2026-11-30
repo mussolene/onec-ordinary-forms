@@ -1495,6 +1495,16 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
     return resolved ? resolved.value().leaf_type : std::nullopt;
 }
 
+std::optional<TypeDomainPatternValue> OrdinaryFormDocument::input_field_editor_type(const ControlNode& control) const {
+    if (control.kind() != ControlKind::input_field) return std::nullopt;
+    const auto* local = control.extension_properties.find(PropertyId::from_name("ValueType"));
+    if (local) {
+        const auto* type = std::get_if<TypeDomainPatternValue>(&local->value);
+        return type ? std::optional{*type} : std::nullopt;
+    }
+    return control.data_path ? resolve_data_path_type(*control.data_path) : std::nullopt;
+}
+
 void OrdinaryFormDocument::set_form(Form form) {
     form_ = std::move(form);
     window_permissions_.clear();
@@ -4484,17 +4494,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
             const auto item_type = PropertyId::from_name("ValueListItemType");
             const bool has_item_type = control.properties().contains(item_type);
-            const TypeDomainPatternValue* type = nullptr;
-            std::optional<TypeDomainPatternValue> bound_type;
-            if (has_item_type || !input->extensions.empty()) {
-                // Validate the controller against its persisted definition.
-                const auto* local = control.extension_properties.find(PropertyId::from_name("ValueType"));
-                if (local) type = std::get_if<TypeDomainPatternValue>(&local->value);
-                else if (control.data_path) {
-                    bound_type = resolve_data_path_type(*control.data_path);
-                    if (bound_type) type = &*bound_type;
-                }
-            }
+            const auto type = has_item_type || !input->extensions.empty()
+                ? input_field_editor_type(control) : std::nullopt;
             if (has_item_type) {
                 if (!type || !list_item_type_applicable(*type, control.properties()))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},

@@ -1926,6 +1926,7 @@ public:
     }
 
     [[nodiscard]] std::optional<TypeDomainPatternValue> resolve_data_path_type(const DataPath& path) const;
+    [[nodiscard]] std::optional<TypeDomainPatternValue> input_field_editor_type(const ControlNode& control) const;
 
     [[nodiscard]] const Form& form() const noexcept {
         return form_;

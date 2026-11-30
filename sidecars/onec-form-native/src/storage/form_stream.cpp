@@ -16734,17 +16734,14 @@ LV encode_input_field(
         fail("OOF1123", "$/InputField/DataPath", "existing linked Attribute", std::to_string(control.data_path->attribute().id().value()), "InputField DataPath does not resolve");
     }
     const auto* local_type_entry = control.extension_properties.find(model::PropertyId::from_name("ValueType"));
-    const auto* local_type = local_type_entry == nullptr ? nullptr :
-        std::get_if<model::TypeDomainPatternValue>(&local_type_entry->value);
-    if (local_type_entry != nullptr && local_type == nullptr)
+    if (local_type_entry && !std::holds_alternative<model::TypeDomainPatternValue>(local_type_entry->value))
         fail("OOF1122", "$/InputField/ValueType", "TypeDomainPattern", "different value kind",
             "InputField ValueType must be a TypeDomainPattern");
     // Designer persists this editor type independently of the runtime binding.
-    const auto* effective_type = local_type ? local_type :
-        attribute && attribute->type ? &*attribute->type : nullptr;
-    if (effective_type == nullptr)
-        fail("OOF1122", "$/InputField/ValueType", "explicit local ValueType for an unbound InputField", "absent",
-            "Unbound InputField requires an explicit ValueType");
+    const auto effective_type = document.input_field_editor_type(control);
+    if (!effective_type)
+        fail("OOF1122", "$/InputField/ValueType", "explicit editor ValueType or a resolved binding type", "absent",
+            "InputField requires its own ValueType when the type of its binding is unavailable");
     const auto& input_extensions = std::get<model::InputFieldPayload>(control.payload).extensions;
     auto catalog_settings = catalog_input_settings_from_properties(
         control.properties(), input_extensions, "$/InputField/CatalogInputFieldExtension");
@@ -18480,8 +18477,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                             fail("OOF1122", "$/2/3", "null-UUID attribute link", describe(record),
                                 "Control DataPath link uses an unsupported target");
                         }
+                        const bool editor_bound_to_metadata_field = guid == input_descriptor.guid &&
+                            !link.member_keys.empty() && std::holds_alternative<model::UuidValue>(link.member_keys.back());
                         std::optional<model::TypeDomainPatternValue> stored_type;
-                        if (!link.member_keys.empty() && (guid == input_descriptor.guid || radio_button_guid ||
+                        if (!editor_bound_to_metadata_field && !link.member_keys.empty() && (guid == input_descriptor.guid || radio_button_guid ||
                             guid == model::metamodel::descriptor_for(model::ControlKind::table).guid)) {
                             const auto info_path = child_path(record_path, 2);
                             stored_type = type_domain(at(at(record, 2, record_path), 1, info_path),
@@ -18699,7 +18698,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                         dependent_controls[path->table().id().value()].push_back(&item);
                 }
             }
-            const auto resolve_table_link = [&](std::optional<model::DataPath>& link) -> bool {
+            const auto resolve_table_link = [&](std::optional<model::DataPath>& link, bool resolve_leaf_type = false) -> bool {
                 if (!link) return true;
                 if (link->attribute())
                     return mode == FormReadMode::strict || document.find_attribute(link->attribute().id());
@@ -18713,6 +18712,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (!resolved) return false;
                 for (std::size_t n = 0; n < link->members.size(); ++n)
                     link->members[n].name = resolved.value().members.at(n);
+                if (resolve_leaf_type) link->members.back().type = resolved.value().leaf_type;
                 return true;
             };
             const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links) {
@@ -18769,10 +18769,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                     else report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {}, "standard field of Table source",
                         std::to_string(*item.pending_standard_row_field), "Table DataPath standard field is unresolved"});
-                } else if (!resolve_table_link(item.control.data_path)) {
+                } else if (!resolve_table_link(item.control.data_path, item.input_value_type.has_value())) {
                     report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
+                } else if (item.input_value_type && item.control.data_path->table() &&
+                           item.control.data_path->members.back().type == item.input_value_type) {
+                    item.control.extension_properties.unset(model::PropertyId::from_name("ValueType"));
                 }
             }
             if (!control_errors.empty()) throw DecodeFailure(control_errors.front());

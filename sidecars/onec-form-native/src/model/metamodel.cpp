@@ -2537,7 +2537,8 @@ struct Metamodel::Impl {
             else if (identity.kind == ControlKind::picture_decoration || identity.kind == ControlKind::label_decoration)
                 controls[index].picture_style_generations = control_picture_style_layouts;
             controls[index].data_path_leaf_type_from_metadata =
-                identity.kind == ControlKind::label_decoration || identity.kind == ControlKind::choice_field;
+                identity.kind == ControlKind::label_decoration || identity.kind == ControlKind::choice_field ||
+                identity.kind == ControlKind::input_field;
         }
         if (!std::ranges::all_of(help_name_seen, [](bool seen) { return seen; })) {
             throw std::logic_error("ordinary-form help catalog does not cover all controls");
