@@ -7517,6 +7517,7 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
 struct DecodedMenu {
     model::CommandBarButtonsState state;
     std::unordered_map<std::string, std::vector<std::string>> paths;
+    std::unordered_set<std::string> detached_collections;
     std::vector<model::CommandBarButton> entries;
     std::vector<model::PictureAsset> assets;
     std::vector<model::CommandSource> sources;
@@ -7592,6 +7593,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
     struct ActionCollectionPath {
         std::optional<model::ObjectId> source;
         std::vector<std::string> names;
+        std::string collection_key;
     };
     std::unordered_map<std::uint64_t, ActionCollectionPath> submenu_paths;
     std::unordered_map<std::string, std::unordered_map<std::string, model::CommandBarButtonOrder>> submenu_orders;
@@ -7634,6 +7636,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
     }
     const auto root_key = menu_group_key(root_marker, root_group_id);
     const bool has_root = groups.contains(root_key);
+    DecodedMenu decoded;
     if (command_bar_id.value() != 0 && default_item_id == 0 && root_marker != command_bar_root_marker &&
         actions.empty() && groups.size() == (has_root ? 2U : 1U)) {
         const auto detached = groups.find(menu_group_key(command_bar_root_marker, root_group_id));
@@ -7643,12 +7646,12 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 (same_list_value(group[5], parse_constant("{0,0,{0}}")) ||
                  same_list_value(group[5], parse_constant("{-1,0,{0}}")))) {
                 // The detached empty group is retained separately when Designer creates the actual empty root.
-                if (!has_root) return {};
+                decoded.detached_collections.insert(detached->first);
+                if (!has_root) return decoded;
                 groups.erase(detached);
             }
         }
     }
-    DecodedMenu decoded;
     std::map<std::string, model::ObjectId> source_ids;
     if (command_bar_id) {
         // Count incoming submenu links before projecting the platform graph onto
@@ -7683,6 +7686,8 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         std::set<model::ObjectId> used_ids;
         for (const auto& [key, group] : groups) {
             if (key == root_key) continue;
+            if (incoming[key] == 0 && !generation_contexts.contains(key))
+                decoded.detached_collections.insert(key);
             if (uuid_atom(group->items[1], path).canonical == source_namespace) {
                 const model::ObjectId id{integer_atom<std::uint64_t>(group->items[2], path)};
                 source_ids.emplace(key, id);
@@ -8064,7 +8069,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 const auto source = source_ids.find(target_key);
                 if (const auto local = local_submenus.find(target_key); local != local_submenus.end()) {
                     if (named_item && (!current_source || source == source_ids.end()))
-                        submenu_paths.try_emplace(local->second, ActionCollectionPath{current_source, current_names});
+                        submenu_paths.try_emplace(local->second, ActionCollectionPath{current_source, current_names, target_key});
                     else if (!named_item)
                         shadowed_submenus.insert(local->second);
                 }
@@ -8127,7 +8132,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
     for (const auto& [source_id, key] : sources_in_order) {
         const auto& group = *groups.at(std::string(key));
         if (const auto local = local_submenus.find(std::string(key)); local != local_submenus.end())
-            submenu_paths.try_emplace(local->second, ActionCollectionPath{source_id, {}});
+            submenu_paths.try_emplace(local->second, ActionCollectionPath{source_id, {}, std::string(key)});
         current_source = source_id;
         model::CommandSource source{source_id, {}, {}};
         const auto native_id = integer_atom<std::uint64_t>(group.items[2], path);
@@ -8156,6 +8161,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 if (target == submenu_paths.end())
                     fail("OOF1123", std::string(path), "named submenu in the CommandBar",
                         std::to_string(target_id), "Standard command submenu cannot be resolved");
+                decoded.detached_collections.erase(target->second.collection_key);
                 action.submenu = model::CommandBarButtonRef{model::ControlRef{command_bar_id}, target->second.names};
                 if (target->second.source) {
                     action.context = model::StandardMenuActionContext::command_source;
@@ -8170,6 +8176,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         resolve_submenus(resolve_submenus, decoded.entries);
         for (auto& source : decoded.sources) resolve_submenus(resolve_submenus, source.buttons);
     }
+    for (const auto& key : entry_ids) decoded.detached_collections.erase(key);
     return decoded;
 }
 
@@ -8196,6 +8203,7 @@ struct DecodedControl {
     };
     std::vector<PicturePropertyAsset> picture_property_assets{};
     std::unordered_map<std::string, std::vector<std::string>> menu_paths{};
+    std::unordered_set<std::string> detached_menu_collections{};
     std::vector<DecodedTableColumnEvent> column_events{};
     std::string menu_root_key{};
     std::vector<PendingTableSourceBinding> table_source_bindings{};
@@ -9122,6 +9130,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     DecodedControl result{std::move(control), std::nullopt, std::nullopt, std::move(menu.assets)};
     result.menu_root_key = menu_group_key(root_group_owner, root_group_id);
     result.menu_paths = std::move(menu.paths);
+    result.detached_menu_collections = std::move(menu.detached_collections);
     return result;
 }
 
@@ -19042,16 +19051,29 @@ Result<model::OrdinaryFormDocument> decode_document(
                     auto& properties = control_id == 0 ? form.properties : controls.at(control_id)->control.extension_properties;
                     if (!automatic) properties.set_explicit(model::PropertyId::from_name("AutoContextMenu"), false);
                     if (!default_context) {
+                        // The getter returns Undefined for a genuinely absent panel.
+                        // A panel excluded while decoding a draft still owns its references.
+                        const auto inactive_target = [&] {
+                            warnings.push_back({"OOF1144", DiagnosticSeverity::info, std::to_string(control_id),
+                                child_path("$/11", base), "ContextMenu", "Undefined", {},
+                                "Inactive context menu target is omitted from the named form."});
+                        };
+                        if (owner_id != 0 && !declared_control_ids.contains(owner_id)) {
+                            inactive_target();
+                            continue;
+                        }
                         if (!controls.contains(owner_id) || controls.at(owner_id)->control.kind() != model::ControlKind::command_bar)
                             fail("OOF1123", "$/11", "existing CommandBar", std::to_string(owner_id), "Context menu target is invalid");
                         auto* owner = controls.at(owner_id);
                         const auto target_key = menu_group_key(marker, item_id);
                         if (owner->menu_root_key == target_key)
                             properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::ControlRef{model::ObjectId{owner_id}});
+                        else if (const auto item = owner->menu_paths.find(target_key); item != owner->menu_paths.end())
+                            properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::CommandBarButtonRef{model::ControlRef{model::ObjectId{owner_id}}, item->second});
+                        else if (owner->detached_menu_collections.contains(target_key))
+                            inactive_target();
                         else {
-                            if (!owner->menu_paths.contains(target_key))
-                                fail("OOF1123", "$/11", "known menu button", "missing or ambiguous", "Context menu button is invalid");
-                            properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::CommandBarButtonRef{model::ControlRef{model::ObjectId{owner_id}}, owner->menu_paths.at(target_key)});
+                            fail("OOF1123", "$/11", "known menu button", "missing or ambiguous", "Context menu button is invalid");
                         }
                     }
                 } catch (const DecodeFailure& error) {

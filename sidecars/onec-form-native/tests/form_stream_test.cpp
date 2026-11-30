@@ -25663,6 +25663,44 @@ void test_context_menu_named_reference_roundtrip() {
     const auto namespace_rebuilt = form_stream::encode_document(namespace_read.value());
     expect(namespace_rebuilt.ok() && list_stream::dump_compact(namespace_rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "menu graph rebuild derives canonical identities from named paths without a baseline");
+
+    auto inactive_targets = encoded.value();
+    auto* inactive_bar = find_record_with_guid(inactive_targets, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
+    auto& inactive_graph = inactive_bar->items[2].items[1].items[7].items;
+    const auto collection_count_slot = 5 + std::stoul(inactive_graph[4].atom);
+    inactive_graph[collection_count_slot].atom = std::to_string(std::stoul(inactive_graph[collection_count_slot].atom) + 1);
+    inactive_graph.push_back(list_stream::parse("{5,11111111-2222-4333-8444-555555555555,700,0,0,{-1,0,{0}}}"));
+    auto& inactive_target_rows = inactive_targets.items[11].items;
+    for (std::size_t index = 1; index + 4 < inactive_target_rows.size(); index += 5) {
+        if (inactive_target_rows[index].atom == "11") {
+            inactive_target_rows[index + 2].atom = "11111111-2222-4333-8444-555555555555";
+            inactive_target_rows[index + 3].atom = "700";
+        }
+        if (inactive_target_rows[index].atom == "14") inactive_target_rows[index + 1].atom = "999";
+    }
+    const auto inactive_target_read = form_stream::decode_document(inactive_targets);
+    expect(inactive_target_read && inactive_target_read.value().reconstruction_complete(),
+        "detached collections and absent panels must leave the named form complete");
+    if (inactive_target_read) {
+        for (const auto id : {11U, 14U}) {
+            const auto* control = inactive_target_read.value().find_control(model::ObjectId{id});
+            expect(control && !control->extension_properties.find(context_id),
+                "inactive references must resolve to the default Undefined value");
+            const auto* automatic = control ? control->extension_properties.find(auto_id) : nullptr;
+            expect(id == 11 ? !automatic : automatic && automatic->value == model::PropertyValue{false},
+                "inactive reference must preserve its independent AutoContextMenu flag");
+        }
+        expect(std::ranges::count_if(inactive_target_read.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1144" && issue.property == "ContextMenu";
+        }) == 2, "inactive references must have independent diagnostics");
+        const auto clean = source::serialize_form_xml(inactive_target_read.value());
+        expect(clean.ok(), "inactive contexts must have an editable named XML projection");
+        if (clean) {
+            const auto parsed_clean = source::parse_form_xml(clean.value());
+            expect(parsed_clean && form_stream::encode_document(parsed_clean.value()),
+                "inactive contexts must rebuild without either stale identity");
+        }
+    }
     auto duplicate_identity = namespaced;
     auto* duplicate_bar = find_record_with_guid(duplicate_identity, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
     auto& duplicate_root = duplicate_bar->items[2].items[1].items[7].items[group_begin];
