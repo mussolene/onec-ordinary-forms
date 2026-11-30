@@ -9685,6 +9685,60 @@ void test_button_then_label_decoration_round_trip() {
         "unsupported LabelDecoration storage leaves must fail closed");
 }
 
+void test_legacy_properties_restore_whole_controls() {
+    constexpr auto xml = R"XML(<Form id="1" name="OldControls" ordinaryFormVersion="2.1">
+      <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+      <ChildItems>
+        <Button id="3" name="Menu"><Position/><Caption>Run</Caption><Buttons>
+          <CommandBarButton name="Run" type="Action"><Action handler="Run" name=""><Text/><ToolTip/><Description/></Action></CommandBarButton>
+        </Buttons><MenuMode type="MenuMode" member="UseExtra"/></Button>
+        <PictureDecoration id="4" name="Preview"><Position/><Hyperlink>true</Hyperlink>
+          <NonselectedPictureText>Preview image</NonselectedPictureText>
+        </PictureDecoration>
+        <Table id="5" name="Grid"><DataPath attributeId="2"/><Position/><VerticalLines>true</VerticalLines>
+          <HorizontalLines>false</HorizontalLines><Columns><Column name="Code" id="47"><DataPath>Code</DataPath><Header/></Column></Columns>
+          <UseAlternationRowColor>true</UseAlternationRowColor>
+        </Table>
+      </ChildItems>
+    </Form>)XML";
+    const auto named = source::parse_form_xml(xml);
+    expect(named.ok(), "Reference controls must parse as named XML");
+    const auto encoded = form_stream::encode_document(named.value());
+    expect(encoded.ok(), "Reference controls must serialize");
+    auto stored = encoded.value();
+    auto* button = find_record_with_guid(stored, model::metamodel::descriptor_for(model::ControlKind::button).guid);
+    auto* picture = find_record_with_guid(stored, model::metamodel::descriptor_for(model::ControlKind::picture_decoration).guid);
+    auto* table = find_record_with_guid(stored, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(button && picture && table, "All legacy control families must be present");
+    auto& button_properties = button->items[2].items[1].items;
+    button_properties[1].atom = "13";
+    button_properties.pop_back();
+    auto& picture_properties = picture->items[2].items[1].items;
+    picture_properties[1].atom = "17";
+    picture_properties.resize(12);
+    picture_properties[4].items[0].atom = "4";
+    picture_properties[4].items.resize(5);
+    auto& table_properties = table->items[2].items[2].items[1].items;
+    const auto flags = std::stoul(table_properties[1].atom);
+    table_properties[1].atom = std::to_string((flags & ~0x8U) | 0x4U | 0x10U);
+    for (const auto& [generation, arity] : {std::pair{"18", 34U}, std::pair{"17", 31U}}) {
+        table_properties[0].atom = generation;
+        table_properties.resize(arity);
+        const auto decoded = form_stream::decode_document(stored, "OldControls");
+        expect(decoded && decoded.value().reconstruction_complete(), "Legacy controls must load completely");
+        const auto output = source::serialize_form_xml(decoded.value());
+        expect(output.ok(), "Legacy controls must have a named XML projection");
+        for (const std::string_view property : {
+            "handler=\"Run\"", "member=\"UseExtra\"", "<Hyperlink>true</Hyperlink>",
+            "<NonselectedPictureText>Preview image</NonselectedPictureText>", "<HorizontalLines>false</HorizontalLines>",
+            "<UseAlternationRowColor>true</UseAlternationRowColor>", "<Column name=\"Code\" id=\"47\">"}) {
+            expect(output.value().find(property) != std::string::npos, property);
+        }
+        const auto parsed = source::parse_form_xml(output.value());
+        expect(parsed && form_stream::encode_document(parsed.value()), "The old form must build from its named XML");
+    }
+}
+
 void test_decoration_property_and_picture_generations() {
     model::Form form; form.id = model::ObjectId{1}; form.name = "LabelGenerations";
     for (std::uint64_t id = 2; id < 12; ++id) form.children.push_back(model::ControlRef{model::ObjectId{id}});
@@ -20943,6 +20997,24 @@ void test_two_input_fields_round_trip() {
                mixed_decoded.value().find_event(mixed_decoded.value().find_control(model::ObjectId{21})->events.front().id())->handler == "CancelProbe",
         "each mixed-order Button handler must remain attached to its owner");
 
+    auto detached_checkbox = mixed_encoded.value();
+    auto& data_links = detached_checkbox.items[2].items[3].items;
+    expect(std::erase_if(data_links, [](const auto& link) {
+        return link.is_list && link.items.front().atom == "13";
+    }) == 1, "Remove the DataPath for only one CheckBox");
+    data_links.front().atom = std::to_string(data_links.size() - 1);
+    const auto detached = form_stream::decode_document(detached_checkbox, "Mixed");
+    expect(detached && detached.value().reconstruction_complete() &&
+        !detached.value().find_control(model::ObjectId{13})->data_path,
+        "A detached CheckBox must remain in the form without a manufactured DataPath");
+    const auto detached_xml = source::serialize_form_xml(detached.value());
+    expect(detached_xml.ok(), "The detached CheckBox must serialize as named XML");
+    const auto reparsed = source::parse_form_xml(detached_xml.value());
+    expect(reparsed.ok(), "The detached CheckBox must parse from named XML");
+    const auto restored_checkbox = form_stream::encode_document(reparsed.value());
+    expect(restored_checkbox && list_stream::dump_compact(restored_checkbox.value()) == list_stream::dump_compact(detached_checkbox),
+        "The named detached CheckBox must reconstruct without changing other controls");
+
     auto wrong_checkbox_target = mixed_encoded.value();
     wrong_checkbox_target.items[2].items[3].items[2].items[1].items[1].items[0] =
         list_stream::ListValue::raw_atom("1");
@@ -31134,6 +31206,7 @@ int main() {
         test_metadata_member_binding_shared_round_trip();
         test_table_current_data_binding_round_trip();
         test_button_then_label_decoration_round_trip();
+        test_legacy_properties_restore_whole_controls();
         test_decoration_property_and_picture_generations();
         test_label_decoration_click_event_round_trip_and_guards();
         test_label_border_color_round_trip();

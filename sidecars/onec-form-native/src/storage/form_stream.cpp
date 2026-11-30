@@ -9078,12 +9078,16 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
         fail("OOF1102", properties_path, "Button properties including MenuMode", describe(properties),
             "Button property record is too short");
     }
-    if (read_control_property_generation(properties, 1, descriptor, properties_path) == "10") {
+    const auto generation = read_control_property_generation(properties, 1, descriptor, properties_path);
+    if (generation == "10") {
         require_raw_constant(properties.items[11], "0", child_path(properties_path, 11));
         const auto prototype = canonical_button_properties(true, std::string{}, 1, 1, 0, 0, 0, false,
             std::string{}, {}, {}, {}, {}, {});
         properties.items[1] = prototype.items[1];
         properties.items.insert(properties.items.end(), prototype.items.begin() + 12, prototype.items.end());
+    } else if (generation == "13") {
+        properties.items[1] = raw("14");
+        properties.items.push_back(raw("1"));
     }
     require_raw_constant(properties.items[1], "14", child_path(properties_path, 1));
     auto base = properties.items[0];
@@ -9323,7 +9327,7 @@ DecodedControl decode_picture_decoration(
         auto current = canonical_picture_properties(true);
         std::copy(picture_properties.items.begin(), picture_properties.items.end(), current.items.begin());
         current.items[1] = raw("20");
-        if (properties_generation == "15" || properties_generation == "18")
+        if (picture_properties.items.size() <= 13)
             current.items[13] = raw("0");
         picture_properties = std::move(current);
     }
@@ -12343,7 +12347,7 @@ DecodedControl decode_list_box(
 DecodedControl decode_check_box(
     const LV& record,
     std::string_view path,
-    const ResolvedBinding& linked_attribute,
+    const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(record, 6, path);
@@ -12354,8 +12358,8 @@ DecodedControl decode_check_box(
         fail("OOF1122", child_path(path, 1), "positive int64 CheckBox ID", std::to_string(raw_id), "CheckBox ID is invalid");
     }
 
-    if (!is_single_boolean_type_domain(linked_attribute.required_type())) {
-        fail("OOF1122", "$/2/3", "link to a single Boolean Attribute", linked_attribute.name,
+    if (linked_attribute && !is_single_boolean_type_domain(linked_attribute->required_type())) {
+        fail("OOF1122", "$/2/3", "link to a single Boolean Attribute", linked_attribute->name,
             "CheckBox DataPath must target a Boolean attribute");
     }
     auto info = record.items[2];
@@ -16173,22 +16177,24 @@ LV encode_check_box(
         control.id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
         fail("OOF1122", "$/Form/ChildItems", "CheckBox with positive int64 ID", control.name, "CheckBox is outside the supported profile");
     }
-    if (control.name.empty() || !control.data_path ||
+    if (control.name.empty() ||
         !control.children.empty() ||
         control.position.z_order.is_explicit() || control.position.collapse.is_explicit() ||
         !control.position.bindings.dimensions.empty()) {
-        fail("OOF1122", "$/CheckBox", "named CheckBox with resolved DataPath and plain Position", control.name,
+        fail("OOF1122", "$/CheckBox", "named CheckBox with optional resolved DataPath and plain Position", control.name,
             "CheckBox uses a storage concept outside the supported profile");
     }
     require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "ButtonBackColor", "ButtonTextColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox");
-    const auto attribute = resolve_binding(document, *control.data_path);
-    if (!attribute) {
-        fail("OOF1123", "$/CheckBox/DataPath", "existing linked Attribute",
-            std::to_string(control.data_path->attribute().id().value()), "CheckBox DataPath does not resolve");
-    }
-    if (!is_single_boolean_type_domain(attribute->required_type())) {
-        fail("OOF1122", "$/CheckBox/DataPath", "linked Boolean Attribute", attribute->name,
-            "CheckBox DataPath must target a Boolean attribute");
+    if (control.data_path) {
+        const auto attribute = resolve_binding(document, *control.data_path);
+        if (!attribute) {
+            fail("OOF1123", "$/CheckBox/DataPath", "existing linked Attribute",
+                std::to_string(control.data_path->attribute().id().value()), "CheckBox DataPath does not resolve");
+        }
+        if (!is_single_boolean_type_domain(attribute->required_type())) {
+            fail("OOF1122", "$/CheckBox/DataPath", "linked Boolean Attribute", attribute->name,
+                "CheckBox DataPath must target a Boolean attribute");
+        }
     }
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const bool three_state = explicit_bool(control.properties(), "ThreeState", false);
@@ -18360,9 +18366,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                         guid == model::metamodel::descriptor_for(model::ControlKind::radio_button).guid;
                     const bool calendar_field_guid = guid == calendar_descriptor.guid;
                     const bool track_bar_guid = guid == track_bar_descriptor.guid;
-                    const bool required_link = guid != progress_bar_descriptor.guid && !choice_field_guid &&
-                        !radio_button_guid && !calendar_field_guid && !track_bar_guid && guid != label_descriptor.guid &&
-                        guid != input_descriptor.guid;
+                    const bool required_link = guid == list_box_descriptor.guid ||
+                        guid == model::metamodel::descriptor_for(model::ControlKind::table).guid;
                     if (link_it == links_by_control.end() && required_link) fail("OOF1122", "$/2/3",
                         "DataPath link for each required linked control", std::to_string(candidate_id),
                         "Linked control has no attribute link");
@@ -18456,7 +18461,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     } else if (guid == input_descriptor.guid) {
                         child = decode_input_field(record, record_path, linked_attribute, context, document, warnings, reconstruction_complete);
                     } else if (guid == checkbox_descriptor.guid) {
-                        child = decode_check_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
+                        child = decode_check_box(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == list_box_descriptor.guid) {
                         child = decode_list_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {

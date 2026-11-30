@@ -158,9 +158,12 @@ constexpr std::array control_picture_style_layouts{
     StorageRecordLayout{"9", 10}, StorageRecordLayout{"10", 11},
 };
 constexpr std::array command_bar_layouts{StorageRecordLayout{"8", 12}, StorageRecordLayout{"9", 14}};
-constexpr std::array button_layouts{StorageRecordLayout{"10", 12}, StorageRecordLayout{"14", 0}};
+constexpr std::array button_layouts{
+    StorageRecordLayout{"10", 12}, StorageRecordLayout{"13", 15}, StorageRecordLayout{"13", 16},
+    StorageRecordLayout{"14", 0},
+};
 constexpr std::array picture_decoration_layouts{
-    StorageRecordLayout{"15", 11}, StorageRecordLayout{"18", 13},
+    StorageRecordLayout{"15", 11}, StorageRecordLayout{"17", 12}, StorageRecordLayout{"18", 13},
     StorageRecordLayout{"19", 14}, StorageRecordLayout{"20", 15},
 };
 constexpr std::array check_box_layouts{StorageRecordLayout{"6", 9}, StorageRecordLayout{"7", 9}};
@@ -178,7 +181,8 @@ constexpr std::array usual_group_layouts{StorageRecordLayout{"7", 4}, StorageRec
 constexpr std::array gantt_chart_layouts{StorageRecordLayout{"19", 0}};
 constexpr std::array table_layouts{
     StorageRecordLayout{"10", 24}, StorageRecordLayout{"11", 24}, StorageRecordLayout{"12", 25},
-    StorageRecordLayout{"14", 28}, StorageRecordLayout{"15", 28}, StorageRecordLayout{"19", 34},
+    StorageRecordLayout{"14", 28}, StorageRecordLayout{"15", 28}, StorageRecordLayout{"17", 31},
+    StorageRecordLayout{"18", 34}, StorageRecordLayout{"19", 34},
     StorageRecordLayout{"23", 39},
 };
 constexpr std::array spreadsheet_field_layouts{
