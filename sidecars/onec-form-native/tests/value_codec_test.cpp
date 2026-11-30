@@ -40,11 +40,14 @@ void test_line() {
         const bool drawing = family.name == "SpreadsheetDocumentDrawingLineType";
         for (const auto member : family.members) {
             ++count;
-            const auto maximum = member == "None" || (cell && member == "Double") ? 1 : (cell || drawing ? 3 : 50);
+            const auto maximum = cell ? std::numeric_limits<std::int32_t>::max() :
+                member == "None" ? 1 : (drawing ? 3 : 50);
             model::LineValue value{{std::string(family.name), std::string(member)}, maximum, false};
             expect(codec::decode_line(codec::encode_line(value)) == value, "line max must round trip");
-            value.width = maximum + 1;
-            expect_rejected([&] { (void)codec::encode_line(value); }, "line over max must fail");
+            if (!cell) {
+                value.width = maximum + 1;
+                expect_rejected([&] { (void)codec::encode_line(value); }, "line over max must fail");
+            }
             value.width = std::numeric_limits<std::int32_t>::min();
             expect(codec::decode_line(codec::encode_line(value)) == value, "minimum line width must round trip");
             value.width = -1;
@@ -67,14 +70,16 @@ void test_line() {
 
 void test_absolute_line_override_flags() {
     struct LineCase { model::LineValue value; std::string_view guid; unsigned ordinal; };
-    const std::array<LineCase, 12> cases{{
+    const std::array<LineCase, 14> cases{{
         {{{"ChartLineType", "Solid"}, 1, false}, "e5cabe59-d992-4d31-8086-3116931aff81", 1},
         {{{"ChartLineType", "Dashed"}, 50, false}, "e5cabe59-d992-4d31-8086-3116931aff81", 3},
         {{{"ChartLineType", "Dotted"}, 0, false}, "e5cabe59-d992-4d31-8086-3116931aff81", 2},
         {{{"SpreadsheetDocumentDrawingLineType", "Solid"}, 3, false}, "b7438842-27cc-42a3-846f-2250cd9c1bc3", 1},
         {{{"SpreadsheetDocumentDrawingLineType", "Dotted"}, 2, false}, "b7438842-27cc-42a3-846f-2250cd9c1bc3", 3},
         {{{"SpreadsheetDocumentDrawingLineType", "None"}, -1, false}, "b7438842-27cc-42a3-846f-2250cd9c1bc3", 0},
+        {{{"SpreadsheetDocumentCellLineType", "None"}, 2, false}, "f527dc88-1d39-40b3-bcbb-d98b690ead68", 0},
         {{{"SpreadsheetDocumentCellLineType", "Double"}, 1, true}, "f527dc88-1d39-40b3-bcbb-d98b690ead68", 3},
+        {{{"SpreadsheetDocumentCellLineType", "Double"}, 2, false}, "f527dc88-1d39-40b3-bcbb-d98b690ead68", 3},
         {{{"SpreadsheetDocumentCellLineType", "ThickDashed"}, 3, false}, "f527dc88-1d39-40b3-bcbb-d98b690ead68", 5},
         {{{"SpreadsheetDocumentCellLineType", "Solid"}, -2, true}, "f527dc88-1d39-40b3-bcbb-d98b690ead68", 1},
         {{{"GeographicalSchemaLineType", "Solid"}, 50, false}, "e7bbf659-5435-44b8-b759-461ee479e513", 1},
@@ -100,7 +105,7 @@ void test_absolute_line_override_flags() {
              "{4,1,{0},1,1,1,e5cabe59-d992-4d31-8086-3116931aff81,0}",
              "{4,0,{1},1,1,1,e5cabe59-d992-4d31-8086-3116931aff81,0}",
              "{4,0,{0},1,1,0,e5cabe59-d992-4d31-8086-3116931aff81,1}",
-             "{4,0,{0},3,2,0,f527dc88-1d39-40b3-bcbb-d98b690ead68,0}"})
+             "{4,0,{0},3,4294967296,0,f527dc88-1d39-40b3-bcbb-d98b690ead68,0}"})
         expect_rejected([&] { (void)codec::decode_line(invalid); },
             "Line flag normalization must retain uint32, absolute-kind, reference, width and gap constraints");
 }
@@ -936,6 +941,15 @@ void test_spreadsheet_format_enums() {
             ++members;
         }
     }
+    // Native Moxel restores Text and keeps the other format properties.
+    const auto text = codec::decode_spreadsheet_format(stream::parse("{33408,73,24,0}"), resources);
+    for (const auto wire : {"-2147483648", "-1", "3", "4", "7", "257", "2147483647"}) {
+        const auto restored = codec::decode_spreadsheet_format(
+            stream::parse(std::string("{33408,73,24,") + wire + "}"), resources);
+        expect(restored == text &&
+                stream::dump_compact(codec::encode_spreadsheet_format(restored, resources)) == "{33408,73,24,0}",
+            "nonstandard native FillType values must become Text without changing other format properties");
+    }
     check("Pattern", "SpreadsheetDocumentPatternType", 12, "WithoutPattern", 255);
     check("Pattern", "SpreadsheetDocumentPatternType", 12, "Solid", 0);
     for (int pattern = 1; pattern <= 17; ++pattern)
@@ -968,7 +982,7 @@ void test_spreadsheet_format_rejections() {
     }
     for (const auto& [bit, value] : {
              std::pair{0U, "32768"}, {1U, "256"}, {6U, "32768"}, {6U, "-32769"},
-             {7U, "32768"}, {7U, "-32769"}, {18U, "2147483648"}, {42U, "-2147483649"},
+             {7U, "32768"}, {7U, "-32769"}, {15U, "2147483648"}, {18U, "2147483648"}, {42U, "-2147483649"},
              {16U, "2"}, {17U, "-1"}, {8U, "1"}, {9U, "1"}, {12U, "254"}, {38U, "8"}, {39U, "6"}}) {
         const auto invalid = record(bit, value);
         expect_rejected([&] { (void)codec::decode_spreadsheet_format(invalid, resources); },
@@ -985,7 +999,8 @@ void test_spreadsheet_format_rejections() {
              {"UnknownFormatProperty", false}, {"Height", true},
              {"HorizontalAlignment", model::EnumerationValue{"VerticalAlign", "Center"}},
              {"HorizontalAlignment", model::EnumerationValue{"HorizontalAlign", "Unknown"}},
-             {"LeftBorder", model::LineValue{}}, {"ControlType", model::UuidValue{"not-a-uuid"}}}}) {
+             {"LeftBorder", model::LineValue{{"UnknownLineType", "Solid"}, 1, false}},
+             {"ControlType", model::UuidValue{"not-a-uuid"}}}}) {
         model::SpreadsheetDocumentFormat invalid;
         invalid.properties.set_explicit(model::PropertyId::from_name(name), value);
         expect_rejected([&] { (void)codec::encode_spreadsheet_format(invalid, resources); },
@@ -995,7 +1010,16 @@ void test_spreadsheet_format_rejections() {
     expect_rejected([&] { (void)codec::decode_spreadsheet_format(record(1, "256"), resources); },
         "a present border resource must still fit its uint8 reference");
     expect_rejected([&] { (void)codec::decode_spreadsheet_format(record(1, "0"), resources); },
-        "border decoding must reject a resource from another line family");
+        "an absent line resource must not become an explicit ChartLineType border");
+    for (const auto& family : model::metamodel::line_family_descriptors()) {
+        const model::LineValue line{{std::string(family.name), "None"}, 1, false};
+        resources.lines[0] = line;
+        model::SpreadsheetDocumentFormat format;
+        format.properties.set_explicit(model::PropertyId::from_name("LeftBorder"), line);
+        expect(codec::decode_spreadsheet_format(record(1, "0"), resources) == format &&
+                   stream::dump_compact(codec::encode_spreadsheet_format(format, resources)) == "{2,0}",
+            "a border must retain the native family of its typed line resource");
+    }
     model::SpreadsheetDocumentFormat border;
     border.properties.set_explicit(model::PropertyId::from_name("LeftBorder"),
         model::LineValue{{"SpreadsheetDocumentCellLineType", "Solid"}, 1, false});

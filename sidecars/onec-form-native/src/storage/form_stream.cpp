@@ -13706,7 +13706,7 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     document_info.items = std::move(output);
     std::vector<LV> lines{raw(std::to_string(resources.lines.size()))};
     for (const auto& line : resources.lines) {
-        lines.push_back(raw("1")); lines.push_back(list_stream::parse(value_codec::encode_line(line))); lines.push_back(raw("0"));
+        lines.push_back(raw("1")); lines.push_back(list_stream::parse(value_codec::encode_line(line.value()))); lines.push_back(raw("0"));
     }
     document_info.items[5] = list(std::move(lines));
     if (sections) *sections = {formats_start, print_settings_start, pictures_end, masks_end};
@@ -13788,8 +13788,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     for (std::size_t i = 0; i < embedded_count; ++i) {
         require_raw_constant(embedded.items[1 + i * 3], "1", document_path);
         const auto& stored_line = embedded.items[2 + i * 3];
-        // Пустая линия занимает место в таблице ссылок, но не является свойством
-        // формата. Если формат ссылается на нее, проверка семейства отклонит его.
+        // Пустая линия занимает место в таблице ссылок, сохраняя индексы.
         if (list_stream::dump_compact(stored_line) == absent_line)
             resources.lines.emplace_back();
         else resources.lines.push_back(value_codec::decode_line(list_stream::dump_compact(stored_line)));

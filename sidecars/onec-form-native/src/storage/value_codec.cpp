@@ -1052,8 +1052,9 @@ std::string encode_line(const model::LineValue& value) {
     if (member == family->members.end()) throw std::runtime_error("unknown line member");
     const bool cell = family->name == "SpreadsheetDocumentCellLineType";
     const bool drawing = family->name == "SpreadsheetDocumentDrawingLineType";
-    const auto maximum = (value.type.member == "None" || (cell && value.type.member == "Double")) ? 1 : (cell || drawing ? 3 : 50);
-    if (value.width > maximum || (value.gap && !cell)) throw std::runtime_error("invalid line width or gap");
+    const auto maximum = value.type.member == "None" ? 1 : (drawing ? 3 : 50);
+    // Moxel retains a cell border's signed 32-bit width for every line type.
+    if (!cell && (value.width > maximum || value.gap)) throw std::runtime_error("invalid line width or gap");
     list_stream::ListOutStream out;
     out.begin_list(); out.write_uint32(4); out.write_uint32(0);
     out.begin_list(); out.write_uint32(0); out.end_list();
@@ -1189,10 +1190,8 @@ list_stream::ListValue encode_spreadsheet_format(
             }
             case ValueCodec::line: {
                 const auto& line = spreadsheet_typed_value<model::LineValue>(entry->value, name);
-                if (line.type.type_name != "SpreadsheetDocumentCellLineType")
-                    throw std::runtime_error("Spreadsheet Format border requires SpreadsheetDocumentCellLineType");
                 (void)encode_line(line);
-                encoded = intern_spreadsheet_resource(resources.lines, line, UINT8_MAX, name);
+                encoded = intern_spreadsheet_resource(resources.lines, std::optional{line}, UINT8_MAX, name);
                 break;
             }
             case ValueCodec::color: {
@@ -1285,9 +1284,8 @@ model::SpreadsheetDocumentFormat decode_spreadsheet_format(
                 if (encoded < 0 || encoded > UINT8_MAX)
                     throw std::runtime_error("Spreadsheet Format border reference exceeds uint8");
                 const auto& line = spreadsheet_resource(resources.lines, encoded, name);
-                if (line.type.type_name != "SpreadsheetDocumentCellLineType")
-                    throw std::runtime_error("Spreadsheet Format border resource has the wrong line family");
-                decoded = line;
+                if (!line) throw std::runtime_error("Spreadsheet Format border refers to an absent line");
+                decoded = *line;
                 break;
             }
             case ValueCodec::color: decoded = spreadsheet_resource(resources.colors, encoded, name); break;
@@ -1305,7 +1303,10 @@ model::SpreadsheetDocumentFormat decode_spreadsheet_format(
             case ValueCodec::decimal: decoded = model::DecimalValue{std::to_string(encoded)}; break;
             case ValueCodec::enumeration: {
                 const auto members = spreadsheet_enum_members(descriptor.enumeration_type);
-                const auto member = std::ranges::find(members, encoded, &SpreadsheetEnumMember::second);
+                // Moxel treats any fill mode other than Parameter or Template as Text.
+                const auto value = descriptor.enumeration_type == "SpreadsheetDocumentAreaFillType" &&
+                    encoded != 1 && encoded != 2 ? 0 : encoded;
+                const auto member = std::ranges::find(members, value, &SpreadsheetEnumMember::second);
                 if (member == members.end())
                     throw std::runtime_error("Spreadsheet Format enumeration storage value is unsupported: " + std::string(name));
                 decoded = model::EnumerationValue{std::string(descriptor.enumeration_type), std::string(member->first)};

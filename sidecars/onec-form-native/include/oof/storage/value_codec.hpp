@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,7 +19,7 @@ namespace oof::storage::value_codec {
 
 struct SpreadsheetFormatResources {
     std::vector<model::FontValue> fonts;
-    std::vector<model::LineValue> lines;
+    std::vector<std::optional<model::LineValue>> lines;
     std::vector<model::ColorValue> colors;
     std::vector<model::LocalizedStringValue> strings;
     std::vector<model::TypeDomainPatternValue> types;
