@@ -4271,10 +4271,10 @@ void test_button_menu_model_roundtrip_and_rejections() {
         payload->buttons[0].action->text.items == std::vector<model::LocalizedStringItem>{{"ru", "Action caption"}, {"en", "Action title"}} &&
         payload->buttons[0].action->tooltip.items == std::vector<model::LocalizedStringItem>{{"ru", "Action tip"}} &&
         payload->buttons[0].action->description.items == std::vector<model::LocalizedStringItem>{{"ru", "Action description"}} &&
-        payload->buttons[0].text == std::optional<std::string>{"Run"} && payload->buttons[0].shortcut.key == "R",
+        payload->buttons[0].text == std::optional<model::PropertyValue>{std::string{"Run"}} && payload->buttons[0].shortcut.key == "R",
         "action metadata, explicit button Text and typed shortcut must be retained independently");
-    expect(payload->buttons[0].explanation == std::optional<std::string>{""} &&
-        payload->buttons[0].tooltip == std::optional<std::string>{""} &&
+    expect(payload->buttons[0].explanation == std::optional<model::PropertyValue>{std::string{""}} &&
+        payload->buttons[0].tooltip == std::optional<model::PropertyValue>{std::string{""}} &&
         !payload->buttons[1].buttons[1].text && !payload->buttons[1].buttons[1].explanation &&
         !payload->buttons[1].buttons[1].tooltip,
         "XML must distinguish explicit empty button overrides from absent overrides");

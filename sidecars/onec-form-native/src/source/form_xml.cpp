@@ -4037,10 +4037,10 @@ private:
             const std::string name = node_name(child);
             if (!seen.insert(name).second) fail("OOF2003", child, std::string(owner), name, "field at most once", name, "Duplicate button menu field");
             if (name == "AutomaticInsertionLocks") item.automatic_insertion_locks = parse_integer<std::uint64_t>(node_text(child), child, name, owner);
-            else if (name == "Text") item.text = node_text(child);
+            else if (name == "Text") item.text = parse_property_value(child, mm::ValueCodec::localized_text, owner, typed_budget_);
             else if (name == "AutomaticText") item.automatic_text = parse_localized_string(child);
-            else if (name == "Explanation") item.explanation = node_text(child);
-            else if (name == "ToolTip") item.tooltip = node_text(child);
+            else if (name == "Explanation") item.explanation = parse_property_value(child, mm::ValueCodec::localized_text, owner, typed_budget_);
+            else if (name == "ToolTip") item.tooltip = parse_property_value(child, mm::ValueCodec::localized_text, owner, typed_budget_);
             else if (name == "Enabled") item.enabled = parse_boolean(node_text(child), child, "Enabled", owner);
             else if (name == "Checked") item.checked = parse_boolean(node_text(child), child, "Checked", owner);
             else if (name == "DefaultButton") item.default_button = parse_boolean(node_text(child), child, "DefaultButton", owner);
@@ -5175,6 +5175,21 @@ private:
         } else serialization_fail(std::string(owner), "Value", "supported named typed value", "unsupported", "Unsupported typed value kind");
     }
 
+    void write_localized_text(std::string_view name, const model::PropertyValue& value, std::string_view object_id) {
+        if (const auto* plain = std::get_if<std::string>(&value)) {
+            writer_.text(name, *plain);
+        } else {
+            const auto& translations = require_value<model::LocalizedStringValue>(
+                value, object_id, name, "localized text");
+            if (translations.items.size() == 1 && translations.items.front().language == "ru" &&
+                !translations.items.front().text.empty()) {
+                writer_.text(name, translations.items.front().text);
+            } else {
+                write_localized(name, translations, object_id);
+            }
+        }
+    }
+
     void write_property(
         const mm::PropertyDescriptor& descriptor,
         const model::PropertyValue& value,
@@ -5233,18 +5248,7 @@ private:
                 writer_.text(name, require_value<std::string>(value, object_id, name, "string"));
                 return;
             case mm::ValueCodec::localized_text:
-                if (const auto* plain = std::get_if<std::string>(&value)) {
-                    writer_.text(name, *plain);
-                } else {
-                    const auto& translations = require_value<model::LocalizedStringValue>(
-                        value, object_id, name, "localized text");
-                    if (translations.items.size() == 1 && translations.items.front().language == "ru" &&
-                        !translations.items.front().text.empty()) {
-                        writer_.text(name, translations.items.front().text);
-                    } else {
-                        write_localized(name, translations, object_id);
-                    }
-                }
+                write_localized_text(name, value, object_id);
                 return;
             case mm::ValueCodec::localized_string:
                 write_localized(name, require_value<model::LocalizedStringValue>(value, object_id, name, "localized string"), object_id);
@@ -5849,10 +5853,10 @@ private:
             writer_.open("CommandBarButton", {{"name", item.name}, {"type", type}});
             if (item.automatic_insertion_locks != 1)
                 writer_.text("AutomaticInsertionLocks", std::to_string(item.automatic_insertion_locks));
-            if (item.text) writer_.text("Text", *item.text);
+            if (item.text) write_localized_text("Text", *item.text, owner);
             if (!item.automatic_text.items.empty()) write_localized("AutomaticText", item.automatic_text, owner);
-            if (item.explanation) writer_.text("Explanation", *item.explanation);
-            if (item.tooltip) writer_.text("ToolTip", *item.tooltip);
+            if (item.explanation) write_localized_text("Explanation", *item.explanation, owner);
+            if (item.tooltip) write_localized_text("ToolTip", *item.tooltip, owner);
             if (!item.enabled) writer_.text("Enabled", "false");
             if (item.checked) writer_.text("Checked", "true");
             if (item.changes_data) writer_.text("ChangesData", "true");

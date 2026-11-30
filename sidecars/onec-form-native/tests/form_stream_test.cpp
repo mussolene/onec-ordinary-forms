@@ -4594,13 +4594,13 @@ void test_menu_action_values_and_optional_overrides_round_trip() {
     expect(payload && payload->buttons.size() == 2, "both menu actions must be restored");
     if (!payload || payload->buttons.size() != 2) return;
     expect(payload->buttons[0].action == explicit_empty.action &&
-        payload->buttons[0].text == std::optional<std::string>{""} &&
-        payload->buttons[0].tooltip == std::optional<std::string>{""} &&
+        payload->buttons[0].text == std::optional<model::PropertyValue>{std::string{""}} &&
+        payload->buttons[0].tooltip == std::optional<model::PropertyValue>{std::string{""}} &&
         !payload->buttons[0].explanation,
         "explicit empty button Text and ToolTip must differ from absent Explanation");
     expect(payload->buttons[1].action == absent_overrides.action &&
         !payload->buttons[1].text && !payload->buttons[1].tooltip &&
-        payload->buttons[1].explanation == std::optional<std::string>{""},
+        payload->buttons[1].explanation == std::optional<model::PropertyValue>{std::string{""}},
         "absent button Text and ToolTip must differ from explicit empty Explanation");
     expect(payload->buttons == std::vector<model::CommandBarButton>{explicit_empty, absent_overrides},
         "handler, independent Action name/localizations, and override presence must round-trip exactly");
@@ -22873,12 +22873,13 @@ void test_separator_inactive_representation_projection() {
       <ChildItems>
         <CommandBar id="2" name="Tools"><Position/><Buttons>
           <CommandBarButton name="Sep" type="Separator">
-            <Text>Separator</Text><Explanation/><ToolTip>Hint</ToolTip>
+            <Text><Item language="ru">Разделитель</Item><Item language="en">Separator</Item></Text>
+            <Explanation/><ToolTip><Item language="en">First&#13;Second</Item></ToolTip>
           </CommandBarButton>
           <CommandBarButton name="WithoutText" type="Separator"/>
         </Buttons></CommandBar>
         <Button id="3" name="Menu"><Position/><Buttons>
-          <CommandBarButton name="Sep" type="Separator"><Text/><Explanation>Explanation</Explanation><ToolTip/></CommandBarButton>
+          <CommandBarButton name="Sep" type="Separator"><Text/><Explanation><DefaultText>Default</DefaultText><Item language="ru"/><Item language="en">Explanation</Item></Explanation><ToolTip/></CommandBarButton>
         </Buttons><MenuMode type="MenuMode" member="UseExtra"/></Button>
       </ChildItems>
     </Form>)XML";

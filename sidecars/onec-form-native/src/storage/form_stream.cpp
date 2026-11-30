@@ -7227,7 +7227,7 @@ LV menu_entry_properties(const model::CommandBarButton& entry, std::string_view 
     auto automatic_text = entry.automatic_text;
     for (auto& item : automatic_text.items) item.text = normalize_storage_line_endings(item.text);
     return list({raw("8"), string_value(entry.name), raw(entry.changes_data ? "1" : "0"), raw(std::to_string(entry.automatic_insertion_locks)),
-        entry.text ? encoded_localized(*entry.text) : encoded_localized(automatic_text),
+        entry.text ? encoded_localized_text(*entry.text, "$/Buttons/Text") : encoded_localized(automatic_text),
         raw(entry.text ? "1" : "0"), raw(std::string(owner)),
         raw(std::to_string(id)),
         raw(entry.placement_priority.canonical == "100" ? "1e2" :
@@ -7459,8 +7459,8 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
         }
         std::vector<LV> record{raw("8"), raw(it->action_id), raw("1"), raw(std::string(action_kind)),
             std::move(action), raw(std::to_string(mask))};
-        if (entry.tooltip) record.push_back(encoded_localized(*entry.tooltip));
-        if (entry.explanation) record.push_back(encoded_localized(*entry.explanation));
+        if (entry.tooltip) record.push_back(encoded_localized_text(*entry.tooltip, "$/Buttons/ToolTip"));
+        if (entry.explanation) record.push_back(encoded_localized_text(*entry.explanation, "$/Buttons/Explanation"));
         if (entry.clear_picture) record.push_back(canonical_button_picture());
         else if (entry.picture) record.push_back(menu_picture(*entry.picture, document));
         if (entry.shortcut != model::ShortcutValue{}) record.push_back(encode_named_shortcut(entry.shortcut, "$/Button/Shortcut"));
@@ -7852,7 +7852,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             const bool text_present = bool_atom(props.items[5], path);
             model::LocalizedStringValue automatic_text;
             if (text_present) {
-                entry.text = decoded_single_language_text(props.items[4], path);
+                entry.text = decoded_localized_text(props.items[4], child_path(path, 4));
             } else {
                 try {
                     list_stream::ListInStream in(props.items[4]);
@@ -8035,11 +8035,11 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             const auto take = [&]() -> const LV& { return at(action, cursor++, action_path); };
             if (mask & 2) {
                 const auto slot = cursor;
-                entry.tooltip = decoded_single_language_text(take(), child_path(action_path, slot));
+                entry.tooltip = decoded_localized_text(take(), child_path(action_path, slot));
             }
             if (mask & 4) {
                 const auto slot = cursor;
-                entry.explanation = decoded_single_language_text(take(), child_path(action_path, slot));
+                entry.explanation = decoded_localized_text(take(), child_path(action_path, slot));
             }
             if (mask & 1) {
                 const auto slot = cursor;

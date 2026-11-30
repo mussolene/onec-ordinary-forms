@@ -682,43 +682,6 @@ struct SubmenuGeneration {
     friend bool operator==(const SubmenuGeneration&, const SubmenuGeneration&) = default;
 };
 
-struct CommandBarButton {
-    std::string name;
-    CommandBarButtonKind type = CommandBarButtonKind::action;
-    CommandBarButtonOrder order = CommandBarButtonOrder::none;
-    std::optional<std::string> text;
-    LocalizedStringValue automatic_text;
-    std::optional<std::string> explanation;
-    std::optional<std::string> tooltip;
-    bool enabled = true;
-    bool checked = false;
-    bool changes_data = false;
-    ButtonRepresentation representation = ButtonRepresentation::automatic;
-    ShortcutValue shortcut{};
-    std::optional<PictureRef> picture;
-    bool clear_picture = false;
-    std::optional<CommandBarAction> action;
-    std::optional<StandardMenuAction> standard_action;
-    std::vector<CommandBarButton> buttons;
-    CommandBarButtonsState buttons_state;
-    std::optional<ObjectId> command_source;
-    std::optional<SubmenuGeneration> generation;
-    std::uint64_t automatic_insertion_locks = 1;
-    DecimalValue placement_priority{"100"};
-    bool default_button = false;
-    ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_2_ordinary_app;
-    std::optional<ClientInterfaceTheme> client_interface_theme;
-    CommandControlKind command_control_kind = CommandControlKind::from_source;
-    friend bool operator==(const CommandBarButton&, const CommandBarButton&) = default;
-};
-
-struct CommandSource {
-    ObjectId id;
-    std::vector<CommandBarButton> buttons;
-    CommandBarButtonsState buttons_state;
-    bool standard_context = false;
-};
-
 struct StoredDefaultAction {
     std::optional<ObjectId> command_source;
     std::vector<std::string> path;
@@ -885,6 +848,43 @@ struct PropertyValue : PropertyValueVariant {
     using Variant = PropertyValueVariant;
     using Variant::Variant;
     using Variant::operator=;
+};
+
+struct CommandBarButton {
+    std::string name;
+    CommandBarButtonKind type = CommandBarButtonKind::action;
+    CommandBarButtonOrder order = CommandBarButtonOrder::none;
+    std::optional<PropertyValue> text;
+    LocalizedStringValue automatic_text;
+    std::optional<PropertyValue> explanation;
+    std::optional<PropertyValue> tooltip;
+    bool enabled = true;
+    bool checked = false;
+    bool changes_data = false;
+    ButtonRepresentation representation = ButtonRepresentation::automatic;
+    ShortcutValue shortcut{};
+    std::optional<PictureRef> picture;
+    bool clear_picture = false;
+    std::optional<CommandBarAction> action;
+    std::optional<StandardMenuAction> standard_action;
+    std::vector<CommandBarButton> buttons;
+    CommandBarButtonsState buttons_state;
+    std::optional<ObjectId> command_source;
+    std::optional<SubmenuGeneration> generation;
+    std::uint64_t automatic_insertion_locks = 1;
+    DecimalValue placement_priority{"100"};
+    bool default_button = false;
+    ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_2_ordinary_app;
+    std::optional<ClientInterfaceTheme> client_interface_theme;
+    CommandControlKind command_control_kind = CommandControlKind::from_source;
+    friend bool operator==(const CommandBarButton&, const CommandBarButton&) = default;
+};
+
+struct CommandSource {
+    ObjectId id;
+    std::vector<CommandBarButton> buttons;
+    CommandBarButtonsState buttons_state;
+    bool standard_context = false;
 };
 
 struct StructureEntry {
