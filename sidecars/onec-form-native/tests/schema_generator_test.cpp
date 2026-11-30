@@ -2533,8 +2533,9 @@ int main() {
                validate_document(compiled_form.get(), R"XML(<Form id="1" name="Collections" ordinaryFormVersion="2.1"><ChildItems><Panel id="2" name="Tabs"><Position/><Pages/></Panel></ChildItems></Form>)XML") != 0 &&
                validate_document(compiled_form.get(), R"XML(<Form id="1" name="Collections" ordinaryFormVersion="2.1"><ChildItems><Panel id="2" name="Tabs"><Position/><CurrentPage>3</CurrentPage></Panel></ChildItems></Form>)XML") != 0,
             "owned form collections use ChildItems and runtime CurrentPage has no XML element");
-        expect(validate_document(compiled_form.get(), R"XML(<Form id="1" name="RootBorder" ordinaryFormVersion="2.1"><Panel><Border kind="absolute" borderType="Single" width="2"/></Panel></Form>)XML") != 0,
-            "control Border support must not introduce an unproven root form panel property");
+        expect(validate_document(compiled_form.get(), R"XML(<Form id="1" name="RootBorder" ordinaryFormVersion="2.1"><Panel><Border kind="absolute" borderType="Single" width="2"/></Panel></Form>)XML") == 0 &&
+               validate_document(compiled_form.get(), R"XML(<Form id="1" name="RootBorder" ordinaryFormVersion="2.1"><Panel><Border kind="absolute" borderType="Unknown" width="2"/></Panel></Form>)XML") != 0,
+            "root form panel must use the shared typed Border schema");
 
         test_schema_version_and_controls(metamodel, form_schema);
         test_localized_text_schema(form_schema, compiled_form.get());

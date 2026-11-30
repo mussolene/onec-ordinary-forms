@@ -4307,7 +4307,7 @@ DecodedOwnerPages decode_owner_pages(
         read_common_control_base(canonical_base, source_base_path, [&] {
             return expected.items[1].items[0];
         }, {warnings, owner_id, "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
-        for (const auto slot : {1U, 5U, 11U, 12U}) {
+        for (const auto slot : {1U, 5U, 12U}) {
             auto& stored = canonical_base.items[slot];
             const auto& canonical = expected.items[1].items[0].items[slot];
             const auto field_path = child_path(source_base_path, slot);
@@ -4436,6 +4436,26 @@ DecodedOwnerPages decode_owner_pages(
             model::EnumerationValue{"PictureSize", std::string(panel_picture_size_members[size])});
     expected.items[1].items[2].items[1] = picture_wrapper.items[1];
     const auto base_path = child_path(child_path(path, 1), 0);
+    auto& owner_base = normalized.items[0];
+    auto& expected_base = expected.items[1].items[0];
+    const auto [variant, os, theme, scale] = common_base_state_slots;
+    // FrameBaseLayouter refreshes this client OS value when reopening the owning page.
+    if (same_list_value(owner_base.items[os], raw("1")) &&
+        same_list_value(expected_base.items[os], raw("2")) &&
+        std::ranges::all_of(std::array{variant, theme, scale}, [&](const auto slot) {
+            return same_list_value(owner_base.items[slot], expected_base.items[slot]);
+        })) owner_base.items[os] = expected_base.items[os];
+    if (!panel) {
+        const auto border_path = child_path(base_path, 11);
+        const auto border = capture_decode_failure<model::BorderValue>([&] {
+            return decode_control_border(owner_base.items[11], border_path, model::ControlKind::panel);
+        });
+        if (border) {
+            if (border.value() != control_border_default(model::ControlKind::panel))
+                decoded_panel.properties.set_explicit(model::PropertyId::from_name("Border"), border.value());
+            expected_base.items[11] = owner_base.items[11];
+        }
+    }
     if (panel) {
         const auto common = decode_common_control_base(normalized.items[0], base_path,
             CommonControlBaseCapabilities{false, false, {}, model::ControlKind::panel, model::ControlKind::panel});
@@ -4581,7 +4601,8 @@ LV encode_owner_pages(
         "FieldBackColor", "FieldTextColor", "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border",
         "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, path);
     else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
-        "FieldBackColor", "FieldTextColor", "Font", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "PictureSize"}, path);
+        "FieldBackColor", "FieldTextColor", "Font", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "PictureSize"}, path);
+    encode_named_control_border(envelope.items[1].items[0], model::ControlKind::panel, properties, path);
     envelope.items[1].items[13] = raw(explicit_bool(properties, "AutoTabOrder", true) ? "1" : "0");
     envelope.items[1].items[12] = raw(explicit_bool(properties, "AutoLink", !panel) ? "1" : "0");
     if (const auto* size_entry = properties.find(model::PropertyId::from_name("PictureSize"))) {
@@ -4597,8 +4618,6 @@ LV encode_owner_pages(
         CommonControlBaseFields common;
         common.enabled = explicit_bool(properties, "Enabled", true);
         common.tool_tip = explicit_localized_text(properties, "ToolTip", "$/Panel");
-        common.named_border_control = model::ControlKind::panel;
-        common.border = explicit_control_border(properties, model::ControlKind::panel, "$/Panel/Border");
         common.named_transparent_control = model::ControlKind::panel;
         common.transparent = explicit_bool(properties, "Transparent", false);
         encode_common_control_base(envelope.items[1].items[0], common, "$/Panel");

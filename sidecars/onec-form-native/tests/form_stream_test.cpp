@@ -21929,6 +21929,10 @@ void test_root_panel_shared_layout_and_context_defaults() {
     form.panel.properties.set_explicit(PropertyId::from_name("SeparateByPage"), false);
     form.panel.properties.set_explicit(PropertyId::from_name("AutoLink"), false);
     form.panel.properties.set_explicit(PropertyId::from_name("UseOnlyVisibleArea"), false);
+    BorderValue border;
+    border.border_type = ControlBorderType::single;
+    border.width = 1;
+    form.panel.properties.set_explicit(PropertyId::from_name("Border"), border);
     OrdinaryFormDocument document(std::move(form));
     for (std::uint64_t page_index = 0; page_index < 2; ++page_index) {
         Page page; page.id = ObjectId{100 + page_index}; page.name = "Page" + std::to_string(page_index);
@@ -21951,8 +21955,14 @@ void test_root_panel_shared_layout_and_context_defaults() {
         PropertyValue{std::int64_t{10}}, "Общая область корневой панели должна объединять порядок всех страниц");
     const auto stored = form_stream::encode_document(document);
     expect(stored.ok(), stored ? "Корневая панель должна сохранять общую область и отключенную автопривязку" : stored.diagnostics().front().message);
-    const auto loaded = form_stream::decode_document(stored.value(), "SharedRoot");
+    auto other_client_os = stored.value();
+    other_client_os.items.at(1).items.at(2).items.at(1).items.at(1).items.at(0)
+        .items.at(17) = list_stream::ListValue::raw_atom("1");
+    const auto loaded = form_stream::decode_document(other_client_os, "SharedRoot");
     expect(loaded.ok() && loaded.value().reconstruction_complete(), "Именованные флаги корневой панели должны давать полную модель");
+    const auto* loaded_border = loaded.value().form().panel.properties.find(PropertyId::from_name("Border"));
+    expect(loaded_border && loaded_border->value == PropertyValue{border},
+        "Обновление клиентского контекста должно сохранять рамку корневой панели");
     expect(loaded.value().collections().pages.size() == 2 && loaded.value().collections().pages.front().children.size() == 10 &&
         loaded.value().collections().pages.back().children.empty(),
         "Общая физическая область должна собирать ChildItems на первой странице");
@@ -27479,8 +27489,9 @@ void test_legacy_root_owner20_decoding() {
         "legacy owner20 rebuild must use canonical root layout");
 
     auto styled_back_color = legacy_payload;
-    styled_back_color.items[1].items[2].items[1].items[1].items[0].items[2] =
-        list_stream::parse("{3,3,{-7}}");
+    auto& styled_base = styled_back_color.items[1].items[2].items[1].items[1].items[0].items;
+    styled_base[2] = list_stream::parse("{3,3,{-7}}");
+    styled_base[11] = list_stream::parse("{3,0,{0},1,1,0,48312c09-257f-4b29-b280-284dd89efc1e}");
     const auto styled_decoded = form_stream::decode_document(styled_back_color, "StyledBackColor");
     expect(styled_decoded.ok() && styled_decoded.value().reconstruction_complete(),
         styled_decoded ? "legacy typed BackColor must reconstruct completely" :
@@ -27495,6 +27506,12 @@ void test_legacy_root_owner20_decoding() {
         ? std::get_if<model::ColorValue>(&decoded_back_color->value) : nullptr;
     expect(decoded_back_color_value != nullptr && *decoded_back_color_value == expected_back_color,
         "legacy Color3 BackColor must remain a named Panel.BackColor");
+    model::BorderValue expected_border;
+    expected_border.border_type = model::ControlBorderType::single;
+    expected_border.width = 1;
+    const auto* decoded_border = styled_decoded.value().form().panel.properties.find(model::PropertyId::from_name("Border"));
+    expect(decoded_border && decoded_border->value == model::PropertyValue{expected_border},
+        "legacy owner20 must preserve its named Panel.Border");
     const auto styled_rebuilt = form_stream::encode_document(styled_decoded.value());
     expect(styled_rebuilt.ok(), "legacy typed BackColor must rebuild canonically");
     const auto styled_roundtrip = form_stream::decode_document(styled_rebuilt.value(), "StyledBackColor");
