@@ -12,6 +12,7 @@ namespace oof::model::detail {
 inline constexpr std::string_view table_tree_cell_appearance = "TreeCellAppearance";
 inline constexpr std::string_view table_tree_row_appearance = "TreeRowAppearance";
 inline constexpr std::string_view table_drag_auto_scroll = "DragAutoScroll";
+inline constexpr std::string_view table_change_row_order = "ChangeRowOrder";
 
 inline bool table_tree_appearance_property(PropertyId id) {
     return id == PropertyId::from_name(table_tree_cell_appearance) ||

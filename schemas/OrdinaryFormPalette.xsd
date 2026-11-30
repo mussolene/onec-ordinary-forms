@@ -1060,6 +1060,7 @@
               <Property name="TreeCellAppearance" apiName="TreeCellAppearance" russianName="Оформление ячейки дерева" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="TreeRowAppearance" apiName="TreeRowAppearance" russianName="Оформление строки дерева" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="DragAutoScroll" apiName="DragAutoScroll" russianName="Прокрутка при перетаскивании" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
+              <Property name="ChangeRowOrder" apiName="ChangeRowOrder" russianName="ИзменятьПорядокСтрок" russianType="Булево" valueCodec="boolean"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
             </Properties>
             <Events>

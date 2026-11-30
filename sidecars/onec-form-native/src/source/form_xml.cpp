@@ -3725,11 +3725,17 @@ private:
         if (const auto* table = std::get_if<model::TablePayload>(&control.payload);
             table && table->source_extension) {
             const auto* extension = mm::find_table_source_extension(*table->source_extension);
-            if (extension && extension->hierarchical_layout) {
-                for (auto* child : element_children(node))
-                    if (node_name(child) == "Tree")
-                        fail("OOF2003", child, id_text, "Tree", std::string(extension->xml_name) + "/Tree", "Table/Tree",
-                            "Tree belongs to its hierarchical source extension");
+            for (auto* child : element_children(node)) {
+                const auto name = node_name(child);
+                if (name == model::detail::table_change_row_order) {
+                    const auto target = *table->source_extension == model::TableSourceExtensionKind::tabular_section
+                        ? std::string(extension->xml_name) + "/" + name : "ValueTable or ValueTree source";
+                    fail("OOF2003", child, id_text, name, target, "Table/" + name,
+                        "ChangeRowOrder belongs to its supported Table source");
+                }
+                if (name == "Tree" && extension && extension->hierarchical_layout)
+                    fail("OOF2003", child, id_text, "Tree", std::string(extension->xml_name) + "/Tree", "Table/Tree",
+                        "Tree belongs to its hierarchical source extension");
             }
         }
         if (auto* chart = std::get_if<model::ChartPayload>(&control.payload)) finish_chart_content(*chart);

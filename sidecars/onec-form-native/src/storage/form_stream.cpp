@@ -6309,10 +6309,12 @@ LV canonical_table_control_info(
             columns[index], std::string(path) + "/Columns/Column[" + std::to_string(index) + "]", tree_source, index, document, table_id, source_extension));
     }
     properties.items[23] = list(std::move(column_records));
+    const auto change_row_order = raw(!source_properties ||
+        explicit_bool(*source_properties, model::detail::table_change_row_order, true) ? "1" : "0");
     LV source = tree_source
         ? list({raw("9ab3fa70-d2e0-4e44-baac-730682272ed2"),
-            list({raw("4"), raw(tree_mode ? "1" : "0"), raw("1"), list({raw("0")})})})
-        : list({raw("342cf854-134c-42bb-8af9-a2103d5d9723"), list({raw("5"), raw("0"), raw("0"), raw("1")})});
+            list({raw("4"), raw(tree_mode ? "1" : "0"), change_row_order, list({raw("0")})})})
+        : list({raw("342cf854-134c-42bb-8af9-a2103d5d9723"), list({raw("5"), raw("0"), raw("0"), change_row_order})});
     if (source_extension) {
         const auto* extension = model::metamodel::find_table_source_extension(*source_extension);
         if (extension && extension->builtin_layout) {
@@ -15088,6 +15090,7 @@ DecodedControl decode_table(
     const auto upgraded_properties = upgrade_table_properties(info.items[2].items[1], table_properties_path);
     const auto& properties = upgraded_properties ? *upgraded_properties : info.items[2].items[1];
     bool tree_mode = true;
+    bool change_row_order = true;
     bool enable_period_setting = true;
     std::vector<DecodedControlEvent> source_events;
     model::PropertySet source_properties;
@@ -15129,12 +15132,21 @@ DecodedControl decode_table(
         require_arity(mode, 4, child_path(mode_path, 1));
         require_raw_constant(mode.items[0], "4", child_path(mode_path, 1));
         tree_mode = bool_atom(mode.items[1], child_path(mode_path, 1));
-        require_exact(mode, list({raw("4"), raw(tree_mode ? "1" : "0"), raw("1"), list({raw("0")})}),
-            child_path(mode_path, 1), "ValueTree Table mode record is unsupported");
+        const auto settings_path = child_path(mode_path, 1);
+        change_row_order = bool_atom(mode.items[2], child_path(settings_path, 2));
+        require_exact(mode.items[3], list({raw("0")}), child_path(settings_path, 3),
+            "ValueTree Table mode record is unsupported");
     } else {
-        require_exact(info.items[3],
-            list({raw("342cf854-134c-42bb-8af9-a2103d5d9723"), list({raw("5"), raw("0"), raw("0"), raw("1")})}),
-            child_path(info_path, 3), "Table editor envelope header is unsupported");
+        const auto source_path = child_path(info_path, 3);
+        const auto& source = info.items[3];
+        require_arity(source, 2, source_path);
+        require_raw_constant(source.items[0], "342cf854-134c-42bb-8af9-a2103d5d9723", child_path(source_path, 0));
+        const auto settings_path = child_path(source_path, 1);
+        const auto& settings = source.items[1];
+        require_arity(settings, 4, settings_path);
+        change_row_order = bool_atom(settings.items[3], child_path(settings_path, 3));
+        require_exact(settings, list({raw("5"), raw("0"), raw("0"), raw(change_row_order ? "1" : "0")}),
+            settings_path, "ValueTable Table mode record is unsupported");
     }
     auto named_events = decode_control_event_collection(info.items[4], child_path(info_path, 4),
         model::ControlKind::table);
@@ -15169,6 +15181,8 @@ DecodedControl decode_table(
     control.properties() = std::move(source_properties);
     decode_control_metadata(record.items[4], metadata_path, control);
     if (tree_source && !tree_mode) control.properties().set_explicit(model::PropertyId::from_name("Tree"), false);
+    if (!source_extension && !change_row_order)
+        control.properties().set_explicit(model::PropertyId::from_name(model::detail::table_change_row_order), false);
     auto& table = std::get<model::TablePayload>(control.payload);
     table.source_extension = source_extension;
     if (!enable_period_setting) control.properties().set_explicit(model::PropertyId::from_name("EnablePeriodSetting"), false);
@@ -16523,7 +16537,7 @@ LV encode_table(
         "HorizontalScrollBar", "VerticalScrollBar", "RowInputMode", "SelectionMode", "RowSelectionMode", "InitialListView", "InitialTreeView",
         "HeaderHeight", "FooterHeight", "FixedLeft", "FixedRight", "Output", "Border", "Tree",
         model::detail::table_tree_cell_appearance, model::detail::table_tree_row_appearance,
-        model::detail::table_drag_auto_scroll},
+        model::detail::table_drag_auto_scroll, model::detail::table_change_row_order},
         "$/Table", control.kind(), source_properties);
     for (const auto& column : table.columns)
         if (column.source.has_value() != metadata_source)

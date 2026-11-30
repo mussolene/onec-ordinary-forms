@@ -50,6 +50,13 @@ constexpr std::array<PlatformValueTypeDescriptor, 12> platform_value_types{{
 
 constexpr auto all_versions = VersionMask::all_supported;
 
+constexpr PropertyDescriptor change_row_order{
+    PropertyId::from_name(detail::table_change_row_order), DescriptorOwner::control,
+    PropertySurface::control_payload, ControlKind::table, 50,
+    detail::table_change_row_order, detail::table_change_row_order, u8"ИзменятьПорядокСтрок", u8"Булево",
+    ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write, VersionMask::platform_8_5,
+    PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "true"}};
+
 constexpr std::array<ShortcutKeyDescriptor, 80> shortcut_keys{{
     {"None", 0}, {"BackSpace", 8}, {"Space", 32}, {"PageUp", 33}, {"PageDown", 34},
     {"Home", 36}, {"End", 35}, {"Left", 37}, {"Up", 38}, {"Right", 39}, {"Down", 40},
@@ -2488,6 +2495,7 @@ struct Metamodel::Impl {
                 ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
                 StorageCodec::control_info, default_value, {}, {}, {}, true});
         }
+        table_properties.push_back(change_row_order);
         auto& dendrogram_properties = properties[static_cast<std::size_t>(ControlKind::dendrogram)];
         dendrogram_properties.push_back(PropertyDescriptor{
             PropertyId::from_name("Items"), DescriptorOwner::control,
@@ -3786,13 +3794,9 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
         return result;
     }();
     static const auto tabular_section_properties = [] {
-        std::array result{
-            PropertyDescriptor{PropertyId::from_name("ChangeRowOrder"), DescriptorOwner::control,
-                PropertySurface::control_payload, ControlKind::table, 0, "ChangeRowOrder", "ChangeRowOrder",
-                u8"ИзменятьПорядокСтрок", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
-                ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
-                StorageCodec::control_info, {DefaultKind::boolean, "false"}},
-            catalog_properties[7]};
+        std::array result{change_row_order, catalog_properties[7]};
+        result[0].order = 0;
+        result[0].default_value.canonical = "false";
         result[1].order = 1;
         return result;
     }();
@@ -3901,6 +3905,7 @@ const PropertyDescriptor* find_property(const ControlNode& control, std::string_
             const auto descriptors = table_source_property_descriptors(*table->source_extension);
             const auto found = std::ranges::find(descriptors, name, &PropertyDescriptor::api_name);
             if (found != descriptors.end()) return &*found;
+            if (name == detail::table_change_row_order) return nullptr;
         }
     }
     return find_property(control.kind(), name);
@@ -3918,6 +3923,7 @@ const PropertyDescriptor* find_property(const ControlNode& control, PropertyId i
             const auto descriptors = table_source_property_descriptors(*table->source_extension);
             const auto found = std::ranges::find(descriptors, id, &PropertyDescriptor::id);
             if (found != descriptors.end()) return &*found;
+            if (id == change_row_order.id) return nullptr;
         }
     }
     return find_property(control.kind(), id);

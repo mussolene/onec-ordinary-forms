@@ -13173,6 +13173,8 @@ void test_value_tree_tables_and_parent_change() {
             table.data_path = model::DataPath{model::AttributeRef{attribute_id}, {}};
             if (set_tree)
                 table.properties().set_explicit(model::PropertyId::from_name("Tree"), i % 2 == 0);
+            if (i % 3 == 0)
+                table.properties().set_explicit(model::PropertyId::from_name("ChangeRowOrder"), false);
             auto& columns = std::get<model::TablePayload>(table.payload).columns;
             for (const auto* name : {"Code", "Extra"}) {
                 model::TableColumn column;
@@ -13196,6 +13198,7 @@ void test_value_tree_tables_and_parent_change() {
     const model::OrdinaryFormDocument::ObjectKey list_mode{model::ObjectCategory::control, model::ObjectId{101}};
     const auto tree_row = model::PropertyId::from_name("TreeRowAppearance");
     const auto tree_cell = model::PropertyId::from_name("TreeCellAppearance");
+    const auto change_row_order = model::PropertyId::from_name("ChangeRowOrder");
     expect(document.get_prop_val(list_mode, tree_row).value == model::PropertyValue{false},
         "ValueTree in list mode defaults to flat row appearance");
     expect(document.set_prop_val(list_mode, tree_row, true) == model::PropertyMutationStatus::applied,
@@ -13221,6 +13224,8 @@ void test_value_tree_tables_and_parent_change() {
             model::PropertyId::from_name("Tree"));
         expect(tree.value && std::get<bool>(*tree.value) == (i % 2 == 0),
             "Tree must retain the selected mode for every table");
+        expect(decoded.value().get_prop_val({model::ObjectCategory::control, table->id}, change_row_order).value ==
+            model::PropertyValue{i % 3 != 0}, "ValueTree row order permission must survive independently of its mode");
         expect(table->events.size() == 1, "each ValueTree table must retain its parent-change event");
         const auto* event = decoded.value().find_event(table->events.front().id());
         expect(event && event->name == "OnCurrentParentChange" && event->handler == "HandleParentChange" &&
@@ -13245,6 +13250,28 @@ void test_value_tree_tables_and_parent_change() {
     const auto default_value = default_decoded.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{100}},
         model::PropertyId::from_name("Tree"));
     expect(default_value.value && std::get<bool>(*default_value.value), "ValueTree Tree default must be true");
+    auto flat = make_document(model::TypeDomainTerm::value_table, false, false);
+    expect(flat.set_prop_val(list_mode, change_row_order, false) == model::PropertyMutationStatus::applied,
+        "ValueTable row order permission must be editable");
+    const auto flat_xml = source::serialize_form_xml(flat);
+    expect(flat_xml && flat_xml.value().find("<ChangeRowOrder>false</ChangeRowOrder>") != std::string::npos,
+        "ValueTable row order permission must appear in named XML");
+    if (flat_xml) {
+        const auto authored = source::parse_form_xml(flat_xml.value());
+        expect(authored.ok(), "ValueTable row order permission must parse");
+        if (authored) {
+            const auto built = form_stream::encode_document(authored.value());
+            expect(built.ok(), "ValueTable row order permission must rebuild");
+            if (built) {
+                const auto restored = form_stream::decode_document(built.value(), "TreeTableBatch");
+                const auto key = model::OrdinaryFormDocument::ObjectKey{model::ObjectCategory::control, model::ObjectId{102}};
+                expect(restored && restored.value().reconstruction_complete() &&
+                    restored.value().get_prop_val(list_mode, change_row_order).value == model::PropertyValue{false} &&
+                    restored.value().get_prop_val(key, change_row_order).value == model::PropertyValue{true},
+                    "ValueTable false and default row order settings must both survive XML reconstruction");
+            }
+        }
+    }
     expect(!form_stream::encode_document(make_document(model::TypeDomainTerm::value_table, true, false)),
         "Tree must be rejected for a ValueTable source");
     expect(!form_stream::encode_document(make_document(model::TypeDomainTerm::value_table, false, true)),

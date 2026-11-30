@@ -5059,6 +5059,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (!tree_source && !hierarchical_source && control.properties().find(PropertyId::from_name("Tree")) != nullptr) {
                 invalid_table("Table Tree property requires a hierarchical source");
             }
+            if (metadata_source && !tabular_section_source &&
+                control.properties().find(PropertyId::from_name(detail::table_change_row_order)))
+                invalid_table("ChangeRowOrder requires a ValueTable, ValueTree, or TabularSection source");
             if (!tree_source) {
                 for (const EventRef reference : control.events) {
                     const Event* event = find_event(reference.id());
