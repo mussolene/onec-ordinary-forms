@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <functional>
@@ -4279,6 +4280,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         if (++default_button_count > 1) invalid("the form may have only one DefaultButton");
                     }
                     if (item.type != CommandBarButtonKind::action && item.type != CommandBarButtonKind::submenu && item.type != CommandBarButtonKind::separator) invalid("unknown menu item type");
+                    const auto& priority = item.placement_priority.canonical;
+                    double native_priority = 0.0;
+                    const auto parsed_priority = std::from_chars(priority.data(), priority.data() + priority.size(),
+                        native_priority, std::chars_format::general);
+                    if (parsed_priority.ec != std::errc{} || parsed_priority.ptr != priority.data() + priority.size() ||
+                        !std::isfinite(native_priority) || priority.find_first_of("eE") != std::string::npos ||
+                        storage::value_codec::canonical_decimal(priority) != priority)
+                        invalid("PlacementPriority must be a canonical decimal representable by the platform");
                     if (item.representation != ButtonRepresentation::automatic && item.representation != ButtonRepresentation::picture && item.representation != ButtonRepresentation::text && item.representation != ButtonRepresentation::picture_text) invalid("unknown menu representation");
                     if (item.client_interface_theme && *item.client_interface_theme != ClientInterfaceTheme::light &&
                         *item.client_interface_theme != ClientInterfaceTheme::dark) invalid("unknown client interface theme");

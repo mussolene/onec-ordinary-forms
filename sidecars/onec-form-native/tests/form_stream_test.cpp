@@ -6159,7 +6159,22 @@ void test_menu_collection_state_round_trip_and_invalid_membership() {
     const auto action_count = static_cast<std::size_t>(std::stoul(menu.items[4].atom));
     auto& footer = menu.items[6 + action_count].items.back();
     footer.items[3] = list_stream::ListValue::raw_atom("999999");
-    expect(!form_stream::decode_document(dangling, "AutomaticMenus"), "stored automatic member must resolve by complete sibling identity");
+    const auto dangling_read = form_stream::decode_document(dangling, "AutomaticMenus");
+    expect(dangling_read.ok() && !dangling_read.value().reconstruction_complete() &&
+        std::ranges::any_of(dangling_read.diagnostics(), [](const auto& item) {
+            return item.property == "AutomaticButtonsMembership" && item.severity == oof::DiagnosticSeverity::warning;
+        }), "an unresolved automatic member must warn without hiding the named menu");
+    auto conflicting_placement = encoded.value();
+    menu_at(conflicting_placement).items[6 + action_count].items.back().items[0] =
+        list_stream::ListValue::raw_atom("1");
+    const auto conflicting_read = form_stream::decode_document(conflicting_placement, "AutomaticMenus");
+    expect(conflicting_read.ok() && !conflicting_read.value().reconstruction_complete() &&
+        std::ranges::any_of(conflicting_read.diagnostics(), [](const auto& item) {
+            return item.property == "AutomaticButtonsPlacement" && item.severity == oof::DiagnosticSeverity::warning;
+        }), "a placement conflicting with automatic membership must stay diagnosable");
+    auto draft = conflicting_read.value();
+    draft.set_reconstruction_complete(true);
+    expect(form_stream::encode_document(draft).ok(), "the named projection must rebuild without a conflicting placement");
     auto generated = encoded.value();
     auto& generated_menu = menu_at(generated);
     generated_menu.items[6 + action_count].items[6].items[3] = list_stream::ListValue::raw_atom("0");
@@ -6217,18 +6232,20 @@ void test_menu_first_match_duplicate_names() {
     auto& placement_menu = menu_at(later_placement);
     auto& placement_group = placement_menu.items[6 + std::stoul(placement_menu.items[4].atom)];
     placement_group.items.back().items[0] = list_stream::ListValue::raw_atom("2");
-    expect(!form_stream::decode_document(later_placement, "DuplicateMenus"),
-        "a stored placement targeting the later same-name Action must be rejected");
-
-    auto later_membership = encoded.value();
-    auto& member_menu = menu_at(later_membership);
-    auto& member_group = member_menu.items[6 + std::stoul(member_menu.items[4].atom)];
-    auto& footer = member_group.items.back();
+    auto& footer = placement_group.items.back();
     footer.items[1] = list_stream::ListValue::raw_atom("1");
     footer.items.insert(footer.items.end() - 1,
-        {member_group.items[10].items[6], member_group.items[10].items[7]});
-    expect(!form_stream::decode_document(later_membership, "DuplicateMenus"),
-        "a stored membership targeting the later same-name Action must be rejected");
+        {placement_group.items[10].items[6], placement_group.items[10].items[7]});
+    const auto ambiguous = form_stream::decode_document(later_placement, "DuplicateMenus");
+    expect(ambiguous.ok() && !ambiguous.value().reconstruction_complete(),
+        "ambiguous references must retain the readable menu in a draft");
+    for (const auto name : {"AutomaticButtonsPlacement", "AutomaticButtonsMembership"})
+        expect(std::ranges::any_of(ambiguous.diagnostics(), [name](const auto& item) {
+            return item.property == name && item.severity == oof::DiagnosticSeverity::warning;
+        }), "the draft must report both placement and membership problems");
+    expect(std::get<model::CommandBarPayload>(
+        ambiguous.value().find_control(model::ObjectId{2})->payload).buttons.size() == 3,
+        "ambiguous footer entries must leave all named buttons readable");
 }
 
 void test_named_button_menu_round_trip_and_invalid_references() {
@@ -6243,10 +6260,13 @@ void test_named_button_menu_round_trip_and_invalid_references() {
     action.explanation = "Пояснение"; action.tooltip = "Подсказка";
     action.enabled = false; action.checked = true; action.changes_data = true;
     action.representation = model::ButtonRepresentation::picture_text;
+    action.placement_priority = model::DecimalValue{"99.01"};
     action.shortcut = {"A", false, true, false};
     action.picture = model::PictureRef{model::PictureAssetRef{}, model::QualifiedName{"PictureLib.ActivateTask"}};
     model::CommandBarButton divider; divider.name = "Divider"; divider.type = model::CommandBarButtonKind::separator;
+    divider.placement_priority = model::DecimalValue{"0"};
     model::CommandBarButton submenu; submenu.name = "More"; submenu.type = model::CommandBarButtonKind::submenu;
+    submenu.placement_priority = model::DecimalValue{"99"};
     submenu.order = model::CommandBarButtonOrder::ascending;
     submenu.text = "Еще"; submenu.buttons = {action, divider};
     model::CommandBarButton nested; nested.name = "Nested"; nested.type = model::CommandBarButtonKind::submenu;
@@ -6279,7 +6299,13 @@ void test_named_button_menu_round_trip_and_invalid_references() {
         "each nested submenu order must survive its own footer entry");
     expect(decoded_buttons[3].order == model::CommandBarButtonOrder::none,
         "DontOrder must remain the default footer value");
-    const auto repeated = form_stream::encode_document(decoded.value());
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml.ok() && xml.value().find("<PlacementPriority>99.01</PlacementPriority>") != std::string::npos &&
+        xml.value().find("<PlacementPriority>100</PlacementPriority>") == std::string::npos,
+        "named menu XML retains fractional priority and omits the native default");
+    const auto parsed = source::parse_form_xml(xml.value());
+    expect(parsed.ok(), "named menu with priorities must parse from independent XML");
+    const auto repeated = form_stream::encode_document(parsed.value());
     expect(repeated.ok() && list_stream::dump_compact(repeated.value()) == list_stream::dump_compact(encoded.value()),
         "menu identity must be derived deterministically without preserving a source payload");
     const auto menu_at = [](auto& root) -> auto& { return root.items[1].items[2].items[2].items[1].items[2].items[1].items[12]; };
@@ -6844,8 +6870,11 @@ void test_command_bar_owner_pair_and_strict_profile() {
     auto invalid_footer = nonempty_zero_footer;
     invalid_footer.items[1].items[2].items[2].items[1].items[2].items[1].items[7].items.back().items.back().items[0] =
         list_stream::ListValue::raw_atom("7");
-    expect(!form_stream::decode_document(invalid_footer, "InvalidCommandBarFooter"),
-        "unsupported footer marker must still reject");
+    const auto incomplete = form_stream::decode_document(invalid_footer, "InvalidCommandBarFooter");
+    expect(incomplete.ok() && !incomplete.value().reconstruction_complete() &&
+        std::ranges::any_of(incomplete.diagnostics(), [](const auto& item) {
+            return item.property == "AutomaticButtonsPlacement" && item.severity == oof::DiagnosticSeverity::warning;
+        }), "an out-of-range placement must warn without discarding its command bar");
 }
 
 void test_command_bar_five_named_properties_and_invalid_variants() {

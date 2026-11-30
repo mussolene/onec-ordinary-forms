@@ -6884,7 +6884,10 @@ LV menu_entry_properties(const model::CommandBarButton& entry, std::string_view 
     return list({raw("8"), string_value(entry.name), raw(entry.changes_data ? "1" : "0"), raw(std::to_string(entry.automatic_insertion_locks)),
         entry.text ? encoded_localized(*entry.text) : encoded_localized(automatic_text),
         raw(entry.text ? "1" : "0"), raw(std::string(owner)),
-        raw(std::to_string(id)), raw("1e2"), raw(std::to_string(type)), raw(std::to_string(representation)),
+        raw(std::to_string(id)),
+        raw(entry.placement_priority.canonical == "100" ? "1e2" :
+            value_codec::compact_platform_decimal(entry.placement_priority.canonical)),
+        raw(std::to_string(type)), raw(std::to_string(representation)),
         raw(entry.enabled ? "1" : "0"), raw(entry.checked ? "1" : "0"),
         raw(entry.command_control_kind == model::CommandControlKind::from_source ? "0" : "1"), raw("0"), raw("0")});
 }
@@ -7403,16 +7406,19 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             if (const auto* group = model::metamodel::find_platform_command_group(group_marker, group_id))
                 collection_state.platform_group = group->kind;
         const auto& group = *groups.at(group_key);
+        const auto group_index = static_cast<std::size_t>(&group - menu.items.data());
+        const auto group_path = child_path(path, group_index);
         collection_state.auto_fill = bool_atom(group.items[3], child_path(path, 3));
         const auto count = integer_atom<std::size_t>(group.items[4], path);
         if (count > (group.items.size() - 6) / 2 || group.items.size() != 6 + 2 * count)
             fail("OOF1102", std::string(path), "exact collection size", describe(group), "Menu item count is inconsistent");
         const auto& footer = group.items.back();
-        const auto automatic_position = integer_atom<std::int32_t>(footer.items[0], path);
-        if (automatic_position < -1 || (automatic_position >= 0 && static_cast<std::size_t>(automatic_position) > count))
-            fail("OOF1122", std::string(path), "automatic placement within the named collection", {},
-                "Automatic buttons placement is outside the named collection");
-        if (automatic_position >= 0) {
+        const auto footer_path = child_path(group_path, group.items.size() - 1);
+        const auto placement_path = child_path(footer_path, 0);
+        const auto automatic_position = integer_atom<std::int32_t>(footer.items[0], placement_path);
+        bool placement_representable = automatic_position >= -1 &&
+            (automatic_position < 0 || static_cast<std::size_t>(automatic_position) <= count);
+        if (placement_representable && automatic_position >= 0) {
             collection_state.placement.emplace();
             if (static_cast<std::size_t>(automatic_position) < count)
                 collection_state.placement->before_button = string_atom(at(group.items[6 + 2 * automatic_position], 1, path), path);
@@ -7513,12 +7519,13 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 normalized.items[10] = raw("0");
             }
             if (!text_present) normalized.items[4] = encoded_localized(std::string_view{});
-            const auto stored_scale = raw_atom(props.items[8], child_path(path, 8));
-            if (stored_scale == "99")
-                warn_incomplete_profile(warnings, reconstruction_complete, id, child_path(path, 8), "MenuScale");
-            else if (stored_scale != "1e2" && stored_scale != "100")
-                fail("OOF1114", std::string(path), "scale 100", describe(props.items[8]), "Menu scale is unsupported");
-            normalized.items[8] = raw("1e2");
+            const auto priority_path = child_path(child_path(group_path, 6 + 2 * i), 8);
+            const auto priority = raw_atom(props.items[8], priority_path);
+            try {
+                entry.placement_priority.canonical = value_codec::canonical_platform_decimal(priority);
+            } catch (const std::invalid_argument& error) {
+                fail("OOF1115", priority_path, "decimal PlacementPriority", priority, error.what());
+            }
             const auto& action_record = actions.at(guid);
             const auto& action = *action_record.value;
             const auto& action_path = action_record.path;
@@ -7615,6 +7622,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                         std::to_string(command_control_kind), "Command control kind is unsupported");
             }
             const auto expected_properties = menu_entry_properties(entry, item_owner, id);
+            normalized.items[8] = expected_properties.items[8];
             report_unrepresented_fields(normalized, expected_properties, path, "MenuAction",
                 id, warnings, reconstruction_complete);
             const auto mask = action_record.mask;
@@ -7696,21 +7704,23 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             current_names.pop_back();
         }
         if (automatic_position >= 0 && static_cast<std::size_t>(automatic_position) < count &&
-            first_named.at(entries[automatic_position].name).second != static_cast<std::size_t>(automatic_position))
-            fail("OOF1122", std::string(path), "first matching named button", entries[automatic_position].name,
-                "Automatic placement targets a later same-name button");
+            first_named.at(entries[automatic_position].name).second != static_cast<std::size_t>(automatic_position)) {
+            collection_state.placement.reset();
+            placement_representable = false;
+        }
         submenu_refs[0] = raw(std::to_string(submenu_count));
         require_exact(footer.items.back(), list(std::move(submenu_refs)), path, "Menu submenu references are inconsistent");
         std::unordered_set<std::string> included;
         const auto member_count = integer_atom<std::size_t>(footer.items[1], path);
         for (std::size_t index = 0; index < member_count; ++index) {
+            const auto member_path = child_path(footer_path, 2 + 2 * index);
             const auto member = menu_group_key(uuid_atom(footer.items[2 + 2 * index], path).canonical,
                 integer_atom<std::uint64_t>(footer.items[3 + 2 * index], path));
             const auto found = names_by_identity.find(member);
-            if (found == names_by_identity.end() || !included.insert(found->second).second ||
-                (duplicate_names.contains(found->second) && first_identity_by_name.at(found->second) != member))
-                fail("OOF1123", std::string(path), "unique named sibling buttons", {},
-                    "Automatic membership cannot resolve to a named sibling button");
+            if (found == names_by_identity.end() ||
+                (duplicate_names.contains(found->second) && first_identity_by_name.at(found->second) != member) ||
+                !included.insert(found->second).second)
+                warn_incomplete_profile(warnings, reconstruction_complete, group_id, member_path, "AutomaticButtonsMembership");
         }
         // Нулевой счетчик уже задает членство. В XML нужны только дополнительные
         // включения ручных кнопок, в порядке именованной коллекции.
@@ -7723,9 +7733,11 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             const auto derived_position = first_automatic == entries.end() ? -1 :
                 static_cast<std::int32_t>(std::distance(entries.begin(), first_automatic));
             if (automatic_position != derived_position)
-                warn_incomplete_profile(warnings, reconstruction_complete, group_id, path, "AutomaticButtonsPlacement");
-            else collection_state.placement.reset();
+                placement_representable = false;
+            collection_state.placement.reset();
         }
+        if (!placement_representable)
+            warn_incomplete_profile(warnings, reconstruction_complete, group_id, placement_path, "AutomaticButtonsPlacement");
         return entries;
     };
     const auto asset_root = "Items/" + std::string(control_name);

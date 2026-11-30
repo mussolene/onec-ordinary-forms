@@ -702,6 +702,7 @@ struct CommandBarButton {
     std::optional<ObjectId> command_source;
     std::optional<SubmenuGeneration> generation;
     std::uint64_t automatic_insertion_locks = 1;
+    DecimalValue placement_priority{"100"};
     bool default_button = false;
     ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_2_ordinary_app;
     std::optional<ClientInterfaceTheme> client_interface_theme;

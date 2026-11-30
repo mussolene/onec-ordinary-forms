@@ -4028,7 +4028,9 @@ private:
                 if (kind == "FromSource") item.command_control_kind = model::CommandControlKind::from_source;
                 else if (kind == "Button") item.command_control_kind = model::CommandControlKind::button;
                 else fail("OOF2003", child, std::string(owner), name, "FromSource or Button", kind, "Unknown command control kind");
-            } else if (name == "Shortcut") item.shortcut = parse_shortcut(child);
+            } else if (name == "PlacementPriority")
+                item.placement_priority.canonical = canonical_decimal(node_text(child), child, name, owner);
+            else if (name == "Shortcut") item.shortcut = parse_shortcut(child);
             else if (name == "Picture") {
                 if (child->properties == nullptr && element_children(child).empty() && node_text(child).empty())
                     item.clear_picture = true;
@@ -4130,10 +4132,10 @@ private:
         if (item.type == model::CommandBarButtonKind::separator &&
             std::any_of(seen.begin(), seen.end(), [](const auto& field) {
                 return field != "ClientInterfaceVariant" && field != "ClientInterfaceTheme" &&
-                    field != "CommandControlKind" && field != "AutomaticInsertionLocks" &&
+                    field != "CommandControlKind" && field != "AutomaticInsertionLocks" && field != "PlacementPriority" &&
                     field != "Text" && field != "Explanation" && field != "ToolTip";
             }))
-            fail("OOF2003", node, std::string(owner), "fields", "separator text or command interface settings", "unsupported field",
+            fail("OOF2003", node, std::string(owner), "fields", "supported separator properties", "unsupported field",
                 "Separator contains an unsupported field");
         return item;
     }
@@ -5839,6 +5841,8 @@ private:
                 writer_.text("CommandControlKind", "Button");
             else if (item.command_control_kind != model::CommandControlKind::from_source)
                 throw std::invalid_argument("Unknown CommandBarButton CommandControlKind");
+            if (item.placement_priority.canonical != "100")
+                writer_.text("PlacementPriority", item.placement_priority.canonical);
             if (item.shortcut != model::ShortcutValue{}) {
                 writer_.open("Shortcut", {{"Alt", item.shortcut.alt ? "true" : "false"},
                     {"Ctrl", item.shortcut.ctrl ? "true" : "false"}, {"Shift", item.shortcut.shift ? "true" : "false"}});
