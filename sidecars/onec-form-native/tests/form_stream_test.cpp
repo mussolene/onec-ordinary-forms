@@ -9019,6 +9019,7 @@ void test_all_standard_button_pictures_round_trip_without_assets() {
     }
     for (const unsigned version : {3U, 4U, 5U, 6U, 7U, 8U, 9U}) {
         auto legacy = common_stream.value();
+        auto expected = common_stream.value();
         for (auto& record : legacy.items[1].items[2].items[2].items) {
             if (!record.is_list || record.items.size() != 6 || record.items[0].atom !=
                 model::metamodel::descriptor_for(model::ControlKind::picture_decoration).guid) continue;
@@ -9026,11 +9027,19 @@ void test_all_standard_button_pictures_round_trip_without_assets() {
             style.items.resize(version == 3 ? 3 : version + 1);
             style.items[0] = list_stream::ListValue::raw_atom(std::to_string(version));
         }
+        for (auto& record : expected.items[1].items[2].items[2].items) {
+            if (!record.is_list || record.items.size() != 6 || record.items[0].atom !=
+                model::metamodel::descriptor_for(model::ControlKind::picture_decoration).guid) continue;
+            auto& style = record.items[2].items[1].items[4];
+            for (const auto slot : {6U, 9U, 10U}) {
+                if (version < slot) style.items[slot] = list_stream::ListValue::raw_atom("0");
+            }
+        }
         const auto result = form_stream::decode_document(legacy, "CommonPictures");
         expect(result.ok() && result.value().reconstruction_complete(), "known PictureDecoration style generations must decode completely");
         const auto rebuilt = form_stream::encode_document(result.value());
-        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(common_stream.value()),
-            "legacy picture styles must use current owner defaults without losing resource references");
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(expected),
+            "legacy picture styles must preserve resource references and use the platform defaults for absent settings");
     }
     for (const std::string& invalid : std::vector<std::string>{
         "<Picture commonPicture=\"00000000-0000-0000-0000-000000000000\"/>",
@@ -9419,17 +9428,42 @@ void test_decoration_property_and_picture_generations() {
     const auto current_pictures = form_stream::encode_document(pictures);
     expect(current_pictures.ok(), "twelve varied PictureDecoration controls must encode");
     const auto picture_guid = model::metamodel::descriptor_for(model::ControlKind::picture_decoration).guid;
-    for (const auto mode : {"0", "1"}) {
+    for (const auto& [mode, member] : {std::pair{"0", "Version8_0"}, std::pair{"1", "Version8_2"}}) {
         auto changed = current_pictures.value();
         find_record_with_guid(changed, picture_guid)->items[2].items[1].items[4].items[6] =
             list_stream::ListValue::raw_atom(mode);
-        const auto partial = form_stream::decode_document(changed, "PictureGenerations");
-        expect(partial.ok() && !partial.value().reconstruction_complete(),
-            "PictureDecoration retains its own picture mode in Designer and must remain incomplete when it is unrepresented");
+        const auto decoded = form_stream::decode_document(changed, "PictureGenerations");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(),
+            "PictureDecoration must preserve its client interface variant");
+        auto named = source::serialize_form_xml(decoded.value());
+        expect(named.ok(), "PictureDecoration interface variant must serialize");
+        const auto field = std::string(R"(<ClientInterfaceVariant type="ClientInterfaceVariant" member=")") + member + "\"/>";
+        const auto position = named.value().find(field);
+        expect(position != std::string::npos, "PictureDecoration interface variant must use a named XML value");
+        named.value().insert(position + field.size(),
+            R"(<ClientInterfaceTheme type="ClientInterfaceTheme" member="Dark"/>)"
+            R"(<ClientInterfaceScale type="ClientInterfaceScale" member="Compact"/>)");
+        const auto edited = source::parse_form_xml(named.value());
+        expect(edited.ok(), "PictureDecoration interface theme and scale must be editable in XML");
+        const auto rebuilt = form_stream::encode_document(edited.value());
+        expect(rebuilt.ok(), "PictureDecoration must rebuild after editing the interface theme and scale");
+        auto& style = find_record_with_guid(changed, picture_guid)->items[2].items[1].items[4];
+        style.items[9] = list_stream::ListValue::raw_atom("2");
+        style.items[10] = list_stream::ListValue::raw_atom("1");
+        expect(list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(changed),
+            "Editing PictureDecoration interface theme and scale must preserve the rest of the form");
     }
     for (const bool old_properties : {false, true}) {
         for (unsigned version = 3; version <= 10; ++version) {
             auto stream = current_pictures.value();
+            auto expected = current_pictures.value();
+            for (auto& record : expected.items[1].items[2].items[2].items) {
+                if (!record.is_list || record.items.size() != 6 || record.items[0].atom != picture_guid) continue;
+                auto& style = record.items[2].items[1].items[4];
+                for (const auto slot : {6U, 9U, 10U}) {
+                    if (version < slot) style.items[slot] = list_stream::ListValue::raw_atom("0");
+                }
+            }
             unsigned changed = 0;
             for (auto& record : stream.items[1].items[2].items[2].items) {
                 if (!record.is_list || record.items.size() != 6 || record.items[0].atom != picture_guid) continue;
@@ -9446,8 +9480,8 @@ void test_decoration_property_and_picture_generations() {
             const auto xml = source::serialize_form_xml(decoded.value());
             const auto parsed = xml ? source::parse_form_xml(xml.value()) : source::parse_form_xml("");
             const auto rebuilt = parsed ? form_stream::encode_document(parsed.value()) : form_stream::encode_document(pictures);
-            expect(parsed.ok() && rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(current_pictures.value()),
-                "independent PictureDecoration property and picture layouts must rebuild the current stream from named XML");
+            expect(parsed.ok() && rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(expected),
+                "independent PictureDecoration layouts must rebuild with Designer defaults for absent interface properties");
             for (unsigned corruption = 0; corruption < 5; ++corruption) {
                 auto malformed = stream;
                 auto& properties = find_record_with_guid(malformed, picture_guid)->items[2].items[1];

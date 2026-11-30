@@ -3344,11 +3344,11 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 458,
+        coverage.control_property_occurrences == 461,
         "executable metamodel must include the verified Designer properties");
     expect(
-        coverage.unique_control_property_names == 215,
-        "CommandBar PictureColor must count among unique concrete control properties");
+        coverage.unique_control_property_names == 218,
+        "PictureDecoration interface settings must count among unique concrete control properties");
     for (const auto name : {"TextColor", "FieldBackColor", "FieldTextColor", "PictureColor"}) {
         const auto* field = find_property(ControlKind::command_bar, name);
         expect(field && field->designer_only && field->value_codec == ValueCodec::color &&

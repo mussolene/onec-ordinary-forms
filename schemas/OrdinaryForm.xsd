@@ -2814,6 +2814,9 @@
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceVariant" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="PictureDecorationEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

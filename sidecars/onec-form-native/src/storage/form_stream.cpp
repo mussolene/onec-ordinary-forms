@@ -2261,6 +2261,13 @@ struct PictureDecorationInfoValues {
     model::ShortcutValue shortcut{};
 };
 
+// PictureStyle saves the client interface used to select and scale picture variants.
+constexpr std::array picture_interface_fields{
+    std::pair{6U, std::string_view{"ClientInterfaceVariant"}},
+    std::pair{9U, std::string_view{"ClientInterfaceTheme"}},
+    std::pair{10U, std::string_view{"ClientInterfaceScale"}},
+};
+
 LV canonical_picture_properties(bool enabled, model::PropertyValue tool_tip = std::string{},
     const model::FontValue* font = nullptr, const model::ColorValue* border_color = nullptr,
     bool transparent = false, PictureDecorationInfoValues picture_info = {}) {
@@ -8831,6 +8838,9 @@ DecodedControl decode_picture_decoration(
     require_arity(old_style, style_layout->arity, style_path);
     if (style_version != styles.back().version) {
         auto current_style = canonical_picture_properties(true).items[4];
+        for (const auto& [slot, property_name] : picture_interface_fields) {
+            current_style.items[slot] = raw("0");
+        }
         std::copy(old_style.items.begin() + 1, old_style.items.end(), current_style.items.begin() + 1);
         for (const auto slot : {2U, 3U, 4U})
             if (is_empty_picture_descriptor(current_style.items[slot])) current_style.items[slot] = canonical_button_picture();
@@ -8885,9 +8895,6 @@ DecodedControl decode_picture_decoration(
     normalize_named_control_border(normalized_base, model::ControlKind::picture_decoration, base_path);
     normalized_properties.items[0] = std::move(normalized_base);
     normalized_properties.items[4].items[2] = canonical_button_picture();
-    report_unrepresented_fields(normalized_properties,
-        canonical_picture_properties(enabled, tool_tip, nullptr, nullptr, false, picture_info),
-        properties_path, "PictureDecoration", raw_id, warnings, reconstruction_complete);
     auto named_events = decode_control_event_collection(
         info.items[2], child_path(info_path, 2), model::ControlKind::picture_decoration);
 
@@ -8917,6 +8924,23 @@ DecodedControl decode_picture_decoration(
     };
     decode_control_metadata(metadata, metadata_path, control);
     apply_common_control_base(control.properties(), common);
+    const auto expected = canonical_picture_properties(enabled, tool_tip, nullptr, nullptr, false, picture_info);
+    for (const auto& [slot, property_name] : picture_interface_fields) {
+        const auto& field = picture_slot.items[slot];
+        const auto& default_field = expected.items[4].items[slot];
+        if (same_list_value(field, default_field) || field.is_list || field.atom_kind != LV::AtomKind::raw) continue;
+        const auto& property = *model::metamodel::find_property(control, property_name);
+        const auto members = property.enumeration_members;
+        std::size_t index = 0;
+        const char* end = field.atom.data() + field.atom.size();
+        const auto parsed = std::from_chars(field.atom.data(), end, index);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || index >= members.size()) continue;
+        control.properties().set_explicit(property.id,
+            model::EnumerationValue{std::string(property.enumeration_type), std::string(members[index])});
+        normalized_properties.items[4].items[slot] = default_field;
+    }
+    report_unrepresented_fields(normalized_properties, expected, properties_path,
+        "PictureDecoration", raw_id, warnings, reconstruction_complete);
     if (picture_info.hyperlink) control.properties().set_explicit(
         model::PropertyId::from_name("Hyperlink"), true);
     if (!picture_info.use_context_menu) control.properties().set_explicit(
@@ -14962,7 +14986,8 @@ LV encode_picture_decoration(
     }
     require_allowed_properties(control.properties(), {"Enabled", "ToolTip", "Picture", "TextColor", "BackColor", "Border", "Shortcut",
         "Font", "BorderColor", "Transparent", "Hyperlink", "UseContextMenu", "Zoomable", "EnableStartDrag",
-        "EnableDrag", "NonselectedPictureText", "PictureSize"}, "$/PictureDecoration");
+        "EnableDrag", "NonselectedPictureText", "PictureSize", "ClientInterfaceVariant", "ClientInterfaceTheme",
+        "ClientInterfaceScale"}, "$/PictureDecoration");
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/PictureDecoration");
     const auto font = explicit_control_font(control.properties(), "$/PictureDecoration/Font");
@@ -14989,6 +15014,19 @@ LV encode_picture_decoration(
     encode_named_control_border(picture_properties.items[0], model::ControlKind::picture_decoration,
         control.properties(), "$/PictureDecoration");
     picture_properties.items[4].items[2] = encode_named_control_picture(document, control, "Picture", "$/PictureDecoration/Picture");
+    for (const auto& [slot, property_name] : picture_interface_fields) {
+        const auto& property = *model::metamodel::find_property(control, property_name);
+        const auto* entry = control.properties().find(property.id);
+        if (entry == nullptr) continue;
+        const auto* enumeration = std::get_if<model::EnumerationValue>(&entry->value);
+        const auto members = property.enumeration_members;
+        const auto member = enumeration ? std::ranges::find(members, enumeration->member) : members.end();
+        if (member == members.end() || enumeration->type_name != property.enumeration_type) {
+            fail("OOF1122", "$/PictureDecoration/" + std::string(property_name),
+                std::string(property.enumeration_type), "invalid enumeration", "Picture interface property is unsupported");
+        }
+        picture_properties.items[4].items[slot] = raw(std::to_string(member - members.begin()));
+    }
     auto picture_events = encode_control_event_collection(document, control, "$/PictureDecoration/Events");
     return list({
         raw(std::string(descriptor.guid)),

@@ -1445,6 +1445,29 @@ void apply_proven_storage_overrides(
     classify_property(picture_decoration, "PictureSize", StorageCodec::control_info,
         DefaultKind::enumeration, "RealSize");
     std::ranges::find(picture_decoration, "PictureSize", &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
+    static constexpr std::string_view interface_variants[]{"Version8_0", "Version8_2", "Version8_2_OrdinaryApp"};
+    static constexpr std::string_view interface_themes[]{"Unspecified", "Light", "Dark"};
+    static constexpr std::string_view interface_scales[]{"Unspecified", "Compact", "Normal"};
+    for (const auto& [name, russian_name, members, default_value] : std::array{
+             std::tuple{"ClientInterfaceVariant", u8"ВариантИнтерфейсаКлиентскогоПриложения",
+                std::span{interface_variants}, "ClientInterfaceVariant.Version8_2_OrdinaryApp"},
+             std::tuple{"ClientInterfaceTheme", u8"ТемаИнтерфейсаКлиентскогоПриложения",
+                std::span{interface_themes}, "ClientInterfaceTheme.Light"},
+             std::tuple{"ClientInterfaceScale", u8"МасштабИнтерфейсаКлиентскогоПриложения",
+                std::span{interface_scales}, "ClientInterfaceScale.Normal"}}) {
+        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::picture_decoration,
+            std::ranges::max_element(picture_decoration, {}, &PropertyDescriptor::order)->order + 1,
+            name, name, russian_name, russian_name, ValueKind::enumeration, ValueCodec::enumeration,
+            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::picture_record, {DefaultKind::enumeration, default_value}};
+        property.designer_only = true;
+        property.enumeration_type = name;
+        property.enumeration_members = members;
+        property.storage_record = StorageRecordFamily::picture_style;
+        property.storage_generations = control_picture_style_layouts;
+        picture_decoration.push_back(property);
+    }
 
     auto& splitter = properties[static_cast<std::size_t>(ControlKind::splitter)];
     classify_property(splitter, "Orientation", StorageCodec::control_info, DefaultKind::enumeration, "Auto");
