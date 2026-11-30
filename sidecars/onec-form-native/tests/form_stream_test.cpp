@@ -18279,6 +18279,69 @@ void test_input_field_tooltip_and_format_round_trip() {
     }
 }
 
+void test_input_field_activation_rebuilds_interface_state() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="InputActivation" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Value"><TypeDomain>
+          <Entry term="string" length="50"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems><InputField id="3" name="Editor">
+          <DataPath attributeId="2"/><Position/><ToolTip>Read this first</ToolTip>
+        </InputField></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), "the linked InputField fixture must parse");
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), "the linked InputField fixture must encode");
+    const auto expected = source::serialize_form_xml(parsed.value());
+    expect(expected.ok(), "the linked InputField fixture must serialize");
+    for (const bool legacy : {false, true}) {
+        auto stream = encoded.value();
+        auto& payload = stream.items[1].items[2].items[2].items[1].items[2].items[2].items[0];
+        auto& base = payload.items[0];
+        base.items[16].atom = "1";
+        base.items[17].atom = "0";
+        payload.items[43].atom = "1";
+        if (legacy) {
+            base.items[0].atom = "16";
+            base.items.resize(18);
+            payload.items[1].atom = "30";
+            payload.items.resize(44);
+        }
+        const auto activated = form_stream::decode_document(stream, "InputActivation");
+        expect(activated && activated.value().reconstruction_complete(),
+            "the interface state rebuilt by FldEdit activation must not affect completeness");
+        expect(source::serialize_form_xml(activated.value()).value() == expected.value(),
+            "the named data path and properties must survive activation");
+        const auto rebuilt = form_stream::encode_document(activated.value());
+        expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+            "rebuilding the object must initialize the same editor interface state");
+
+        payload.items[43].atom = "2";
+        const auto conflicting = form_stream::decode_document(stream, "InputActivation");
+        expect(conflicting && !conflicting.value().reconstruction_complete(),
+            "an inconsistent editor state must remain diagnosed");
+        payload.items[43].atom = "1";
+        payload.items[2].atom = "1";
+        payload.items[3].atom = "2";
+        const auto bars = form_stream::decode_document(stream, "InputActivation");
+        expect(bars && bars.value().reconstruction_complete(), "both scrollbar modes must be represented");
+        const auto xml = source::serialize_form_xml(bars.value());
+        expect(xml.ok(), "the named scrollbars must serialize");
+        const auto restored = source::parse_form_xml(xml.value());
+        expect(restored.ok(), "the named scrollbars must parse");
+        const auto storage = form_stream::encode_document(restored.value());
+        expect(storage.ok(), "the named scrollbars must encode");
+        const auto& stored = storage.value().items[1].items[2].items[2].items[1].items[2].items[2].items[0];
+        expect(stored.items[2].atom == "1" && stored.items[3].atom == "2",
+            "horizontal and vertical modes must remain independent across XML and storage");
+
+        payload.items[3].atom = "4";
+        const auto preserved = form_stream::decode_document(stream, "InputActivation");
+        expect(preserved && !preserved.value().reconstruction_complete(),
+            "an unknown scrollbar mode must remain diagnosed in the available model");
+    }
+}
+
 void test_input_field_alignment_and_choice_list_height_round_trip() {
     struct LayoutProperties {
         std::optional<std::string> horizontal;
@@ -30552,6 +30615,7 @@ int main() {
         test_input_field_shortcut_round_trip();
         test_input_field_text_edit_round_trip();
         test_input_field_tooltip_and_format_round_trip();
+        test_input_field_activation_rebuilds_interface_state();
         test_input_field_alignment_and_choice_list_height_round_trip();
         test_input_incomplete_choice_mode_round_trip();
         test_input_list_choice_mode_round_trip();

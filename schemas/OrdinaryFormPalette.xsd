@@ -614,6 +614,8 @@
               <Property name="TypeLinkItem" apiName="TypeLinkItem" russianName="ЭлементСвязиПоТипу" russianType="" valueCodec="integer32"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" valueCodec="color"/>
+              <Property name="HorizontalScrollBar" apiName="HorizontalScrollBar" russianName="ГоризонтальнаяПолосаПрокрутки" russianType="ИспользованиеПолосыПрокрутки" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="VerticalScrollBar" apiName="VerticalScrollBar" russianName="ВертикальнаяПолосаПрокрутки" russianType="ИспользованиеПолосыПрокрутки" designerOnly="true" valueCodec="enumeration"/>
             </Properties>
             <Events>
               <Event name="AutoCompleteText" apiName="AutoCompleteText" russianName="АвтоПодборТекста"/>

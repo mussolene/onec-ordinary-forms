@@ -7,7 +7,7 @@
 
 namespace oof::model::detail {
 
-struct TableEnumSpec {
+struct ControlEnumSpec {
     std::string_view property;
     std::string_view type_name;
     std::span<const std::string_view> members;
@@ -17,7 +17,7 @@ struct TableEnumSpec {
     bool allows_undefined = false;
 };
 
-inline constexpr std::array<std::string_view, 3> table_scroll_bar_use{"DontUse", "UseAlways", "AutoUse"};
+inline constexpr std::array<std::string_view, 3> scroll_bar_use{"DontUse", "UseAlways", "AutoUse"};
 inline constexpr std::array<std::string_view, 4> table_row_input_mode{
     "EndOfList", "EndOfWindow", "AfterCurrentRow", "BeforeCurrentRow"};
 inline constexpr std::array<std::string_view, 2> table_selection_mode{"SingleLine", "MultiLine"};
@@ -26,9 +26,14 @@ inline constexpr std::array<std::string_view, 3> table_initial_list_view{"Beginn
 inline constexpr std::array<std::string_view, 3> table_initial_tree_view{"NoExpand", "ExpandTopLevel", "ExpandAllLevels"};
 inline constexpr std::array<std::string_view, 3> table_output{"Auto", "Enable", "Disable"};
 
-inline constexpr std::array<TableEnumSpec, 8> table_enum_specs{{
-    {"HorizontalScrollBar", "ScrollBarUse", table_scroll_bar_use, 9, 2, "ScrollBarUse.AutoUse"},
-    {"VerticalScrollBar", "ScrollBarUse", table_scroll_bar_use, 10, 2, "ScrollBarUse.AutoUse"},
+inline constexpr std::array<ControlEnumSpec, 2> input_field_scroll_bar_specs{{
+    {"HorizontalScrollBar", "ScrollBarUse", scroll_bar_use, 2, 0, "ScrollBarUse.DontUse"},
+    {"VerticalScrollBar", "ScrollBarUse", scroll_bar_use, 3, 0, "ScrollBarUse.DontUse"},
+}};
+
+inline constexpr std::array<ControlEnumSpec, 8> table_enum_specs{{
+    {"HorizontalScrollBar", "ScrollBarUse", scroll_bar_use, 9, 2, "ScrollBarUse.AutoUse"},
+    {"VerticalScrollBar", "ScrollBarUse", scroll_bar_use, 10, 2, "ScrollBarUse.AutoUse"},
     {"RowInputMode", "TableBoxRowInputMode", table_row_input_mode, 13, 0, "TableBoxRowInputMode.EndOfList"},
     {"RowSelectionMode", "TableBoxRowSelectionMode", table_row_selection_mode, 14, 0, "TableBoxRowSelectionMode.Cell"},
     {"SelectionMode", "TableBoxSelectionMode", table_selection_mode, 15, 0, "TableBoxSelectionMode.SingleLine"},

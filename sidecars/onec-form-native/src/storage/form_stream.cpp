@@ -1862,6 +1862,7 @@ constexpr std::array common_base_state_layouts{
     StateLayout{1},
     StateLayout{2},
 };
+constexpr std::array common_base_state_slots{16U, 17U, 18U, 19U};
 
 struct CommonControlBaseReadContext {
     Diagnostics& diagnostics;
@@ -1885,7 +1886,7 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
         fail("OOF1106", child_path(path, 0), "supported common-base version 10, 13, 15, 16, or 19", version,
             "Common-base version is unsupported");
     require_arity(base, layout->arity, path);
-    constexpr std::array state_slots{16U, 17U, 18U, 19U};
+    const auto& state_slots = common_base_state_slots;
     if (current_version) {
         normalize_common_base_value_encodings(base, path);
         if (read_context.state_policy == CommonControlBaseStatePolicy::preserve ||
@@ -3031,11 +3032,48 @@ InputFieldFlagValues decode_input_field_flags(
 
 enum class InputFieldOwner { form, table_column, spreadsheet_cell };
 
+void read_control_enumeration(const LV& record, const model::detail::ControlEnumSpec& spec,
+    model::PropertySet& properties, std::string_view path, std::string_view owner,
+    bool allow_unrepresented = false) {
+    const auto slot_path = child_path(path, spec.slot);
+    const auto ordinal = integer_atom<std::int64_t>(record.items.at(spec.slot), slot_path);
+    const auto property = model::PropertyId::from_name(spec.property);
+    if (spec.allows_undefined && (ordinal == -1 || ordinal == std::numeric_limits<std::uint32_t>::max())) {
+        properties.set_explicit(property, model::UndefinedValue{});
+    } else if (ordinal < 0 || static_cast<std::uint64_t>(ordinal) >= spec.members.size()) {
+        if (allow_unrepresented) return;
+        fail("OOF1115", slot_path, "known " + std::string(owner) + " enumeration ordinal", std::to_string(ordinal),
+            std::string(owner) + " enumeration ordinal is unsupported");
+    } else if (ordinal != spec.default_ordinal) {
+        properties.set_explicit(property, model::EnumerationValue{std::string(spec.type_name),
+            std::string(spec.members[static_cast<std::size_t>(ordinal)])});
+    }
+}
+
+LV write_control_enumeration(const model::PropertySet& properties, const model::detail::ControlEnumSpec& spec,
+    std::string_view owner) {
+    const auto* entry = properties.find(model::PropertyId::from_name(spec.property));
+    if (!entry) return raw(std::to_string(spec.default_ordinal));
+    if (spec.allows_undefined && std::holds_alternative<model::UndefinedValue>(entry->value))
+        return raw(std::to_string(std::numeric_limits<std::uint32_t>::max()));
+    const auto path = "$/" + std::string(owner) + "/" + std::string(spec.property);
+    const auto* value = std::get_if<model::EnumerationValue>(&entry->value);
+    if (!value || value->type_name != spec.type_name)
+        fail("OOF1122", path, std::string(spec.type_name), "different value type",
+            std::string(owner) + " enumeration has the wrong type");
+    const auto member = std::ranges::find(spec.members, value->member);
+    if (member == spec.members.end())
+        fail("OOF1122", path, "known " + std::string(owner) + " enumeration member", value->member,
+            std::string(owner) + " enumeration member is unsupported");
+    return raw(std::to_string(std::distance(spec.members.begin(), member)));
+}
+
 constexpr std::size_t input_field_length_slot = 14;
 constexpr std::size_t input_field_precision_slot = 15;
 constexpr std::size_t input_field_sign_slot = 16;
 constexpr std::size_t input_field_mode_slot = 22;
 constexpr std::size_t input_field_date_parts_slot = 30;
+constexpr std::size_t input_field_interface_state_slot = 43;
 
 void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatternValue& type,
     InputFieldOwner owner, bool has_mask) {
@@ -3081,6 +3119,22 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
     const auto payload_path = child_path(child_path(path, 2), 0);
     static_cast<void>(bool_atom(payload.items[12], child_path(payload_path, 12)));
     payload.items[12] = canonical.items[12];
+    if (owner == InputFieldOwner::form) {
+        auto& base = payload.items[0];
+        const auto& default_base = canonical.items[0];
+        const auto [first, second, third, fourth] = common_base_state_slots;
+        auto& editor_state = payload.items[input_field_interface_state_slot];
+        // FldEdit rebuilds this interface state when it activates the editors.
+        // Before activation, Save mirrors the first common-state member in the editor record.
+        if (same_list_value(editor_state, base.items[first]) &&
+            (same_list_value(base.items[first], raw("1")) || same_list_value(base.items[first], default_base.items[first])) &&
+            (same_list_value(base.items[second], raw("0")) || same_list_value(base.items[second], default_base.items[second])) &&
+            ((same_list_value(base.items[third], raw("0")) && same_list_value(base.items[fourth], raw("0"))) ||
+                (same_list_value(base.items[third], default_base.items[third]) && same_list_value(base.items[fourth], default_base.items[fourth])))) {
+            for (const auto slot : common_base_state_slots) base.items[slot] = default_base.items[slot];
+            editor_state = canonical.items[input_field_interface_state_slot];
+        }
+    }
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         const auto term = entry.term;
@@ -14243,6 +14297,9 @@ DecodedControl decode_input_field(
     const std::string format = decoded_single_language_text(
         payload.items[34], child_path(payload_path, 34));
     const auto layout_values = decode_input_field_layout(payload, payload_path);
+    model::PropertySet scroll_bars;
+    for (const auto& spec : model::detail::input_field_scroll_bar_specs)
+        read_control_enumeration(payload, spec, scroll_bars, payload_path, "InputField", true);
     const auto type_link_index = integer_atom<std::int32_t>(info.items[7], child_path(info_path, 7));
     if (type_link_index < 0 || type_link_index == std::numeric_limits<std::int32_t>::max())
         fail("OOF1114", child_path(info_path, 7), "zero-based TypeLinkItem in 0..2147483646", {},
@@ -14339,9 +14396,11 @@ DecodedControl decode_input_field(
         child_path(child_path(child_path(info_path, 2), 0), 0));
     normalize_named_control_border(normalized_info.items[2].items[0].items[0], model::ControlKind::input_field,
         child_path(child_path(child_path(info_path, 2), 0), 0));
-    const auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
+    auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
         input_extension, catalog_settings);
+    for (const auto& spec : model::detail::input_field_scroll_bar_specs)
+        expected_info.items[2].items[0].items[spec.slot] = write_control_enumeration(scroll_bars, spec, "InputField");
     auto& normalized_payload = normalized_info.items[2].items[0];
     const auto& expected_payload = expected_info.items[2].items[0];
     // Both localized properties have already been decoded with canonical line endings.
@@ -14393,6 +14452,9 @@ DecodedControl decode_input_field(
     if (!format.empty()) control.properties().set_explicit(model::PropertyId::from_name("Format"), format);
     if (!mask.empty()) control.properties().set_explicit(model::PropertyId::from_name("Mask"), mask);
     apply_input_field_layout(control.properties(), layout_values);
+    scroll_bars.for_each_explicit([&](const model::PropertyEntry& entry) {
+        control.properties().set_explicit(entry.id, entry.value);
+    });
     for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
         if (input_field_flags[index] != input_field_flag_mappings[index].default_value) {
             control.properties().set_explicit(
@@ -14965,18 +15027,7 @@ DecodedControl decode_table(
     }
     normalized_table_properties.items.at(1) = raw(std::to_string(normalized_flags));
     for (const auto& spec : model::detail::table_enum_specs) {
-        const auto slot_path = child_path(table_properties_path, spec.slot);
-        const auto code = integer_atom<std::int64_t>(properties.items.at(spec.slot), slot_path);
-        const auto property = model::PropertyId::from_name(spec.property);
-        if (spec.allows_undefined && (code == -1 || code == std::numeric_limits<std::uint32_t>::max())) {
-            control.properties().set_explicit(property, model::UndefinedValue{});
-        } else if (code < 0 || static_cast<std::uint64_t>(code) >= spec.members.size()) {
-            fail("OOF1115", slot_path, "known Table enumeration ordinal", std::to_string(code),
-                "Table enumeration ordinal is unsupported");
-        } else if (code != spec.default_ordinal) {
-            control.properties().set_explicit(property,
-                model::EnumerationValue{std::string(spec.type_name), std::string(spec.members[static_cast<std::size_t>(code)])});
-        }
+        read_control_enumeration(properties, spec, control.properties(), table_properties_path, "Table");
         normalized_table_properties.items.at(spec.slot) = raw(std::to_string(spec.default_ordinal));
     }
     for (const auto& [name, slot] : table_fixed_column_slots) {
@@ -16121,7 +16172,7 @@ LV encode_input_field(
         "Enabled", "ReadOnly", "ToolTip", "Format", "Wrap", "ChooseType", "MarkNegatives", "ChoiceButton", "OpenButton",
         "ClearButton", "SpinButton", "ChoiceListButton", "ListChoiceMode", "Transparent", "MultiLine",
         "ExtendedEdit", "PasswordMode", "AutoChoiceIncomplete", "AutoMarkIncomplete", "Border", "Picture", "ChoiceButtonPicture",
-        "HorizontalAlign", "VerticalAlign", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "QuickChoice", "ChoiceFoldersAndItems"}, "$/InputField");
+        "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "QuickChoice", "ChoiceFoldersAndItems"}, "$/InputField");
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
     if (control.data_path && !attribute) {
         fail("OOF1123", "$/InputField/DataPath", "existing linked Attribute", std::to_string(control.data_path->attribute().id().value()), "InputField DataPath does not resolve");
@@ -16178,6 +16229,8 @@ LV encode_input_field(
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::input_field);
     auto input_info = canonical_input_field_info(*effective_type, enabled, read_only, input_field_flags,
         text_values, layout_values, &font, &border_color, shortcut, input_extension, catalog_settings);
+    for (const auto& spec : model::detail::input_field_scroll_bar_specs)
+        input_info.items[2].items[0].items[spec.slot] = write_control_enumeration(control.properties(), spec, "InputField");
     const auto type_link_item = explicit_integer(control.properties(), "TypeLinkItem", 1, "$/InputField/TypeLinkItem");
     if (type_link_item < 1 || type_link_item > std::numeric_limits<std::int32_t>::max())
         fail("OOF1122", "$/InputField/TypeLinkItem", "positive int32 item number", {},
@@ -16321,26 +16374,8 @@ LV encode_table(
         const bool value = explicit_bool(control.properties(), spec.name, spec.default_value);
         table_properties.items.at(spec.slot) = raw(std::to_string(value ? spec.true_code : spec.false_code));
     }
-    for (const auto& spec : model::detail::table_enum_specs) {
-        auto ordinal = spec.default_ordinal;
-        if (const auto* entry = control.properties().find(model::PropertyId::from_name(spec.property))) {
-            if (spec.allows_undefined && std::holds_alternative<model::UndefinedValue>(entry->value)) {
-                table_properties.items.at(spec.slot) = raw(std::to_string(std::numeric_limits<std::uint32_t>::max()));
-                continue;
-            }
-            const auto property_path = std::string("$/Table/") + std::string(spec.property);
-            const auto* value = std::get_if<model::EnumerationValue>(&entry->value);
-            if (!value || value->type_name != spec.type_name)
-                fail("OOF1122", property_path, std::string(spec.type_name), "different value type",
-                    "Table enumeration has the wrong type");
-            const auto member = std::ranges::find(spec.members, value->member);
-            if (member == spec.members.end())
-                fail("OOF1122", property_path, "known Table enumeration member", value->member,
-                    "Table enumeration member is unsupported");
-            ordinal = static_cast<int>(std::distance(spec.members.begin(), member));
-        }
-        table_properties.items.at(spec.slot) = raw(std::to_string(ordinal));
-    }
+    for (const auto& spec : model::detail::table_enum_specs)
+        table_properties.items.at(spec.slot) = write_control_enumeration(control.properties(), spec, "Table");
     for (const auto& [name, slot] : table_fixed_column_slots) {
         const auto path = std::string("$/Table/") + std::string(name);
         const auto value = explicit_integer(control.properties(), name, 0, path);

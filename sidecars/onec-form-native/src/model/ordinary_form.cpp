@@ -394,7 +394,7 @@ bool property_value_matches(
                     }
                 }
                 if (descriptor.control_kind == ControlKind::table) {
-                    const auto spec = std::ranges::find(detail::table_enum_specs, descriptor.api_name, &detail::TableEnumSpec::property);
+                    const auto spec = std::ranges::find(detail::table_enum_specs, descriptor.api_name, &detail::ControlEnumSpec::property);
                     if (spec != detail::table_enum_specs.end()) {
                         return typed_value.type_name == spec->type_name &&
                             std::ranges::find(spec->members, typed_value.member) != spec->members.end();
@@ -562,7 +562,7 @@ bool property_api_enumeration_matches(
                 &detail::ChartEnumSpec::property) != detail::chart_enum_specs.end())) ||
         (descriptor.control_kind == ControlKind::pivot_chart && descriptor.api_name == "PivotChartType") ||
         (descriptor.control_kind == ControlKind::table &&
-            std::ranges::find(detail::table_enum_specs, descriptor.api_name, &detail::TableEnumSpec::property) != detail::table_enum_specs.end()) ||
+            std::ranges::find(detail::table_enum_specs, descriptor.api_name, &detail::ControlEnumSpec::property) != detail::table_enum_specs.end()) ||
         (descriptor.control_kind == ControlKind::spreadsheet_document_field && descriptor.api_name == "ShowSelection") ||
         (descriptor.control_kind == ControlKind::panel && descriptor.api_name == "ShowTabs") ||
         (descriptor.control_kind == ControlKind::input_field && descriptor.api_name == "IncompleteChoiceMode") ||

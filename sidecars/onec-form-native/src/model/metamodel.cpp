@@ -1881,6 +1881,18 @@ void apply_proven_storage_overrides(
                 property->default_value = {DefaultKind::none, {}};
         }
     }
+    auto scroll_bar_order = std::ranges::max(input_field, {}, &PropertyDescriptor::order).order + 1;
+    for (const auto& spec : detail::input_field_scroll_bar_specs) {
+        auto property = *std::ranges::find(table, spec.property, &PropertyDescriptor::api_name);
+        property.control_kind = ControlKind::input_field;
+        property.order = scroll_bar_order++;
+        property.api_access = ApiAccess::unknown;
+        property.default_value = {DefaultKind::enumeration, spec.default_qualified};
+        property.enumeration_type = spec.type_name;
+        property.enumeration_members = spec.members;
+        property.designer_only = true;
+        input_field.push_back(property);
+    }
 
     // Эти имена принадлежат расширениям полей формы и недоступны обычным контролам 8.5.1.1343.
     constexpr std::array unavailable_extension_properties{

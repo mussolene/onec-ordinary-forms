@@ -3344,7 +3344,7 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 466,
+        coverage.control_property_occurrences == 468,
         "executable metamodel must include the verified Designer properties");
     expect(
         coverage.unique_control_property_names == 222,
@@ -3385,8 +3385,14 @@ void test_help_metamodel() {
         "release coverage is blocked by 14 unclassified live value codecs");
 
     expect(
-        property_descriptors(ControlKind::input_field).size() == 47,
-        "InputField must include its documented surface and two native inherited window colors");
+        property_descriptors(ControlKind::input_field).size() == 49,
+        "InputField must include its documented surface, native window colors and scrollbar modes");
+    for (const auto& spec : detail::input_field_scroll_bar_specs) {
+        const auto* property = find_property(ControlKind::input_field, spec.property);
+        expect(property && property->enumeration_type == spec.type_name &&
+            property->default_value.canonical == spec.default_qualified && property->designer_only,
+            "each InputField scrollbar must expose its own persisted default without a runtime API member");
+    }
     for (const auto kind : {ControlKind::button, ControlKind::input_field})
         for (const auto name : {"BackColor", "TextColor"}) {
             const auto* field = find_property(kind, name);
