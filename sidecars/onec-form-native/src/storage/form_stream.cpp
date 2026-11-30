@@ -196,6 +196,11 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
         if (result) resolved = result.take_value();
         else if (strict_configuration || platform)
             throw DecodeFailure(result.diagnostics().front());
+    } else if (auto filter = MetadataContext::resolve_list_filter(root_type, keys,
+        document.form().extension == model::FormExtensionKind::catalog_list &&
+            document.form().main_attribute == path.attribute())) {
+        if (!*filter) throw DecodeFailure(filter->diagnostics().front());
+        resolved = filter->take_value();
     } else if (stored_leaf && !first_key) {
         const auto first_numeric = std::ranges::find_if(keys, [](const auto& key) {
             return std::holds_alternative<std::int64_t>(key);
@@ -261,6 +266,16 @@ std::vector<MetadataMemberKey> encode_binding_members(
     const model::OrdinaryFormDocument& document, const model::DataPath& path) {
     if (path.members.empty()) return {};
     const auto* attribute = document.find_attribute(path.attribute().id());
+    if (attribute) {
+        auto filter = MetadataContext::resolve_list_filter(attribute->type, path.members,
+            document.form().extension == model::FormExtensionKind::catalog_list &&
+                document.form().main_attribute == path.attribute(),
+            document.metadata_context().get());
+        if (filter) {
+            if (!*filter) throw DecodeFailure(filter->diagnostics().front());
+            return std::move(filter->value().keys);
+        }
+    }
     const auto* context = attribute ? platform_binding_context(attribute->type) : nullptr;
     auto standard_members = standard_binding_members(document.form(), path);
     const bool needs_named_keys = std::ranges::any_of(path.members, [](const auto& member) { return !member.uuid; });

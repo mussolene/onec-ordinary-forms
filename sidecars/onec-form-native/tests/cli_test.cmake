@@ -837,4 +837,36 @@ require_contains("${draft_identity_xml}" "<MetadataField uuid=\"22222222-2222-42
 require_contains("${draft_identity_xml}" "<MetadataField name=\"Period\"/>" "draft standard field name")
 require_file_equals("${draft_with_labels}/Restored/Module.bsl" "${module_text}" "index-free draft module")
 
+set(list_filter_case "${test_root}/list-filter")
+file(MAKE_DIRECTORY "${list_filter_case}/Form")
+file(WRITE "${list_filter_case}/Form.xml" [=[
+<Form id="1" name="Form" ordinaryFormVersion="2.1">
+  <MainAttribute attributeId="2"/>
+  <CatalogListFormExtension/>
+  <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+    <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+  </TypeDomain></Attribute></Attributes>
+  <ChildItems>
+    <CheckBox id="3" name="UseDescription"><DataPath attributeId="2">
+      <Member>Filter</Member><Member>Description</Member><Member>Use</Member>
+    </DataPath><Position/></CheckBox>
+    <CheckBox id="4" name="UseCustomField"><DataPath attributeId="2">
+      <Member>Filter</Member><Member name="CustomField" uuid="22222222-2222-4222-8222-222222222222"/><Member>Use</Member>
+    </DataPath><Position/></CheckBox>
+  </ChildItems>
+</Form>
+]=])
+file(WRITE "${list_filter_case}/Form/Module.bsl" "${module_text}")
+run_cli(0 "build list filters from named XML without metadata" build
+  "${list_filter_case}/Form.xml" "${list_filter_case}/Form.bin" --json)
+run_cli(0 "dump standard and configured list filters without metadata" dump
+  "${list_filter_case}/Form.bin" "${list_filter_case}/Restored.xml" --json)
+file(READ "${list_filter_case}/Restored.xml" list_filter_xml)
+require_contains("${list_filter_xml}" "<Member>Filter</Member>" "list filter segment")
+require_contains("${list_filter_xml}" "<Member>Description</Member>" "standard filter field")
+require_contains("${list_filter_xml}" "<Member uuid=\"22222222-2222-4222-8222-222222222222\"/>" "configured filter field")
+require_file_equals("${list_filter_case}/Restored/Module.bsl" "${module_text}" "index-free list filter module")
+run_cli(0 "rebuild list filters from index-free readback" build
+  "${list_filter_case}/Restored.xml" "${list_filter_case}/Restored.bin" --json)
+
 message(STATUS "CLI integration: PASS")

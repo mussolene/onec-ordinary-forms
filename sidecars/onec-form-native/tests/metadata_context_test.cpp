@@ -126,6 +126,39 @@ bool test_list_filter_paths() {
     const auto description = context.value().resolve_keys(root, standard);
     if (!expect(description.ok() && description.value().members == std::vector<std::string>{"Filter", "Description", "Value"},
             "native catalog Description filter key must resolve")) return false;
+    const std::array<oof::model::DataPathMember, 3> saved_members{
+        oof::model::DataPathMember{"Filter"}, {"", custom_field}, {"Use"}};
+    const auto portable = MetadataContext::resolve_list_filter(root, saved_members, false);
+    if (!expect(portable && *portable && portable->value().leaf_type &&
+            portable->value().leaf_type->entries.front().term == TypeDomainTerm::boolean,
+            "configured filter UUID and Use type must be available without metadata")) return false;
+    const auto reopened = MetadataContext::resolve_list_filter(root, portable->value().keys, false);
+    if (!expect(reopened && *reopened && reopened->value() == portable->value(),
+            "portable list filter names and keys must roundtrip")) return false;
+    const auto indexed = MetadataContext::resolve_list_filter(root, saved_members, false, &context.value());
+    if (!expect(indexed && *indexed && indexed->value().members[1] == "Custom" &&
+            indexed->value().keys == portable->value().keys,
+            "indexed list filter must resolve an explicit field UUID in its owner")) return false;
+    auto other_owner = saved_members;
+    other_owner[1].uuid = journal_field;
+    const auto foreign = MetadataContext::resolve_list_filter(root, other_owner, false, &context.value());
+    if (!expect(foreign && !*foreign, "indexed list filter must reject another owner's explicit field UUID")) return false;
+    const auto unscoped_standard = MetadataContext::resolve_list_filter(root, standard, false);
+    const auto scoped_standard = MetadataContext::resolve_list_filter(root, standard, true);
+    if (!expect(unscoped_standard && !*unscoped_standard && scoped_standard && *scoped_standard &&
+            scoped_standard->value() == description.value(),
+            "numeric filter fields require their confirmed catalog-list owner")) return false;
+    auto display_name_root = root;
+    display_name_root.entries.front().type_name = oof::model::QualifiedName{"CatalogList.Root"};
+    const std::array<oof::model::DataPathMember, 3> standard_members{
+        oof::model::DataPathMember{"Filter"}, {"Description"}, {"Use"}};
+    const auto unscoped_name = MetadataContext::resolve_list_filter(display_name_root, standard_members, false);
+    if (!expect(unscoped_name && !*unscoped_name,
+            "a display name alone cannot identify a standard field after binary readback")) return false;
+    auto incompatible_use = saved_members;
+    incompatible_use.back().type = TypeDomainPatternValue{{TypeDomainEntry{.term = TypeDomainTerm::string}}};
+    const auto wrong_use = MetadataContext::resolve_list_filter(root, incompatible_use, false);
+    if (!expect(wrong_use && !*wrong_use, "Use requires the platform Boolean type")) return false;
     const std::array<MetadataMemberKey, 3> journal{std::int64_t{-60001}, journal_field, std::int64_t{-3}};
     const auto column = context.value().resolve_keys(object_type(std::string(journal_id)), journal);
     return expect(column.ok() && column.value().members == std::vector<std::string>{"Filter", "Product", "Use"},

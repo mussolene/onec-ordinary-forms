@@ -1477,6 +1477,15 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
     if (path.members.empty()) return *source_type;
     if (std::ranges::any_of(path.members, [](const auto& member) { return member.uuid.has_value(); }) &&
         !has_concrete_member_root(*source_type)) return std::nullopt;
+    if (attribute) {
+        auto filter = MetadataContext::resolve_list_filter(*source_type, path.members,
+            form_.extension == FormExtensionKind::catalog_list && form_.main_attribute == attribute_ref,
+            metadata_context_.get());
+        if (filter) {
+            if (!*filter) return std::nullopt;
+            return filter->value().leaf_type ? filter->value().leaf_type : path.members.back().type;
+        }
+    }
     if (path.members.back().type) return path.members.back().type;
     std::vector<std::string> names;
     names.reserve(path.members.size());

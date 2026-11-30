@@ -22,19 +22,6 @@ constexpr std::array list_filter_properties{
     model::metamodel::TableSourceFieldDescriptor{"ComparisonType", -6},
 };
 
-const model::metamodel::TableSourceFieldDescriptor* find_catalog_filter_field(
-    std::string_view name, const MetadataMemberKey* key) {
-    using model::metamodel::TableSourceFieldDescriptor;
-    static constexpr TableSourceFieldDescriptor owner{"Owner", -5};
-    const auto matches = [&](const TableSourceFieldDescriptor& field) {
-        return key ? *key == MetadataMemberKey{field.storage_identity} : name == field.name;
-    };
-    const auto& fields = model::metamodel::catalog_list_fields;
-    const auto field = std::ranges::find_if(fields, matches);
-    if (field != fields.end()) return &*field;
-    return matches(owner) ? &owner : nullptr;
-}
-
 Diagnostic error(std::string path, std::string expected, std::string actual, std::string message) {
     return {"OOF3001", DiagnosticSeverity::error, {}, std::move(path), {},
         std::move(expected), std::move(actual), std::move(message)};
@@ -87,6 +74,66 @@ std::optional<model::UuidValue> singular_object_uuid(const model::TypeDomainPatt
 
 Result<MetadataPath> path_failure(std::string path, std::string expected, std::string actual, std::string message) {
     return Result<MetadataPath>::failure({error(std::move(path), std::move(expected), std::move(actual), std::move(message))});
+}
+
+struct FilterMember {
+    std::string_view name;
+    const MetadataMemberKey* key = nullptr;
+
+    [[nodiscard]] bool matches(const model::metamodel::TableSourceFieldDescriptor& field) const {
+        return key ? *key == MetadataMemberKey{field.storage_identity} : name == field.name;
+    }
+
+    [[nodiscard]] std::string describe() const {
+        return key ? key_description(*key) : std::string(name);
+    }
+};
+
+Result<MetadataPath> list_filter_path(const MetadataContext* context, const MetadataTypeDescriptor* owner,
+    bool catalog_list, FilterMember field, FilterMember property, std::size_t offset = 0) {
+    const auto field_path = "$/Path/" + std::to_string(offset + 1);
+    const auto* indexed = owner && context ? (field.key ? context->lookup_member(owner->owner_id, *field.key)
+        : context->lookup_member(owner->owner_id, field.name)) : nullptr;
+    using model::metamodel::TableSourceFieldDescriptor;
+    static constexpr std::array catalog_fields{
+        model::metamodel::catalog_list_fields[0], model::metamodel::catalog_list_fields[1],
+        TableSourceFieldDescriptor{"Owner", -5},
+    };
+    const auto standard = std::ranges::find_if(catalog_fields, [&](const auto& descriptor) { return field.matches(descriptor); });
+    const auto* portable_uuid = !owner && field.key ? std::get_if<model::UuidValue>(field.key) : nullptr;
+    MetadataPath resolved;
+    resolved.keys.emplace_back(list_filter_key);
+    resolved.members.emplace_back("Filter");
+    resolved.member_types.resize(3);
+    if (indexed) {
+        if (!field.name.empty() && field.name != indexed->name)
+            return path_failure(field_path, "filter field name matching the UUID in its owner",
+                std::string(field.name), "Named list filter field conflicts with its UUID");
+        resolved.keys.push_back(indexed->key);
+        resolved.members.push_back(indexed->name);
+        resolved.member_types[1] = indexed->type;
+    } else if (catalog_list && standard != catalog_fields.end()) {
+        resolved.keys.emplace_back(standard->storage_identity);
+        resolved.members.emplace_back(standard->name);
+    } else if (portable_uuid && valid_uuid(portable_uuid->canonical) && nonzero_uuid(portable_uuid->canonical)) {
+        resolved.keys.push_back(*portable_uuid);
+        resolved.members.emplace_back(field.name);
+    } else {
+        return path_failure(field_path, "filter field of the current list", field.describe(),
+            "List filter field does not resolve in the current owner context");
+    }
+    const auto found = std::ranges::find_if(list_filter_properties,
+        [&](const auto& descriptor) { return property.matches(descriptor); });
+    if (found == list_filter_properties.end())
+        return path_failure("$/Path/" + std::to_string(offset + 2), "named list filter property",
+            property.describe(), "List filter property is unknown");
+    resolved.keys.emplace_back(found->storage_identity);
+    resolved.members.emplace_back(found->name);
+    if (found->name == "Use") {
+        resolved.leaf_type = model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}};
+        resolved.member_types.back() = resolved.leaf_type;
+    }
+    return Result<MetadataPath>::success(std::move(resolved));
 }
 
 }  // namespace
@@ -274,6 +321,51 @@ Result<MetadataPath> MetadataContext::resolve_keys(
     return resolve(root, {}, keys, false);
 }
 
+std::optional<Result<MetadataPath>> MetadataContext::resolve_list_filter(
+    const model::TypeDomainPatternValue& root, std::span<const model::DataPathMember> members,
+    bool catalog_list, const MetadataContext* context) {
+    if (members.size() != 3 || members.front().name != "Filter" || members.front().uuid) return std::nullopt;
+    const auto type_id = singular_object_uuid(root);
+    if (!type_id || !valid_uuid(type_id->canonical) || !nonzero_uuid(type_id->canonical) ||
+        platform_bindings().lookup_type(*type_id)) return std::nullopt;
+    const auto* owner = context ? context->lookup_type(*type_id) : nullptr;
+    if (context && !owner)
+        return path_failure("$/Path", "registered list TypeId", type_id->canonical,
+            "List filter owner type is not present in the metadata context");
+    if (owner && owner->category != "List") return std::nullopt;
+    if (owner) catalog_list = owner->name.starts_with("CatalogList.");
+    else if (const auto& name = root.entries.front().type_name) {
+        const auto family = std::string_view{name->value}.substr(0, name->value.find('.'));
+        if (!family.ends_with("List")) return std::nullopt;
+        catalog_list = catalog_list && family == "CatalogList";
+    }
+
+    if (members[2].uuid)
+        return path_failure("$/Path/2", "named list filter property", members[2].uuid->canonical,
+            "List filter property cannot carry a configuration UUID");
+    const auto field_key = members[1].uuid ? std::optional<MetadataMemberKey>{*members[1].uuid} : std::nullopt;
+    auto resolved = list_filter_path(context, owner, catalog_list,
+        {members[1].name, field_key ? &*field_key : nullptr}, {members[2].name});
+    if (!resolved) return resolved;
+    for (std::size_t index = 0; index < members.size(); ++index) {
+        const auto& declared_type = members[index].type;
+        const auto& known_type = resolved.value().member_types[index];
+        if (declared_type && known_type && *declared_type != *known_type)
+            return path_failure("$/Path/" + std::to_string(index), "member type matching list filter descriptor",
+                members[index].name, "Named list filter member TypeDomain conflicts with its owner");
+    }
+    return resolved;
+}
+
+std::optional<Result<MetadataPath>> MetadataContext::resolve_list_filter(
+    const model::TypeDomainPatternValue& root, std::span<const MetadataMemberKey> keys, bool catalog_list) {
+    if (keys.size() != 3 || keys.front() != MetadataMemberKey{list_filter_key}) return std::nullopt;
+    const auto type_id = singular_object_uuid(root);
+    if (!type_id || !valid_uuid(type_id->canonical) || !nonzero_uuid(type_id->canonical) ||
+        platform_bindings().lookup_type(*type_id)) return std::nullopt;
+    return list_filter_path(nullptr, nullptr, catalog_list, {{}, &keys[1]}, {{}, &keys[2]});
+}
+
 Result<MetadataPath> MetadataContext::resolve(
     const model::TypeDomainPatternValue& root,
     std::span<const std::string> names,
@@ -307,39 +399,18 @@ Result<MetadataPath> MetadataContext::resolve(
         // Designer's data selector exposes Filter.<field>.<property> for generated lists.
         if (owner->category == "List" && count - index == 3 &&
             (by_name ? names[index] == "Filter" : keys[index] == MetadataMemberKey{list_filter_key})) {
-            const auto field_index = index + 1;
-            const auto property_index = index + 2;
-            const auto* field = by_name ? context.lookup_member(owner->owner_id, names[field_index])
-                                        : context.lookup_member(owner->owner_id, keys[field_index]);
-            const auto* standard_field = !field && owner->name.starts_with("CatalogList.")
-                ? find_catalog_filter_field(by_name ? names[field_index] : std::string_view{},
-                    by_name ? nullptr : &keys[field_index])
-                : nullptr;
-            if (!field && !standard_field)
-                return path_failure("$/Path/" + std::to_string(field_index), "filter field of the current list",
-                    by_name ? names[field_index] : key_description(keys[field_index]),
-                    "List filter field does not resolve in the current owner context");
-            const auto property = std::ranges::find_if(list_filter_properties, [&](const auto& descriptor) {
-                return by_name ? names[property_index] == descriptor.name
-                               : keys[property_index] == MetadataMemberKey{descriptor.storage_identity};
-            });
-            if (property == list_filter_properties.end())
-                return path_failure("$/Path/" + std::to_string(property_index), "named list filter property",
-                    by_name ? names[property_index] : key_description(keys[property_index]),
-                    "List filter property is unknown");
-            if (by_name) {
-                result.keys.push_back(list_filter_key);
-                result.keys.push_back(field ? field->key : MetadataMemberKey{standard_field->storage_identity});
-                result.keys.push_back(property->storage_identity);
-            } else {
-                result.members.emplace_back("Filter");
-                result.members.emplace_back(field ? std::string_view{field->name} : standard_field->name);
-                result.members.emplace_back(property->name);
-            }
-            if (property->name == "Use")
-                result.leaf_type = model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}};
-            if (field) result.member_types[field_index] = field->type;
-            result.member_types[property_index] = result.leaf_type;
+            const auto selector = [&](std::size_t member_index) {
+                return by_name ? FilterMember{names[member_index]} : FilterMember{{}, &keys[member_index]};
+            };
+            auto filter = list_filter_path(&context, owner, owner->name.starts_with("CatalogList."),
+                selector(index + 1), selector(index + 2), index);
+            if (!filter) return filter;
+            if (by_name)
+                result.keys.insert(result.keys.end(), filter.value().keys.begin(), filter.value().keys.end());
+            else
+                result.members.insert(result.members.end(), filter.value().members.begin(), filter.value().members.end());
+            std::ranges::move(filter.value().member_types, result.member_types.begin() + static_cast<std::ptrdiff_t>(index));
+            result.leaf_type = std::move(filter.value().leaf_type);
             return Result<MetadataPath>::success(std::move(result));
         }
         const MetadataMemberDescriptor* member = by_name

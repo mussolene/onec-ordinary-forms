@@ -59,6 +59,16 @@ public:
 
     [[nodiscard]] static const MetadataContext& platform_bindings();
 
+    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_list_filter(
+        const model::TypeDomainPatternValue& root,
+        std::span<const model::DataPathMember> members,
+        bool catalog_list,
+        const MetadataContext* context = nullptr);
+    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_list_filter(
+        const model::TypeDomainPatternValue& root,
+        std::span<const MetadataMemberKey> keys,
+        bool catalog_list);
+
     [[nodiscard]] const MetadataTypeDescriptor* lookup_type(const model::UuidValue& type_id) const;
     [[nodiscard]] const MetadataMemberDescriptor* lookup_member(
         const model::UuidValue& owner_id,
