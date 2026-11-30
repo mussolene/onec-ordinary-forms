@@ -540,6 +540,35 @@ void test_legacy_table_property_layouts() {
         }
     }
 
+    for (const auto version : {19U, 23U}) {
+        for (unsigned flags = 0; flags < 32; flags += 4) {
+            auto payload = default_native.value();
+            auto& stored = properties_of(*table_record(payload)).items;
+            stored[1].atom = std::to_string(std::stoul(stored[1].atom) | flags);
+            if (version == 19) {
+                stored[0].atom = "19";
+                stored.resize(34);
+            } else {
+                stored[34].atom = (flags & 8U) == 0 ? "1" : "2";
+                stored[35].atom = (flags & 4U) == 0 ? "1" : "2";
+                stored[38].atom = (flags & 16U) == 0 ? "1" : "2";
+            }
+
+            const auto decoded = form_stream::decode_document(payload, "TableLineFlags");
+            expect(decoded.ok() && decoded.value().reconstruction_complete(),
+                "known legacy appearance flags must be fully represented");
+            auto rebuilt = form_stream::encode_document(decoded.value());
+            expect(rebuilt.ok(), "named appearance must rebuild without legacy flags");
+            const auto& current = table_record(rebuilt.value())->items[2].items[2].items[1].items;
+            expect(current[1].atom == properties_of(*table_record(default_native.value())).items[1].atom,
+                "modern writer must omit the obsolete appearance flags");
+            for (const auto& [slot, mask] : {std::pair{34U, 8U}, {35U, 4U}, {38U, 16U}}) {
+                const bool enabled = ((flags & mask) != 0) == (version == 19);
+                expect(current[slot].atom == (enabled ? "1" : "2"),
+                    "old Table appearance comes from the flags, modern appearance from its own field");
+            }
+        }
+    }
     for (const auto& layout : layouts) {
         for (const bool longer : {false, true}) {
             auto malformed = default_native.value();
@@ -1096,7 +1125,8 @@ void test_table_read_only_runtime_flags() {
     auto unknown_flag = captured_table_payload();
     auto* record = find_record_with_guid(unknown_flag,
         model::metamodel::descriptor_for(model::ControlKind::table).guid);
-    record->items[2].items[2].items[1].items[1] = list_stream::ListValue::raw_atom("117644837");
+    auto& flags = record->items[2].items[2].items[1].items[1].atom;
+    flags = std::to_string(std::stoul(flags) | 0x80U);
     const auto partial_flag = form_stream::decode_document(unknown_flag, "UnknownTableFlag");
     expect(partial_flag.ok() && !partial_flag.value().reconstruction_complete() &&
                std::ranges::any_of(partial_flag.diagnostics(), [](const auto& diagnostic) {
@@ -1170,7 +1200,8 @@ void test_table_boolean_properties() {
     }
     auto unknown = baseline.value();
     auto* record = find_record_with_guid(unknown, model::metamodel::descriptor_for(model::ControlKind::table).guid);
-    record->items.at(2).items.at(2).items.at(1).items.at(1) = list_stream::ListValue::raw_atom("117643813");
+    auto& unknown_flags = record->items[2].items[2].items[1].items[1].atom;
+    unknown_flags = std::to_string(std::stoul(unknown_flags) | 0x80000U);
     const auto partial = form_stream::decode_document(unknown, "UnknownTableBit");
     expect(partial.ok() && !partial.value().reconstruction_complete(), "unknown Table flag bits must remain incomplete");
 }

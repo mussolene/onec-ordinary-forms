@@ -5439,12 +5439,13 @@ struct TableBooleanSlot {
     bool default_value;
     int false_code;
     int true_code;
+    std::uint32_t legacy_flag = 0;
 };
 constexpr std::array table_boolean_slots{
     TableBooleanSlot{"ChangeRowSet", 22, true, 0, 1},
-    TableBooleanSlot{"HorizontalLines", 34, true, 2, 1},
-    TableBooleanSlot{"VerticalLines", 35, true, 2, 1},
-    TableBooleanSlot{"UseAlternationRowColor", 38, false, 2, 1},
+    TableBooleanSlot{"HorizontalLines", 34, true, 2, 1, 0x8U},
+    TableBooleanSlot{"VerticalLines", 35, true, 2, 1, 0x4U},
+    TableBooleanSlot{"UseAlternationRowColor", 38, false, 2, 1, 0x10U},
 };
 
 constexpr std::array table_fixed_column_slots{
@@ -5468,10 +5469,13 @@ std::optional<LV> upgrade_table_properties(const LV& properties, std::string_vie
     const auto version = read_control_property_generation(properties, 0, table, path);
     if (version == table.property_generations.back().version) return std::nullopt;
     auto current = canonical_table_properties();
-    // Before the line-visibility fields were stored, both lines defaulted to false.
-    current.items[34] = raw("2");
-    current.items[35] = raw("2");
     std::copy(properties.items.begin() + 1, properties.items.end(), current.items.begin() + 1);
+    const auto flags = integer_atom<std::uint32_t>(properties.items[1], child_path(path, 1));
+    for (const auto& field : table_boolean_slots) {
+        if (field.legacy_flag == 0 || field.slot < properties.items.size()) continue;
+        const bool enabled = (flags & field.legacy_flag) != 0;
+        current.items[field.slot] = raw(std::to_string(enabled ? field.true_code : field.false_code));
+    }
     return current;
 }
 
@@ -14465,7 +14469,6 @@ DecodedControl decode_table(
         if (value != spec.default_value) control.properties().set_explicit(model::PropertyId::from_name(spec.name), value);
         normalized_flags = (normalized_flags & ~spec.mask) | (default_flags & spec.mask);
     }
-    normalized_table_properties.items.at(1) = raw(std::to_string(normalized_flags));
     for (const auto& spec : table_boolean_slots) {
         const auto slot_path = child_path(table_properties_path, spec.slot);
         const auto code = integer_atom<int>(properties.items.at(spec.slot), slot_path);
@@ -14474,8 +14477,11 @@ DecodedControl decode_table(
                 "Table Boolean storage value is unsupported");
         const bool value = code == spec.true_code;
         if (value != spec.default_value) control.properties().set_explicit(model::PropertyId::from_name(spec.name), value);
+        // Modern Load uses the separate property. Older records already projected the flag into the field.
+        normalized_flags &= ~spec.legacy_flag;
         normalized_table_properties.items.at(spec.slot) = raw(std::to_string(spec.default_value ? spec.true_code : spec.false_code));
     }
+    normalized_table_properties.items.at(1) = raw(std::to_string(normalized_flags));
     for (const auto& spec : model::detail::table_enum_specs) {
         const auto slot_path = child_path(table_properties_path, spec.slot);
         const auto code = integer_atom<std::int64_t>(properties.items.at(spec.slot), slot_path);
