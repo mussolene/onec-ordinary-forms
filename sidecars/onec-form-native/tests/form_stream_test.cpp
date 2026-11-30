@@ -25593,7 +25593,8 @@ void test_context_menu_named_reference_roundtrip() {
     auto& context_rows = separate_root.items[11];
     for (std::size_t index = 1; index + 4 < context_rows.items.size(); index += 5)
         if (context_rows.items[index + 1].atom == "2" &&
-            context_rows.items[index + 2].atom == "b78f2e80-ec68-11d4-9dcf-0050bae2bc79")
+            context_rows.items[index + 2].atom == "b78f2e80-ec68-11d4-9dcf-0050bae2bc79" &&
+            context_rows.items[index + 3].atom == original_collection_id)
             context_rows.items[index + 3] = list_stream::ListValue::raw_atom("777");
     const auto separate_read = form_stream::decode_document(separate_root);
     expect(separate_read.ok() && separate_read.value().reconstruction_complete(),
@@ -25611,6 +25612,7 @@ void test_context_menu_named_reference_roundtrip() {
     using Identity = std::pair<std::string, std::string>;
     std::map<Identity, Identity> button_ids;
     std::map<Identity, Identity> group_ids;
+    Identity inner_button_identity;
     for (std::size_t group_index = group_begin; group_index < menu_graph.items.size(); ++group_index) {
         auto& group = menu_graph.items[group_index];
         if (group_index != group_begin) {
@@ -25627,6 +25629,7 @@ void test_context_menu_named_reference_roundtrip() {
             const auto suffix = std::to_string(button_ids.size() + 1);
             const std::string marker = "22222222-2222-4222-8222-" + std::string(12 - suffix.size(), '0') + suffix;
             button_ids.emplace(old, Identity{marker, "1"});
+            if (item.items[1].atom == "Inner") inner_button_identity = {marker, "1"};
             item.items[6].atom = marker; item.items[7].atom = "1";
         }
     }
@@ -25647,8 +25650,8 @@ void test_context_menu_named_reference_roundtrip() {
     }
     auto& namespace_contexts = namespaced.items[11];
     for (std::size_t index = 1; index + 4 < namespace_contexts.items.size(); index += 5) {
-        const auto replacement = button_ids.find({namespace_contexts.items[index + 2].atom, namespace_contexts.items[index + 3].atom});
-        if (replacement != button_ids.end()) {
+        const auto replacement = group_ids.find({namespace_contexts.items[index + 2].atom, namespace_contexts.items[index + 3].atom});
+        if (replacement != group_ids.end()) {
             namespace_contexts.items[index + 2].atom = replacement->second.first;
             namespace_contexts.items[index + 3].atom = replacement->second.second;
         }
@@ -25709,12 +25712,74 @@ void test_context_menu_named_reference_roundtrip() {
     auto missing_namespace = namespaced;
     auto& missing_rows = missing_namespace.items[11];
     for (std::size_t index = 1; index + 4 < missing_rows.items.size(); index += 5) {
-        if (missing_rows.items[index + 2].atom.starts_with("22222222")) {
+        if (missing_rows.items[index + 2].atom.starts_with("11111111")) {
             missing_rows.items[index + 2].atom = "33333333-3333-4333-8333-333333333333";
             break;
         }
     }
     expect(!form_stream::decode_document(missing_namespace), "numeric menu ID alone must not resolve an absent context namespace");
+    auto item_only = namespaced;
+    auto& item_only_rows = item_only.items[11].items;
+    for (std::size_t index = 1; index + 4 < item_only_rows.size(); index += 5) {
+        if (!item_only_rows[index + 2].atom.starts_with("11111111")) continue;
+        item_only_rows[index + 2].atom = inner_button_identity.first;
+        item_only_rows[index + 3].atom = inner_button_identity.second;
+    }
+    expect(!form_stream::decode_document(item_only),
+        "the identity of a button alone must not resolve a ContextMenu collection");
+
+    auto shared = source::parse_form_xml(R"XML(<Form id="1" name="Shared" ordinaryFormVersion="2.1">
+<ChildItems>
+  <CommandBar id="2" name="Tools"><Position/><Buttons>
+    <CommandBarButton name="Left" type="Submenu"><CommandSourceRef sourceId="7"/></CommandBarButton>
+    <CommandBarButton name="Right" type="Submenu"><CommandSourceRef sourceId="7"/></CommandBarButton>
+  </Buttons><CommandSources><CommandSource id="7" standardContext="true"><Buttons>
+    <CommandBarButton name="Inner" type="Submenu"/>
+  </Buttons></CommandSource></CommandSources></CommandBar>
+  <Button id="3" name="Go"><ContextMenu controlId="2"><Button name="Right"/><Button name="Inner"/></ContextMenu><Position/></Button>
+</ChildItems></Form>)XML");
+    expect(shared.ok(), "named ContextMenu may pass through a shared source");
+    if (shared) {
+        const auto wire = form_stream::encode_document(shared.value());
+        expect(wire.ok(), "ContextMenu through CommandSource must use the menu writer's allocated collection");
+        if (wire) {
+            const auto back = form_stream::decode_document(wire.value());
+            expect(back && back.value().reconstruction_complete(), "ContextMenu through CommandSource must read back");
+            if (back) {
+                const auto* go = back.value().find_control(model::ObjectId{3});
+                const auto* menu = go ? go->extension_properties.find(context_id) : nullptr;
+                expect(menu && menu->value == model::PropertyValue{
+                        model::CommandBarButtonRef{bar_ref, {"Left", "Inner"}}},
+                    "shared collection must have one deterministic path from the root");
+            }
+        }
+        auto deep = shared.value();
+        auto* deep_bar = const_cast<model::ControlNode*>(deep.find_control(model::ObjectId{2}));
+        auto& root_buttons = std::get<model::CommandBarPayload>(deep_bar->payload).buttons;
+        std::vector<std::string> path(255, "Level");
+        for (const auto& name : path) {
+            model::CommandBarButton parent;
+            parent.name = name;
+            parent.type = model::CommandBarButtonKind::submenu;
+            parent.buttons.swap(root_buttons);
+            root_buttons.push_back(std::move(parent));
+        }
+        path.insert(path.end(), {"Left", "Inner"});
+        auto* deep_button = const_cast<model::ControlNode*>(deep.find_control(model::ObjectId{3}));
+        deep_button->extension_properties.set_explicit(context_id, model::CommandBarButtonRef{bar_ref, path});
+        const auto deep_wire = form_stream::encode_document(deep);
+        expect(deep_wire.ok(), "a shared source may extend a valid inline menu path");
+        if (deep_wire) {
+            const auto back = form_stream::decode_document(deep_wire.value());
+            expect(back && back.value().reconstruction_complete(), "ContextMenu must traverse the combined menu graph");
+            if (back) {
+                const auto* go = back.value().find_control(model::ObjectId{3});
+                const auto* menu = go ? go->extension_properties.find(context_id) : nullptr;
+                expect(menu && menu->value == model::PropertyValue{model::CommandBarButtonRef{bar_ref, path}},
+                    "the full path through a deep inline menu and a shared source must survive");
+            }
+        }
+    }
     for (const bool cycle : {false, true}) {
         auto invalid_target = namespaced;
         auto* invalid_bar = find_record_with_guid(invalid_target, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
