@@ -4745,9 +4745,8 @@ void test_main_panel_typed_xml_contract() {
     expect(defaults.ok(), defaults ? "" : defaults.diagnostics().front().message);
     const auto implicit = source::serialize_form_xml(defaults.value());
     expect(implicit.ok() && implicit.value().find("<Panel>") == std::string::npos, "default traversal must not create an explicit panel value");
-    model::FontValue font; font.kind = model::FontKind::absolute; font.face_name = "Arial"; font.height = 12;
-    const std::array<std::pair<std::string_view, model::PropertyValue>, 5> unsupported{{
-        {"Enabled", false}, {"ToolTip", std::string("Tip")}, {"Font", font}, {"Transparent", true},
+    const std::array<std::pair<std::string_view, model::PropertyValue>, 4> unsupported{{
+        {"Enabled", false}, {"ToolTip", std::string("Tip")}, {"Transparent", true},
         {"ShowTabs", model::EnumerationValue{"ShowTabs", "Bottom"}},
     }};
     for (const auto& [name, value] : unsupported) {

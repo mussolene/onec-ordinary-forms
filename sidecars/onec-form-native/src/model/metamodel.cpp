@@ -1570,6 +1570,10 @@ void apply_proven_storage_overrides(
         color.designer_only = true;
         color.authoring_id = authoring_id;
         label_decoration.push_back(color);
+        color.control_kind = ControlKind::panel;
+        color.order = std::ranges::max_element(panel, {}, &PropertyDescriptor::order)->order + 1;
+        color.authoring_id.reset();
+        panel.push_back(color);
     }
     classify_property(
         label_decoration,
@@ -2647,7 +2651,9 @@ struct Metamodel::Impl {
             std::string_view{"AutoTabOrder"}, std::string_view{"BorderColor"},
             std::string_view{"TextColor"}, std::string_view{"BackColor"},
             std::string_view{"SeparateByPage"}, std::string_view{"AutoLink"},
-            std::string_view{"UseOnlyVisibleArea"}, std::string_view{"PictureSize"}};
+            std::string_view{"UseOnlyVisibleArea"}, std::string_view{"PictureSize"},
+            std::string_view{"Font"}, std::string_view{"FieldBackColor"},
+            std::string_view{"FieldTextColor"}};
         for (const auto& descriptor : panel_properties) {
             if (std::ranges::find(root_panel_names, descriptor.api_name) == root_panel_names.end())
                 continue;

@@ -14071,7 +14071,10 @@ void test_legacy_common_control_base10_batch() {
     }
     const auto root_document = source::parse_form_xml(R"XML(<Form id="1" name="LegacyRootCommonBase" ordinaryFormVersion="2.1">
       <Panel><AutoTabOrder>false</AutoTabOrder><BorderColor kind="absolute" red="17" green="83" blue="201"/>
-        <TextColor kind="absolute" red="44" green="55" blue="66"/><BackColor kind="absolute" red="77" green="88" blue="99"/></Panel>
+        <TextColor kind="absolute" red="44" green="55" blue="66"/><BackColor kind="absolute" red="77" green="88" blue="99"/>
+        <Font kind="absolute" faceName="DejaVu Sans" height="19" bold="true"/>
+        <FieldBackColor kind="absolute" red="23" green="45" blue="67"/>
+        <FieldTextColor kind="absolute" red="89" green="10" blue="12"/></Panel>
     </Form>)XML");
     expect(root_document.ok(), "root Panel common-base fixture must parse");
     const auto root_current = form_stream::encode_document(root_document.value());
@@ -21175,10 +21178,16 @@ void test_root_pages_round_trip_with_page_local_control_order() {
 void test_owned_panel_colors_and_repeated_background() {
     const auto parsed = oof::source::parse_form_xml(R"XML(<Form id="1" name="PanelColors" ordinaryFormVersion="2.1">
       <Panel><AutoTabOrder>false</AutoTabOrder><BorderColor kind="absolute" red="11" green="22" blue="33"/>
-        <TextColor kind="absolute" red="44" green="55" blue="66"/><BackColor kind="absolute" red="77" green="88" blue="99"/></Panel>
+        <TextColor kind="absolute" red="44" green="55" blue="66"/><BackColor kind="absolute" red="77" green="88" blue="99"/>
+        <Font kind="absolute" faceName="DejaVu Sans" height="19" bold="true"/>
+        <FieldBackColor kind="absolute" red="23" green="45" blue="67"/>
+        <FieldTextColor kind="absolute" red="89" green="10" blue="12"/></Panel>
       <ChildItems><Panel id="2" name="Nested"><Position/><AutoTabOrder>false</AutoTabOrder>
         <BorderColor kind="absolute" red="101" green="102" blue="103"/>
         <TextColor kind="absolute" red="104" green="105" blue="106"/><BackColor kind="absolute" red="107" green="108" blue="109"/>
+        <Font kind="absolute" faceName="DejaVu Sans" height="13"/>
+        <FieldBackColor kind="absolute" red="24" green="46" blue="68"/>
+        <FieldTextColor kind="absolute" red="81" green="20" blue="13"/>
         <ChildItems><Page name="NestedPage"><Position><Width>100</Width><Bindings>
           <AnchorBinding coordinate="right" targetCoordinate="right" targetId="2" offset="0"/>
           <AnchorBinding coordinate="bottom" targetCoordinate="bottom" targetId="2" offset="0"/>
@@ -21188,22 +21197,28 @@ void test_owned_panel_colors_and_repeated_background() {
     expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
     const auto decoded = form_stream::decode_document(encoded.value(), "PanelColors");
     expect(decoded.ok(), decoded ? "" : decoded.diagnostics().front().message);
-    for (const auto name : {"BorderColor", "TextColor", "BackColor"}) {
+    for (const auto name : {"BorderColor", "TextColor", "BackColor", "FieldBackColor", "FieldTextColor", "Font"}) {
         const auto id = model::PropertyId::from_name(name);
-        expect(decoded.value().form().panel.properties.find(id)->value == parsed.value().form().panel.properties.find(id)->value,
-            "main Panel colors must round-trip through named properties");
-        expect(decoded.value().find_control(model::ObjectId{2})->properties().find(id)->value ==
-            parsed.value().find_control(model::ObjectId{2})->properties().find(id)->value,
-            "nested Panel colors must remain independent from main Panel colors");
+        const auto* root = decoded.value().form().panel.properties.find(id);
+        const auto* root_input = parsed.value().form().panel.properties.find(id);
+        expect(root && root_input && root->value == root_input->value,
+            "main Panel appearance must round-trip through named properties");
+        const auto* nested = decoded.value().find_control(model::ObjectId{2})->properties().find(id);
+        const auto* nested_input = parsed.value().find_control(model::ObjectId{2})->properties().find(id);
+        expect(nested && nested_input && nested->value == nested_input->value,
+            "nested Panel appearance must remain independent from main Panel appearance");
     }
     for (const unsigned version : {15U, 16U}) {
         auto legacy = encoded.value();
-        auto& base = find_record_with_guid(legacy,
+        auto& root = legacy.items[1].items[2].items[1].items[1].items[0];
+        auto& nested = find_record_with_guid(legacy,
             model::metamodel::descriptor_for(model::ControlKind::panel).guid)->items[2].items[1].items[0];
-        base.items[16] = list_stream::ListValue::raw_atom("0");
-        base.items[17] = list_stream::ListValue::raw_atom("0");
-        base.items.resize(version == 15 ? 17 : 18);
-        base.items[0] = list_stream::ListValue::raw_atom(std::to_string(version));
+        for (auto* base : {&root, &nested}) {
+            base->items[16] = list_stream::ListValue::raw_atom("0");
+            base->items[17] = list_stream::ListValue::raw_atom("0");
+            base->items.resize(version == 15 ? 17 : 18);
+            base->items[0] = list_stream::ListValue::raw_atom(std::to_string(version));
+        }
         const auto loaded = form_stream::decode_document(legacy, "PanelColors");
         expect(loaded.ok() && loaded.value().reconstruction_complete(),
             "Legacy Panel uses the same inherited interface settings as the modern constructor");
@@ -21211,6 +21226,13 @@ void test_owned_panel_colors_and_repeated_background() {
         expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
             "Restoring inherited Panel defaults must preserve its colors, pages and bindings");
     }
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml.ok(), "root and nested appearance must serialize");
+    const auto from_source = source::parse_form_xml(xml.value());
+    expect(from_source.ok(), "root and nested appearance must parse");
+    const auto from_source_storage = form_stream::encode_document(from_source.value());
+    expect(from_source_storage && list_stream::dump_compact(from_source_storage.value()) == list_stream::dump_compact(encoded.value()),
+        "root and nested appearance must rebuild from the named object graph");
     auto styled_form = parsed.value().form();
     model::ColorValue border_style; border_style.kind = model::ColorKind::style_reference;
     border_style.style = model::QualifiedName{"StyleColors.BorderColor"};

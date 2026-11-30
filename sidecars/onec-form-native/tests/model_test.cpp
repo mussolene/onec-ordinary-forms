@@ -3332,7 +3332,10 @@ void test_help_metamodel() {
             root_auto_link->default_value.canonical == "true" &&
             nested_auto_link->default_value.canonical == "false",
         "AutoLink должен учитывать разные defaults корневой и вложенной Panel");
-    expect(registry.root_panel_properties().size() == 8 &&
+    expect(registry.root_panel_properties().size() == 11 &&
+            registry.root_panel_property("Font") &&
+            registry.root_panel_property("FieldBackColor") &&
+            registry.root_panel_property("FieldTextColor") &&
             registry.root_panel_property("SeparateByPage") &&
             registry.root_panel_property("UseOnlyVisibleArea") &&
             registry.root_panel_property("PictureSize") &&
@@ -3344,7 +3347,7 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 472,
+        coverage.control_property_occurrences == 474,
         "executable metamodel must include the verified Designer properties");
     expect(
         coverage.unique_control_property_names == 226,

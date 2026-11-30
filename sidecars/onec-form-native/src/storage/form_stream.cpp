@@ -1782,6 +1782,11 @@ constexpr CommonControlBaseScalar control_base_tool_tip{"ToolTip", 12};
 constexpr std::array common_control_base_scalars{
     control_base_enabled, control_base_transparent, control_base_tool_tip};
 
+constexpr std::array<std::pair<std::string_view, std::size_t>, 5> owner_page_color_slots{{
+    {"BorderColor", 6}, {"TextColor", 3}, {"BackColor", 2},
+    {"FieldBackColor", 7}, {"FieldTextColor", 8},
+}};
+
 const model::metamodel::PropertyDescriptor* common_control_base_scalar(
     model::ControlKind kind, std::string_view name) {
     const auto* descriptor = model::metamodel::find_property(kind, name);
@@ -4154,7 +4159,7 @@ DecodedOwnerPages decode_owner_pages(
         auto canonical_base = source_base;
         read_common_control_base(canonical_base, source_base_path, [&] {
             return expected.items[1].items[0];
-        }, {warnings, owner_id, panel ? "Panel" : "Form"});
+        }, {warnings, owner_id, "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
         for (const auto slot : {1U, 5U, 11U, 12U})
             require_exact(canonical_base.items[slot], expected.items[1].items[0].items[slot],
                 child_path(source_base_path, slot), "Legacy root common-base field is unsupported");
@@ -4198,20 +4203,11 @@ DecodedOwnerPages decode_owner_pages(
         default_controls.push_back(id);
         expected.items[1].items.at(focus_start + index) = raw(std::to_string(id));
     }
-    const auto& owner_base = normalized.items[0];
-    const bool form_legacy_zero_state = !panel && owner_base.is_list && owner_base.items.size() == 18 &&
-        !owner_base.items[0].is_list && owner_base.items[0].atom_kind == LV::AtomKind::raw &&
-        owner_base.items[0].atom == "16" && std::ranges::all_of(std::array{16U, 17U}, [&](const auto slot) {
-            const auto& value = owner_base.items[slot];
-            return !value.is_list && value.atom_kind == LV::AtomKind::raw && value.atom == "0";
-        });
     read_common_control_base(normalized.items[0], child_path(child_path(path, 1), 0), [&] {
         require_exact(normalized.items[1], expected.items[1].items[1], child_path(child_path(path, 1), 1),
             "Legacy common base requires the supported current owner version");
         return expected.items[1].items[0];
-    }, {warnings, owner_id, panel ? "Panel" : "Form", panel ?
-        CommonControlBaseStatePolicy::legacy_panel_defaults : form_legacy_zero_state ?
-        CommonControlBaseStatePolicy::strict_default_layouts : CommonControlBaseStatePolicy::preserve});
+    }, {warnings, owner_id, panel ? "Panel" : "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
     const auto auto_tab_order = bool_atom(normalized.items[7], child_path(child_path(path, 1), 7 + incoming_end - 2));
     expected.items[1].items[7] = raw(auto_tab_order ? "1" : "0");
     const auto auto_link = bool_atom(normalized.items[6], child_path(child_path(path, 1), 6 + incoming_end - 2));
@@ -4276,10 +4272,10 @@ DecodedOwnerPages decode_owner_pages(
         decoded_panel.properties.set_explicit(model::PropertyId::from_name("PictureSize"),
             model::EnumerationValue{"PictureSize", std::string(panel_picture_size_members[size])});
     expected.items[1].items[2].items[1] = picture_wrapper.items[1];
+    const auto base_path = child_path(child_path(path, 1), 0);
     if (panel) {
-        const auto base_path = child_path(child_path(path, 1), 0);
         const auto common = decode_common_control_base(normalized.items[0], base_path,
-            CommonControlBaseCapabilities{true, false, {}, model::ControlKind::panel, model::ControlKind::panel});
+            CommonControlBaseCapabilities{false, false, {}, model::ControlKind::panel, model::ControlKind::panel});
         apply_common_control_base(decoded_panel.properties, common);
         require_arity(picture_wrapper, 11, picture_path);
         const auto location_index = normalized.items.size() - 9;
@@ -4293,7 +4289,7 @@ DecodedOwnerPages decode_owner_pages(
         expected.items[1].items[2].items[2] = picture_wrapper.items[2];
         expected.items[1].items[location_index] = normalized.items[location_index];
         panel_picture = picture_wrapper.items[2];
-        for (const auto slot : {1U, 4U, 5U, 11U, 12U})
+        for (const auto slot : {1U, 5U, 11U, 12U})
             expected.items[1].items[0].items[slot] = normalized.items[0].items[slot];
         const auto tabs_path = child_path(child_path(path, 1), 3 + incoming_end - 2);
         const auto tabs = integer_atom<std::size_t>(normalized.items[3], tabs_path);
@@ -4313,9 +4309,13 @@ DecodedOwnerPages decode_owner_pages(
         }
         expected.items[1].items[3] = normalized.items[3];
     }
-    for (const auto& [name, slot] : std::array<std::pair<std::string_view, std::size_t>, 3>{{
-        {"BorderColor", 6}, {"TextColor", 3}, {"BackColor", 2}}}) {
-        const auto color_path = child_path(child_path(child_path(path, 1), 0), slot);
+    const auto font_path = child_path(base_path, 4);
+    const auto font = decode_control_font(normalized.items[0].items[4], font_path);
+    if (font != model::FontValue{}) decoded_panel.properties.set_explicit(model::PropertyId::from_name("Font"), font);
+    normalized.items[0].items[4] = encode_control_font(font, font_path);
+    expected.items[1].items[0].items[4] = normalized.items[0].items[4];
+    for (const auto& [name, slot] : owner_page_color_slots) {
+        const auto color_path = child_path(base_path, slot);
         const auto color = decode_control_color(normalized.items[0].items[slot], color_path);
         if (color != model::ColorValue{}) decoded_panel.properties.set_explicit(model::PropertyId::from_name(name), color);
         expected.items[1].items[0].items[slot] = encode_control_color(color, color_path);
@@ -4401,6 +4401,7 @@ LV encode_owner_pages(
     const std::vector<model::Page>& pages,
     const IncomingAnchorLists& incoming,
     const model::PanelPayload& settings,
+    std::string_view path,
     bool panel,
     std::optional<model::ControlRef> owner = std::nullopt,
     std::int32_t width = 8,
@@ -4414,8 +4415,10 @@ LV encode_owner_pages(
     auto envelope = panel ? canonical_panel_payload(pages, *owner, separate) :
         canonical_root_panel_payload(width, height, pages, owner, separate);
     if (panel) require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
-        "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, "$/Panel");
-    else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "PictureSize"}, "$/Panel");
+        "FieldBackColor", "FieldTextColor", "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border",
+        "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, path);
+    else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
+        "FieldBackColor", "FieldTextColor", "Font", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "PictureSize"}, path);
     envelope.items[1].items[13] = raw(explicit_bool(properties, "AutoTabOrder", true) ? "1" : "0");
     envelope.items[1].items[12] = raw(explicit_bool(properties, "AutoLink", !panel) ? "1" : "0");
     if (const auto* size_entry = properties.find(model::PropertyId::from_name("PictureSize"))) {
@@ -4431,7 +4434,6 @@ LV encode_owner_pages(
         CommonControlBaseFields common;
         common.enabled = explicit_bool(properties, "Enabled", true);
         common.tool_tip = explicit_localized_text(properties, "ToolTip", "$/Panel");
-        common.font = explicit_control_font(properties, "$/Panel/Font");
         common.named_border_control = model::ControlKind::panel;
         common.border = explicit_control_border(properties, model::ControlKind::panel, "$/Panel/Border");
         common.named_transparent_control = model::ControlKind::panel;
@@ -4456,8 +4458,8 @@ LV encode_owner_pages(
             envelope.items[1].items[9] = raw(std::to_string(member - panel_show_tabs_members.begin()));
         }
     }
-    for (const auto& [name, slot] : std::array<std::pair<std::string_view, std::size_t>, 3>{{
-        {"BorderColor", 6}, {"TextColor", 3}, {"BackColor", 2}}}) {
+    envelope.items[1].items[0].items[4] = encode_control_font(explicit_control_font(properties, "$/Panel/Font"), "$/Panel/Font");
+    for (const auto& [name, slot] : owner_page_color_slots) {
         const auto color = properties.contains(model::PropertyId::from_name(name)) ? explicit_control_color(properties, name) : model::ColorValue{};
         const auto encoded_color = encode_control_color(color, std::string("$/Panel/") + std::string(name));
         envelope.items[1].items[0].items[slot] = encoded_color;
@@ -18932,13 +18934,11 @@ Result<list_stream::ListValue> encode_document(
                         fail("OOF1122", child_path(path, ordinal), "Panel without DataPath",
                             control->name, "Panel uses a storage concept outside the supported profile");
                     }
-                    require_allowed_properties(control->properties(), {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
-                        "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, child_path(path, ordinal) + "/Panel");
                     const model::ControlRef panel_ref{control->id};
                     auto panel_owner = encode_owner(control->children, GeometryOwner{panel_ref}, true,
                         child_path(path, ordinal) + "/Panel/ChildItems");
                     auto panel_properties = encode_owner_pages(document, panel_owner.pages, panel_owner.incoming,
-                        std::get<model::PanelPayload>(control->payload), true, panel_ref);
+                        std::get<model::PanelPayload>(control->payload), child_path(path, ordinal) + "/Panel", true, panel_ref);
                     std::size_t picture_cursor = 2;
                     decode_incoming_anchor_lists(panel_properties.items[1], picture_cursor, child_path(path, ordinal));
                     panel_properties.items[1].items[picture_cursor].items[2] = encode_named_control_picture(document, *control, "Picture", child_path(path, ordinal) + "/Panel/Picture");
@@ -19090,7 +19090,7 @@ Result<list_stream::ListValue> encode_document(
         }
 
         auto root_panel_payload = encode_owner_pages(document, root_pages, form_incoming, document.form().panel,
-            false, std::nullopt, width, height);
+            "$/Panel", false, std::nullopt, width, height);
         const auto root_control_count = child_records.items.size() - 1;
         const auto root_panel = list({
             raw(std::string(root_panel_guid)),

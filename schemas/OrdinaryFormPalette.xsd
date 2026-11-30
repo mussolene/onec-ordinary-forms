@@ -400,6 +400,8 @@
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
               <Property name="AutoLink" apiName="AutoLink" russianName="АвтоПравила" russianType="Булево" designerOnly="true" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
               <Property name="UseOnlyVisibleArea" apiName="UseOnlyVisibleArea" russianName="Исп. только видимую область" russianType="Булево" designerOnly="true" authoringId="19" authoringDefault="true" valueCodec="boolean"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
             </Properties>
             <Events>
               <Event name="OnCurrentPageChange" apiName="OnCurrentPageChange" russianName="ПриСменеСтраницы"/>
