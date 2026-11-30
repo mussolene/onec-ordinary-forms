@@ -6955,6 +6955,10 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
             context = list({raw("1"), raw("0"), raw(std::string(standard_menu_default_context_marker)),
                 raw(std::to_string(std::numeric_limits<std::int32_t>::max())), raw("0")});
             break;
+        case model::StandardMenuActionContext::unassigned:
+            context = encode_automatic_menu_context(std::numeric_limits<std::int32_t>::max(),
+                false, standard_menu_default_context_marker);
+            break;
         case model::StandardMenuActionContext::form:
             if (action.command_bar.id().value() != 0)
                 fail("OOF1123", std::string(path), "Form context without CommandBar reference", "commandBarId", "Standard command context is invalid");
@@ -7055,6 +7059,9 @@ model::StandardMenuAction decode_standard_menu_action(const LV& value, std::stri
         require_raw_constant(context.items[2], standard_menu_default_context_marker, child_path(context_path, 2));
         require_raw_constant(context.items[3], std::to_string(std::numeric_limits<std::int32_t>::max()), child_path(context_path, 3));
         action.context = model::StandardMenuActionContext::default_context;
+    } else if (kind == 99 && same_list_value(context.items[2], raw(std::string(standard_menu_default_context_marker)))) {
+        require_raw_constant(context.items[3], std::to_string(std::numeric_limits<std::int32_t>::max()), child_path(context_path, 3));
+        action.context = model::StandardMenuActionContext::unassigned;
     } else if (kind == 99) {
         require_raw_constant(context.items[2], command_bar_root_marker, child_path(context_path, 2));
         const auto context_id = integer_atom<std::uint64_t>(context.items[3], child_path(context_path, 3));

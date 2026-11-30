@@ -4364,8 +4364,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 break;
                             case StandardMenuActionContext::default_context:
                             case StandardMenuActionContext::form:
+                            case StandardMenuActionContext::unassigned:
                                 if (standard.command_bar.id().value() != 0 || standard.submenu)
-                                    invalid("Default or Form StandardAction context cannot have a menu reference");
+                                    invalid("StandardAction context cannot have a menu reference");
                                 break;
                             default: invalid("unknown StandardAction context");
                         }

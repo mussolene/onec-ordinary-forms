@@ -7615,7 +7615,7 @@ void test_standard_menu_action_default_context_and_control_source() {
         "the form allocator must reserve the missing ID even when it exceeds all real objects");
     expect(!source::parse_form_xml(make_xml("Form", "MissingControl")),
         "missing source is only supported in the confirmed Default context");
-    for (const auto context : {"Default", "Form", "CommandBar"}) {
+    for (const auto context : {"Default", "Form", "CommandBar", "Unassigned"}) {
         for (const auto source_name : {"Form", "AllSources", "Control"}) {
             const auto parsed = source::parse_form_xml(make_xml(context, source_name));
             expect(parsed.ok(), parsed ? "named StandardAction variants must parse" : parsed.diagnostics().front().message);
@@ -7626,8 +7626,8 @@ void test_standard_menu_action_default_context_and_control_source() {
                 std::string_view(source_name) == "AllSources" ? "0" : "5"), "source must encode independently of context");
             expect(wire.items.at(4).items.at(1).atom == (std::string_view(context) == "Default" ? "0" : "99"),
                 "named context must select its exact platform descriptor");
-            if (std::string_view(context) == "Default")
-                expect(wire.items.at(4).items.at(3).atom == "2147483647", "Default context uses the platform constructor sentinel");
+            if (std::string_view(context) == "Default" || std::string_view(context) == "Unassigned")
+                expect(wire.items.at(4).items.at(3).atom == "2147483647", "An absent collection uses the platform constructor sentinel");
             const auto decoded = form_stream::decode_document(encoded.value(), "StandardDefault");
             expect(decoded.ok() && get_action(decoded.value()) == get_action(parsed.value()),
                 "control source declared after its action must resolve after all controls are decoded");
@@ -7665,7 +7665,7 @@ void test_standard_menu_action_default_context_and_control_source() {
             if (std::string_view(context) == "Default") {
                 rejects([](auto& action) { action.items.at(4).items.at(2) = list_stream::ListValue::raw_atom("00000000-0000-0000-0000-000000000000"); });
                 rejects([](auto& action) { action.items.at(4).items.at(3) = list_stream::ListValue::raw_atom("4"); });
-                rejects([](auto& action) { action.items.at(4).items.at(1) = list_stream::ListValue::raw_atom("99"); });
+                rejects([](auto& action) { action.items.at(4).items.at(1) = list_stream::ListValue::raw_atom("98"); });
             }
         }
     }
@@ -7738,6 +7738,9 @@ void test_standard_menu_action_default_context_and_control_source() {
 }
 
 void test_save_restore_standard_actions_batch_aliases_and_guards() {
+    expect(model::metamodel::find_standard_menu_command("MoveUp")->storage_id == 85 &&
+        model::metamodel::find_standard_menu_command("MoveDown")->storage_id == 86,
+        "The standard commands must move the active row in the directions verified in the thick client");
     constexpr std::array commands{model::StandardMenuCommand::save_values, model::StandardMenuCommand::restore_values,
         model::StandardMenuCommand::save_values, model::StandardMenuCommand::restore_values,
         model::StandardMenuCommand::save_values, model::StandardMenuCommand::restore_values,
@@ -8019,6 +8022,23 @@ void test_save_restore_standard_actions_batch_aliases_and_guards() {
     expect(old_xml.ok() && old_parsed.ok() && old_rebuilt.ok() &&
         list_stream::dump_compact(old_rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "old Default sentinel must normalize through named XML to the canonical 8.5 storage tuple");
+    const auto unassigned = mutate_first_action([](auto& payload) {
+        payload.items.at(4) = list_stream::parse("{1,99,357c6a54-357d-425d-a2bd-22f4f6e86c87,2147483647,0}");
+    });
+    const auto unassigned_form = form_stream::decode_document(unassigned, "RuntimeStandardActions");
+    expect(unassigned_form.ok() && unassigned_form.value().reconstruction_complete(),
+        "A standard action with an unassigned command collection must decode completely");
+    const auto unassigned_xml = source::serialize_form_xml(unassigned_form.value());
+    expect(unassigned_xml && unassigned_xml.value().find("context=\"Unassigned\"") != std::string::npos,
+        "The unassigned collection must have a distinct named context");
+    const auto unassigned_source = source::parse_form_xml(unassigned_xml.value());
+    expect(unassigned_source.ok(), "The Unassigned context must parse from named XML");
+    const auto unassigned_rebuilt = form_stream::encode_document(unassigned_source.value());
+    expect(unassigned_rebuilt && list_stream::dump_compact(unassigned_rebuilt.value()) == list_stream::dump_compact(unassigned),
+        "The Unassigned context must survive rebuilding the whole action record");
+    rejects([](auto& payload) {
+        payload.items.at(4) = list_stream::parse("{1,99,357c6a54-357d-425d-a2bd-22f4f6e86c87,3,0}");
+    }, "The absent command collection must use the actual platform sentinel");
     rejects([](auto& payload) { payload.items.at(4).items.at(4) = list_stream::ListValue::raw_atom("2"); },
         "unknown command context flag must still reject");
 }

@@ -2115,11 +2115,13 @@ private:
         } else if (context == "CommandBar") {
             action.context = model::StandardMenuActionContext::command_bar;
             action.command_bar = model::ControlRef{parse_object_id(required_attribute(child, "commandBarId", owner), child, "commandBarId", owner)};
-        } else if (context == "Default" || context == "Form") {
-            action.context = context == "Form" ? model::StandardMenuActionContext::form : model::StandardMenuActionContext::default_context;
+        } else if (context == "Default" || context == "Form" || context == "Unassigned") {
+            action.context = context == "Form" ? model::StandardMenuActionContext::form :
+                context == "Unassigned" ? model::StandardMenuActionContext::unassigned : model::StandardMenuActionContext::default_context;
             if (command_bar_id)
-                fail("OOF2003", child, std::string(owner), "commandBarId", "absent for Default context", *command_bar_id, "Default context cannot have commandBarId");
-        } else fail("OOF2003", child, std::string(owner), "context", "Default, CommandBar, Form, Submenu, or CommandSource", context, "Unknown standard menu action context");
+                fail("OOF2003", child, std::string(owner), "commandBarId", "absent without a menu reference", *command_bar_id,
+                    "StandardAction context cannot have commandBarId");
+        } else fail("OOF2003", child, std::string(owner), "context", "Default, CommandBar, Form, Submenu, CommandSource, or Unassigned", context, "Unknown standard menu action context");
         const auto source = required_attribute(child, "source", owner);
         const auto source_control_id = optional_attribute(child, "sourceControlId");
         if (source == "Form") action.source = model::StandardMenuActionSource::form;
@@ -5517,6 +5519,7 @@ private:
             action.source == model::StandardMenuActionSource::control ? "Control" :
             action.source == model::StandardMenuActionSource::missing_control ? "MissingControl" : nullptr;
         const char* context = action.context == model::StandardMenuActionContext::default_context ? "Default" :
+            action.context == model::StandardMenuActionContext::unassigned ? "Unassigned" :
             action.context == model::StandardMenuActionContext::command_bar ? "CommandBar" :
             action.context == model::StandardMenuActionContext::submenu ? "Submenu" :
             action.context == model::StandardMenuActionContext::command_source ? "CommandSource" :

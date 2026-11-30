@@ -623,7 +623,7 @@ enum class StandardMenuCommand : std::uint8_t {
     forward,
 };
 enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control, missing_control };
-enum class StandardMenuActionContext : std::uint8_t { command_bar, default_context, form, submenu, command_source };
+enum class StandardMenuActionContext : std::uint8_t { command_bar, default_context, form, submenu, command_source, unassigned };
 
 struct StandardMenuAction {
     StandardMenuCommand command = StandardMenuCommand::close;
