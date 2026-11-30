@@ -26898,6 +26898,8 @@ void test_page_boundary_position_codec() {
     model::Form form;
     form.id = model::ObjectId{1};
     form.name = "PageBoundary";
+    form.properties.set_explicit(model::PropertyId::from_name("Width"), std::int64_t{401});
+    form.properties.set_explicit(model::PropertyId::from_name("Height"), std::int64_t{303});
     form.panel.level_lines.push_back({model::LevelLineOrientation::horizontal, 80});
     form.children.emplace_back(owner);
     model::OrdinaryFormDocument document(std::move(form));
@@ -26926,6 +26928,29 @@ void test_page_boundary_position_codec() {
     const auto roundtrip_xml = source::serialize_form_xml(unpacked.value());
     expect(roundtrip_xml.ok() && roundtrip_xml.value() == xml.value(),
         "local and global level lines must preserve their scope and coordinates independently of Page boundaries");
+    for (const int dpi : {72, 96, 120, 144, 192, 240}) {
+        const auto scaled = [&](int value) { return list_stream::ListValue::raw_atom(std::to_string(value * dpi / 96)); };
+        auto display_variant = packed.value();
+        auto& form_section = display_variant.items[1].items;
+        form_section[11] = scaled(401);
+        form_section[12] = scaled(303);
+        form_section[13] = list_stream::ListValue::raw_atom(std::to_string(dpi));
+        auto restored = form_stream::decode_document(display_variant, "PageBoundary");
+        expect(restored.ok() && restored.value().reconstruction_complete(),
+            "Form must accept the platform window size at the stored DPI");
+        const auto named = source::serialize_form_xml(restored.value());
+        expect(named.ok() && named.value() == xml.value(),
+            "Display DPI must preserve the entire logical Form and nested Page geometry");
+        const auto rebuilt = form_stream::encode_document(restored.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(packed.value()),
+            "The writer must recreate the canonical logical geometry, including reverse bindings");
+        form_section[12] = list_stream::ListValue::raw_atom("0");
+        expect(!form_stream::decode_document(display_variant, "PageBoundary"),
+            "A contradictory pixel dimension must still be rejected");
+    }
+    auto invalid_dpi = packed.value();
+    invalid_dpi.items[1].items[13] = list_stream::ListValue::raw_atom("0");
+    expect(!form_stream::decode_document(invalid_dpi, "PageBoundary"), "Zero DPI must be rejected before scaling");
     const std::string original_offset = "offset=\"-40\"";
     const auto offset_at = xml.value().find(original_offset);
     expect(offset_at != std::string::npos, "Page runtime constraint must be a named editable XML offset");

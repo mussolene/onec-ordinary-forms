@@ -524,6 +524,7 @@ namespace ls = list_stream;
 constexpr std::string_view root_panel_guid = "09ccdc77-ea1a-4a6d-ab1c-3435eada2433";
 constexpr std::int32_t default_form_width = 400;
 constexpr std::int32_t default_form_height = 300;
+constexpr std::int32_t logical_form_dpi = 96;
 
 LV raw(std::string value) {
     return LV::raw_atom(std::move(value));
@@ -17071,16 +17072,24 @@ Result<model::OrdinaryFormDocument> decode_document(
         // Slot 10 is a platform serialization counter. It is normalized by the writer.
         static_cast<void>(integer_atom<std::uint32_t>(form_section.items[10], "$/1/10"));
         if (layout.value().kind == LayoutKind::form_section_18) {
-            if (integer_atom<std::int32_t>(form_section.items[11], "$/1/11") != width ||
-                integer_atom<std::int32_t>(form_section.items[12], "$/1/12") != height) {
+            const auto stored_dpi = integer_atom<std::int32_t>(form_section.items[13], "$/1/13");
+            if (stored_dpi <= 0) {
+                fail("OOF1114", "$/1/13", "positive display DPI", std::to_string(stored_dpi),
+                    "Stored form display DPI is invalid");
+            }
+            // The second pair is the same window size in pixels at the writer's DPI.
+            // Page rectangles, margins and control bindings already use logical coordinates.
+            const auto scaled_width = static_cast<std::int64_t>(width) * stored_dpi / logical_form_dpi;
+            const auto scaled_height = static_cast<std::int64_t>(height) * stored_dpi / logical_form_dpi;
+            if (integer_atom<std::int32_t>(form_section.items[11], "$/1/11") != scaled_width ||
+                integer_atom<std::int32_t>(form_section.items[12], "$/1/12") != scaled_height) {
                 fail(
                     "OOF1114",
                     "$/1/11",
-                    "dimensions repeated from $/1/3 and $/1/4",
+                    "logical form dimensions scaled to the stored display DPI",
                     describe(form_section),
                     "Form dimension records disagree");
             }
-            require_raw_constant(form_section.items[13], "96", "$/1/13");
         }
 
         const auto& root_panel = form_section.items[2];
@@ -18421,7 +18430,7 @@ Result<list_stream::ListValue> encode_document(
             raw(std::to_string(serialization_counter)),
             raw(std::to_string(width)),
             raw(std::to_string(height)),
-            raw("96"),
+            raw(std::to_string(logical_form_dpi)),
         });
         LV encoded_extension = parse_constant("{00000000-0000-0000-0000-000000000000,0}");
         if (document.form().extension) {
