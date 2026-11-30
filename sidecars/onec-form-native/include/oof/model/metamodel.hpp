@@ -364,6 +364,7 @@ struct TableSourceFieldDescriptor {
     std::string_view name;
     std::int64_t storage_identity;
     std::u8string_view russian_name{};
+    std::string_view default_choice_editor_type{};
 };
 struct PropertyDescriptor;
 struct BuiltinTableSourceLayout {

@@ -14464,6 +14464,7 @@ model::TableColumn decode_table_column(
     column.text_font = decode_control_font(properties.items[22], child_path(properties_path, 22));
     column.name = string_atom(properties.items[30], child_path(properties_path, 30));
     const auto source_fields = table_source_fields(source_extension);
+    std::string_view default_choice_editor_type;
     const bool legacy_empty_check_data = metadata_column &&
         same_list_value(info.items[3], list({raw("0")})) &&
         std::ranges::find(source_fields, 0, &model::metamodel::TableSourceFieldDescriptor::storage_identity) ==
@@ -14473,6 +14474,9 @@ model::TableColumn decode_table_column(
         const auto field_path = child_path(info_path, 2);
         model::TableMetadataColumnField source{
             decode_table_column_field(info.items[2], field_path, source_extension)};
+        const auto field = std::ranges::find(source_fields, source.field.name,
+            &model::metamodel::TableSourceFieldDescriptor::name);
+        if (!picture && field != source_fields.end()) default_choice_editor_type = field->default_choice_editor_type;
         if (!legacy_empty_check_data) {
             auto check_data = decode_table_column_field(info.items[3], child_path(info_path, 3), source_extension);
             if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
@@ -14559,6 +14563,18 @@ model::TableColumn decode_table_column(
             }
             const auto paired_path = child_path(editor_path, 3);
             require_list(editor_info.items[3], paired_path);
+            if (!default_choice_editor_type.empty() &&
+                model::input_field_reference_type_compatible(embedded_type, std::nullopt, false) &&
+                embedded_type.entries.front().type_uuid->canonical == default_choice_editor_type &&
+                !bool_atom(editor_info.items[9], child_path(editor_path, 9))) {
+                // Designer reconstructs this empty list from the table field on load.
+                static const auto legacy = parse_constant(
+                    R"({1,{11af0e19-bbd1-4216-989e-434c4556afc6,{1,{"#",4772b3b4-f4a3-49c0-a1a5-8cb5961511a3,{3,1e512aab-1b41-4ef6-9375-f0137be9dd91,0,0,{0},{"Pattern"}}}}}})");
+                static const auto current = parse_constant(
+                    R"({1,{11af0e19-bbd1-4216-989e-434c4556afc6,{1,{"#",4772b3b4-f4a3-49c0-a1a5-8cb5961511a3,{6,1e512aab-1b41-4ef6-9375-f0137be9dd91,0,0,{0},{"Pattern"},0,-1}}}}})");
+                if (same_list_value(editor_info.items[3], legacy) || same_list_value(editor_info.items[3], current))
+                    editor_info.items[3] = list({raw("0")});
+            }
             if (editor_info.items[3].items.size() == 1) {
                 require_exact(editor_info.items[3], list({raw("0")}), paired_path,
                     "Table Column InputField has an unsupported empty paired record");

@@ -29947,6 +29947,60 @@ void test_platform_member_binding_round_trip() {
         "changing the leaf name without making the editor and type compatible must be rejected");
 }
 
+void test_default_choice_lists_in_report_editors() {
+    struct ReportColumn {
+        std::string_view source;
+        std::string_view source_type;
+        std::string_view field;
+        std::string_view editor_type;
+    };
+    const std::array columns{
+        ReportColumn{"ReportFilterTableExtension", "4652c4ec-1d1d-4af4-b835-e33fcb43af8c",
+            "ComparisonType", "b1b064f3-ae38-49bf-8c6d-390c65fd94af"},
+        ReportColumn{"ReportOrderTableExtension", "0bbd3a56-3629-40a6-bf30-f3ea76d721a5",
+            "SortDirection", "8acd280e-c29c-4543-8be7-7f78cad52c06"},
+        ReportColumn{"DataCompositionSelectionTableExtension", "a549d202-3b0a-420b-ab2b-6b396fd38da2",
+            "Placement", "a090004e-b706-453f-aa10-090a77b53757"},
+    };
+    for (const auto& column : columns) {
+        const std::string xml = R"(<Form id="1" name="ReportChoices" ordinaryFormVersion="2.1">
+          <Attributes><Attribute id="2" name="Source"><TypeDomain><Entry term="object" typeUuid=")" +
+            std::string(column.source_type) + R"("/></TypeDomain></Attribute></Attributes>
+          <ChildItems><Table id="3" name="Report"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Mode"><Source><MetadataField name=")" + std::string(column.field) +
+            R"("/></Source><Header/><Control type="InputField"><ValueType><Entry term="object" typeUuid=")" +
+            std::string(column.editor_type) + R"("/></ValueType></Control></Column></Columns><)" +
+            std::string(column.source) + R"(/></Table></ChildItems></Form>)";
+        const auto parsed = source::parse_form_xml(xml);
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto canonical = form_stream::encode_document(parsed.value());
+        expect(canonical.ok(), canonical ? "" : canonical.diagnostics().front().message);
+        auto stored = canonical.value();
+        auto editor = table_column_editor_info(stored, 0);
+        editor.items[3] = list_stream::parse(
+            R"({1,{11af0e19-bbd1-4216-989e-434c4556afc6,{1,{"#",4772b3b4-f4a3-49c0-a1a5-8cb5961511a3,{3,1e512aab-1b41-4ef6-9375-f0137be9dd91,0,0,{0},{"Pattern"}}}}}})");
+        for (const bool current : {false, true}) {
+            if (current) {
+                auto& list = editor.items[3].items[1].items[1].items[1].items[2].items;
+                list[0] = list_stream::ListValue::raw_atom("6");
+                list.push_back(list_stream::ListValue::raw_atom("0"));
+                list.push_back(list_stream::ListValue::raw_atom("-1"));
+            }
+            replace_table_column_editor_info(stored, 0, editor);
+            const auto loaded = form_stream::decode_document(stored, "ReportChoices");
+            expect(loaded && loaded.value().reconstruction_complete(),
+                loaded ? "derived choice list may be rebuilt from its source" : loaded.diagnostics().front().message);
+            const auto restored = form_stream::encode_document(loaded.value());
+            expect(restored && list_stream::dump_compact(restored.value()) == list_stream::dump_compact(canonical.value()),
+                "derived choice list must preserve the named editor and field across a full cycle");
+        }
+        editor.items[3].items[1].items[1].items[1].items[2].items.back() = list_stream::ListValue::raw_atom("3");
+        replace_table_column_editor_info(stored, 0, editor);
+        expect(!form_stream::decode_document(stored, "ReportChoices"),
+            "an explicitly used choice list is distinct from the factory default");
+    }
+}
+
 void test_table_current_data_binding_round_trip() {
     const model::UuidValue list_id{"11111111-1111-4111-8111-111111111111"};
     const model::UuidValue owner_id{"22222222-2222-4222-8222-222222222222"};
@@ -30361,6 +30415,7 @@ int main() {
         test_label_decoration_shared_attribute_links_round_trip();
         test_attribute_id_zero_form_bin_round_trip();
         test_platform_member_binding_round_trip();
+        test_default_choice_lists_in_report_editors();
         test_metadata_member_binding_shared_round_trip();
         test_table_current_data_binding_round_trip();
         test_button_then_label_decoration_round_trip();
