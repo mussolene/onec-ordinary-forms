@@ -4289,6 +4289,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
             std::set<ObjectId> standard_source_ids;
             std::set<PlatformCommandGroup> platform_groups;
             std::set<PlatformCommandGroup> unowned_platform_groups;
+            std::map<std::string_view, const CommandBarButton*> action_definitions;
+            std::vector<const CommandBarButton*> action_references;
             ObjectId current_source;
             if (owned_buttons_state->platform_group)
                 add_violation(report, InvariantCode::invalid_property, control.id, {},
@@ -4364,6 +4366,22 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (item.command_control_kind != CommandControlKind::from_source &&
                         item.command_control_kind != CommandControlKind::button) invalid("unknown command control kind");
                     if (item.name.empty()) invalid("button menu item names must be non-empty");
+                    if (const auto& link = item.action_link) {
+                        if (link->name.empty() || item.type == CommandBarButtonKind::submenu)
+                            invalid("Shared action links require a non-empty name and an Action or Separator item");
+                        switch (link->role) {
+                            case CommandBarActionLink::Role::definition:
+                                if (!action_definitions.emplace(link->name, &item).second)
+                                    invalid("Shared action identifiers must be unique within the menu");
+                                break;
+                            case CommandBarActionLink::Role::reference:
+                                if (static_cast<const CommandBarButtonActionState&>(item) != CommandBarButtonActionState{})
+                                    invalid("An actionRef cannot have its own action properties");
+                                action_references.push_back(&item);
+                                break;
+                            default: invalid("Unknown shared action link role");
+                        }
+                    }
                     if (item.action && item.standard_action) invalid("Action menu item cannot combine Action and StandardAction");
                     if (item.action && item.action->handler.empty()) invalid("Action menu item requires a handler");
                     if (item.type != CommandBarButtonKind::action && (item.action || item.standard_action)) invalid("only Action menu items may have an Action or StandardAction value");
@@ -4480,6 +4498,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     current_source = source.id;
                     validate_buttons(validate_buttons, source.buttons, source.buttons_state, 0);
                 }
+            }
+            for (const auto* item : action_references) {
+                const auto definition = action_definitions.find(item->action_link->name);
+                if (definition == action_definitions.end() || definition->second->type != item->type)
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "actionRef must resolve to an item of the same kind within the menu");
+                else if (definition->second->action && !item->automatic_text.items.empty())
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "The referenced handler supplies the automatic caption");
             }
             for (const auto group : unowned_platform_groups)
                 if (platform_groups.contains(group))

@@ -4021,11 +4021,18 @@ private:
         }
         for (xmlAttrPtr attr = node->properties; attr != nullptr; attr = attr->next) {
             const std::string_view name(reinterpret_cast<const char*>(attr->name));
-            if (name != "name" && name != "type")
-                fail("OOF2003", node, std::string(owner), std::string(name), "name and type attributes", std::string(name), "Unsupported button menu attribute");
+            if (name != "name" && name != "type" && name != "actionId" && name != "actionRef")
+                fail("OOF2003", node, std::string(owner), std::string(name), "declared menu button attributes", std::string(name), "Unsupported button menu attribute");
         }
         model::CommandBarButton item;
         item.name = required_attribute(node, "name", owner);
+        const auto definition = optional_attribute(node, "actionId");
+        const auto reference = optional_attribute(node, "actionRef");
+        if (definition && reference)
+            fail("OOF2003", node, std::string(owner), "actionRef", "one actionId or actionRef", *reference,
+                "A menu item cannot define and reference a shared action");
+        if (definition) item.action_link = model::CommandBarActionLink{*definition, model::CommandBarActionLink::Role::definition};
+        if (reference) item.action_link = model::CommandBarActionLink{*reference, model::CommandBarActionLink::Role::reference};
         const auto type = required_attribute(node, "type", owner);
         if (type == "Action") item.type = model::CommandBarButtonKind::action;
         else if (type == "Submenu") item.type = model::CommandBarButtonKind::submenu;
@@ -5862,7 +5869,11 @@ private:
         for (const auto& item : buttons) {
             const char* type = item.type == model::CommandBarButtonKind::action ? "Action" :
                 item.type == model::CommandBarButtonKind::submenu ? "Submenu" : "Separator";
-            writer_.open("CommandBarButton", {{"name", item.name}, {"type", type}});
+            XmlAttributes item_attributes{{"name", item.name}, {"type", type}};
+            if (item.action_link)
+                item_attributes.emplace_back(item.action_link->role == model::CommandBarActionLink::Role::definition
+                    ? "actionId" : "actionRef", item.action_link->name);
+            writer_.open("CommandBarButton", item_attributes);
             if (item.automatic_insertion_locks != 1)
                 writer_.text("AutomaticInsertionLocks", std::to_string(item.automatic_insertion_locks));
             if (item.text) write_localized_text("Text", *item.text, owner);

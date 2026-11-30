@@ -4663,6 +4663,49 @@ void test_menu_action_values_and_optional_overrides_round_trip() {
         "handler, independent Action name/localizations, and override presence must round-trip exactly");
 }
 
+void test_shared_menu_action_round_trip() {
+    const std::string xml = R"XML(
+      <Form id="1" name="SharedActions" ordinaryFormVersion="2.1">
+        <ChildItems><CommandBar id="2" name="Tools"><Position/><Buttons>
+          <CommandBarButton name="First" type="Action" actionId="First">
+            <Text>First caption</Text><ToolTip>Common tip</ToolTip>
+            <Action handler="Run" name="Work"><Text/><ToolTip/><Description/></Action>
+          </CommandBarButton>
+          <CommandBarButton name="Line" type="Separator" actionId="Line"><ToolTip/></CommandBarButton>
+          <CommandBarButton name="More" type="Submenu"><CommandSourceRef sourceId="5"/></CommandBarButton>
+        </Buttons><CommandSources><CommandSource id="5"><Buttons>
+          <CommandBarButton name="Second" type="Action" actionRef="First"><Text>Second caption</Text></CommandBarButton>
+          <CommandBarButton name="OtherLine" type="Separator" actionRef="Line"/>
+        </Buttons></CommandSource></CommandSources></CommandBar></ChildItems>
+      </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "parse shared actions" : parsed.diagnostics().front().message);
+    const auto stream = form_stream::encode_document(parsed.value());
+    expect(stream.ok(), stream ? "write shared actions" : stream.diagnostics().front().message);
+    const auto* bar = find_record_with_guid(stream.value(), model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
+    expect(bar && bar->items.at(2).items.at(1).items.at(7).items.at(4).atom == "3",
+        "the BIN must contain three action records for five menu buttons");
+    const auto restored = form_stream::decode_document(stream.value(), "SharedActions");
+    expect(restored && restored.value().reconstruction_complete(), "shared action and separator must decode");
+    const auto expected = source::serialize_form_xml(parsed.value());
+    const auto actual = source::serialize_form_xml(restored.value());
+    expect(expected && actual && expected.value() == actual.value(),
+        "the named graph keeps one action and separate captions across collections");
+
+    auto invalid = xml;
+    const auto alias = invalid.find("actionRef=\"First\"");
+    invalid.replace(alias, std::string_view("actionRef=\"First\"").size(), "actionRef=\"Missing\"");
+    expect(!source::parse_form_xml(invalid), "a dangling action name must be rejected");
+    invalid = xml;
+    const auto end = invalid.find("</CommandBarButton>", alias);
+    invalid.insert(end, "<ToolTip>Another tip</ToolTip>");
+    expect(!source::parse_form_xml(invalid), "an alias must leave shared tooltip ownership with its definition");
+    invalid = xml;
+    const auto second = invalid.find("actionRef=\"Line\"");
+    invalid.replace(second, std::string_view("actionRef=\"Line\"").size(), "actionRef=\"First\"");
+    expect(!source::parse_form_xml(invalid), "a Separator cannot use an Action definition");
+}
+
 void test_form_close_strict_action_guards() {
     model::Form form;
     form.id = model::ObjectId{1}; form.name = "CloseProbe";
@@ -31804,6 +31847,7 @@ int main() {
         test_button_standard_close_event_round_trip();
         test_button_click_action_metadata_warning_round_trip();
         test_menu_action_values_and_optional_overrides_round_trip();
+        test_shared_menu_action_round_trip();
         test_button_multiline_round_trip_and_validation();
         test_button_alignments_and_tooltip_round_trip();
         test_check_box_tooltip_round_trip_and_validation();
