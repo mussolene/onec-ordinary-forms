@@ -2301,9 +2301,13 @@ std::uint64_t command_bar_collection_id(const model::OrdinaryFormDocument& docum
     // Designer uses the form command collection to populate automatic actions.
     // A separate identity is needed only for individually addressed bars.
     if (!explicitly_addressed) return form_command_collection_id;
-    if (control_id != form_command_collection_id) return control_id;
+    if (control_id != form_command_collection_id &&
+        !model::metamodel::find_platform_command_group(model::metamodel::form_command_namespace, control_id))
+        return control_id;
     std::uint64_t candidate = form_command_collection_id + 1;
-    while (document.find_control(model::ObjectId{candidate}) != nullptr) ++candidate;
+    while (document.find_control(model::ObjectId{candidate}) != nullptr ||
+        model::metamodel::find_platform_command_group(model::metamodel::form_command_namespace, candidate))
+        ++candidate;
     return candidate;
 }
 
@@ -7317,13 +7321,20 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
     using ActionCollectionTarget = std::variant<const model::CommandBarButton*, model::ObjectId>;
     std::unordered_map<const model::CommandBarButton*, ActionCollectionTarget> submenu_targets;
     std::unordered_set<const model::CommandBarButton*> custom_submenu_contexts;
+    const auto platform_identity = [](model::PlatformCommandGroup kind) {
+        const auto& group = *model::metamodel::find_platform_command_group(kind);
+        return MenuCollectionIdentity{group.storage_namespace, group.storage_id};
+    };
+    const auto has_local_collection = [](const model::CommandBarButton& entry) {
+        return !entry.generation || !entry.generation->target_group;
+    };
     const auto find_submenu = [&](const auto& names, std::optional<model::ObjectId> source, std::string_view path) {
         const auto* siblings = source ? &sources.at(*source)->buttons : &entries;
         const model::CommandBarButton* target = nullptr;
         for (const auto& name : names) {
             const auto match = std::ranges::find(*siblings, name, &model::CommandBarButton::name);
-            if (match == siblings->end() || match->type != model::CommandBarButtonKind::submenu)
-                fail("OOF1123", std::string(path), "named submenu", name, "Menu submenu does not exist");
+            if (match == siblings->end() || match->type != model::CommandBarButtonKind::submenu || !has_local_collection(*match))
+                fail("OOF1123", std::string(path), "named submenu with a local collection", name, "Menu submenu collection does not exist");
             target = &*match;
             siblings = match->command_source ? &sources.at(*match->command_source)->buttons : &match->buttons;
         }
@@ -7383,7 +7394,8 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
     auto next_submenu_id = max_id + 1;
     const auto context_namespace = menu_identity(control_id | 0x8000000000000000ULL, 2);
     for (const auto& item : items) {
-        if (item.entry->type != model::CommandBarButtonKind::submenu || item.entry->command_source) continue;
+        if (item.entry->type != model::CommandBarButtonKind::submenu || item.entry->command_source ||
+            !has_local_collection(*item.entry)) continue;
         if (custom_submenu_contexts.contains(item.entry)) {
             while (standard_ids.contains(next_submenu_id) ||
                 model::metamodel::find_platform_command_group(command_bar_root_marker, next_submenu_id)) ++next_submenu_id;
@@ -7421,15 +7433,19 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
             action_kind = menu_action_guid;
             action = encode_menu_action(*entry.action, "$/Button/Buttons/Action");
         } else if (entry.type == model::CommandBarButtonKind::submenu) {
-            const auto target = submenu_identity(entry);
+            const auto target = has_local_collection(entry) ? submenu_identity(entry) : platform_identity(*entry.generation->target_group);
             if (entry.generation || custom_submenu_contexts.contains(&entry)) {
                 const auto generation = entry.generation.value_or(model::SubmenuGeneration{});
-                const auto context_id = generation.context == model::SubmenuGenerationContext::form ? 4 :
-                    generation.context == model::SubmenuGenerationContext::command_bar ? root_group_id :
-                    source_identities.at(*generation.source).id;
+                MenuCollectionIdentity context{command_bar_root_marker, 4};
+                switch (generation.context) {
+                    case model::SubmenuGenerationContext::form: break;
+                    case model::SubmenuGenerationContext::command_bar: context = {root_marker, root_group_id}; break;
+                    case model::SubmenuGenerationContext::command_source: context = source_identities.at(*generation.source); break;
+                    case model::SubmenuGenerationContext::platform_group: context = platform_identity(*generation.context_group); break;
+                }
                 action_kind = generated_submenu_reference_guid;
                 action = list({raw("4"), raw(std::string(target.marker)), raw(std::to_string(target.id)),
-                    encode_automatic_menu_context(context_id, generation.automatic_context), raw("0"), raw("0")});
+                    encode_automatic_menu_context(context.id, generation.automatic_context, context.marker), raw("0"), raw("0")});
             } else {
                 action = list({raw("1"), raw(std::string(target.marker)), raw(std::to_string(target.id))});
             }
@@ -7470,9 +7486,7 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
             *entry.client_interface_theme == model::ClientInterfaceTheme::light ? "1" : "2"));
         result.push_back(list(std::move(record)));
     }
-    result.push_back(raw(std::to_string(1 + sources.size() + std::count_if(items.begin(), items.end(), [](const auto& item) {
-        return item.entry->type == model::CommandBarButtonKind::submenu && !item.entry->command_source;
-    }))));
+    result.push_back(raw(std::to_string(1 + sources.size() + inline_identities.size())));
     const auto group = [&](const auto& collection, std::string_view marker, std::uint64_t id, const model::CommandBarButtonsState& collection_state) {
         std::vector<LV> value{raw("5"), raw(std::string(marker)), raw(std::to_string(id)),
             raw(collection_state.auto_fill ? "1" : "0"), raw(std::to_string(collection.size()))};
@@ -7534,9 +7548,9 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
         return list(std::move(value));
     };
     result.push_back(group(entries, root_marker, root_group_id, state));
-    for (const auto& item : items) if (item.entry->type == model::CommandBarButtonKind::submenu && !item.entry->command_source) {
-        const auto identity = inline_identities.at(item.entry);
-        result.push_back(group(item.entry->buttons, identity.marker, identity.id, item.entry->buttons_state));
+    for (const auto& item : items) {
+        if (const auto identity = inline_identities.find(item.entry); identity != inline_identities.end())
+            result.push_back(group(item.entry->buttons, identity->second.marker, identity->second.id, item.entry->buttons_state));
     }
     for (const auto& [id, source] : sources) {
         const auto identity = source_identities.at(id);
@@ -7584,6 +7598,34 @@ constexpr std::array menu_action_layouts{
     RecordLayout{"8", 8},
 };
 
+struct GeneratedMenuReference {
+    std::string target_marker;
+    std::uint64_t target_id;
+    std::string context_marker;
+    std::uint64_t context_id;
+    bool automatic_context;
+};
+
+GeneratedMenuReference decode_generated_menu_reference(const LV& target, std::string_view path) {
+    require_arity(target, 6, path);
+    require_raw_constant(target.items[0], "4", child_path(path, 0));
+    require_raw_constant(target.items[4], "0", child_path(path, 4));
+    require_raw_constant(target.items[5], "0", child_path(path, 5));
+    const auto& context = target.items[3];
+    const auto context_path = child_path(path, 3);
+    require_arity(context, 5, context_path);
+    require_raw_constant(context.items[0], "1", child_path(context_path, 0));
+    require_raw_constant(context.items[1], "99", child_path(context_path, 1));
+    require_raw_constant(context.items[2], command_bar_root_marker, child_path(context_path, 2));
+    return {
+        uuid_atom(target.items[1], child_path(path, 1)).canonical,
+        integer_atom<std::uint64_t>(target.items[2], child_path(path, 2)),
+        uuid_atom(context.items[2], child_path(context_path, 2)).canonical,
+        integer_atom<std::uint64_t>(context.items[3], child_path(context_path, 3)),
+        bool_atom(context.items[4], child_path(context_path, 4))
+    };
+}
+
 DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::string_view control_name,
     Diagnostics& warnings, bool& reconstruction_complete, FormReadMode mode,
                                std::string_view root_marker = menu_owner_guid, std::uint64_t root_group_id = 0,
@@ -7602,8 +7644,14 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         std::string path;
         const RecordLayout* layout;
         unsigned mask;
+        std::optional<GeneratedMenuReference> generated;
     };
     std::unordered_map<std::string, ActionRecord> actions;
+    const auto generated_reference = [](ActionRecord& record) -> const GeneratedMenuReference& {
+        if (!record.generated)
+            record.generated = decode_generated_menu_reference(record.value->items[4], child_path(record.path, 4));
+        return *record.generated;
+    };
     for (std::size_t i = 0; i < action_count; ++i) {
         const auto& action = menu.items[5 + i];
         const auto action_path = child_path(path, 5 + i);
@@ -7619,7 +7667,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             fail("OOF1114", child_path(action_path, 5), "known property flags", std::to_string(mask), "Menu action flags are unsupported");
         require_arity(action, layout->arity + std::popcount(mask), action_path);
         const auto guid = uuid_atom(action.items[1], child_path(action_path, 1)).canonical;
-        if (!actions.emplace(guid, ActionRecord{&action, action_path, &*layout, mask}).second)
+        if (!actions.emplace(guid, ActionRecord{&action, action_path, &*layout, mask, {}}).second)
             fail("OOF1114", child_path(action_path, 1), "unique actions", guid, "Duplicate menu action");
     }
     const auto group_count = integer_atom<std::size_t>(menu.items[5 + action_count], path);
@@ -7707,15 +7755,15 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 if (action == actions.end()) continue;
                 const auto& target = action->second.value->items[4];
                 const auto& kind = action->second.value->items[3].atom;
-                if (kind != menu_reference_guid && kind != generated_submenu_reference_guid) continue;
-                const auto marker = uuid_atom(at(target, 1, path), path).canonical;
-                const auto id = integer_atom<std::uint64_t>(at(target, 2, path), path);
-                ++incoming[menu_group_key(marker, id)];
                 if (kind == generated_submenu_reference_guid) {
-                    const auto& context = at(target, 3, path);
-                    const auto context_id = integer_atom<std::uint64_t>(at(context, 3, path), path);
-                    if (context_id != 4)
-                        generation_contexts.insert(menu_group_key(command_bar_root_marker, context_id));
+                    const auto& generated = generated_reference(action->second);
+                    ++incoming[menu_group_key(generated.target_marker, generated.target_id)];
+                    if (generated.context_id != 4)
+                        generation_contexts.insert(menu_group_key(generated.context_marker, generated.context_id));
+                } else if (kind == menu_reference_guid) {
+                    const auto marker = uuid_atom(at(target, 1, path), path).canonical;
+                    const auto id = integer_atom<std::uint64_t>(at(target, 2, path), path);
+                    ++incoming[menu_group_key(marker, id)];
                 }
             }
         }
@@ -7919,7 +7967,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             } catch (const std::invalid_argument& error) {
                 fail("OOF1115", priority_path, "decimal PlacementPriority", priority, error.what());
             }
-            const auto& action_record = actions.at(guid);
+            auto& action_record = actions.at(guid);
             const auto& action = *action_record.value;
             const auto& action_path = action_record.path;
             require_raw_constant(action.items[2], "1", child_path(action_path, 2));
@@ -7958,43 +8006,42 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             } else {
                 const auto action_kind = raw_atom(action.items[3], child_path(action_path, 3));
                 if (type == 1 && action_kind == generated_submenu_reference_guid) {
-                    const auto& target = action.items[4];
+                    const auto& reference = generated_reference(action_record);
                     const auto target_path = child_path(action_path, 4);
-                    require_arity(target, 6, target_path);
-                    require_raw_constant(target.items[0], "4", child_path(target_path, 0));
-                    target_marker = uuid_atom(target.items[1], child_path(target_path, 1)).canonical;
-                    target_id = integer_atom<std::uint64_t>(target.items[2], child_path(target_path, 2));
                     const auto context_path = child_path(target_path, 3);
-                    const auto& context = target.items[3];
-                    require_arity(context, 5, context_path);
-                    require_raw_constant(context.items[0], "1", child_path(context_path, 0));
-                    require_raw_constant(context.items[1], "99", child_path(context_path, 1));
-                    require_raw_constant(context.items[2], command_bar_root_marker, child_path(context_path, 2));
-                    const auto context_id = integer_atom<std::uint64_t>(context.items[3], child_path(context_path, 3));
+                    target_marker = reference.target_marker;
+                    target_id = reference.target_id;
                     model::SubmenuGeneration generation;
-                    generation.automatic_context = bool_atom(context.items[4], child_path(context_path, 4));
-                    if (context_id == 0 || (context_id != 4 &&
-                        !groups.contains(menu_group_key(command_bar_root_marker, context_id))))
-                        fail("OOF1114", context_path, "Form or existing generated submenu context", {},
-                            "Generated submenu context is unsupported");
-                    require_raw_constant(target.items[4], "0", child_path(target_path, 4));
-                    require_raw_constant(target.items[5], "0", child_path(target_path, 5));
-                    if (target_id == 0 || !groups.contains(menu_group_key(target_marker, target_id)))
-                        fail("OOF1114", target_path, "existing generated submenu collection", {},
-                            "Generated submenu target is unsupported");
-                    if (context_id != 4) {
-                        const auto key = menu_group_key(command_bar_root_marker, context_id);
-                        if (key == root_key) generation.context = model::SubmenuGenerationContext::command_bar;
-                        else if (const auto source = source_ids.find(key); source != source_ids.end()) {
+                    generation.automatic_context = reference.automatic_context;
+                    if (reference.context_id == 0)
+                        fail("OOF1114", context_path, "positive context identifier", {}, "Generated submenu context is unsupported");
+                    if (reference.context_id != 4) {
+                        const auto key = menu_group_key(reference.context_marker, reference.context_id);
+                        if (key == root_key) {
+                            generation.context = model::SubmenuGenerationContext::command_bar;
+                        } else if (const auto source = source_ids.find(key); source != source_ids.end()) {
                             generation.context = model::SubmenuGenerationContext::command_source;
                             generation.source = source->second;
+                        } else if (const auto* group = model::metamodel::find_platform_command_group(
+                            reference.context_marker, reference.context_id); group && !groups.contains(key)) {
+                            generation.context = model::SubmenuGenerationContext::platform_group;
+                            generation.context_group = group->kind;
                         } else {
-                            fail("OOF1123", context_path, "owning CommandBar or named CommandSource", {},
-                                "Generated submenu context cannot be resolved");
+                            fail("OOF1114", context_path, "owning collection or known platform group", {},
+                                "Generated submenu context is unsupported");
                         }
                     }
-                    generation.standard_context = target_marker == command_bar_root_marker &&
-                        !model::metamodel::find_platform_command_group(target_marker, target_id);
+                    if (target_id == 0)
+                        fail("OOF1114", target_path, "positive target identifier", {}, "Generated submenu target is unsupported");
+                    const auto* group = model::metamodel::find_platform_command_group(target_marker, target_id);
+                    if (!groups.contains(menu_group_key(target_marker, target_id))) {
+                        if (!group)
+                            fail("OOF1114", target_path, "existing collection or known platform group", {},
+                                "Generated submenu target is unsupported");
+                        generation.target_group = group->kind;
+                    } else {
+                        generation.standard_context = target_marker == command_bar_root_marker && !group;
+                    }
                     entry.generation = std::move(generation);
                 } else if (type == 1) {
                     require_raw_constant(action.items[3], menu_reference_guid, child_path(action_path, 3));
@@ -8109,7 +8156,9 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                     entry.order == model::CommandBarButtonOrder::descending ? "2" : "0"));
                 const auto target_key = menu_group_key(target_marker, target_id);
                 const auto source = source_ids.find(target_key);
-                if (command_bar_id && first)
+                const bool owns_target = !entry.generation || !entry.generation->target_group;
+                if (!owns_target) decoded.inactive_context_targets.insert(target_key);
+                if (owns_target && command_bar_id && first)
                     submenu_edges[group_key].push_back({entry.name, target_key,
                         target_key == item_key && item_owner == owner && source == source_ids.end()});
                 if (const auto local = local_submenus.find(target_key); local != local_submenus.end()) {
@@ -8118,12 +8167,14 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                     else if (!named_item)
                         shadowed_submenus.insert(local->second);
                 }
-                if (source == source_ids.end()) {
-                    entry.buttons = visit(target_marker, target_id, item_asset_path + "/Buttons", depth + 1,
-                        entry.buttons_state, named_item);
-                } else {
-                    entry.command_source = source->second;
-                    if (entry.generation) entry.generation->standard_context = false;
+                if (owns_target) {
+                    if (source == source_ids.end()) {
+                        entry.buttons = visit(target_marker, target_id, item_asset_path + "/Buttons", depth + 1,
+                            entry.buttons_state, named_item);
+                    } else {
+                        entry.command_source = source->second;
+                        if (entry.generation) entry.generation->standard_context = false;
+                    }
                 }
             }
             entries.push_back(std::move(entry));

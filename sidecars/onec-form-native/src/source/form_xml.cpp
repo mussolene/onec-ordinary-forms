@@ -4132,7 +4132,8 @@ private:
                 for (auto* attribute = child->properties; attribute != nullptr; attribute = attribute->next) {
                     const std::string_view attribute_name(reinterpret_cast<const char*>(attribute->name));
                     if (attribute_name != "context" && attribute_name != "sourceId" &&
-                        attribute_name != "automaticContext" && attribute_name != "standardContext")
+                        attribute_name != "automaticContext" && attribute_name != "standardContext" &&
+                        attribute_name != "contextGroup" && attribute_name != "targetGroup")
                         fail("OOF2003", child, std::string(owner), name, "declared generation attributes", std::string(attribute_name),
                             "Unknown Generation attribute");
                 }
@@ -4144,10 +4145,21 @@ private:
                 if (context == "Form") generation.context = model::SubmenuGenerationContext::form;
                 else if (context == "CommandBar") generation.context = model::SubmenuGenerationContext::command_bar;
                 else if (context == "CommandSource") generation.context = model::SubmenuGenerationContext::command_source;
-                else fail("OOF2003", child, std::string(owner), name, "Form, CommandBar, or CommandSource", context,
+                else if (context == "CommandGroup") generation.context = model::SubmenuGenerationContext::platform_group;
+                else fail("OOF2003", child, std::string(owner), name, "Form, CommandBar, CommandSource, or CommandGroup", context,
                     "Unknown submenu generation context");
                 if (const auto source = optional_attribute(child, "sourceId"))
                     generation.source = parse_object_id(*source, child, "sourceId", owner);
+                for (const auto& [attribute, destination] : {
+                    std::pair{"contextGroup", &generation.context_group}, std::pair{"targetGroup", &generation.target_group}}) {
+                    if (const auto value = optional_attribute(child, attribute)) {
+                        const auto* group = mm::find_platform_command_group(*value);
+                        if (!group)
+                            fail("OOF2003", child, std::string(owner), attribute, "known platform command group", *value,
+                                "Unknown Generation command group");
+                        *destination = group->kind;
+                    }
+                }
                 if (const auto automatic = optional_attribute(child, "automaticContext"))
                     generation.automatic_context = parse_boolean(*automatic, child, "automaticContext", owner);
                 if (const auto standard = optional_attribute(child, "standardContext"))
@@ -5918,10 +5930,24 @@ private:
                 writer_.text("Order", item.order == model::CommandBarButtonOrder::ascending ? "Ascending" : "Descending");
             }
             if (const auto& generation = item.generation) {
-                const char* context = generation->context == model::SubmenuGenerationContext::form ? "Form" :
-                    generation->context == model::SubmenuGenerationContext::command_bar ? "CommandBar" : "CommandSource";
+                const char* context = nullptr;
+                switch (generation->context) {
+                    case model::SubmenuGenerationContext::form: context = "Form"; break;
+                    case model::SubmenuGenerationContext::command_bar: context = "CommandBar"; break;
+                    case model::SubmenuGenerationContext::command_source: context = "CommandSource"; break;
+                    case model::SubmenuGenerationContext::platform_group: context = "CommandGroup"; break;
+                    default: serialization_fail(std::string(owner), "Generation", "known generation context", {}, "Unknown Generation context");
+                }
                 XmlAttributes attributes{{"context", context}};
                 if (generation->source) attributes.emplace_back("sourceId", object_id_text(*generation->source));
+                for (const auto& [attribute, kind] : {
+                    std::pair{"contextGroup", generation->context_group}, std::pair{"targetGroup", generation->target_group}}) {
+                    if (!kind) continue;
+                    const auto* group = mm::find_platform_command_group(*kind);
+                    if (!group) serialization_fail(std::string(owner), attribute, "known platform command group", {},
+                        "Unknown Generation command group");
+                    attributes.emplace_back(attribute, group->public_name);
+                }
                 if (!generation->automatic_context) attributes.emplace_back("automaticContext", "false");
                 if (generation->standard_context) attributes.emplace_back("standardContext", "true");
                 writer_.empty("Generation", attributes);

@@ -7673,6 +7673,63 @@ void test_standard_actions_share_a_named_submenu() {
     expect(expected_detached_xml.ok() && actual_detached_xml.ok() &&
         actual_detached_xml.value() == expected_detached_xml.value(),
         "direct and nested contexts must retain the same source and path after a new build");
+    constexpr std::string_view generated_groups_xml = R"XML(
+<Form id="1" name="GeneratedGroups" ordinaryFormVersion="2.1">
+  <ChildItems>
+    <CommandBar id="5" name="Left"><Position/><Buttons>
+      <CommandBarButton name="History" type="Submenu">
+        <Generation context="CommandSource" sourceId="55"/>
+        <Buttons commandGroup="FilterHistory"><CommandBarButton name="Local" type="Action"/></Buttons>
+      </CommandBarButton>
+    </Buttons><CommandSources><CommandSource id="55"><Buttons commandGroup="Actions"/></CommandSource></CommandSources></CommandBar>
+    <CommandBar id="6" name="Right"><Position/><Buttons>
+      <CommandBarButton name="ByKind" type="Submenu">
+        <Generation context="CommandGroup" contextGroup="Actions" automaticContext="false"/>
+        <Buttons commandGroup="FilterByKind"/>
+      </CommandBarButton>
+      <CommandBarButton name="History" type="Submenu">
+        <Generation context="CommandGroup" contextGroup="Actions" targetGroup="FilterHistory"/>
+      </CommandBarButton>
+      <CommandBarButton name="Time" type="Submenu">
+        <Generation context="Form" targetGroup="DocumentTime"/>
+      </CommandBarButton>
+      <CommandBarButton name="OtherTime" type="Submenu">
+        <Generation context="Form" targetGroup="DocumentTime"/>
+      </CommandBarButton>
+    </Buttons></CommandBar>
+  </ChildItems>
+</Form>)XML";
+    const auto generated = source::parse_form_xml(generated_groups_xml);
+    expect(generated.ok(), generated ? "read generated groups" : generated.diagnostics().front().message);
+    const auto generated_wire = form_stream::encode_document(generated.value());
+    expect(generated_wire.ok(), generated_wire ? "write generated groups" : generated_wire.diagnostics().front().message);
+    const auto generated_restored = form_stream::decode_document(generated_wire.value(), "GeneratedGroups");
+    expect(generated_restored.ok() && generated_restored.value().reconstruction_complete(),
+        generated_restored ? "reconstruct all generated groups" : generated_restored.diagnostics().front().message);
+    const auto expected_generated_xml = source::serialize_form_xml(generated.value());
+    const auto actual_generated_xml = source::serialize_form_xml(generated_restored.value());
+    expect(expected_generated_xml.ok() && actual_generated_xml.ok() &&
+        actual_generated_xml.value() == expected_generated_xml.value(),
+        "platform references must stay distinct from local collections and numeric Form ID 4");
+    const auto same_binary = form_stream::encode_document(generated_restored.value());
+    expect(same_binary.ok() && list_stream::dump_compact(same_binary.value()) == list_stream::dump_compact(generated_wire.value()),
+        "rebuilding the same named graph must preserve absence and shared references");
+
+    std::string colliding(generated_groups_xml);
+    const auto empty_target = colliding.find("<Buttons commandGroup=\"FilterByKind\"/>");
+    colliding.replace(empty_target, std::string_view("<Buttons commandGroup=\"FilterByKind\"/>").size(),
+        "<Buttons commandGroup=\"FilterHistory\"/>");
+    expect(!source::parse_form_xml(colliding), "a missing group reference cannot shadow a local group");
+    std::string incorrect_namespace(generated_groups_xml);
+    const auto group_name = incorrect_namespace.find("contextGroup=\"Actions\"");
+    incorrect_namespace.replace(group_name, std::string_view("contextGroup=\"Actions\"").size(), "contextGroup=\"DocumentTime\"");
+    expect(!source::parse_form_xml(incorrect_namespace), "a platform context must be in the form command namespace");
+    std::string context_menu(generated_groups_xml);
+    context_menu.insert(context_menu.find("<ChildItems>"), R"XML(<ContextMenu controlId="6"><Button name="History"/></ContextMenu>)XML");
+    const auto context_model = source::parse_form_xml(context_menu);
+    expect(!context_model || !form_stream::encode_document(context_model.value()),
+        "ContextMenu needs an actual local collection");
+
     auto dangling_source = detached_groups_xml;
     const std::string source_id = "contextSourceId=\"16\"";
     dangling_source.replace(dangling_source.find(source_id), source_id.size(), "contextSourceId=\"99\"");

@@ -672,13 +672,15 @@ struct CommandBarButtonsState {
     friend bool operator==(const CommandBarButtonsState&, const CommandBarButtonsState&) = default;
 };
 
-enum class SubmenuGenerationContext { form, command_bar, command_source };
+enum class SubmenuGenerationContext { form, command_bar, command_source, platform_group };
 
 struct SubmenuGeneration {
     SubmenuGenerationContext context = SubmenuGenerationContext::form;
     std::optional<ObjectId> source;
     bool automatic_context = true;
     bool standard_context = false;
+    std::optional<PlatformCommandGroup> context_group;
+    std::optional<PlatformCommandGroup> target_group;
     friend bool operator==(const SubmenuGeneration&, const SubmenuGeneration&) = default;
 };
 

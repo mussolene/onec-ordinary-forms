@@ -4288,6 +4288,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             std::set<ObjectId> source_ids;
             std::set<ObjectId> standard_source_ids;
             std::set<PlatformCommandGroup> platform_groups;
+            std::set<PlatformCommandGroup> unowned_platform_groups;
             ObjectId current_source;
             if (owned_buttons_state->platform_group)
                 add_violation(report, InvariantCode::invalid_property, control.id, {},
@@ -4301,7 +4302,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     const auto* group = source.buttons_state.platform_group
                         ? metamodel::find_platform_command_group(*source.buttons_state.platform_group) : nullptr;
                     if (source.standard_context || (group && group->storage_namespace == metamodel::form_command_namespace)) {
-                        if (source.standard_context && (source.id.value() == 4 || group))
+                        if (source.standard_context && (source.id.value() == 4 || group ||
+                            metamodel::find_platform_command_group(metamodel::form_command_namespace, source.id.value())))
                             add_violation(report, InvariantCode::invalid_property, control.id, {},
                                 "A custom standard context must have a distinct ID and cannot specify a platform command group");
                         standard_source_ids.insert(source.id);
@@ -4425,12 +4427,31 @@ ValidationReport OrdinaryFormDocument::validate() const {
                             invalid("Generation is available only on Submenu items");
                         if (generation->standard_context && (item.command_source || item.buttons_state.platform_group))
                             invalid("The referenced CommandSource declares its own standard context");
+                        if (generation->context != SubmenuGenerationContext::command_source && generation->source)
+                            invalid("Only CommandSource generation accepts sourceId");
+                        if ((generation->context == SubmenuGenerationContext::platform_group) != generation->context_group.has_value())
+                            invalid("CommandGroup generation requires contextGroup");
+                        if (generation->context_group) {
+                            const auto* descriptor = metamodel::find_platform_command_group(*generation->context_group);
+                            if (descriptor && descriptor->storage_namespace != metamodel::form_command_namespace)
+                                invalid("Generation contextGroup must be in the form command namespace");
+                        }
+                        for (const auto kind : {generation->context_group, generation->target_group}) {
+                            if (!kind) continue;
+                            if (!metamodel::find_platform_command_group(*kind))
+                                invalid("Generation must reference a known platform command group");
+                            else
+                                unowned_platform_groups.insert(*kind);
+                        }
+                        if (generation->target_group && (generation->standard_context || item.command_source ||
+                                !item.buttons.empty() || item.buttons_state != CommandBarButtonsState{}))
+                            invalid("Generation targetGroup replaces the submenu's local collection");
                         switch (generation->context) {
                             case SubmenuGenerationContext::form:
+                            case SubmenuGenerationContext::platform_group:
+                                break;
                             case SubmenuGenerationContext::command_bar:
-                                if (generation->source) invalid("Only CommandSource generation accepts sourceId");
-                                if (generation->context == SubmenuGenerationContext::command_bar && !command_bar)
-                                    invalid("CommandBar generation must belong to a command bar");
+                                if (!command_bar) invalid("CommandBar generation must belong to a command bar");
                                 break;
                             case SubmenuGenerationContext::command_source:
                                 if (!generation->source || !standard_source_ids.contains(*generation->source))
@@ -4459,6 +4480,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     current_source = source.id;
                     validate_buttons(validate_buttons, source.buttons, source.buttons_state, 0);
                 }
+            }
+            for (const auto group : unowned_platform_groups)
+                if (platform_groups.contains(group))
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "A Generation group reference without a collection cannot name a local collection");
+            if (command_bar != nullptr) {
                 std::map<ObjectId, bool> checked_sources;
                 const auto acyclic = [&](const auto& self, ObjectId id, std::size_t depth) -> bool {
                     if (depth > 256) return false;
