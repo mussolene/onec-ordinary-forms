@@ -850,7 +850,7 @@ void test_document_package_types(
         "CatalogInputFieldExtension must expose its two scalar settings and one named link");
     expect_element_shape(catalog_input_properties[0], "QuickChoice", "xs:boolean", "0", "1");
     expect_element_shape(catalog_input_properties[1], "ChoiceFoldersAndItems", "FoldersAndItemsUseValueType", "0", "1");
-    expect_element_shape(catalog_input_properties[2], "ChoiceByOwner", "InputFieldLinkType", "0", "1");
+    expect_element_shape(catalog_input_properties[2], "ChoiceByOwner", "DataPathType", "0", "1");
     const auto input_extensions = direct_children(input_choices.front(), "element");
     expect(attribute(input_extensions.front(), "type") == "CatalogInputFieldExtensionType",
         "Standalone InputField must reuse the nested catalog extension type");
@@ -968,12 +968,8 @@ void test_data_path_position_and_bindings(
     expect_element_shape(member_fields[0], "TypeDomain", "TypeDomainValueType", "0", "1");
     expect_type_attribute(schema, "DataPathMemberType", "name", "NonEmptyTokenType", "optional");
     expect_type_attribute(schema, "DataPathMemberType", "uuid", "UuidValueType", "optional");
-    expect_type_attribute(
-        schema,
-        "DataPathType",
-        "attributeId",
-        "AttributeIdType",
-        "required");
+    expect_type_attribute(schema, "DataPathType", "attributeId", "AttributeIdType", "optional");
+    expect_type_attribute(schema, "DataPathType", "tableId", "ObjectIdType", "optional");
 
     expect(
         enumeration_values(schema, "BindingCoordinateType") ==
@@ -1065,7 +1061,7 @@ void test_control_surfaces_and_property_order(
         std::size_t cursor = 0;
         expect_element_shape(elements[cursor++], "DataPath", "DataPathType", "0", "1");
         if (control.kind == oof::model::ControlKind::input_field)
-            expect_element_shape(elements[cursor++], "TypeLink", "InputFieldLinkType", "0", "1");
+            expect_element_shape(elements[cursor++], "TypeLink", "DataPathType", "0", "1");
 
         for (const auto& descriptor : extension_properties) {
             if (descriptor.persistence == PersistenceClass::runtime_only) {
@@ -1294,7 +1290,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     expect(type != nullptr, "Table Column Control must have its named type");
     const auto elements = direct_children(direct_child(type, "sequence"), "element");
     const std::array<std::pair<std::string_view, std::string_view>, 38> expected{{
-        {"ValueType", "TypeDomainValueType"}, {"TypeLink", "InputFieldLinkType"}, {"Enabled", "xs:boolean"},
+        {"ValueType", "TypeDomainValueType"}, {"TypeLink", "DataPathType"}, {"Enabled", "xs:boolean"},
         {"ReadOnly", "xs:boolean"}, {"Wrap", "xs:boolean"}, {"ChooseType", "xs:boolean"},
         {"ChoiceButton", "xs:boolean"}, {"OpenButton", "xs:boolean"}, {"ClearButton", "xs:boolean"},
         {"SpinButton", "xs:boolean"}, {"ChoiceListButton", "xs:boolean"}, {"MarkNegatives", "xs:boolean"},
@@ -2299,11 +2295,11 @@ void test_standard_menu_action_schema(xmlSchemaPtr schema) {
 }
 
 void test_input_field_type_link_schema(const GeneratedSchemas& schemas, xmlSchemaPtr schema) {
-    const auto type = schemas.ordinary_form_xsd.find("<xs:element name=\"TypeLink\" type=\"InputFieldLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>");
+    const auto type = schemas.ordinary_form_xsd.find("<xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>");
     expect(type != std::string::npos, "InputField and its column editor share the named link type");
     expect(validate_document(schema,
         R"XML(<Form id="1" name="Link" ordinaryFormVersion="2.1"><Attributes><Attribute id="2" name="Object"><TypeDomain><Entry term="object" typeUuid="12345678-1234-1234-1234-123456789abc"/></TypeDomain></Attribute></Attributes><ChildItems><InputField id="3" name="Input"><TypeLink attributeId="2"/><Position/></InputField></ChildItems></Form>)XML") == 0,
-        "InputField TypeLink must validate through AttributeReferenceValueType");
+        "InputField TypeLink must validate through the shared DataPathType");
     expect(validate_document(schema,
         R"XML(<Form id="1" name="Link" ordinaryFormVersion="2.1"><ChildItems><CheckBox id="3" name="Check"><TypeLink attributeId="2"/><Position/></CheckBox></ChildItems></Form>)XML") != 0,
         "other control schemas must reject TypeLink");

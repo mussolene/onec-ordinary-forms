@@ -1399,17 +1399,27 @@ OrdinaryFormDocument::OrdinaryFormDocument(
 }
 
 std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_type(const DataPath& path) const {
-    const auto* attribute = path.attribute.has_value() ? find_attribute(path.attribute.id()) : nullptr;
-    if (!attribute) return std::nullopt;
-    if (path.members.empty()) return attribute->type;
+    const auto attribute_ref = path.attribute();
+    const auto* attribute = attribute_ref ? find_attribute(attribute_ref.id()) : nullptr;
+    std::optional<TypeDomainPatternValue> table_source;
+    if (const auto table_ref = path.table()) {
+        const auto* table = find_control(table_ref.id());
+        if (!table || table->kind() != ControlKind::table || path.members.empty()) return std::nullopt;
+        if (path.members.back().type) return path.members.back().type;
+        if (!table->data_path || !table->data_path->attribute()) return std::nullopt;
+        table_source = resolve_data_path_type(*table->data_path);
+    }
+    const auto* source_type = attribute ? &attribute->type : table_source ? &*table_source : nullptr;
+    if (!source_type) return std::nullopt;
+    if (path.members.empty()) return *source_type;
     if (std::ranges::any_of(path.members, [](const auto& member) { return member.uuid.has_value(); }) &&
-        !has_concrete_member_root(attribute->type)) return std::nullopt;
+        !has_concrete_member_root(*source_type)) return std::nullopt;
     if (path.members.back().type) return path.members.back().type;
     std::vector<std::string> names;
     names.reserve(path.members.size());
     for (const auto& member : path.members) names.push_back(member.name);
     const auto& context = metadata_context_ ? *metadata_context_ : MetadataContext::platform_bindings();
-    const auto resolved = context.resolve_names(attribute->type, names);
+    const auto resolved = context.resolve_names(*source_type, names);
     return resolved ? resolved.value().leaf_type : std::nullopt;
 }
 
@@ -1446,7 +1456,7 @@ PropertyMutationStatus OrdinaryFormDocument::bind_attribute_value_list(Attribute
     runtime_attribute_value_lists_.insert_or_assign(attribute.id(), std::move(value));
     for (const auto& control : collections_.controls) {
         if (control.kind() != ControlKind::list_box || !control.data_path || !control.data_path->members.empty() ||
-            control.data_path->attribute != attribute) continue;
+            control.data_path->attribute() != attribute) continue;
         if (first) runtime_list_current_rows_.insert_or_assign(control.id, first->identity_);
         else runtime_list_current_rows_.erase(control.id);
     }
@@ -2177,7 +2187,7 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
         if (control.kind() == ControlKind::list_box && property == PropertyId::from_name("CurrentRow")) {
             const auto selected = runtime_list_current_rows_.find(control.id);
             if (selected != runtime_list_current_rows_.end() && control.data_path && control.data_path->members.empty()) {
-                const auto source = attribute_value_list(control.data_path->attribute);
+                const auto source = attribute_value_list(control.data_path->attribute());
                 if (source) {
                     ValueListItemRef row;
                     row.value_list_ = *source;
@@ -2323,13 +2333,21 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
             if (!control.data_path && control.kind() == ControlKind::radio_button)
                 return {PropertyReadStatus::unsupported_surface, std::nullopt};
             if (!control.data_path) return {PropertyReadStatus::computed_value, PropertyValue{std::string{}}};
-            const auto* attribute = control.data_path->attribute.has_value()
-                ? find_attribute(control.data_path->attribute.id()) : nullptr;
-            if (!attribute || attribute->name.empty() ||
-                (!control.data_path->members.empty() && !has_concrete_member_root(attribute->type) &&
-                    !resolve_data_path_type(*control.data_path)))
-                return {PropertyReadStatus::unsupported_surface, std::nullopt};
-            std::string name = attribute->name;
+            std::string name;
+            if (const auto table_ref = control.data_path->table()) {
+                const auto* table = find_control(table_ref.id());
+                if (!table || table->kind() != ControlKind::table || table->name.empty())
+                    return {PropertyReadStatus::unsupported_surface, std::nullopt};
+                name = "Controls." + table->name + ".CurrentData";
+            } else {
+                const auto reference = control.data_path->attribute();
+                const auto* attribute = reference ? find_attribute(reference.id()) : nullptr;
+                if (!attribute || attribute->name.empty() ||
+                    (!control.data_path->members.empty() && !has_concrete_member_root(attribute->type) &&
+                        !resolve_data_path_type(*control.data_path)))
+                    return {PropertyReadStatus::unsupported_surface, std::nullopt};
+                name = attribute->name;
+            }
             for (const auto& member : control.data_path->members) {
                 if (member.name.empty()) return {PropertyReadStatus::unsupported_surface, std::nullopt};
                 name += "." + member.name;
@@ -2692,7 +2710,7 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
             if (!row || !row->get()) return PropertyMutationStatus::invalid_value;
             if (!row->is_attached()) return PropertyMutationStatus::applied_runtime_only;
             if (!control.data_path || !control.data_path->members.empty()) return PropertyMutationStatus::unsupported_surface;
-            const auto source = attribute_value_list(control.data_path->attribute);
+            const auto source = attribute_value_list(control.data_path->attribute());
             if (!source) return PropertyMutationStatus::unsupported_surface;
             const auto own = ValueListItemRef::create(*source, *row->id());
             if (own) runtime_list_current_rows_.insert_or_assign(control.id, own->identity_);
@@ -3765,34 +3783,32 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
     };
 
-    const auto validate_input_field_link = [&](ObjectId source, const InputFieldLink& link, bool type_link) {
-        const auto validate_members = [&](const std::vector<DataPathMember>& members, bool table) {
-            if (members.size() > MetadataContext::max_path_depth ||
-                std::ranges::any_of(members, [table](const auto& member) {
-                    return member.type || (member.uuid ? !canonical_nonzero_uuid(member.uuid->canonical) :
-                        table || member.name.empty());
-                })) {
-                add_violation(report, InvariantCode::invalid_property, source, {},
-                    "InputField link members require a named identity within the supported path");
-            }
-        };
-        if (const auto* path = std::get_if<DataPath>(&link)) {
-            require_attribute(source, path->attribute);
-            validate_members(path->members, false);
-            const auto type = resolve_data_path_type(*path);
-            if (type_link && type && (type->entries.size() != 1 ||
+    const auto validate_data_path_target = [&](ObjectId source, const DataPath& path) {
+        if (const auto* table_ref = std::get_if<ControlRef>(&path.source)) {
+            const auto* table = find_control(table_ref->id());
+            if (!*table_ref || !table || table->kind() != ControlKind::table)
+                add_violation(report, InvariantCode::dangling_reference, source, table_ref->id(),
+                    "DataPath must resolve to a Table");
+        } else require_attribute(source, path.attribute());
+    };
+    const auto validate_input_field_link = [&](ObjectId source, const DataPath& link, bool type_link) {
+        validate_data_path_target(source, link);
+        if (link.members.size() > MetadataContext::max_path_depth ||
+            std::ranges::any_of(link.members, [&](const auto& member) {
+                return member.type || (member.uuid ? !canonical_nonzero_uuid(member.uuid->canonical) :
+                    link.table() || member.name.empty());
+            })) {
+            add_violation(report, InvariantCode::invalid_property, source, {},
+                "InputField link members require a named identity within the supported path");
+        }
+        if (type_link && link.attribute()) {
+            const auto type = resolve_data_path_type(link);
+            if (type && (type->entries.size() != 1 ||
                 type->entries.front().term != TypeDomainTerm::object || !type->entries.front().type_uuid ||
                 !canonical_nonzero_uuid(type->entries.front().type_uuid->canonical))) {
-                add_violation(report, InvariantCode::invalid_property, source, path->attribute.id(),
+                add_violation(report, InvariantCode::invalid_property, source, link.attribute().id(),
                     "InputField TypeLink source must have one external object type UUID");
             }
-        } else {
-            const auto& row = std::get<TableDataPath>(link);
-            const auto* table = find_control(row.table.id());
-            if (!table || table->kind() != ControlKind::table)
-                add_violation(report, InvariantCode::dangling_reference, source, row.table.id(),
-                    "InputField link must resolve to a Table");
-            validate_members(row.members, true);
         }
     };
 
@@ -4689,13 +4705,20 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
         validate_position(control.id, control.position);
         if (control.data_path.has_value()) {
-            require_attribute(control.id, control.data_path->attribute);
+            validate_data_path_target(control.id, *control.data_path);
+            if (control.data_path->table() &&
+                (control.data_path->members.empty() || std::ranges::any_of(control.data_path->members, [](const auto& member) {
+                    return !member.uuid;
+                }))) {
+                add_violation(report, InvariantCode::invalid_property, control.id, {},
+                    "Table DataPath requires fields with metadata UUIDs");
+            }
             if (control.data_path->members.size() > MetadataContext::max_path_depth)
                 add_violation(report, InvariantCode::invalid_property, control.id, {}, "DataPath exceeds the supported depth");
             if (std::ranges::any_of(control.data_path->members,
                 [](const auto& member) { return member.uuid.has_value(); })) {
-                const auto* root = control.data_path->attribute.has_value()
-                    ? find_attribute(control.data_path->attribute.id()) : nullptr;
+                const auto* root = control.data_path->attribute().has_value()
+                    ? find_attribute(control.data_path->attribute().id()) : nullptr;
                 if (root && !has_concrete_member_root(root->type))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "Metadata member UUID requires a concrete object or reference root type");
@@ -4816,7 +4839,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     !binding_roles.insert(binding.role).second)
                     invalid_table("Table source binding role is unknown or duplicated");
                 if (const auto* path = std::get_if<DataPath>(&binding.source)) {
-                    require_attribute(control.id, path->attribute);
+                    require_attribute(control.id, path->attribute());
                     if (path->members.size() > MetadataContext::max_path_depth)
                         invalid_table("Table source binding DataPath exceeds its depth limit");
                     for (const auto& member : path->members) {

@@ -1912,7 +1912,7 @@ void test_binding_property_getters() {
             document.reset_prop_val(key(id), data) == PropertyMutationStatus::unsupported_surface,
             "unfinished Data side effects cannot be replaced with a bare binding assignment");
         const auto* actual = document.find_control(ObjectId{id});
-        expect(actual->data_path->attribute.id() == attribute.id && actual->extension_properties.empty(),
+        expect(actual->data_path->attribute().id() == attribute.id && actual->extension_properties.empty(),
             "binding getters and rejected setters never create shadow properties or change another owner");
     }
     ControlNode empty_bound{ObjectId{200}, "EmptyBound", ChoiceFieldPayload{}};
@@ -1976,7 +1976,7 @@ void test_input_field_type_link_model() {
         const ObjectId control_id{200 + index};
         const OrdinaryFormDocument::ObjectKey owner{ObjectCategory::control, control_id};
         const auto* input = std::get_if<InputFieldPayload>(&document.find_control(control_id)->payload);
-        expect(input && input->links.type_link == InputFieldLink{DataPath{AttributeRef{ObjectId{100 + index}}, {}}} &&
+        expect(input && input->links.type_link == DataPath{AttributeRef{ObjectId{100 + index}}, {}} &&
             document.get_prop_val(owner, PropertyId::from_name("TypeLinkItem")).value == PropertyValue{std::int64_t{2}} &&
             document.set_prop_val(owner, PropertyId::from_name("TypeLinkItem"), std::int64_t{3}) == PropertyMutationStatus::read_only &&
             document.reset_prop_val(owner, PropertyId::from_name("TypeLinkItem")) == PropertyMutationStatus::read_only,
@@ -2028,7 +2028,7 @@ void test_data_api_preserves_binding_until_supported() {
         expect(document.reset_prop_val(owner, property) == PropertyMutationStatus::unsupported_surface,
             "unimplemented Data reset must report unsupported");
         const auto* current = document.find_control(id);
-        expect(current && current->data_path && current->data_path->attribute.id() == ObjectId{2} &&
+        expect(current && current->data_path && current->data_path->attribute().id() == ObjectId{2} &&
                 !current->extension_properties.find(property),
             "Data API must not modify DataPath or create a shadow extension value");
     }
@@ -5437,7 +5437,7 @@ void test_category_scoped_object_ids() {
     expect(document.find_attribute(ObjectId{1}) != nullptr,
         "AttributeRef ID 1 must resolve when FormRef also has ID 1");
     expect(document.find_attribute(ObjectId{0}) != nullptr &&
-        document.find_control(ObjectId{4})->data_path->attribute == zero_attribute,
+        document.find_control(ObjectId{4})->data_path->attribute() == zero_attribute,
         "declared Attribute ID 0 must resolve as a present DataPath reference");
     expect(document.find_control(ObjectId{4}) != nullptr,
         "control ID 4 must resolve independently");

@@ -4952,7 +4952,7 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     expect(default_decoded.ok(), "default ChoiceField storage must decode");
     const auto* default_choice = default_decoded.value().find_control(model::ObjectId{2});
     expect(default_choice && default_choice->data_path &&
-               default_choice->data_path->attribute.id() == model::ObjectId{3} &&
+               default_choice->data_path->attribute().id() == model::ObjectId{3} &&
                !default_choice->properties().find(model::PropertyId::from_name("ToolTip")),
         "default ChoiceField must preserve direct DataPath and omit empty ToolTip");
 
@@ -4965,7 +4965,7 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     const auto* empty_type_choice = empty_type_decoded.value().find_control(model::ObjectId{2});
     expect(empty_type_attribute && empty_type_attribute->type.entries.empty() &&
                empty_type_choice && empty_type_choice->data_path &&
-               empty_type_choice->data_path->attribute.id() == model::ObjectId{3},
+               empty_type_choice->data_path->attribute().id() == model::ObjectId{3},
         "native round-trip must preserve both the empty Attribute TypeDomain and its ChoiceField link");
     const auto empty_type_reencoded = form_stream::encode_document(empty_type_decoded.value());
     expect(empty_type_reencoded.ok() && list_stream::dump_compact(empty_type_reencoded.value()) ==
@@ -5137,7 +5137,7 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     const auto* decoded_tool_tip = choice_field == nullptr ? nullptr :
         choice_field->properties().find(model::PropertyId::from_name("ToolTip"));
     expect(choice_field && choice_field->data_path &&
-               choice_field->data_path->attribute.id() == model::ObjectId{3} &&
+               choice_field->data_path->attribute().id() == model::ObjectId{3} &&
                decoded_tool_tip && std::get<std::string>(decoded_tool_tip->value) == tool_tip &&
                std::get<bool>(choice_field->properties().find(model::PropertyId::from_name("Enabled"))->value) == false,
         "ChoiceField named properties and String DataPath must round-trip");
@@ -9105,7 +9105,7 @@ void test_label_decoration_shared_attribute_links_round_trip() {
                 expect(!control->data_path, "unbound label must remain unbound");
             } else {
                 expect(control->data_path && control->data_path->members.empty() &&
-                           control->data_path->attribute.id() == model::ObjectId{static_cast<std::uint64_t>(i % 4 == 0 ? 0 : 10 + i % 4)},
+                           control->data_path->attribute().id() == model::ObjectId{static_cast<std::uint64_t>(i % 4 == 0 ? 0 : 10 + i % 4)},
                     "label DataPath must preserve its shared attribute reference");
             }
         }
@@ -9172,10 +9172,10 @@ void test_attribute_id_zero_form_bin_round_trip() {
     const auto* input = loaded.value().find_control(model::ObjectId{2});
     const auto* payload = input ? std::get_if<model::InputFieldPayload>(&input->payload) : nullptr;
     const auto* object_label = loaded.value().find_control(model::ObjectId{6});
-    expect(input && input->data_path && input->data_path->attribute == model::AttributeRef{model::ObjectId{3}} &&
+    expect(input && input->data_path && input->data_path->attribute() == model::AttributeRef{model::ObjectId{3}} &&
         object_label && object_label->data_path &&
-        object_label->data_path->attribute == model::AttributeRef{model::ObjectId{0}} &&
-        payload && payload->links.type_link == model::InputFieldLink{model::DataPath{model::AttributeRef{model::ObjectId{0}}, {}}},
+        object_label->data_path->attribute() == model::AttributeRef{model::ObjectId{0}} &&
+        payload && payload->links.type_link == model::DataPath{model::AttributeRef{model::ObjectId{0}}, {}},
         "Form.bin must preserve the typed DataPath and TypeLink AttributeRef values at ID 0");
     const auto serialized = source::serialize_form_xml(loaded.value());
     expect(serialized.ok() && serialized.value().find("<MainAttribute attributeId=\"0\"/>") != std::string::npos &&
@@ -11395,7 +11395,7 @@ void test_fresh_checkbox_stream_decode() {
     const auto* check_box = decoded.value().find_control(model::ObjectId{3});
     expect(check_box != nullptr && check_box->kind() == model::ControlKind::check_box &&
                check_box->name == "Флажок1" && check_box->data_path &&
-               check_box->data_path->attribute.id() == model::ObjectId{3},
+               check_box->data_path->attribute().id() == model::ObjectId{3},
         "fresh CheckBox record and same-numbered Boolean Attribute must decode by distinct object category");
     expect(check_box->position.left.value() == 68 && check_box->position.top.value() == 82 &&
                check_box->position.width.value() == 150 && check_box->position.height.value() == 25,
@@ -15535,7 +15535,7 @@ void test_fresh_progress_bar_runtime_record_and_rejections() {
         "ProgressBar DataPath must encode as control 4 linked to local Attribute 3");
     const auto data_path_decoded = form_stream::decode_document(data_path_encoded.value(), "Progress");
     expect(data_path_decoded.ok() && data_path_decoded.value().find_control(model::ObjectId{4})->data_path &&
-               data_path_decoded.value().find_control(model::ObjectId{4})->data_path->attribute.id() == model::ObjectId{3},
+               data_path_decoded.value().find_control(model::ObjectId{4})->data_path->attribute().id() == model::ObjectId{3},
         "ProgressBar direct numeric DataPath must survive decode");
     const auto data_path_reencoded = form_stream::encode_document(data_path_decoded.value());
     expect(data_path_reencoded.ok() && list_stream::dump_compact(data_path_reencoded.value()) ==
@@ -16525,7 +16525,7 @@ void test_list_box_value_list_data_path_and_supported_properties() {
     expect(decoded.ok(), "named ListBox with ValueList DataPath must decode");
     const auto* control = decoded.value().find_control(model::ObjectId{7});
     expect(control && control->kind() == model::ControlKind::list_box && control->data_path &&
-               control->data_path->attribute.id() == model::ObjectId{5},
+               control->data_path->attribute().id() == model::ObjectId{5},
         "ListBox DataPath must resolve to the named ValueList attribute");
     const auto* attribute = decoded.value().find_attribute(model::ObjectId{5});
     expect(attribute && attribute->type.entries.size() == 1 &&
@@ -16587,7 +16587,7 @@ void test_list_box_captured_runtime_record_roundtrip() {
     const auto* control = decoded.value().find_control(model::ObjectId{201});
     const auto* attribute = decoded.value().find_attribute(model::ObjectId{200});
     expect(control && control->kind() == model::ControlKind::list_box && control->name == "ПолеСпискаТипизированнаяСвязь" &&
-               control->data_path && control->data_path->attribute.id() == model::ObjectId{200},
+               control->data_path && control->data_path->attribute().id() == model::ObjectId{200},
         "captured ListBox record must decode with the separate AttributeLink to the named source");
     expect(attribute && attribute->type.entries.size() == 1 &&
                attribute->type.entries.front().term == model::TypeDomainTerm::value_list &&
@@ -16989,7 +16989,7 @@ void test_calendar_track_bar_optional_data_path_links() {
          {std::pair{4U, 2U}, std::pair{5U, 3U}}) {
         const auto* control = decoded.value().find_control(model::ObjectId{control_id});
         expect(control != nullptr && control->data_path &&
-                   control->data_path->attribute.id() == model::ObjectId{attribute_id},
+                   control->data_path->attribute().id() == model::ObjectId{attribute_id},
             "bound CalendarField and TrackBar must retain their direct Attribute DataPath");
     }
     const auto reencoded = form_stream::encode_document(decoded.value());
@@ -17176,7 +17176,7 @@ void test_button_label_input_field_round_trip() {
     expect(decoded_input && decoded_input->kind() == model::ControlKind::input_field,
         "InputField identity must survive round-trip");
     expect(decoded_input->name == "InputSynthetic" && decoded_input->data_path &&
-               decoded_input->data_path->attribute.id() == model::ObjectId{1},
+               decoded_input->data_path->attribute().id() == model::ObjectId{1},
         "InputField name and named DataPath link must survive round-trip");
     expect(decoded_input->position.left.value() == 231 && decoded_input->position.top.value() == 135 &&
                decoded_input->position.width.value() == 70 && decoded_input->position.height.value() == 30,
@@ -17192,7 +17192,7 @@ void test_button_label_input_field_round_trip() {
     const auto reencoded = form_stream::encode_document(decoded.value());
     expect(reencoded.ok(), "decoded InputField document must re-encode");
     const auto redecode = form_stream::decode_document(reencoded.value(), "Main");
-    expect(redecode.ok() && redecode.value().find_control(model::ObjectId{9})->data_path->attribute.id() == model::ObjectId{1},
+    expect(redecode.ok() && redecode.value().find_control(model::ObjectId{9})->data_path->attribute().id() == model::ObjectId{1},
         "InputField DataPath must survive a second decode");
     expect(redecode.ok() && std::get<bool>(redecode.value().find_control(model::ObjectId{9})
         ->properties().find(model::PropertyId::from_name("ReadOnly"))->value),
@@ -17264,7 +17264,7 @@ void test_button_label_input_field_round_trip() {
                 "InputField string length must survive round-trip");
             expect(round_trip_attribute->type.entries.front().string.variable == (length == 0 ? true : variable),
                 "InputField variable length must survive canonical round-trip");
-            expect(length_decoded.value().find_control(model::ObjectId{9})->data_path->attribute.id() == model::ObjectId{1},
+            expect(length_decoded.value().find_control(model::ObjectId{9})->data_path->attribute().id() == model::ObjectId{1},
                 "InputField DataPath must survive string qualifier round-trip");
         }
     }
@@ -17486,7 +17486,7 @@ void test_input_field_date_type_domain_round_trip() {
     const auto* choice_button = input == nullptr ? nullptr : input->properties().find(
         model::PropertyId::from_name("ChoiceButton"));
     expect(attribute && attribute->type == date_only && input && input->data_path &&
-               input->data_path->attribute.id() == model::ObjectId{3} && wrap &&
+               input->data_path->attribute().id() == model::ObjectId{3} && wrap &&
                !std::get<bool>(wrap->value) && choice_button && std::get<bool>(choice_button->value),
         "Date-only type, DataPath, and observed non-default flags must decode by name");
     const auto reencoded = form_stream::encode_document(decoded.value());
@@ -17505,7 +17505,7 @@ void test_input_field_date_type_domain_round_trip() {
     const auto* xml_choice_button = xml_input == nullptr ? nullptr : xml_input->properties().find(
         model::PropertyId::from_name("ChoiceButton"));
     expect(xml_attribute && xml_attribute->type == date_only && xml_input && xml_input->data_path &&
-               xml_input->data_path->attribute.id() == model::ObjectId{3} && xml_wrap &&
+               xml_input->data_path->attribute().id() == model::ObjectId{3} && xml_wrap &&
                !std::get<bool>(xml_wrap->value) && xml_choice_button &&
                std::get<bool>(xml_choice_button->value),
         "public XML must preserve Date-only type, DataPath, and observed flag values");
@@ -17820,7 +17820,7 @@ void test_input_field_numeric_type_domain_round_trip() {
         const auto* attribute = decoded.value().find_attribute(model::ObjectId{3});
         const auto* field = decoded.value().find_control(model::ObjectId{2});
         expect(attribute && attribute->type == type && field && field->data_path &&
-            field->data_path->attribute.id() == model::ObjectId{3}, "numeric type and DataPath must survive");
+            field->data_path->attribute().id() == model::ObjectId{3}, "numeric type and DataPath must survive");
         const auto* wrap = field->properties().find(model::PropertyId::from_name("Wrap"));
         expect((wrap ? std::get<bool>(wrap->value) : true) == qualifiers.non_negative,
             "numeric InputField must preserve Wrap independently of type");
@@ -18484,7 +18484,7 @@ void test_single_input_field_round_trip() {
     expect(decoded.value().form().children.size() == 1, "single InputField composition must survive round-trip");
     const auto* decoded_input = decoded.value().find_control(model::ObjectId{9});
     expect(decoded_input && decoded_input->data_path &&
-               decoded_input->data_path->attribute.id() == model::ObjectId{1},
+               decoded_input->data_path->attribute().id() == model::ObjectId{1},
         "single InputField DataPath must survive round-trip");
     expect(decoded.value().find_attribute(model::ObjectId{1})->type == string64,
         "single InputField String(64) type must survive round-trip");
@@ -18496,7 +18496,7 @@ void test_single_input_field_round_trip() {
     const auto reencoded = form_stream::encode_document(decoded.value());
     expect(reencoded.ok(), "single InputField document must re-encode");
     const auto redecode = form_stream::decode_document(reencoded.value(), "Main");
-    expect(redecode.ok() && redecode.value().find_control(model::ObjectId{9})->data_path->attribute.id() == model::ObjectId{1},
+    expect(redecode.ok() && redecode.value().find_control(model::ObjectId{9})->data_path->attribute().id() == model::ObjectId{1},
         "single InputField DataPath must survive two round-trips");
 
     struct LegacyEditorCase { const char* version; std::size_t arity; const char* tail; };
@@ -19741,7 +19741,7 @@ void test_canonical_unbound_input_fields_round_trip() {
         expect(input != nullptr, "every mixed InputField must retain its identity");
         const auto* local_type = input->extension_properties.find(value_type);
         if (index % 2 == 0) {
-            expect(input->data_path && input->data_path->attribute.id() == model::ObjectId{100 + index} &&
+            expect(input->data_path && input->data_path->attribute().id() == model::ObjectId{100 + index} &&
                 local_type == nullptr, "bound InputFields must use their Attribute type without a shadow local type");
         } else expect(!input->data_path && local_type &&
                 std::get<model::TypeDomainPatternValue>(local_type->value) == make_type(index),
@@ -19986,8 +19986,8 @@ void test_two_input_fields_round_trip() {
         "two InputFields must decode in child order");
     const auto* decoded_first = decoded.value().find_control(model::ObjectId{9});
     const auto* decoded_second = decoded.value().find_control(model::ObjectId{12});
-    expect(decoded_first->data_path->attribute.id() == model::ObjectId{1} &&
-               decoded_second->data_path->attribute.id() == model::ObjectId{7},
+    expect(decoded_first->data_path->attribute().id() == model::ObjectId{1} &&
+               decoded_second->data_path->attribute().id() == model::ObjectId{7},
         "each InputField must resolve its own attribute link");
     expect(decoded.value().find_attribute(model::ObjectId{1})->type == string64 &&
                decoded.value().find_attribute(model::ObjectId{7})->type == string20 &&
@@ -20006,8 +20006,8 @@ void test_two_input_fields_round_trip() {
     const auto reencoded = form_stream::encode_document(decoded.value());
     expect(reencoded.ok(), "decoded two-InputField document must re-encode");
     const auto redecode = form_stream::decode_document(reencoded.value(), "Main");
-    expect(redecode.ok() && redecode.value().find_control(model::ObjectId{9})->data_path->attribute.id() == model::ObjectId{1} &&
-               redecode.value().find_control(model::ObjectId{12})->data_path->attribute.id() == model::ObjectId{7},
+    expect(redecode.ok() && redecode.value().find_control(model::ObjectId{9})->data_path->attribute().id() == model::ObjectId{1} &&
+               redecode.value().find_control(model::ObjectId{12})->data_path->attribute().id() == model::ObjectId{7},
         "both InputField links must survive two round-trips");
 
     auto duplicate_link = encoded.value();
@@ -20047,8 +20047,8 @@ void test_two_input_fields_round_trip() {
     const auto* swapped_second = decoded_swapped_links.value().find_control(model::ObjectId{12});
     expect(swapped_first != nullptr && swapped_second != nullptr &&
                swapped_first->data_path.has_value() && swapped_second->data_path.has_value() &&
-               swapped_first->data_path->attribute.id() == model::ObjectId{1} &&
-               swapped_second->data_path->attribute.id() == model::ObjectId{7},
+               swapped_first->data_path->attribute().id() == model::ObjectId{1} &&
+               swapped_second->data_path->attribute().id() == model::ObjectId{7},
         "InputField links must resolve by control ID regardless of table order");
 
     auto wrong_geometry = encoded.value();
@@ -20146,12 +20146,12 @@ void test_two_input_fields_round_trip() {
         expect(std::get<model::ControlRef>(mixed_decoded.value().form().children[index]).id() == expected_order[index],
             "mixed ChildItems order must survive round-trip");
     }
-    expect(mixed_decoded.value().find_control(model::ObjectId{4})->data_path->attribute.id() == model::ObjectId{1} &&
-               mixed_decoded.value().find_control(model::ObjectId{18})->data_path->attribute.id() == model::ObjectId{3},
+    expect(mixed_decoded.value().find_control(model::ObjectId{4})->data_path->attribute().id() == model::ObjectId{1} &&
+               mixed_decoded.value().find_control(model::ObjectId{18})->data_path->attribute().id() == model::ObjectId{3},
         "InputField DataPaths must resolve by control ID in mixed order");
-    expect(mixed_decoded.value().find_control(model::ObjectId{8})->data_path->attribute.id() == model::ObjectId{5} &&
-               mixed_decoded.value().find_control(model::ObjectId{13})->data_path->attribute.id() == model::ObjectId{5} &&
-               mixed_decoded.value().find_control(model::ObjectId{24})->data_path->attribute.id() == model::ObjectId{21},
+    expect(mixed_decoded.value().find_control(model::ObjectId{8})->data_path->attribute().id() == model::ObjectId{5} &&
+               mixed_decoded.value().find_control(model::ObjectId{13})->data_path->attribute().id() == model::ObjectId{5} &&
+               mixed_decoded.value().find_control(model::ObjectId{24})->data_path->attribute().id() == model::ObjectId{21},
         "CheckBox links must resolve shared and separate Boolean attributes even when IDs overlap controls");
     expect(mixed_decoded.value().find_attribute(model::ObjectId{5})->type == boolean_type &&
                mixed_decoded.value().find_attribute(model::ObjectId{21})->type == boolean_type,
@@ -20319,8 +20319,8 @@ void test_six_reordered_controls_use_logical_geometry_ordinals() {
         for (std::size_t index = 0; index < logical_order.size(); ++index) {
             expect(std::get<model::ControlRef>(decoded.value().form().children[index]).id() == logical_order[index], message);
         }
-        expect(decoded.value().find_control(model::ObjectId{18})->data_path->attribute.id() == model::ObjectId{3} &&
-                   decoded.value().find_control(model::ObjectId{9})->data_path->attribute.id() == model::ObjectId{1},
+        expect(decoded.value().find_control(model::ObjectId{18})->data_path->attribute().id() == model::ObjectId{3} &&
+                   decoded.value().find_control(model::ObjectId{9})->data_path->attribute().id() == model::ObjectId{1},
             "sorted InputField links must still resolve by control ID");
         expect(decoded.value().find_event(decoded.value().find_control(model::ObjectId{21})->events.front().id())->handler == "CancelProbe" &&
                    decoded.value().find_event(decoded.value().find_control(model::ObjectId{12})->events.front().id())->handler == "RunProbe",
@@ -20473,7 +20473,7 @@ void test_root_pages_round_trip_with_page_local_control_order() {
            std::get<model::ControlRef>(decoded_second->children[0]).id() == model::ObjectId{4} &&
            std::get<model::ControlRef>(decoded_second->children[1]).id() == model::ObjectId{5},
         "page-local logical control order must survive physical ID sorting");
-    expect(decoded.value().find_control(model::ObjectId{4})->data_path->attribute.id() == model::ObjectId{2} &&
+    expect(decoded.value().find_control(model::ObjectId{4})->data_path->attribute().id() == model::ObjectId{2} &&
            decoded.value().find_event(decoded.value().find_control(model::ObjectId{5})->events.front().id())->handler == "ApplyHandler" &&
            decoded.value().find_event(decoded.value().find_control(model::ObjectId{20})->events.front().id())->handler == "OpenHandler",
         "DataPath and Button event links must remain attached across root Pages");
@@ -21450,7 +21450,7 @@ void test_recursive_panel_pages_keep_owner_geometry_separate() {
            decoded_inner->kind() == model::ControlKind::panel && decoded_outer->children.size() == 1 &&
            decoded_inner->children.size() == 1,
         "two Panel levels and their named Page references must materialize");
-    expect(decoded_input->data_path->attribute.id() == model::ObjectId{7} &&
+    expect(decoded_input->data_path->attribute().id() == model::ObjectId{7} &&
            decoded.value().collections().events.size() == 1 &&
            decoded.value().collections().events.front().handler == "InnerHandler",
         "global DataPath and nested Click links must survive");
@@ -28853,7 +28853,7 @@ void test_document_form_extension_named_round_trip_and_guards() {
                  std::pair{model::ObjectId{14}, std::string_view{"Number"}},
                  std::pair{model::ObjectId{15}, std::string_view{"Date"}}}) {
             const auto* control = decoded.value().find_control(id);
-            expect(control && control->data_path && control->data_path->attribute == model::AttributeRef{model::ObjectId{0}} &&
+            expect(control && control->data_path && control->data_path->attribute() == model::AttributeRef{model::ObjectId{0}} &&
                        control->data_path->members.size() == 1 && control->data_path->members.front().name == name &&
                        !control->data_path->members.front().uuid,
                 "DocumentObject standard members must decode as named bindings on the main Attribute");
@@ -28894,7 +28894,7 @@ void test_document_form_extension_named_round_trip_and_guards() {
     other_root.add_attribute(model::Attribute{model::ObjectId{40}, "OtherObject",
         other_root.find_attribute(model::ObjectId{0})->type});
     number = const_cast<model::ControlNode*>(other_root.find_control(model::ObjectId{14}));
-    number->data_path->attribute = model::AttributeRef{model::ObjectId{40}};
+    number->data_path->source = model::AttributeRef{model::ObjectId{40}};
     expect_failure(form_stream::encode_document(other_root), "OOF1123", "$/DataPath/Member",
         "DocumentObject numeric members are valid only below its main Attribute");
     auto unknown_number = current.value();
@@ -29605,6 +29605,73 @@ void test_platform_member_binding_round_trip() {
         "changing only the member name must update the serialized binding");
 }
 
+void test_table_current_data_binding_round_trip() {
+    const model::UuidValue list_id{"11111111-1111-4111-8111-111111111111"};
+    const model::UuidValue owner_id{"22222222-2222-4222-8222-222222222222"};
+    const model::UuidValue first{"33333333-3333-4333-8333-333333333333"};
+    const model::UuidValue second{"44444444-4444-4444-8444-444444444444"};
+    const model::TypeDomainPatternValue text{{model::TypeDomainEntry{
+        .term = model::TypeDomainTerm::string, .string = model::LengthQualifiers{25, true}}}};
+    auto metadata = oof::MetadataContext::create({{list_id, owner_id, "CatalogList.Library", "List"}},
+        {{owner_id, "First", first, text, {}}, {owner_id, "Second", second, text, {}}});
+    expect(metadata.ok(), "synthetic Table row owner must be available");
+    const auto context = std::make_shared<oof::MetadataContext>(metadata.take_value());
+    const auto make_xml = [&](std::string_view name, const model::UuidValue& uuid) {
+        return std::string(R"XML(
+<Form id="1" name="CurrentRow" ordinaryFormVersion="2.1">
+  <MainAttribute attributeId="0"/>
+  <CatalogListFormExtension/>
+  <Attributes>
+    <Attribute id="0" name="Rows">
+      <TypeDomain><Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/></TypeDomain>
+    </Attribute>
+  </Attributes>
+  <ChildItems>
+    <InputField id="4" name="RowField">
+      <DataPath tableId="3"><Member name=")XML") + std::string(name) + "\" uuid=\"" + uuid.canonical + R"XML(">
+        <TypeDomain><Entry term="string" length="25"/></TypeDomain>
+      </Member></DataPath>
+      <Position/>
+    </InputField>
+    <Table id="3" name="RowsTable">
+      <DataPath attributeId="0"/>
+      <Position/>
+      <Columns>
+        <Column name="Code"><Source><MetadataField name="Code"/></Source><Header/>
+          <ValueType><Entry term="string" length="9"/></ValueType>
+        </Column>
+      </Columns>
+      <CatalogListTableExtension/>
+    </Table>
+  </ChildItems>
+</Form>)XML";
+    };
+    for (const auto& [name, uuid] : std::array{std::pair{"First", first}, std::pair{"Second", second}}) {
+        const auto parsed = source::parse_form_xml(make_xml(name, uuid));
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto stream = form_stream::encode_document(parsed.value());
+        expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+        const auto attrs = form_stream::decode_attributes(stream.value().items[2]);
+        const auto link = std::ranges::find(attrs.value().links, 4, &form_stream::AttributeLink::control_id);
+        expect(link != attrs.value().links.end() && link->attribute_id.object_id == -2 &&
+            link->member_keys == std::vector<oof::MetadataMemberKey>{std::int64_t{3}, std::int64_t{0}, uuid},
+            "XML field edit must change the native CurrentData field identity without a configuration or original BIN");
+        const auto loaded = form_stream::decode_document(stream.value(), "CurrentRow", context);
+        expect(loaded.ok() && loaded.value().reconstruction_complete(),
+            loaded ? "DataPath must preserve the whole form" : loaded.diagnostics().front().message);
+        const auto value = loaded.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{4}},
+            model::PropertyId::from_name("Data"));
+        expect(value.value == model::PropertyValue{std::string("Controls.RowsTable.CurrentData.") + name},
+            "Data must display the named Table row path even when the Table follows the InputField");
+        const auto xml = source::serialize_form_xml(loaded.value());
+        expect(xml.ok() && xml.value().find("<DataPath tableId=\"3\">") != std::string::npos,
+            "Table row binding must be serialized in the public DataPath");
+    }
+    const auto inconsistent = source::parse_form_xml(make_xml("First", second), context);
+    expect(inconsistent.ok() && !form_stream::encode_document(inconsistent.value()),
+        "when metadata is available the field name and UUID must match");
+}
+
 void test_metadata_member_binding_shared_round_trip() {
     const model::UuidValue root_type{"11111111-1111-1111-1111-111111111111"};
     const model::UuidValue child_type{"33333333-3333-3333-3333-333333333333"};
@@ -29703,7 +29770,7 @@ void test_metadata_member_binding_shared_round_trip() {
         "member bindings must not introduce surrogate local attributes");
     for (std::size_t index = 0; index < paths.size(); ++index) {
         const auto* control = loaded.value().find_control(model::ObjectId{20 + index});
-        expect(control && control->data_path && control->data_path->attribute == paths[index].attribute &&
+        expect(control && control->data_path && control->data_path->attribute() == paths[index].attribute() &&
             control->data_path->members.size() == paths[index].members.size(),
             "all twelve controls must preserve actual local roots and member counts");
         for (std::size_t part = 0; part < paths[index].members.size(); ++part) {
@@ -29945,6 +30012,7 @@ int main() {
         test_attribute_id_zero_form_bin_round_trip();
         test_platform_member_binding_round_trip();
         test_metadata_member_binding_shared_round_trip();
+        test_table_current_data_binding_round_trip();
         test_button_then_label_decoration_round_trip();
         test_decoration_property_and_picture_generations();
         test_label_decoration_click_event_round_trip_and_guards();

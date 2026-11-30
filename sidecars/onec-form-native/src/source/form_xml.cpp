@@ -2370,17 +2370,15 @@ private:
     }
 
     model::DataPath parse_data_path(xmlNodePtr node, std::string_view owner_id) {
+        const auto table_id = optional_attribute(node, "tableId");
+        if (table_id) {
+            require_typed_container(node, owner_id, "tableId");
+            return {model::ControlRef{parse_object_id(*table_id, node, "tableId", owner_id)},
+                parse_data_path_members(node, owner_id)};
+        }
         require_typed_container(node, owner_id, "attributeId");
         return {model::AttributeRef{parse_attribute_id(required_attribute(node, "attributeId", owner_id),
             node, "attributeId", owner_id)}, parse_data_path_members(node, owner_id)};
-    }
-
-    model::InputFieldLink parse_input_field_link(xmlNodePtr node, std::string_view owner) {
-        const auto table_id = optional_attribute(node, "tableId");
-        if (!table_id) return parse_data_path(node, owner);
-        require_typed_container(node, owner, "tableId");
-        return model::TableDataPath{
-            model::ControlRef{parse_object_id(*table_id, node, "tableId", owner)}, parse_data_path_members(node, owner)};
     }
 
     model::Bindings parse_bindings(xmlNodePtr node, std::string_view owner_id) {
@@ -2776,7 +2774,7 @@ private:
         for (xmlNodePtr child : element_children(node)) {
             const std::string name = node_name(child);
             if (name == "ChoiceByOwner" && !links.choice_by_owner) {
-                links.choice_by_owner = parse_input_field_link(child, owner);
+                links.choice_by_owner = parse_data_path(child, owner);
                 continue;
             }
             const auto descriptor = std::ranges::find(descriptors, name, &mm::PropertyDescriptor::xml_name);
@@ -3507,7 +3505,7 @@ private:
                 if (type_link_seen)
                     fail("OOF2003", child, id_text, name, "one TypeLink", "duplicate", "Duplicate InputField TypeLink");
                 type_link_seen = true;
-                input_field->links.type_link = parse_input_field_link(child, id_text);
+                input_field->links.type_link = parse_data_path(child, id_text);
             } else if (dendrogram != nullptr && name == "Items") {
                 if (dendrogram_items_seen) {
                     fail("OOF2003", child, id_text, name, "one owned Items collection", "duplicate", "Dendrogram Items is duplicated");
@@ -3791,7 +3789,7 @@ private:
                         const std::string property_name = node_name(property_node);
                         if (property_name == "TypeLink" && column.control->kind == model::ControlKind::input_field &&
                             !column.control->links.type_link) {
-                            column.control->links.type_link = parse_input_field_link(property_node, owner);
+                            column.control->links.type_link = parse_data_path(property_node, owner);
                             continue;
                         }
                         const auto extension = std::ranges::find(mm::input_field_extensions, property_name,
@@ -5577,17 +5575,11 @@ private:
         writer_.close(name);
     }
 
-    void write_data_path(const model::DataPath& path) {
-        write_data_path("DataPath", {{"attributeId", object_id_text(path.attribute.id())}}, path.members);
-    }
-
-    void write_input_field_link(std::string_view name, const model::InputFieldLink& value) {
-        if (const auto* path = std::get_if<model::DataPath>(&value)) {
-            write_data_path(name, {{"attributeId", object_id_text(path->attribute.id())}}, path->members);
-        } else {
-            const auto& table = std::get<model::TableDataPath>(value);
-            write_data_path(name, {{"tableId", object_id_text(table.table.id())}}, table.members);
-        }
+    void write_data_path(const model::DataPath& path, std::string_view name = "DataPath") {
+        if (const auto table = path.table())
+            write_data_path(name, {{"tableId", object_id_text(table.id())}}, path.members);
+        else
+            write_data_path(name, {{"attributeId", object_id_text(path.attribute().id())}}, path.members);
     }
 
     void write_enumeration(std::string_view name, const model::EnumerationValue& value) {
@@ -6132,7 +6124,7 @@ private:
             }
             writer_.open(descriptor->xml_name);
             write_property_set(properties, properties_to_write, owner);
-            if (links.choice_by_owner) write_input_field_link("ChoiceByOwner", *links.choice_by_owner);
+            if (links.choice_by_owner) write_data_path(*links.choice_by_owner, "ChoiceByOwner");
             writer_.close(descriptor->xml_name);
         } else {
             writer_.empty(descriptor->xml_name);
@@ -6352,7 +6344,7 @@ private:
         if (control.data_path.has_value()) write_data_path(*control.data_path);
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload);
             input_field != nullptr && input_field->links.type_link)
-            write_input_field_link("TypeLink", *input_field->links.type_link);
+            write_data_path(*input_field->links.type_link, "TypeLink");
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload);
             input_field != nullptr && input_field->extension)
             write_input_field_extension(*input_field->extension, control.properties(), input_field->links, id);
@@ -6626,7 +6618,7 @@ private:
                         write_type_domain("ValueType", *column.control->value_type, owner);
                 }
                 if (column.control->links.type_link)
-                    write_input_field_link("TypeLink", *column.control->links.type_link);
+                    write_data_path(*column.control->links.type_link, "TypeLink");
                 if (column.control->extension) {
                     write_input_field_extension(*column.control->extension,
                         column.control->properties, column.control->links, owner);

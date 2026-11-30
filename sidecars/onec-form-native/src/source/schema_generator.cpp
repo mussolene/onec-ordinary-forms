@@ -1128,7 +1128,8 @@ void append_document_types(std::string& output) {
     <xs:sequence>
       <xs:element name="Member" type="DataPathMemberType" minOccurs="0" maxOccurs="128"/>
     </xs:sequence>
-    <xs:attribute name="attributeId" type="AttributeIdType" use="required"/>
+    <xs:attribute name="attributeId" type="AttributeIdType" use="optional"/>
+    <xs:attribute name="tableId" type="ObjectIdType" use="optional"/>
   </xs:complexType>
 
   <xs:simpleType name="BindingCoordinateType">
@@ -1632,21 +1633,16 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      </xs:extension>\n"
         "    </xs:simpleContent>\n"
         "  </xs:complexType>\n"
-        "  <xs:complexType name=\"InputFieldLinkType\">\n"
-        "    <xs:sequence><xs:element name=\"Member\" type=\"DataPathMemberType\" minOccurs=\"0\" maxOccurs=\"128\"/></xs:sequence>\n"
-        "    <xs:attribute name=\"attributeId\" type=\"AttributeReferenceValueType\"/>\n"
-        "    <xs:attribute name=\"tableId\" type=\"ObjectIdType\"/>\n"
-        "  </xs:complexType>\n"
         "  <xs:complexType name=\"CatalogInputFieldExtensionType\"><xs:sequence>\n";
     for (const auto& property : model::metamodel::catalog_input_field_property_descriptors())
         append_property_element(output, property, "    ", true);
     output +=
-        "    <xs:element name=\"ChoiceByOwner\" type=\"InputFieldLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "    <xs:element name=\"ChoiceByOwner\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "  </xs:sequence></xs:complexType>\n"
         "  <xs:complexType name=\"TableColumnControlType\">\n"
         "    <xs:sequence>\n"
         "      <xs:element name=\"ValueType\" type=\"TypeDomainValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
-        "      <xs:element name=\"TypeLink\" type=\"InputFieldLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         ;
     output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"1\">\n";
     for (const auto& extension : model::metamodel::input_field_extensions) {
@@ -1804,7 +1800,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         output +=
             "      <xs:element name=\"DataPath\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         if (control.kind == model::ControlKind::input_field)
-            output += "      <xs:element name=\"TypeLink\" type=\"InputFieldLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+            output += "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         if (control.kind == model::ControlKind::input_field) {
             output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"1\">\n";
             for (const auto& extension : model::metamodel::input_field_extensions) {

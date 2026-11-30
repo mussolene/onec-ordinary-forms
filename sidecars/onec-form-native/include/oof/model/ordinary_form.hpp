@@ -535,24 +535,25 @@ struct DataPathMember {
 };
 
 struct DataPath {
-    AttributeRef attribute;
+    std::variant<AttributeRef, ControlRef> source;
     std::vector<DataPathMember> members;
+
+    [[nodiscard]] AttributeRef attribute() const noexcept {
+        if (const auto* attribute = std::get_if<AttributeRef>(&source)) return *attribute;
+        return {};
+    }
+
+    [[nodiscard]] ControlRef table() const noexcept {
+        if (const auto* table = std::get_if<ControlRef>(&source)) return *table;
+        return {};
+    }
 
     friend bool operator==(const DataPath&, const DataPath&) = default;
 };
 
-struct TableDataPath {
-    ControlRef table;
-    std::vector<DataPathMember> members;
-
-    friend bool operator==(const TableDataPath&, const TableDataPath&) = default;
-};
-
-using InputFieldLink = std::variant<DataPath, TableDataPath>;
-
 struct InputFieldLinks {
-    std::optional<InputFieldLink> type_link;
-    std::optional<InputFieldLink> choice_by_owner;
+    std::optional<DataPath> type_link;
+    std::optional<DataPath> choice_by_owner;
 };
 
 enum class PictureFormat : std::uint8_t {

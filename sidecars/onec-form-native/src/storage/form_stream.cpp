@@ -112,6 +112,8 @@ void require_arity(
 }
 
 constexpr std::string_view null_uuid = "00000000-0000-0000-0000-000000000000";
+constexpr std::int64_t form_controls_path_root = -2;
+constexpr std::int64_t table_current_data_member = 0;
 
 // Bindings keep the real local root identity. A metadata leaf domain is optional
 // when its control stores only member identity rather than a value type.
@@ -136,7 +138,7 @@ struct StandardMemberDescriptor {
 
 std::span<const StandardMemberDescriptor> standard_binding_members(
     const model::Form& form, const model::DataPath& path) {
-    if (!form.extension || !form.main_attribute || path.attribute != form.main_attribute) return {};
+    if (!form.extension || !form.main_attribute || path.attribute() != form.main_attribute) return {};
     static constexpr StandardMemberDescriptor catalog[]{
         {"Code", -2}, {"Description", -3}, {"Parent", -4, true}, {"Owner", -5},
     };
@@ -221,7 +223,7 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
 std::vector<MetadataMemberKey> encode_binding_members(
     const model::OrdinaryFormDocument& document, const model::DataPath& path) {
     if (path.members.empty()) return {};
-    const auto* attribute = document.find_attribute(path.attribute.id());
+    const auto* attribute = document.find_attribute(path.attribute().id());
     const auto* context = attribute ? platform_binding_context(attribute->type) : nullptr;
     auto standard_members = standard_binding_members(document.form(), path);
     const bool needs_named_keys = std::ranges::any_of(path.members, [](const auto& member) { return !member.uuid; });
@@ -267,10 +269,36 @@ std::vector<MetadataMemberKey> encode_binding_members(
     return keys;
 }
 
-std::optional<ResolvedBinding> resolve_attribute_reference(
+Result<MetadataPath> resolve_table_data_members(const MetadataContext& context,
+    const model::TypeDomainPatternValue& type, const model::DataPath& path) {
+    std::vector<MetadataMemberKey> keys;
+    keys.reserve(path.members.size());
+    for (const auto& member : path.members) keys.emplace_back(*member.uuid);
+    return context.resolve_keys(type, keys);
+}
+
+std::optional<ResolvedBinding> resolve_binding(
     const model::OrdinaryFormDocument& document,
     const model::DataPath& path) {
-    const auto* root = path.attribute.has_value() ? document.find_attribute(path.attribute.id()) : nullptr;
+    if (const auto table_ref = path.table()) {
+        const auto* table = document.find_control(table_ref.id());
+        if (!table || table->kind() != model::ControlKind::table) return std::nullopt;
+        if (const auto& context = document.metadata_context()) {
+            const auto type = table->data_path && table->data_path->attribute()
+                ? document.resolve_data_path_type(*table->data_path) : std::nullopt;
+            if (!type) fail("OOF1123", "$/DataPath", "Table with a concrete row source type", table->name,
+                "Cannot resolve the Table row source for DataPath");
+            const auto resolved = resolve_table_data_members(*context, *type, path);
+            if (!resolved) throw DecodeFailure(resolved.diagnostics().front());
+            for (std::size_t index = 0; index < path.members.size(); ++index) {
+                if (!path.members[index].name.empty() && path.members[index].name != resolved.value().members[index])
+                    fail("OOF1123", "$/DataPath/Member", "name matching the Table field UUID",
+                        path.members[index].name, "Named Table field conflicts with its UUID");
+            }
+        }
+        return ResolvedBinding{table->name, document.resolve_data_path_type(path), path};
+    }
+    const auto* root = path.attribute().has_value() ? document.find_attribute(path.attribute().id()) : nullptr;
     if (!root) return std::nullopt;
     ResolvedBinding binding{root->name, root->type, path};
     if (path.members.empty()) return binding;
@@ -2515,7 +2543,43 @@ enum class InputFieldFlagScope { payload, base_info, root_info };
 
 constexpr std::string_view input_type_link_data_source_guid = "c866d8e7-76ff-4334-9d02-144f1efe5e1d";
 
-model::InputFieldLink decode_input_field_link(const LV& record,
+model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, std::string_view path) {
+    const auto* table_id = keys.empty() ? nullptr : std::get_if<std::int64_t>(&keys.front());
+    if (!table_id || *table_id <= 0 || keys.size() < 2 || keys[1] != MetadataMemberKey{table_current_data_member} ||
+        keys.size() - 2 > MetadataContext::max_path_depth)
+        fail("OOF1122", std::string(path), "Table control and CurrentData", {}, "Table data path is unsupported");
+    model::DataPath result{model::ControlRef{model::ObjectId{static_cast<std::uint64_t>(*table_id)}}, {}};
+    for (const auto& key : keys.subspan(2)) {
+        const auto* uuid = std::get_if<model::UuidValue>(&key);
+        if (!uuid)
+            fail("OOF1123", std::string(path), "metadata field UUID", {}, "Table data path member is unsupported");
+        result.members.emplace_back("", *uuid);
+    }
+    return result;
+}
+
+struct StoredDataPath {
+    std::int64_t root;
+    std::vector<MetadataMemberKey> members;
+};
+
+StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
+    const model::DataPath& value, std::string_view path) {
+    if (const auto attribute = value.attribute())
+        return {static_cast<std::int64_t>(attribute.id().value()), encode_binding_members(document, value)};
+    const auto table = value.table();
+    if (!table || table.id().value() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+        fail("OOF1122", std::string(path), "positive Table control ID representable in int64", {}, "Table data path is invalid");
+    StoredDataPath encoded{form_controls_path_root, {static_cast<std::int64_t>(table.id().value()), table_current_data_member}};
+    for (const auto& member : value.members) {
+        if (!member.uuid)
+            fail("OOF1122", std::string(path), "metadata field UUID", member.name, "Table data path member is unsupported");
+        encoded.members.emplace_back(*member.uuid);
+    }
+    return encoded;
+}
+
+model::DataPath decode_input_field_link(const LV& record,
     const model::OrdinaryFormDocument& document, std::string_view path) {
     require_arity(record, 3, path);
     require_raw_constant(record.items[0], "0", child_path(path, 0));
@@ -2528,38 +2592,19 @@ model::InputFieldLink decode_input_field_link(const LV& record,
             "InputField link path depth is unsupported");
     require_arity(value, depth + 2, path);
     const auto root = composite_id(value.items[2], path);
-    if (!root.is_null || (root.object_id < 0 && root.object_id != -2))
+    if (!root.is_null || (root.object_id < 0 && root.object_id != form_controls_path_root))
         fail("OOF1122", std::string(path), "Attribute or Table data", {}, "InputField link root is unsupported");
-    std::vector<model::DataPathMember> members;
-    std::size_t index = 3;
-    const bool table = root.object_id == -2;
-    model::ObjectId table_id;
-    if (table) {
-        const auto id = composite_id(at(value, 3, path), path);
-        const auto accessor = composite_id(at(value, 4, path), path);
-        if (!id.is_null || id.object_id <= 0 || !accessor.is_null || accessor.object_id != 0)
-            fail("OOF1122", std::string(path), "Table current data", {}, "InputField table data path is unsupported");
-        table_id = model::ObjectId{static_cast<std::uint64_t>(id.object_id)};
-        index = 5;
-    }
-    if (value.items.size() - index > MetadataContext::max_path_depth)
-        fail("OOF1122", std::string(path), "bounded link members", {}, "InputField link path depth is unsupported");
-    const auto attr = model::AttributeRef{model::ObjectId{table ? 0U : static_cast<std::uint64_t>(root.object_id)}};
     std::vector<MetadataMemberKey> keys;
-    for (; index < value.items.size(); ++index) {
+    for (std::size_t index = 3; index < value.items.size(); ++index) {
         const auto key = composite_id(value.items[index], path);
-        if (!key.is_null && key.object_id == 0 && key.uuid.canonical != null_uuid) {
-            keys.emplace_back(key.uuid);
-            continue;
-        }
-        if (!key.is_null || table)
-            fail("OOF1123", std::string(path), "known member or metadata UUID", {}, "InputField link member is unsupported");
-        keys.emplace_back(key.object_id);
+        if (key.is_null) keys.emplace_back(key.object_id);
+        else if (key.object_id == 0 && key.uuid.canonical != null_uuid) keys.emplace_back(key.uuid);
+        else fail("OOF1123", std::string(path), "known member or metadata UUID", {}, "InputField link member is unsupported");
     }
-    if (table) {
-        for (const auto& key : keys) members.emplace_back("", std::get<model::UuidValue>(key));
-        return model::TableDataPath{model::ControlRef{table_id}, std::move(members)};
-    }
+    if (root.object_id == form_controls_path_root) return decode_table_data_path(keys, path);
+    if (keys.size() > MetadataContext::max_path_depth)
+        fail("OOF1122", std::string(path), "bounded link members", {}, "InputField link path depth is unsupported");
+    const auto attr = model::AttributeRef{model::ObjectId{static_cast<std::uint64_t>(root.object_id)}};
     model::DataPath result{attr, {}};
     const auto* attribute = document.find_attribute(attr.id());
     (void)decode_binding_members(document, attribute ? attribute->type : model::TypeDomainPatternValue{},
@@ -2567,31 +2612,18 @@ model::InputFieldLink decode_input_field_link(const LV& record,
     return result;
 }
 
-LV encode_input_field_link(const model::InputFieldLink& link, const model::OrdinaryFormDocument& document, std::string_view path) {
-    std::vector<LV> parts{raw("2"), raw("0")};
-    if (const auto* attribute = std::get_if<model::DataPath>(&link)) {
-        parts.push_back(list({raw(std::to_string(attribute->attribute.id().value()))}));
-        for (const auto& member : encode_binding_members(document, *attribute)) {
-            if (const auto* uuid = std::get_if<model::UuidValue>(&member))
-                parts.push_back(encoded_composite_id({0, *uuid, false}, path));
-            else parts.push_back(list({raw(std::to_string(std::get<std::int64_t>(member)))}));
-        }
-    } else {
-        const auto& table = std::get<model::TableDataPath>(link);
-        parts.push_back(list({raw("-2")}));
-        parts.push_back(list({raw(std::to_string(table.table.id().value()))}));
-        parts.push_back(list({raw("0")}));
-        for (const auto& member : table.members) {
-            if (!member.uuid)
-                fail("OOF1122", std::string(path), "metadata member UUID", {}, "InputField table link member is unsupported");
-            parts.push_back(encoded_composite_id({0, *member.uuid, false}, path));
-        }
+LV encode_input_field_link(const model::DataPath& link, const model::OrdinaryFormDocument& document, std::string_view path) {
+    const auto encoded = encode_data_path(document, link, path);
+    std::vector<LV> parts{raw("2"), raw(std::to_string(encoded.members.size() + 1)), list({raw(std::to_string(encoded.root))})};
+    for (const auto& member : encoded.members) {
+        if (const auto* uuid = std::get_if<model::UuidValue>(&member))
+            parts.push_back(encoded_composite_id({0, *uuid, false}, path));
+        else parts.push_back(list({raw(std::to_string(std::get<std::int64_t>(member)))}));
     }
-    parts[1] = raw(std::to_string(parts.size() - 2));
     return list({raw("0"), raw(std::string(input_type_link_data_source_guid)), list(std::move(parts))});
 }
 
-std::optional<model::InputFieldLink> decode_input_field_link_collection(const LV& collection,
+std::optional<model::DataPath> decode_input_field_link_collection(const LV& collection,
     const model::OrdinaryFormDocument& document, std::string_view path) {
     require_raw_constant(at(collection, 0, path), "1", path);
     const bool has_link = bool_atom(at(collection, 1, path), path);
@@ -5610,12 +5642,12 @@ LV encode_table_source_bindings(const std::vector<model::TableSourceBinding>& bi
         if (!ordered[role]) continue;
         const auto& binding = *ordered[role];
         if (const auto* target = std::get_if<model::DataPath>(&binding.source)) {
-            if (!resolve_attribute_reference(document, *target))
+            if (!resolve_binding(document, *target))
                 fail("OOF1123", std::string(path), "existing DataPath Attribute", "missing",
                     "Table source DataPath does not resolve");
             const auto members = encode_binding_members(document, *target);
             std::vector<LV> fields{raw("2"), raw(std::to_string(members.size() + 1)),
-                encoded_composite_id({static_cast<std::int64_t>(target->attribute.id().value()),
+                encoded_composite_id({static_cast<std::int64_t>(target->attribute().id().value()),
                     model::UuidValue{std::string(null_uuid)}, true}, path)};
             for (const auto& key : members) {
                 if (const auto* uuid = std::get_if<model::UuidValue>(&key))
@@ -9119,7 +9151,7 @@ void validate_radio_group(
         if (!has_effective_type || !head_selection)
             fail("OOF1122", std::string(path), "head with bound ValueType and SelectionValue",
                 head.name, "RadioButton group head is missing its binding or selection value");
-        const auto attribute = resolve_attribute_reference(document, *head.data_path);
+        const auto attribute = resolve_binding(document, *head.data_path);
         if (!attribute || attribute->required_type() != *head_type)
             fail("OOF1122", std::string(path), "head Attribute matching ValueType",
                 head.name, "RadioButton group head ValueType and binding disagree");
@@ -14952,9 +14984,9 @@ LV encode_label(const model::OrdinaryFormDocument& document, const model::Contro
         control.id.value() == 0 || control.id.value() > std::numeric_limits<std::int64_t>::max()) {
         fail("OOF1122", "$/Form/ChildItems", "LabelDecoration with positive int64 ID", control.name, "LabelDecoration is outside the supported profile");
     }
-    if (control.data_path && !resolve_attribute_reference(document, *control.data_path)) {
+    if (control.data_path && !resolve_binding(document, *control.data_path)) {
         fail("OOF1123", "$/LabelDecoration/DataPath", "existing linked Attribute",
-            std::to_string(control.data_path->attribute.id().value()), "LabelDecoration DataPath does not resolve");
+            std::to_string(control.data_path->attribute().id().value()), "LabelDecoration DataPath does not resolve");
     }
     if (control.name.empty() ||
         !control.children.empty() ||
@@ -15046,9 +15078,9 @@ LV encode_progress_bar(
             control.name, "ProgressBar uses a storage concept outside the supported profile");
     }
     if (control.data_path) {
-        const auto attribute = resolve_attribute_reference(document, *control.data_path);
+        const auto attribute = resolve_binding(document, *control.data_path);
         if (!attribute) fail("OOF1123", "$/ProgressBar/DataPath", "existing linked Attribute",
-            std::to_string(control.data_path->attribute.id().value()), "ProgressBar DataPath does not resolve");
+            std::to_string(control.data_path->attribute().id().value()), "ProgressBar DataPath does not resolve");
         if (attribute->type && !(attribute->required_type().entries.size() == 1 &&
             attribute->required_type().entries.front().term == model::TypeDomainTerm::numeric &&
             !attribute->required_type().entries.front().type_uuid)) fail("OOF1122", "$/ProgressBar/DataPath",
@@ -15102,9 +15134,9 @@ LV encode_track_bar(
             control.name, "TrackBar uses a storage concept outside the supported profile");
     }
     if (control.data_path) {
-        const auto attribute = resolve_attribute_reference(document, *control.data_path);
+        const auto attribute = resolve_binding(document, *control.data_path);
         if (!attribute) fail("OOF1123", "$/TrackBar/DataPath", "existing linked Attribute",
-            std::to_string(control.data_path->attribute.id().value()), "TrackBar DataPath does not resolve");
+            std::to_string(control.data_path->attribute().id().value()), "TrackBar DataPath does not resolve");
         if (!is_single_track_bar_type_domain(attribute->required_type())) fail("OOF1122", "$/TrackBar/DataPath",
             "single Numeric(10,0,nonnegative) Attribute", attribute->name,
             "TrackBar DataPath must target the supported numeric domain");
@@ -15184,10 +15216,10 @@ LV encode_list_box(
     require_allowed_properties(control.properties(),
         {"ShowPicture", "ShowCheckBox", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border"},
         "$/ListBox", control.kind());
-    const auto attribute = resolve_attribute_reference(document, *control.data_path);
+    const auto attribute = resolve_binding(document, *control.data_path);
     if (!attribute) {
         fail("OOF1123", "$/ListBox/DataPath", "existing linked Attribute",
-            std::to_string(control.data_path->attribute.id().value()), "ListBox DataPath does not resolve");
+            std::to_string(control.data_path->attribute().id().value()), "ListBox DataPath does not resolve");
     }
     if (attribute->required_type().entries.size() != 1 ||
         attribute->required_type().entries.front().term != model::TypeDomainTerm::value_list ||
@@ -15233,10 +15265,10 @@ LV encode_check_box(
             "CheckBox uses a storage concept outside the supported profile");
     }
     require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "ButtonBackColor", "ButtonTextColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox");
-    const auto attribute = resolve_attribute_reference(document, *control.data_path);
+    const auto attribute = resolve_binding(document, *control.data_path);
     if (!attribute) {
         fail("OOF1123", "$/CheckBox/DataPath", "existing linked Attribute",
-            std::to_string(control.data_path->attribute.id().value()), "CheckBox DataPath does not resolve");
+            std::to_string(control.data_path->attribute().id().value()), "CheckBox DataPath does not resolve");
     }
     if (!is_single_boolean_type_domain(attribute->required_type())) {
         fail("OOF1122", "$/CheckBox/DataPath", "linked Boolean Attribute", attribute->name,
@@ -15291,9 +15323,9 @@ LV encode_choice_field(
     }
     require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture", "TextEdit"}, "$/ChoiceField");
     const auto& choices = std::get<model::ChoiceFieldPayload>(control.payload).choices;
-    if (control.data_path && !resolve_attribute_reference(document, *control.data_path))
+    if (control.data_path && !resolve_binding(document, *control.data_path))
         fail("OOF1123", "$/ChoiceField/DataPath", "existing linked Attribute",
-            std::to_string(control.data_path->attribute.id().value()), "ChoiceField DataPath does not resolve");
+            std::to_string(control.data_path->attribute().id().value()), "ChoiceField DataPath does not resolve");
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ChoiceField");
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/ChoiceField");
@@ -15375,10 +15407,10 @@ LV encode_radio_button(
     if (const auto* entry = control.properties().find(model::PropertyId::from_name("SelectionValue")))
         selection_value = entry->value;
     if (control.data_path) {
-        const auto attribute = resolve_attribute_reference(document, *control.data_path);
+        const auto attribute = resolve_binding(document, *control.data_path);
         if (!attribute || attribute->required_type() != value_type)
             fail("OOF1122", "$/RadioButton/DataPath", "existing Attribute with matching ValueType",
-                std::to_string(control.data_path->attribute.id().value()),
+                std::to_string(control.data_path->attribute().id().value()),
                 "RadioButton DataPath does not resolve to an Attribute with the same type");
     }
     const auto* numeric = selection_value ? std::get_if<model::DecimalValue>(&*selection_value) : nullptr;
@@ -15531,9 +15563,9 @@ LV encode_calendar_field(
             "CalendarField uses a storage concept outside the supported profile");
     }
     if (control.data_path) {
-        const auto attribute = resolve_attribute_reference(document, *control.data_path);
+        const auto attribute = resolve_binding(document, *control.data_path);
         if (!attribute) fail("OOF1123", "$/CalendarField/DataPath", "existing linked Attribute",
-            std::to_string(control.data_path->attribute.id().value()), "CalendarField DataPath does not resolve");
+            std::to_string(control.data_path->attribute().id().value()), "CalendarField DataPath does not resolve");
         if (!is_single_date_time_type_domain(attribute->required_type())) fail("OOF1122", "$/CalendarField/DataPath",
             "single DateTime Attribute", attribute->name,
             "CalendarField DataPath must target a DateTime attribute");
@@ -15669,9 +15701,9 @@ LV encode_input_field(
         "ClearButton", "SpinButton", "ChoiceListButton", "ListChoiceMode", "Transparent", "MultiLine",
         "ExtendedEdit", "PasswordMode", "AutoChoiceIncomplete", "AutoMarkIncomplete", "Border", "Picture", "ChoiceButtonPicture",
         "HorizontalAlign", "VerticalAlign", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "QuickChoice", "ChoiceFoldersAndItems"}, "$/InputField");
-    const auto attribute = control.data_path ? resolve_attribute_reference(document, *control.data_path) : std::nullopt;
+    const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
     if (control.data_path && !attribute) {
-        fail("OOF1123", "$/InputField/DataPath", "existing linked Attribute", std::to_string(control.data_path->attribute.id().value()), "InputField DataPath does not resolve");
+        fail("OOF1123", "$/InputField/DataPath", "existing linked Attribute", std::to_string(control.data_path->attribute().id().value()), "InputField DataPath does not resolve");
     }
     const auto* local_type_entry = control.extension_properties.find(model::PropertyId::from_name("ValueType"));
     const auto* local_type = local_type_entry == nullptr ? nullptr :
@@ -15780,10 +15812,10 @@ LV encode_table(
             "Table uses a storage concept outside the supported profile");
     }
     const bool read_only = explicit_bool(control.properties(), "ReadOnly", true);
-    const auto attribute = resolve_attribute_reference(document, *control.data_path);
+    const auto attribute = resolve_binding(document, *control.data_path);
     if (!attribute) {
         fail("OOF1123", "$/Table/DataPath", "existing ValueTable Attribute",
-            std::to_string(control.data_path->attribute.id().value()), "Table DataPath does not resolve");
+            std::to_string(control.data_path->attribute().id().value()), "Table DataPath does not resolve");
     }
     const bool tree_source = is_single_value_tree_type_domain(attribute->required_type());
     const auto& table = std::get<model::TablePayload>(control.payload);
@@ -16061,7 +16093,7 @@ void validate_form_extension_context(const model::OrdinaryFormDocument& document
         fail("OOF1122", std::string(path), "default flags for the main object Attribute",
             "nondefault flags", "Form extension main Attribute flags must remain false");
     for (const auto& control : document.collections().controls)
-        if (control.data_path && !resolve_attribute_reference(document, *control.data_path))
+        if (control.data_path && !resolve_binding(document, *control.data_path))
             fail("OOF1123", std::string(path), "resolved DataPath", control.name,
                 "Form extension DataPath does not resolve in its metadata context");
 }
@@ -16451,11 +16483,14 @@ Result<AttributesRecord> decode_attributes(
             const auto target_path = child_path(link_path, 1);
             require_list(target, target_path);
             const auto components = integer_atom<std::uint32_t>(at(target, 0, target_path), child_path(target_path, 0));
-            if (components == 0 || components > MetadataContext::max_path_depth + 1 ||
+            if (components == 0 || components > MetadataContext::max_path_depth + 3 ||
                 target.items.size() != static_cast<std::size_t>(components) + 1)
                 fail("OOF1102", target_path, "root and bounded member count matching link arity",
                     describe(target), "Attribute member link has an invalid component count");
             link.attribute_id = composite_id(target.items[1], child_path(target_path, 1));
+            if (link.attribute_id.object_id != form_controls_path_root && components > MetadataContext::max_path_depth + 1)
+                fail("OOF1102", target_path, "bounded attribute member path", std::to_string(components),
+                    "Attribute member link exceeds the supported path depth");
             link.member_keys.reserve(components - 1);
             for (std::size_t member_index = 2; member_index < target.items.size(); ++member_index) {
                 const auto& member = target.items[member_index];
@@ -16639,7 +16674,8 @@ Result<list_stream::ListValue> encode_attributes(const AttributesRecord& record)
                     std::to_string(link.control_id),
                     "Attribute link uses an invalid control ID");
             }
-            if (link.member_keys.size() > MetadataContext::max_path_depth)
+            const auto prefix = link.attribute_id.object_id == form_controls_path_root ? 2U : 0U;
+            if (link.member_keys.size() > MetadataContext::max_path_depth + prefix)
                 fail("OOF1112", link_path, "bounded metadata member path", "depth overflow",
                     "Attribute member link exceeds the supported path depth");
             std::vector<LV> target;
@@ -17319,17 +17355,28 @@ Result<model::OrdinaryFormDocument> decode_document(
                             fail("OOF1122", "$/2/3", "null-UUID attribute link", describe(record),
                                 "Control DataPath link uses an unsupported target");
                         }
-                        const auto attribute_it = attributes_by_id.find(link.attribute_id.object_id);
-                        if (attribute_it == attributes_by_id.end()) fail("OOF1122", "$/2/3",
-                            "link to an existing Attribute", std::to_string(link.attribute_id.object_id),
-                            "DataPath target is unresolved");
-                        const auto& root = *attribute_it->second;
-                        binding.emplace(ResolvedBinding{root.name, root.type,
-                            model::DataPath{model::AttributeRef{model::ObjectId{
-                                static_cast<std::uint64_t>(root.id.object_id)}}, {}}});
-                        if (!link.member_keys.empty()) {
-                            const auto resolved_type = decode_binding_members(
+                        std::optional<model::TypeDomainPatternValue> resolved_type;
+                        bool platform_path = false;
+                        if (link.attribute_id.object_id == form_controls_path_root) {
+                            auto path = decode_table_data_path(link.member_keys, "$/2/3");
+                            if (path.members.empty())
+                                fail("OOF1122", "$/2/3", "field of Table current data", "no member",
+                                    "Control DataPath must name a field of the current row");
+                            binding.emplace(ResolvedBinding{"", std::nullopt, std::move(path)});
+                        } else {
+                            const auto attribute_it = attributes_by_id.find(link.attribute_id.object_id);
+                            if (attribute_it == attributes_by_id.end()) fail("OOF1122", "$/2/3",
+                                "link to an existing Attribute", std::to_string(link.attribute_id.object_id),
+                                "DataPath target is unresolved");
+                            const auto& root = *attribute_it->second;
+                            binding.emplace(ResolvedBinding{root.name, root.type,
+                                model::DataPath{model::AttributeRef{model::ObjectId{
+                                    static_cast<std::uint64_t>(root.id.object_id)}}, {}}});
+                            resolved_type = decode_binding_members(
                                 document, root.type, link.member_keys, binding->data_path, "$/2/3");
+                            platform_path = platform_binding_context(root.type) != nullptr;
+                        }
+                        if (!binding->data_path.members.empty()) {
                             for (const auto& member : binding->data_path.members)
                                 if (!member.name.empty()) binding->name += "." + member.name;
                             binding->type.reset();
@@ -17357,7 +17404,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                                         "Stored control type disagrees with the supplied metadata descriptor");
                                 binding->type = resolved_type;
                             }
-                            if (!platform_binding_context(root.type))
+                            if (!platform_path)
                                 binding->data_path.members.back().type = binding->type;
                         }
                         linked_attribute = &*binding;
@@ -17576,29 +17623,28 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (item.control.kind() == model::ControlKind::table && item.control.data_path)
                     table_paths.emplace(item.control.id.value(), &*item.control.data_path);
             }
-            const auto resolve_table_link = [&](std::optional<model::InputFieldLink>& value) {
-                auto* link = value ? std::get_if<model::TableDataPath>(&*value) : nullptr;
-                if (!link || link->members.empty()) return;
-                const auto table = table_paths.find(link->table.id().value());
-                if (table == table_paths.end()) return;
+            const auto resolve_table_link = [&](std::optional<model::DataPath>& link) -> bool {
+                if (!link || !link->table() || link->members.empty()) return true;
+                const auto table = table_paths.find(link->table().id().value());
+                if (table == table_paths.end() || !table->second->attribute()) return false;
                 const auto type = document.resolve_data_path_type(*table->second);
-                if (!type) return;
-                std::vector<MetadataMemberKey> keys;
-                for (const auto& member : link->members) {
-                    if (!member.uuid) return;
-                    keys.emplace_back(*member.uuid);
-                }
-                const auto resolved = metadata_context->resolve_keys(*type, keys);
-                if (resolved) {
-                    for (std::size_t n = 0; n < keys.size(); ++n)
-                        link->members[n].name = resolved.value().members.at(n);
-                }
+                if (!type) return false;
+                const auto resolved = resolve_table_data_members(*metadata_context, *type, *link);
+                if (!resolved) return false;
+                for (std::size_t n = 0; n < link->members.size(); ++n)
+                    link->members[n].name = resolved.value().members.at(n);
+                return true;
             };
             const auto resolve_links = [&](model::InputFieldLinks& links) {
                 resolve_table_link(links.type_link);
                 resolve_table_link(links.choice_by_owner);
             };
             for (auto& item : pending_controls) {
+                if (!resolve_table_link(item.control.data_path)) {
+                    control_errors.push_back({"OOF1123", DiagnosticSeverity::error,
+                        std::to_string(item.control.id.value()), "$/2/3", {},
+                        "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
+                }
                 if (auto* input = std::get_if<model::InputFieldPayload>(&item.control.payload))
                     resolve_links(input->links);
                 else if (auto* table = std::get_if<model::TablePayload>(&item.control.payload)) {
@@ -17607,6 +17653,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     }
                 }
             }
+            if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
         }
 
         std::vector<std::pair<model::ControlRef, std::vector<PendingTableSourceBinding>>> pending_table_bindings;
@@ -18144,11 +18191,11 @@ Result<list_stream::ListValue> encode_document(
                         "Control payload is unsupported");
                 }
                 if (control->data_path) {
+                    auto path = encode_data_path(document, *control->data_path, "$/DataPath");
                     form_stream::AttributeLink link{
                         static_cast<std::int64_t>(control->id.value()),
-                        model::CompositeIdValue{static_cast<std::int64_t>(control->data_path->attribute.id().value()),
-                            model::UuidValue{std::string(null_uuid)}, true}, {}};
-                    link.member_keys = encode_binding_members(document, *control->data_path);
+                        model::CompositeIdValue{path.root, model::UuidValue{std::string(null_uuid)}, true},
+                        std::move(path.members)};
                     ordered_control_links.push_back(std::move(link));
                 }
                 max_id = std::max(max_id, control->id.value());
