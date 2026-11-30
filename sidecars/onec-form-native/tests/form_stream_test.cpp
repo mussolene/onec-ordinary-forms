@@ -2124,6 +2124,7 @@ void test_table_column_choice_and_check_box_profiles() {
     auto mixed_document = make_document();
     auto* mixed_table = const_cast<model::ControlNode*>(mixed_document.find_control(model::ObjectId{3}));
     auto& mixed_columns = std::get<model::TablePayload>(mixed_table->payload).columns;
+    mixed_columns[2].control->properties.set_explicit(model::PropertyId::from_name("Caption"), std::string("Check"));
     const auto prototypes = mixed_columns;
     for (std::size_t index = 3; index < 12; ++index) mixed_columns.push_back(prototypes[index % 3]);
     for (std::size_t index = 0; index < mixed_columns.size(); ++index)
@@ -2156,6 +2157,7 @@ void test_table_column_choice_and_check_box_profiles() {
         for (const auto slot : {10U, 11U, 12U})
             properties.items[slot] = list_stream::parse("{3,0,{0},\"\",-1,-1,1,0}");
         auto editor = table_column_editor_info(mixed_legacy, index);
+        if (index % 3 == 2) editor.items[1].items[0].items[1] = list_stream::ListValue::raw_atom("6");
         auto& base = index % 3 == 0 ? editor.items[2].items[0].items[0] :
             (index % 3 == 1 ? editor.items[1].items[0] : editor.items[1].items[0].items[0]);
         base.items[0] = list_stream::ListValue::raw_atom(base_versions[index % base_versions.size()]);
@@ -2208,6 +2210,19 @@ void test_table_column_choice_and_check_box_profiles() {
         const auto rejected = form_stream::decode_document(malformed, "InvalidMixedEditorBase");
         expect(!rejected || !rejected.value().reconstruction_complete(),
             "shared ChoiceField base decoding must not accept unknown versions, arities, or states");
+    }
+    for (const std::string_view invalid : {"version", "arity", "ThreeState"}) {
+        auto malformed = mixed_legacy;
+        auto editor = table_column_editor_info(malformed, 2);
+        auto& payload = editor.items[1];
+        auto& properties = payload.items[0];
+        if (invalid == "version") properties.items[1] = list_stream::ListValue::raw_atom("8");
+        else if (invalid == "arity") properties.items.pop_back();
+        else payload.items[2] = list_stream::ListValue::raw_atom("1");
+        replace_table_column_editor_info(malformed, 2, editor);
+        const auto rejected = form_stream::decode_document(malformed, "InvalidColumnCheckBox");
+        expect(!rejected || !rejected.value().reconstruction_complete(),
+            "CheckBox generation normalization must preserve Table Column storage constraints");
     }
 
     for (const auto column_index : {std::size_t{0}, std::size_t{1}}) {
@@ -5194,6 +5209,20 @@ void test_check_box_three_state_round_trip_and_validation() {
     expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) ==
                list_stream::dump_compact(encoded.value()),
         "named CheckBox ThreeState XML must rebuild the exact stream value");
+
+    auto* generation = record ? bounded_list_item(*record, {2, 1, 0, 1}) : nullptr;
+    expect(generation != nullptr, "standalone CheckBox fixture must contain its property generation");
+    if (generation) {
+        *generation = list_stream::ListValue::raw_atom("6");
+        const auto legacy = form_stream::decode_document(inspect_stream, "CheckBoxThreeState");
+        expect(legacy.ok() && legacy.value().reconstruction_complete(), "standalone CheckBox v6 must decode");
+        if (legacy && legacy.value().reconstruction_complete()) {
+            const auto upgraded = form_stream::encode_document(legacy.value());
+            expect(upgraded.ok() && list_stream::dump_compact(upgraded.value()) ==
+                       list_stream::dump_compact(encoded.value()),
+                "CheckBox v6 must rebuild as v7 with ThreeState preserved");
+        }
+    }
 
     auto malformed = encoded.value();
     auto* malformed_record = find_record_with_guid(
@@ -19706,6 +19735,14 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         const auto text = list_stream::dump_compact(envelope);
         return chunks_for_text(std::string_view(text).substr(1, text.size() - 2));
     };
+    const auto envelope_from_chunks = [](const list_stream::ListValue& chunks) {
+        std::string joined = chunks.items.front().atom.substr(8);
+        for (std::size_t part = 1; part < chunks.items.size(); ++part)
+            joined += chunks.items[part].atom;
+        const auto bytes = test_base64_decode(joined);
+        const std::string text(bytes.begin(), bytes.end());
+        return list_stream::parse("{" + text.substr(3) + "}");
+    };
     model::Form form;
     form.id = model::ObjectId{1}; form.name = "Cells";
     form.children = {model::ControlRef{model::ObjectId{2}}};
@@ -19736,12 +19773,7 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         auto& cell = info.items[20 + 2 * i];
         expect(cell.items.size() == (i == 2 ? 4 : 5) && cell.items[0].atom == (i == 2 ? "1" : "3"),
             "Cell editor flags must preserve absent Boolean default values independently of Control");
-        std::string joined;
-        for (std::size_t part = 0; part < cell.items[3].items.size(); ++part)
-            joined += part == 0 ? cell.items[3].items[part].atom.substr(8) : cell.items[3].items[part].atom;
-        const auto bytes = test_base64_decode(joined);
-        const std::string text(bytes.begin(), bytes.end());
-        const auto produced = list_stream::parse("{" + text.substr(3) + "}");
+        const auto produced = envelope_from_chunks(cell.items[3]);
         expect(list_stream::dump_compact(produced) == list_stream::dump_compact(list_stream::parse(captured[i])),
             "Cell editor writer must match the independent scalar editor literal");
         cell.items[3] = chunks_for_text(captured[i].substr(1, captured[i].size() - 2));
@@ -19805,6 +19837,24 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     const auto rebuilt = form_stream::encode_document(parsed.value());
     expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(qualified_encoded.value()),
         "standalone XML must rebuild separate Cell and InputField types alongside settings and handlers");
+    auto legacy_check = qualified_encoded.value();
+    auto& check_packet = legacy_check.items[1].items[2].items[2].items[1].items[2].items[11].items[24].items[3];
+    auto check_envelope = envelope_from_chunks(check_packet);
+    auto& check_fields = check_envelope.items[3].items[0].items[1].items[0];
+    check_fields.items[1] = list_stream::ListValue::raw_atom("6");
+    check_packet = chunks_for_envelope(check_envelope);
+    const auto legacy_decoded = form_stream::decode_document(legacy_check, "Cells");
+    expect(legacy_decoded && legacy_decoded.value().reconstruction_complete(),
+        "spreadsheet Cell CheckBox v6 must decode completely");
+    if (legacy_decoded && legacy_decoded.value().reconstruction_complete()) {
+        const auto legacy_xml = source::serialize_form_xml(legacy_decoded.value());
+        expect(legacy_xml && legacy_xml.value() == xml.value(),
+            "spreadsheet Cell CheckBox v6 must preserve Caption, ThreeState, and its change handler");
+    }
+    check_fields.items[1] = list_stream::ListValue::raw_atom("8");
+    check_packet = chunks_for_envelope(check_envelope);
+    expect(!form_stream::decode_document(legacy_check, "Cells"),
+        "spreadsheet Cell CheckBox must reject an unknown property generation");
     model::OrdinaryFormDocument unsupported(document.form());
     auto unsupported_field = *document.find_control(model::ObjectId{2});
     std::get<model::SpreadsheetDocumentFieldPayload>(unsupported_field.payload).document.cells[0].control->kind = model::ControlKind::button;

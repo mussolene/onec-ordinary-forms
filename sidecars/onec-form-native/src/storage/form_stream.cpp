@@ -2672,7 +2672,14 @@ void read_toggle_payload(LV& payload, std::string_view path, model::ControlKind 
 void read_check_box_info(LV& info, std::string_view path) {
     require_arity(info, 3, path);
     require_raw_constant(info.items[0], "1", child_path(path, 0));
-    read_toggle_payload(info.items[1], child_path(path, 1), model::ControlKind::check_box);
+    auto& payload = info.items[1];
+    const auto payload_path = child_path(path, 1);
+    read_toggle_payload(payload, payload_path, model::ControlKind::check_box);
+    require_arity(payload, 7, payload_path);
+    auto& properties = payload.items[0];
+    const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::check_box);
+    read_control_property_generation(properties, 1, descriptor, child_path(payload_path, 0));
+    properties.items[1] = raw("7");
 }
 
 // The remaining fixed CalendarField values come from one controlled synthetic Add sample.
@@ -5564,9 +5571,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
             }
         } else {
             read_check_box_info(info, path);
-            require_arity(payload, 7, path);
             auto& fields = payload.items[0];
-            require_arity(fields, 9, path);
             base = &fields.items[0];
             const auto caption = decoded_localized_text(fields.items[2], path);
             if (caption != model::PropertyValue{std::string{}})
@@ -12656,14 +12661,10 @@ DecodedControl decode_check_box(
     auto info = record.items[2];
     const auto info_path = child_path(path, 2);
     read_check_box_info(info, info_path);
-    require_arity(info, 3, info_path);
-    require_raw_constant(info.items[0], "1", child_path(info_path, 0));
     const auto& info_payload = info.items[1];
     const auto payload_path = child_path(info_path, 1);
-    require_arity(info_payload, 7, payload_path);
     const auto& properties = info_payload.items[0];
     const auto properties_path = child_path(payload_path, 0);
-    (void)read_control_property_generation(properties, 1, descriptor, properties_path);
     auto base_properties = properties.items[0];
     const auto base_path = child_path(properties_path, 0);
     read_common_control_base(base_properties, base_path, [&] {
@@ -12694,7 +12695,6 @@ DecodedControl decode_check_box(
         fail("OOF1114", child_path(properties_path, 5), "VerticalAlign storage value 0, 1, or 2",
             std::to_string(vertical_align), "CheckBox.VerticalAlign storage value is unsupported");
     auto normalized_info = info;
-    normalized_info.items[1].items[0].items[1] = raw("7");
     normalized_info.items[1].items[0].items[0] = base_properties;
     normalize_control_base_appearance(normalized_info.items[1].items[0].items[0], model::ControlKind::check_box,
         child_path(child_path(child_path(info_path, 1), 0), 0));
@@ -15368,11 +15368,8 @@ model::TableColumn decode_table_column(
                 }, {warnings, table_id, "TableColumn.ChoiceField", CommonControlBaseStatePolicy::strict_default_layouts});
                 decode_embedded_editor_base(payload.items[0], editor_kind, column.control->properties, base_path);
             } else {
-                require_arity(payload, 7, embedded_payload_path);
                 auto& properties = payload.items[0];
                 const auto properties_path = child_path(embedded_payload_path, 0);
-                require_arity(properties, 9, properties_path);
-                require_raw_constant(properties.items[1], "7", child_path(properties_path, 1));
                 const auto base_path = child_path(properties_path, 0);
                 read_common_control_base(properties.items[0], base_path, [&] {
                     return canonical_check_box_info(true, std::string{}, std::string{}).items[1].items[0].items[0];
