@@ -9365,6 +9365,8 @@ void test_decoration_property_and_picture_generations() {
                 properties.items[1] = list_stream::ListValue::raw_atom(std::to_string(property_version));
                 properties.items[12].items.resize(picture_version == 3 ? 3 : picture_version + 1);
                 properties.items[12].items[0] = list_stream::ListValue::raw_atom(std::to_string(picture_version));
+                if (picture_version >= 6)
+                    properties.items[12].items[6] = list_stream::ListValue::raw_atom(std::to_string(changed % 2));
                 ++changed;
             }
             expect(changed == 10, "each independent layout combination must cover ten Label controls");
@@ -9417,6 +9419,14 @@ void test_decoration_property_and_picture_generations() {
     const auto current_pictures = form_stream::encode_document(pictures);
     expect(current_pictures.ok(), "twelve varied PictureDecoration controls must encode");
     const auto picture_guid = model::metamodel::descriptor_for(model::ControlKind::picture_decoration).guid;
+    for (const auto mode : {"0", "1"}) {
+        auto changed = current_pictures.value();
+        find_record_with_guid(changed, picture_guid)->items[2].items[1].items[4].items[6] =
+            list_stream::ListValue::raw_atom(mode);
+        const auto partial = form_stream::decode_document(changed, "PictureGenerations");
+        expect(partial.ok() && !partial.value().reconstruction_complete(),
+            "PictureDecoration retains its own picture mode in Designer and must remain incomplete when it is unrepresented");
+    }
     for (const bool old_properties : {false, true}) {
         for (unsigned version = 3; version <= 10; ++version) {
             auto stream = current_pictures.value();

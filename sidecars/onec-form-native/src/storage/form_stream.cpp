@@ -1042,26 +1042,33 @@ std::uint32_t picture_style_version(const LV& value) {
     return marker == "10" ? 10 : 0;
 }
 
-LV normalize_empty_picture_style(const LV& value, bool page_title = false) {
+enum class PictureStyleOwner { container, page_title, label };
+
+void normalize_picture_style_mode(LV& style, PictureStyleOwner owner) {
+    if (picture_style_version(style) < 6 || style.items.size() < 7 ||
+        !is_empty_picture_descriptor(style.items[3]) || !is_empty_picture_descriptor(style.items[4])) return;
+    auto& mode = style.items[6];
+    if (owner == PictureStyleOwner::label) {
+        // Designer saves both previous modes as 2 for a label with no alternate pictures.
+        if (same_list_value(mode, raw("0")) || same_list_value(mode, raw("1"))) mode = raw("2");
+    } else if (is_empty_picture_descriptor(style.items[2]) &&
+        (same_list_value(mode, raw("2")) ||
+            (owner == PictureStyleOwner::page_title && same_list_value(mode, raw("1"))))) {
+        mode = raw("0");
+    }
+}
+
+LV normalize_empty_picture_style(const LV& value, PictureStyleOwner owner = PictureStyleOwner::container) {
     auto normalized = value;
     const auto version = picture_style_version(value);
     if (version == 3 && value.items.size() == 3) {
         if (is_empty_picture_descriptor(value.items[2]))
             normalized.items[2] = parse_constant("{3,0,{0},\"\",-1,-1,1,0}");
     } else if (version >= 4 && value.items.size() == version + 1) {
-        bool all_empty = true;
         for (const auto slot : {2U, 3U, 4U}) {
-            const bool empty = is_empty_picture_descriptor(value.items[slot]);
-            all_empty = all_empty && empty;
-            if (empty) normalized.items[slot] = canonical_button_picture();
+            if (is_empty_picture_descriptor(value.items[slot])) normalized.items[slot] = canonical_button_picture();
         }
-        if (version >= 6 && all_empty) {
-            const auto& mode = value.items[6];
-            // Designer loads modes 0 and 1 with identical Page properties
-            // when all three title pictures are empty.
-            if (same_list_value(mode, raw("2")) || (page_title && same_list_value(mode, raw("1"))))
-                normalized.items[6] = raw("0");
-        }
+        normalize_picture_style_mode(normalized, owner);
     }
     return normalized;
 }
@@ -1153,7 +1160,7 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
         fail("OOF1108", child_path(path, 1), "LocalizedString record", describe(row.items[1]), error.what());
     }
     validate_localized_languages(title, child_path(path, 1));
-    const auto style = normalize_empty_picture_style(row.items[2], true);
+    const auto style = normalize_empty_picture_style(row.items[2], PictureStyleOwner::page_title);
     const auto style_version = picture_style_version(style);
     if (style_version == 3) {
         require_exact(style,
@@ -9436,6 +9443,7 @@ DecodedControl decode_label(
     normalized_properties.items[0] = std::move(normalized_base_properties);
     normalized_properties.items[2] = encoded_localized_text(caption, child_path(properties_path, 2));
     normalized_properties.items[12].items[1] = raw("0");
+    normalize_picture_style_mode(normalized_properties.items[12], PictureStyleOwner::label);
     normalized_properties.items[12].items[2] = canonical_button_picture();
     normalized_properties.items[10] = encoded_localized(format);
     normalized_properties.items[11] = raw("1");
