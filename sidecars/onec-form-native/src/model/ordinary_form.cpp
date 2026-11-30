@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <type_traits>
@@ -1365,14 +1366,18 @@ bool input_field_reference_type_compatible(
         return type.entries.size() == 1 && entry.term == TypeDomainTerm::object && entry.type_uuid &&
             entry.type_uuid->canonical == metamodel::type_description_value_guid;
     }
+    auto editor_entries = type.entries | std::views::filter([allow_string_context](const auto& entry) {
+        return !allow_string_context || entry.term != TypeDomainTerm::value_list;
+    });
+    if (editor_entries.empty()) return false;
     if (extension == InputFieldExtensionKind::document) {
-        return std::ranges::all_of(type.entries, [&](const auto& entry) {
+        return std::ranges::all_of(editor_entries, [&](const auto& entry) {
             return is_nominal(entry) && (!entry.type_name || entry.type_name->value.starts_with("DocumentRef."));
         });
     }
-    if (type.entries.size() > (allow_string_context ? 2U : 1U)) return false;
-    const auto object = std::ranges::find_if(type.entries, is_nominal);
-    return object != type.entries.end() && std::ranges::all_of(type.entries, [&](const auto& entry) {
+    if (std::ranges::distance(editor_entries) > (allow_string_context ? 2 : 1)) return false;
+    const auto object = std::ranges::find_if(editor_entries, is_nominal);
+    return object != editor_entries.end() && std::ranges::all_of(editor_entries, [&](const auto& entry) {
         return &entry == &*object || entry.term == TypeDomainTerm::string;
     });
 }

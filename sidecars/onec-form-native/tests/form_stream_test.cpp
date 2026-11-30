@@ -28742,6 +28742,45 @@ void test_input_field_composite_reference_domains_round_trip_and_guards() {
     }
 }
 
+void test_input_field_value_list_contexts() {
+    constexpr std::string_view reference =
+        R"XML(<Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>)XML";
+    constexpr std::string_view string = R"XML(<Entry term="string" length="25"/>)XML";
+    constexpr std::string_view list = R"XML(<Entry term="valueList"/>)XML";
+    for (const auto& [entries, extension, count] : std::array{
+        std::tuple{std::string(list), "", 1U},
+        std::tuple{std::string(list) + std::string(string), "", 2U},
+        std::tuple{std::string(reference) + std::string(list), "<CatalogInputFieldExtension/>", 2U},
+        std::tuple{std::string(string) + std::string(list) + std::string(reference), "<CatalogInputFieldExtension/>", 3U},
+    }) {
+        const auto xml = std::string(R"XML(<Form id="1" name="Choices" ordinaryFormVersion="2.1"><ChildItems><InputField id="2" name="Choices">)XML") +
+            extension + "<ValueType>" + entries + "</ValueType><Position/></InputField></ChildItems></Form>";
+        const auto parsed = source::parse_form_xml(xml);
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto encoded = form_stream::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+        auto reordered = encoded.value();
+        auto& pairs = reordered.items[1].items[2].items[2].items[1].items[2].items[3].items;
+        expect(pairs.size() == count + 1 && pairs.back().items[0].atom == "83a29520-06e8-4348-989c-abe69e8e33e2",
+            "ValueList editor must serialize alongside the other type contexts");
+        std::reverse(pairs.begin() + 1, pairs.end());
+        if (entries == std::string(list) + std::string(string))
+            reordered.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[14] =
+                list_stream::ListValue::raw_atom("25");
+        const auto decoded = form_stream::decode_document(reordered, "Choices");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(),
+            decoded ? "reordered editor contexts must decode completely" : decoded.diagnostics().front().message);
+        const auto named = source::serialize_form_xml(decoded.value());
+        expect(named.ok() && named.value().find("<Entry term=\"valueList\"/>") != std::string::npos,
+            "editor type must remain named in public XML");
+        const auto reparsed = source::parse_form_xml(named.value());
+        expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
+        const auto rebuilt = form_stream::encode_document(reparsed.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+            "editor contexts must rebuild in canonical order after named XML round trip");
+    }
+}
+
 void test_document_form_extension_named_round_trip_and_guards() {
     struct Sample {
         bool repost;
@@ -29807,6 +29846,7 @@ int main() {
         test_catalog_input_field_named_settings_batch();
         test_document_input_context_for_fields_and_columns();
         test_input_field_composite_reference_domains_round_trip_and_guards();
+        test_input_field_value_list_contexts();
         test_embedded_chart_dynamic_back_color();
         test_pivot_chart_types();
         test_complex_chart_back_color_pairs();
