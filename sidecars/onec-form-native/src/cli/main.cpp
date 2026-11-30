@@ -632,7 +632,8 @@ oof::Result<void> dump_form(
     std::shared_ptr<const oof::MetadataContext> metadata_context,
     const TypeSchemaInput* types,
     bool draft) {
-    const auto loaded = oof::load_form_bin(read_bytes(input), "Form", std::move(metadata_context));
+    const auto loaded = oof::load_form_bin(read_bytes(input), "Form", std::move(metadata_context),
+        draft ? oof::FormReadMode::draft : oof::FormReadMode::strict);
     if (!loaded) {
         return oof::Result<void>::failure(loaded.diagnostics());
     }

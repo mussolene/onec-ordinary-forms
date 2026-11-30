@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "oof/form_bin.hpp"
 #include "oof/model/ordinary_form.hpp"
 #include "oof/metadata_context.hpp"
 #include "oof/result.hpp"
@@ -140,12 +141,13 @@ struct ControlGeometry {
     std::optional<model::ControlRef> owner = std::nullopt);
 
 // Product storage boundary. The executable slice accepts only explicitly
-// described root, form-section, and page-style layout tuples, and fails closed
-// on storage concepts not represented by OrdinaryFormDocument.
+// described root, form-section, and page-style layout tuples. A draft can retain
+// readable columns when another column fails to decode.
 [[nodiscard]] Result<model::OrdinaryFormDocument> decode_document(
     const list_stream::ListValue& payload,
     std::string_view form_name = "Form",
-    std::shared_ptr<const MetadataContext> metadata_context = {});
+    std::shared_ptr<const MetadataContext> metadata_context = {},
+    FormReadMode mode = FormReadMode::strict);
 [[nodiscard]] Result<list_stream::ListValue> encode_document(
     const model::OrdinaryFormDocument& document);
 

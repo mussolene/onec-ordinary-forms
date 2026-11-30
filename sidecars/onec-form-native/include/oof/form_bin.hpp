@@ -10,10 +10,13 @@
 
 namespace oof {
 
+enum class FormReadMode { strict, draft };
+
 [[nodiscard]] Result<model::OrdinaryFormDocument> load_form_stream(
     std::span<const std::uint8_t> bytes,
     std::string_view form_name = "Form",
-    std::shared_ptr<const MetadataContext> metadata_context = {});
+    std::shared_ptr<const MetadataContext> metadata_context = {},
+    FormReadMode mode = FormReadMode::strict);
 
 [[nodiscard]] Result<model::FormModule> load_form_module(
     std::span<const std::uint8_t> bytes);
@@ -27,7 +30,8 @@ namespace oof {
 [[nodiscard]] Result<model::OrdinaryFormDocument> load_form_bin(
     std::span<const std::uint8_t> bytes,
     std::string_view form_name = "Form",
-    std::shared_ptr<const MetadataContext> metadata_context = {});
+    std::shared_ptr<const MetadataContext> metadata_context = {},
+    FormReadMode mode = FormReadMode::strict);
 
 [[nodiscard]] Result<std::vector<std::uint8_t>> save_form_bin(
     const model::OrdinaryFormDocument& document);

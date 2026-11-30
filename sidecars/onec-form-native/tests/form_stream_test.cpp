@@ -2506,6 +2506,52 @@ void test_table_input_field_value_type_round_trip() {
     expect(!form_stream::decode_document(corrupt_marker, "CorruptTableColumnMarker").ok(),
         "corrupted Table Column version marker must remain a hard structural failure");
 
+    auto document_with_picture = parsed.value();
+    const auto picture_id = model::ObjectId{2000};
+    const std::vector<std::uint8_t> picture_bytes{'G', 'I', 'F', '8', '9', 'a'};
+    const auto picture_path = "Items/Rows/Columns/Column2/HeaderPicture.gif";
+    document_with_picture.add_asset({picture_id, picture_path, model::PictureFormat::gif, picture_bytes});
+    auto* table_with_picture = const_cast<model::ControlNode*>(document_with_picture.find_control(model::ObjectId{3}));
+    std::get<model::TablePayload>(table_with_picture->payload).columns[2].header_picture =
+        model::PictureRef{model::PictureAssetRef{picture_id}};
+    auto damaged_draft = form_stream::encode_document(document_with_picture);
+    expect(damaged_draft.ok(), "Table with an embedded column picture must encode");
+    table_record = find_record_with_guid(damaged_draft.value(),
+        model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    auto& draft_columns = table_record->items[2].items[2].items[1].items[23].items;
+    draft_columns[1].items[1].items[1].items[1].items[35] = draft_columns[2].items[1].items[1].items[1].items[35];
+    draft_columns[2].items[1].items[1].items[1].items[0] = list_stream::ListValue::raw_atom("22");
+    const auto draft = form_stream::decode_document(damaged_draft.value(), "TypedTableColumns", {}, oof::FormReadMode::draft);
+    expect(draft.ok() && !draft.value().reconstruction_complete() && draft.value().validate().ok(),
+        "draft must retain a valid incomplete form when two columns fail");
+    bool type_diagnostic = false;
+    bool version_diagnostic = false;
+    for (const auto& diagnostic : draft.diagnostics()) {
+        if (diagnostic.severity != oof::DiagnosticSeverity::warning ||
+            diagnostic.property != "TableColumn" || diagnostic.object_id != "3") continue;
+        type_diagnostic |= diagnostic.code == "OOF1122";
+        version_diagnostic |= diagnostic.code == "OOF1106";
+    }
+    expect(type_diagnostic && version_diagnostic, "draft must report each omitted column and its owner");
+    const auto* draft_table = draft.value().find_control(model::ObjectId{3});
+    expect(draft_table != nullptr, "draft must retain the owner Table");
+    const auto& retained = std::get<model::TablePayload>(draft_table->payload).columns;
+    expect(retained.size() == decoded_columns.size() - 2, "only the two failed columns may be omitted");
+    const auto& picture = retained.front().header_picture;
+    const auto* picture_asset = picture ? draft.value().find_asset(picture->asset.id()) : nullptr;
+    expect(picture_asset && picture_asset->relative_path == picture_path && picture_asset->bytes == picture_bytes,
+        "a retained picture must remain associated with its column after earlier columns are omitted");
+    for (std::size_t i = 0; i < retained.size(); ++i) {
+        const auto* retained_event = draft.value().find_event(retained[i].control->events.front().id());
+        expect(retained[i].name == decoded_columns[i + 2].name && retained_event &&
+            retained_event->handler == "EditorHandler" + std::to_string(i + 2),
+            "draft must keep readable columns in order with their event handlers");
+    }
+    expect(!form_stream::encode_document(draft.value()), "strict encode must reject the incomplete form");
+    draft_columns[0] = list_stream::ListValue::raw_atom("1");
+    expect(!form_stream::decode_document(damaged_draft.value(), "MalformedColumnCollection", {}, oof::FormReadMode::draft),
+        "invalid collection boundaries must remain a hard failure in draft mode");
+
     auto residual_table = encoded.value();
     table_record = find_record_with_guid(residual_table,
         model::metamodel::descriptor_for(model::ControlKind::table).guid);

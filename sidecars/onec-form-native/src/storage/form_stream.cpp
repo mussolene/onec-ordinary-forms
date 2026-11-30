@@ -15054,6 +15054,7 @@ DecodedControl decode_table(
     const ResolvedBinding& linked_attribute,
     const GeometryContext& context,
     const model::OrdinaryFormDocument& document,
+    FormReadMode mode,
     Diagnostics& warnings,
     Diagnostics& control_errors,
     bool& reconstruction_complete) {
@@ -15208,6 +15209,8 @@ DecodedControl decode_table(
         ? metadata_context->lookup_type(*bound_type.entries.front().type_uuid) : nullptr;
     for (std::size_t index = 1; index < stored_columns.items.size(); ++index) {
         const auto column_path = child_path(columns_path, index);
+        const auto event_count = column_events.size();
+        const auto picture_count = column_pictures.size();
         auto read = capture_decode_failure<model::TableColumn>([&] {
             return decode_table_column(stored_columns.items[index], column_path, raw_id,
                 warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
@@ -15218,9 +15221,22 @@ DecodedControl decode_table(
             if (diagnostic.path == "$") diagnostic.path = column_path;
             if (diagnostic.object_id.empty()) diagnostic.object_id = std::to_string(raw_id);
             if (diagnostic.property.empty()) diagnostic.property = "TableColumn";
-            control_errors.push_back(std::move(diagnostic));
+            column_events.resize(event_count);
+            column_pictures.resize(picture_count);
+            if (mode == FormReadMode::draft) {
+                reconstruction_complete = false;
+                diagnostic.severity = DiagnosticSeverity::warning;
+                diagnostic.message = "Table column omitted from draft: " + diagnostic.message;
+                warnings.push_back(std::move(diagnostic));
+            } else {
+                control_errors.push_back(std::move(diagnostic));
+            }
             continue;
         }
+        // Deferred pictures use the retained collection index; storage validation
+        // above uses the original ordinal.
+        for (auto& picture : std::span(column_pictures).subspan(picture_count))
+            picture.column_ordinal = table.columns.size();
         auto column = read.take_value();
         if (source_type && column.source) {
             std::visit([&](model::TableMetadataColumnField& bindings) {
@@ -17547,12 +17563,13 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
 Result<model::OrdinaryFormDocument> decode_document(
     const list_stream::ListValue& payload,
     std::string_view form_name,
-    std::shared_ptr<const MetadataContext> metadata_context) {
+    std::shared_ptr<const MetadataContext> metadata_context,
+    FormReadMode mode) {
     Diagnostics warnings;
     Diagnostics control_errors;
     bool reconstruction_complete = true;
     auto decoded = capture_decode_failure<model::OrdinaryFormDocument>(
-        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context] {
+        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context, mode] {
         std::size_t decoded_chart_collection_items = 0;
         const auto layout = probe_layout(payload);
         if (!layout) {
@@ -18185,7 +18202,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     } else if (guid == list_box_descriptor.guid) {
                         child = decode_list_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
-                        child = decode_table(record, record_path, *linked_attribute, context, document,
+                        child = decode_table(record, record_path, *linked_attribute, context, document, mode,
                             warnings, control_errors, reconstruction_complete);
                     } else {
                         child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
