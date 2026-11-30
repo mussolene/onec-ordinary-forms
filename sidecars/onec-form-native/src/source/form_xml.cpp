@@ -2790,6 +2790,28 @@ private:
         }
     }
 
+    void parse_input_field_extension(xmlNodePtr node, const std::string& owner,
+        const mm::InputFieldExtensionDescriptor& descriptor, model::PropertySet& properties,
+        model::InputFieldLinks& links, model::InputFieldExtensions& extensions) {
+        if (model::has_input_field_extension(extensions, descriptor.kind))
+            fail("OOF2003", node, owner, std::string(descriptor.xml_name), "unique InputField extension",
+                "duplicate", "InputField extension is duplicated");
+        model::InputFieldExtension extension{descriptor.kind};
+        if (descriptor.kind == model::InputFieldExtensionKind::catalog) {
+            parse_catalog_input_extension(node, owner, properties, links);
+        } else {
+            require_typed_container(node, owner);
+            const auto children = element_children(node);
+            if (!children.empty()) {
+                if (!descriptor.quick_choice_storage_slot || children.size() != 1 || node_name(children.front()) != "QuickChoice")
+                    fail("OOF2003", node, owner, std::string(descriptor.xml_name), "declared controller settings only",
+                        "unknown settings", "InputField extension contains unsupported settings");
+                extension.quick_choice = parse_boolean(node_text(children.front()), children.front(), "QuickChoice", owner);
+            }
+        }
+        extensions.push_back(extension);
+    }
+
     model::SpreadsheetRange parse_spreadsheet_range(xmlNodePtr node, const std::string& id_text) {
         const auto coordinate = [&](std::string_view key) {
             const auto value = optional_attribute(node, key);
@@ -3570,16 +3592,8 @@ private:
                 [&](const auto& extension) { return extension.xml_name == name && !extension.column_only; })) {
                 const auto extension = std::ranges::find(mm::input_field_extensions, name,
                     &mm::InputFieldExtensionDescriptor::xml_name);
-                if (model::has_input_field_extension(input_field->extensions, extension->kind))
-                    fail("OOF2003", child, id_text, name, "unique named InputField extension", "duplicate",
-                        "InputField extension is duplicated");
-                if (extension->kind == model::InputFieldExtensionKind::catalog)
-                    parse_catalog_input_extension(child, id_text, control.properties(), input_field->links);
-                else if (child->properties != nullptr || !element_children(child).empty() ||
-                    !trim_ascii(node_text(child)).empty())
-                    fail("OOF2003", child, id_text, name, "empty InputField extension", "settings",
-                        "This InputField extension has no named settings");
-                input_field->extensions.push_back(extension->kind);
+                parse_input_field_extension(child, id_text, *extension, control.properties(),
+                    input_field->links, input_field->extensions);
             } else if (name == "TypeLink" && input_field != nullptr) {
                 if (type_link_seen)
                     fail("OOF2003", child, id_text, name, "one TypeLink", "duplicate", "Duplicate InputField TypeLink");
@@ -3882,20 +3896,12 @@ private:
                         const auto extension = std::ranges::find(mm::input_field_extensions, property_name,
                             &mm::InputFieldExtensionDescriptor::xml_name);
                         if (extension != std::end(mm::input_field_extensions)) {
-                            if (column.control->kind != model::ControlKind::input_field ||
-                                model::has_input_field_extension(column.control->extensions, extension->kind))
+                            if (column.control->kind != model::ControlKind::input_field)
                                 fail("OOF2003", property_node, std::string(owner), property_name,
                                     "one named InputField extension", "invalid owner or duplicate",
                                     "Invalid Table Column editor extension");
-                            if (extension->kind == model::InputFieldExtensionKind::catalog)
-                                parse_catalog_input_extension(property_node, std::string(owner),
-                                    column.control->properties, column.control->links);
-                            else if (property_node->properties || !element_children(property_node).empty() ||
-                                !trim_ascii(node_text(property_node)).empty())
-                                fail("OOF2003", property_node, std::string(owner), property_name,
-                                    "empty InputField extension", "settings",
-                                    "This Table Column editor extension has no named settings");
-                            column.control->extensions.push_back(extension->kind);
+                            parse_input_field_extension(property_node, std::string(owner), *extension,
+                                column.control->properties, column.control->links, column.control->extensions);
                             continue;
                         }
                         if (property_name == "Events") {
@@ -6207,8 +6213,9 @@ private:
         writer_.close("Values");
     }
 
-    void write_input_field_extension(model::InputFieldExtensionKind kind,
+    void write_input_field_extension(const model::InputFieldExtension& extension,
         const model::PropertySet& properties, const model::InputFieldLinks& links, std::string_view owner) {
+        const auto kind = extension.kind;
         const auto descriptor = std::ranges::find(mm::input_field_extensions, kind,
             &mm::InputFieldExtensionDescriptor::kind);
         if (descriptor == std::end(mm::input_field_extensions))
@@ -6227,6 +6234,13 @@ private:
             writer_.open(descriptor->xml_name);
             write_property_set(properties, properties_to_write, owner);
             if (links.choice_by_owner) write_data_path(*links.choice_by_owner, "ChoiceByOwner");
+            writer_.close(descriptor->xml_name);
+        } else if (extension.quick_choice) {
+            if (!descriptor->quick_choice_storage_slot)
+                serialization_fail(std::string(owner), std::string(descriptor->xml_name), "declared QuickChoice setting",
+                    "unsupported property", "QuickChoice belongs to a different controller");
+            writer_.open(descriptor->xml_name);
+            writer_.text("QuickChoice", "true");
             writer_.close(descriptor->xml_name);
         } else {
             writer_.empty(descriptor->xml_name);
@@ -6505,7 +6519,7 @@ private:
             input_field != nullptr && input_field->links.type_link)
             write_data_path(*input_field->links.type_link, "TypeLink");
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload)) {
-            for (const auto extension : input_field->extensions)
+            for (const auto& extension : input_field->extensions)
                 write_input_field_extension(extension, control.properties(), input_field->links, id);
         }
         write_property_set(
@@ -6799,7 +6813,7 @@ private:
                     writer_.text("DefaultStringLength", std::to_string(*column.control->default_string_length));
                 if (column.control->links.type_link)
                     write_data_path(*column.control->links.type_link, "TypeLink");
-                for (const auto extension : column.control->extensions)
+                for (const auto& extension : column.control->extensions)
                     write_input_field_extension(extension, column.control->properties, column.control->links, owner);
                 const auto write_editor_property = [&](std::string_view name) {
                     const auto* descriptor = metamodel_.property(column.control->kind, name);

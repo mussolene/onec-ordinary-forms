@@ -1363,15 +1363,17 @@ bool input_field_reference_type_compatible(
     };
     if (type.entries.empty()) return false;
     if (extensions.size() == 1) {
-        const auto extension = extensions.front();
+        const auto extension = extensions.front().kind;
         if (extension == InputFieldExtensionKind::type_description ||
             extension == InputFieldExtensionKind::data_composition_appearance_fields) {
+            if (extensions.front().quick_choice) return false;
             const auto guid = extension == InputFieldExtensionKind::type_description
                 ? metamodel::type_description_value_guid : metamodel::data_composition_appearance_fields_value_guid;
             return type.entries.size() == 1 && is_nominal(type.entries.front()) &&
                 type.entries.front().type_uuid->canonical == guid;
         }
         if (extension == InputFieldExtensionKind::data_composition_field) {
+            if (extensions.front().quick_choice) return false;
             const auto is_field = [&](const TypeDomainEntry& entry) {
                 return is_nominal(entry) && entry.type_uuid->canonical == metamodel::data_composition_field_value_guid;
             };
@@ -1395,17 +1397,13 @@ bool input_field_reference_type_compatible(
 
     // FldEdit creates one reference controller per family of types, even when the
     // type description contains several references to that family.
-    constexpr std::array families{
-        std::pair{InputFieldExtensionKind::catalog, std::string_view{"CatalogRef."}},
-        std::pair{InputFieldExtensionKind::chart_of_accounts, std::string_view{"ChartOfAccountsRef."}},
-        std::pair{InputFieldExtensionKind::chart_of_characteristic_types, std::string_view{"ChartOfCharacteristicTypesRef."}},
-        std::pair{InputFieldExtensionKind::enumeration, std::string_view{"EnumRef."}},
-        std::pair{InputFieldExtensionKind::document, std::string_view{"DocumentRef."}},
-    };
+    using metamodel::InputFieldExtensionDescriptor;
+    constexpr std::span families{metamodel::input_field_extensions};
     std::array<bool, families.size()> declared{};
-    for (const auto kind : extensions) {
-        const auto family = std::ranges::find(families, kind, &decltype(families)::value_type::first);
-        if (family == families.end() || declared[family - families.begin()]) return false;
+    for (const auto& extension : extensions) {
+        const auto family = std::ranges::find(families, extension.kind, &InputFieldExtensionDescriptor::kind);
+        if (family == families.end() || family->nominal_type_prefix.empty() ||
+            declared[family - families.begin()] || (extension.quick_choice && !family->quick_choice_storage_slot)) return false;
         declared[family - families.begin()] = true;
     }
     std::array<bool, families.size()> matched{};
@@ -1417,11 +1415,11 @@ bool input_field_reference_type_compatible(
                 continue;
             }
             const auto family = std::ranges::find_if(families, [&](const auto& value) {
-                return entry.type_name->value.starts_with(value.second);
+                return !value.nominal_type_prefix.empty() && entry.type_name->value.starts_with(value.nominal_type_prefix);
             });
             if (family == families.end() || !declared[family - families.begin()]) return false;
             matched[family - families.begin()] = true;
-        } else if ((extensions.size() == 1 && extensions.front() == InputFieldExtensionKind::document) ||
+        } else if ((extensions.size() == 1 && extensions.front().kind == InputFieldExtensionKind::document) ||
             (entry.term != TypeDomainTerm::string && entry.term != TypeDomainTerm::boolean &&
              entry.term != TypeDomainTerm::numeric && entry.term != TypeDomainTerm::date)) {
             return false;
@@ -1440,6 +1438,7 @@ bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noe
         "52616226-8ccf-4d1d-a3da-827eeb4f9cf9", "5a49abd5-936d-4f46-8499-9cb204efe378",
         "741ae838-6e42-4ac0-b6a4-17e5604b0669", "872f7198-7083-4e3e-b57e-a2a9802c769e",
         "8acd280e-c29c-4543-8be7-7f78cad52c06", "90d4887a-f541-490b-b51b-c8a00bb332de",
+        "9d0d2436-bf2a-4dab-8b8c-30a3c52c569e",
         "a090004e-b706-453f-aa10-090a77b53757", "af4a19b5-da3d-406f-be0c-81143e400452",
         "b1668747-cd01-442e-84b7-15a47d05c599", "b1b064f3-ae38-49bf-8c6d-390c65fd94af",
     };
@@ -4480,8 +4479,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
         const auto& descriptor = metamodel::descriptor_for(control.kind());
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
             if (!input->extensions.empty()) {
-                if (std::ranges::any_of(input->extensions, [](const auto kind) {
-                        const auto extension = std::ranges::find(metamodel::input_field_extensions, kind,
+                if (std::ranges::any_of(input->extensions, [](const auto& value) {
+                    const auto extension = std::ranges::find(metamodel::input_field_extensions, value.kind,
                             &metamodel::InputFieldExtensionDescriptor::kind);
                         return extension == std::end(metamodel::input_field_extensions) || extension->column_only;
                     }))

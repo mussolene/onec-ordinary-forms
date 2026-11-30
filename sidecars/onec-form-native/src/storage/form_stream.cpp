@@ -2918,8 +2918,9 @@ struct CatalogInputFieldSettings {
     std::optional<LV> owner_link{};
 };
 
-LV input_field_reference_pair(model::InputFieldExtensionKind kind,
+LV input_field_reference_pair(const model::InputFieldExtension& extension,
     CatalogInputFieldSettings catalog_settings = {}) {
+    const auto kind = extension.kind;
     const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, kind,
         &model::metamodel::InputFieldExtensionDescriptor::kind);
     if (descriptor == std::end(model::metamodel::input_field_extensions))
@@ -2947,15 +2948,24 @@ LV input_field_reference_pair(model::InputFieldExtensionKind kind,
         case model::InputFieldExtensionKind::data_composition_field:
         case model::InputFieldExtensionKind::data_composition_appearance_fields:
             settings = list({raw("1")}); break;
+        case model::InputFieldExtensionKind::data_exchange_endpoint:
+            settings = parse_constant("{0,0,00000000-0000-0000-0000-000000000000}"); break;
+        case model::InputFieldExtensionKind::calculation_kind:
+        case model::InputFieldExtensionKind::business_process_task:
+            settings = parse_constant("{0,0,00000000-0000-0000-0000-000000000000,{1,0}}"); break;
+        case model::InputFieldExtensionKind::business_process_route_point:
+            settings = list({raw("0")}); break;
     }
+    if (descriptor->quick_choice_storage_slot)
+        settings.items.at(*descriptor->quick_choice_storage_slot) = raw(extension.quick_choice ? "1" : "0");
     return list({raw(std::string(descriptor->guid)), std::move(settings)});
 }
 
 CatalogInputFieldSettings decode_input_field_reference_pair(const LV& pair,
-    model::InputFieldExtensionKind kind, const model::OrdinaryFormDocument& document,
+    const model::InputFieldExtension& extension, const model::OrdinaryFormDocument& document,
     model::InputFieldLinks& links, std::string_view path) {
     CatalogInputFieldSettings settings;
-    if (kind == model::InputFieldExtensionKind::catalog) {
+    if (extension.kind == model::InputFieldExtensionKind::catalog) {
         const auto settings_path = child_path(path, 1);
         const auto& stored = at(pair, 1, path);
         require_arity(stored, 5, settings_path);
@@ -2970,7 +2980,7 @@ CatalogInputFieldSettings decode_input_field_reference_pair(const LV& pair,
         if (links.choice_by_owner)
             settings.owner_link = encode_input_field_link(*links.choice_by_owner, document, link_path);
     }
-    require_exact(pair, input_field_reference_pair(kind, settings), path,
+    require_exact(pair, input_field_reference_pair(extension, settings), path,
         "Reference InputField extension settings are not represented by the named model");
     return settings;
 }
@@ -2984,8 +2994,13 @@ void read_input_field_reference_context(const LV& pair, std::string_view guid, s
         (descriptor->column_only && !table_column) || model::has_input_field_extension(extensions, descriptor->kind))
         fail("OOF1122", std::string(path), "unique reference controller available for this editor", std::string(guid),
             "InputField reference controller is unknown, unavailable, or duplicated");
-    auto settings = decode_input_field_reference_pair(pair, descriptor->kind, document, links, path);
-    extensions.push_back(descriptor->kind);
+    model::InputFieldExtension extension{descriptor->kind};
+    if (const auto slot = descriptor->quick_choice_storage_slot) {
+        const auto settings_path = child_path(path, 1);
+        extension.quick_choice = bool_atom(at(pair.items[1], *slot, settings_path), child_path(settings_path, *slot));
+    }
+    auto settings = decode_input_field_reference_pair(pair, extension, document, links, path);
+    extensions.push_back(extension);
     if (descriptor->kind == model::InputFieldExtensionKind::catalog) catalog = std::move(settings);
 }
 
@@ -3385,7 +3400,7 @@ LV canonical_input_field_info(
             (data_composition_field && type.entries.size() > 1))
             contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
         if (!data_composition_field)
-            for (const auto extension : extensions)
+            for (const auto& extension : extensions)
                 contexts.push_back(input_field_reference_pair(extension, catalog_settings));
         if (value_list_context) contexts.push_back(value_list_input_field_context("$/InputField/ValueType"));
     }
@@ -14559,7 +14574,7 @@ DecodedControl decode_input_field(
             }
             expected_contexts.push_back(std::move(scalar_pair));
         }
-        for (const auto extension : input_extensions)
+        for (const auto& extension : input_extensions)
             expected_contexts.push_back(input_field_reference_pair(extension, catalog_settings));
         if (value_list_type) expected_contexts.push_back(value_list_input_field_context(child_path(info_path, 3)));
         if (list_choice_mode)

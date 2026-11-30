@@ -457,6 +457,17 @@ BSL API. Остальные виды элементов источника по�
 
 ## Table и вложенные редакторы
 
+Каталог контроллеров поля и редактора колонки задаёт допустимого
+владельца, семейство типа и свойства контроллера. Узел плана обмена,
+вид расчёта, задача и точка маршрута имеют именованные элементы
+`DataExchangeEndpointInputFieldExtension`,
+`CalculationKindInputFieldExtension`, `TaskInputFieldExtension` и
+`BusinessProcessRoutePointInputFieldExtension`. У вида расчёта
+`QuickChoice` сохраняется внутри его расширения. Пропуск означает
+обычный выбор. Контекст режима отображения элемента настроек СКД
+собирается по именованному `ValueType`.
+OACS `ev_42ba7188be9546f9b85a27a6c1d041cd`.
+
 Оформление колонки сохраняет `TextFont`, `HeaderFont`, `FooterFont`,
 локализованный `FooterText` и пары цветов поля, шапки и подвала. Три
 картинки имеют независимые свойства `HeaderPicture`, `RowsPictures`

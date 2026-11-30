@@ -358,6 +358,8 @@ struct InputFieldExtensionDescriptor {
     std::string_view xml_name;
     std::u8string_view russian_name;
     bool column_only = false;
+    std::optional<std::size_t> quick_choice_storage_slot = std::nullopt;
+    std::string_view nominal_type_prefix{};
 };
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
@@ -463,21 +465,29 @@ inline constexpr TableSourceExtensionDescriptor accumulation_register_list_table
 };
 inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::catalog, "8585207b-9ca7-425b-9385-e8fd67c4e148",
-        "CatalogInputFieldExtension", u8"Расширение поля ввода справочника"},
+        "CatalogInputFieldExtension", u8"Расширение поля ввода справочника", false, {}, "CatalogRef."},
     {InputFieldExtensionKind::chart_of_accounts, "16ab4ef5-818b-4f8a-a958-51ed44e07bda",
-        "ChartOfAccountsInputFieldExtension", u8"Расширение поля ввода плана счетов"},
+        "ChartOfAccountsInputFieldExtension", u8"Расширение поля ввода плана счетов", false, {}, "ChartOfAccountsRef."},
     {InputFieldExtensionKind::chart_of_characteristic_types, "5f656c99-ee3b-4bb7-92a1-e6f5a93c2c9d",
-        "ChartOfCharacteristicTypesInputFieldExtension", u8"Расширение поля ввода вида характеристик"},
+        "ChartOfCharacteristicTypesInputFieldExtension", u8"Расширение поля ввода вида характеристик", false, {}, "ChartOfCharacteristicTypesRef."},
     {InputFieldExtensionKind::enumeration, "30ee7b7c-8dac-4e20-b58e-e7f7742ae8d8",
-        "EnumInputFieldExtension", u8"Расширение поля ввода перечисления"},
+        "EnumInputFieldExtension", u8"Расширение поля ввода перечисления", false, {}, "EnumRef."},
     {InputFieldExtensionKind::document, "11fe1b25-97c5-4d25-ab3f-8c9a5655122e",
-        "DocumentInputFieldExtension", u8"Расширение поля ввода документа"},
+        "DocumentInputFieldExtension", u8"Расширение поля ввода документа", false, {}, "DocumentRef."},
     {InputFieldExtensionKind::type_description, "8252d191-c351-4f4e-9ea1-1d43a7dc5f5c",
         "TypeDescriptionInputFieldExtension", u8"Расширение поля ввода описания типов", true},
     {InputFieldExtensionKind::data_composition_field, "2c3db0a5-5d79-4ed8-9a54-d15f19619e39",
         "DataCompositionFieldInputFieldExtension", u8"Расширение ввода поля компоновки данных", true},
     {InputFieldExtensionKind::data_composition_appearance_fields, "dc0fe323-5f5b-4fdb-aeca-e91ae136a5ea",
         "DataCompositionAppearanceFieldsInputFieldExtension", u8"Расширение ввода полей оформления компоновки данных", true},
+    {InputFieldExtensionKind::data_exchange_endpoint, "3a6a7359-5297-419d-946c-baabae2292ab",
+        "DataExchangeEndpointInputFieldExtension", u8"Расширение поля ввода узла плана обмена", false, {}, "ExchangePlanRef."},
+    {InputFieldExtensionKind::calculation_kind, "967e026d-d0b9-4997-9f49-10fe10a2b093",
+        "CalculationKindInputFieldExtension", u8"Расширение поля ввода вида расчета", false, 1, "ChartOfCalculationTypesRef."},
+    {InputFieldExtensionKind::business_process_task, "0630bf7e-4feb-4e98-88fa-284ff61a27d6",
+        "TaskInputFieldExtension", u8"Расширение поля ввода задачи", false, {}, "TaskRef."},
+    {InputFieldExtensionKind::business_process_route_point, "17492981-a5c4-4241-83f9-2a2c536d110f",
+        "BusinessProcessRoutePointInputFieldExtension", u8"Расширение поля ввода точки маршрута", false, {}, "BusinessProcessRoutePointRef."},
 };
 
 inline constexpr std::string_view frontend_standard_command_namespace = "6b7291bf-bcd2-41af-bac7-414d47cc6e6a";

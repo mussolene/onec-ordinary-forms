@@ -1186,11 +1186,23 @@ enum class InputFieldExtensionKind : std::uint8_t {
     type_description,
     data_composition_field,
     data_composition_appearance_fields,
+    data_exchange_endpoint,
+    calculation_kind,
+    business_process_task,
+    business_process_route_point,
 };
-using InputFieldExtensions = std::vector<InputFieldExtensionKind>;
+struct InputFieldExtension {
+    InputFieldExtensionKind kind;
+    bool quick_choice = false;
+
+    InputFieldExtension(InputFieldExtensionKind kind, bool quick_choice = false)
+        : kind(kind), quick_choice(quick_choice) {}
+    friend bool operator==(const InputFieldExtension&, const InputFieldExtension&) = default;
+};
+using InputFieldExtensions = std::vector<InputFieldExtension>;
 [[nodiscard]] inline bool has_input_field_extension(
     const InputFieldExtensions& extensions, InputFieldExtensionKind kind) noexcept {
-    return std::ranges::find(extensions, kind) != extensions.end();
+    return std::ranges::find(extensions, kind, &InputFieldExtension::kind) != extensions.end();
 }
 [[nodiscard]] bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,

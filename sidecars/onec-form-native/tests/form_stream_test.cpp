@@ -29169,9 +29169,11 @@ void test_shared_input_field_reference_controllers_round_trip() {
     <InputField id="2" name="Editor">
       <ChartOfAccountsInputFieldExtension/>
       <CatalogInputFieldExtension><QuickChoice>true</QuickChoice></CatalogInputFieldExtension>
+      <CalculationKindInputFieldExtension/>
       <ValueType>
         <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
         <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+        <Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/>
         <Entry term="boolean"/>
       </ValueType>
       <Position/>
@@ -29185,10 +29187,12 @@ void test_shared_input_field_reference_controllers_round_trip() {
             <ValueType>
               <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
               <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+              <Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/>
               <Entry term="boolean"/>
             </ValueType>
             <ChartOfAccountsInputFieldExtension/>
-            <CatalogInputFieldExtension><QuickChoice>true</QuickChoice></CatalogInputFieldExtension>
+            <CatalogInputFieldExtension/>
+            <CalculationKindInputFieldExtension><QuickChoice>true</QuickChoice></CalculationKindInputFieldExtension>
           </Control>
         </Column>
       </Columns>
@@ -29205,7 +29209,7 @@ void test_shared_input_field_reference_controllers_round_trip() {
     const auto before = source::serialize_form_xml(authored.value());
     const auto after = source::serialize_form_xml(decoded.value());
     expect(before.ok() && after.ok() && before.value() == after.value(),
-        "controller ordering, shared scalar type, and catalog settings must survive autonomous reconstruction");
+        "controller ordering, the scalar type, and independent QuickChoice settings must survive autonomous reconstruction");
 }
 
 void test_input_field_composite_reference_domains_round_trip_and_guards() {

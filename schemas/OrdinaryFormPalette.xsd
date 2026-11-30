@@ -151,6 +151,12 @@
         <NamedConcept name="TypeDescriptionInputFieldExtension" russianName="Расширение поля ввода описания типов"/>
         <NamedConcept name="DataCompositionFieldInputFieldExtension" russianName="Расширение ввода поля компоновки данных"/>
         <NamedConcept name="DataCompositionAppearanceFieldsInputFieldExtension" russianName="Расширение ввода полей оформления компоновки данных"/>
+        <NamedConcept name="DataExchangeEndpointInputFieldExtension" russianName="Расширение поля ввода узла плана обмена"/>
+        <NamedConcept name="CalculationKindInputFieldExtension" russianName="Расширение поля ввода вида расчета"><Properties>
+          <Property name="QuickChoice" apiName="QuickChoice" russianName="БыстрыйВыбор" russianType="Булево" valueCodec="boolean"/>
+        </Properties></NamedConcept>
+        <NamedConcept name="TaskInputFieldExtension" russianName="Расширение поля ввода задачи"/>
+        <NamedConcept name="BusinessProcessRoutePointInputFieldExtension" russianName="Расширение поля ввода точки маршрута"/>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
         </Properties><Events>

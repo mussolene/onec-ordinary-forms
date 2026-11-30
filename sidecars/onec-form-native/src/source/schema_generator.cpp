@@ -1694,6 +1694,9 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     output +=
         "    <xs:element name=\"ChoiceByOwner\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "  </xs:sequence></xs:complexType>\n"
+        "  <xs:complexType name=\"ReferenceQuickChoiceInputFieldExtensionType\"><xs:sequence>\n"
+        "    <xs:element name=\"QuickChoice\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "  </xs:sequence></xs:complexType>\n"
         "  <xs:complexType name=\"TableColumnControlType\">\n"
         "    <xs:sequence>\n"
         "      <xs:element name=\"ValueType\" type=\"TypeDomainValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
@@ -1701,14 +1704,18 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         ;
     output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">\n";
-    for (const auto& extension : model::metamodel::input_field_extensions) {
+    const auto append_input_field_extension = [&](const auto& extension) {
+        output += "        <xs:element";
+        append_attribute(output, "name", extension.xml_name);
         if (extension.kind == model::InputFieldExtensionKind::catalog)
-            output += "        <xs:element name=\"" + std::string(extension.xml_name) +
-                "\" type=\"CatalogInputFieldExtensionType\"/>\n";
+            output += " type=\"CatalogInputFieldExtensionType\"/>\n";
+        else if (extension.quick_choice_storage_slot)
+            output += " type=\"ReferenceQuickChoiceInputFieldExtensionType\"/>\n";
         else
-            output += "        <xs:element name=\"" + std::string(extension.xml_name) +
-                "\"><xs:complexType/></xs:element>\n";
-    }
+            output += "><xs:complexType/></xs:element>\n";
+    };
+    for (const auto& extension : model::metamodel::input_field_extensions)
+        append_input_field_extension(extension);
     output += "      </xs:choice>\n";
     for (const auto name : model::metamodel::table_column_input_properties) {
         if (name == "Font" || name == "ToolTip") continue;
@@ -1866,12 +1873,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">\n";
             for (const auto& extension : model::metamodel::input_field_extensions) {
                 if (extension.column_only) continue;
-                output += "        <xs:element";
-                append_attribute(output, "name", extension.xml_name);
-                if (extension.kind == model::InputFieldExtensionKind::catalog)
-                    output += " type=\"CatalogInputFieldExtensionType\"/>\n";
-                else
-                    output += "><xs:complexType/></xs:element>\n";
+                append_input_field_extension(extension);
             }
             output += "      </xs:choice>\n";
         }
@@ -2107,6 +2109,10 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         if (extension.kind == model::InputFieldExtensionKind::catalog) {
             output += "><Properties>\n";
             append_palette_properties(output, model::metamodel::catalog_input_field_property_descriptors(), "          ");
+            output += "        </Properties></NamedConcept>\n";
+        } else if (extension.quick_choice_storage_slot) {
+            output += "><Properties>\n";
+            append_palette_properties(output, model::metamodel::catalog_input_field_property_descriptors().first(1), "          ");
             output += "        </Properties></NamedConcept>\n";
         } else {
             output += "/>\n";
