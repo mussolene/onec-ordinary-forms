@@ -2899,6 +2899,10 @@ bool is_single_numeric_type_domain(const model::TypeDomainPatternValue& value) {
     return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::numeric;
 }
 
+bool is_single_string_type_domain(const model::TypeDomainPatternValue& value) {
+    return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::string;
+}
+
 bool is_supported_input_numeric_type_domain(const model::TypeDomainPatternValue& value) {
     if (!is_single_numeric_type_domain(value)) return false;
     const auto& numeric = value.entries.front().numeric;
@@ -2934,6 +2938,15 @@ bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& valu
                 return false;
         }
     });
+}
+
+bool is_supported_form_input_field_domain(const model::TypeDomainPatternValue& type,
+    const model::InputFieldExtensions& extensions, bool list_choice_mode) {
+    if (!extensions.empty()) return model::input_field_reference_type_compatible(type, extensions);
+    return type.entries.empty() ||
+        (!list_choice_mode && model::input_field_has_default_system_enum(type)) ||
+        is_scalar_input_field_type_domain(type, true) ||
+        model::input_field_reference_type_compatible(type, {}, list_choice_mode);
 }
 
 constexpr std::string_view value_list_editor_type_guid = "83a29520-06e8-4348-989c-abe69e8e33e2";
@@ -3487,7 +3500,7 @@ LV canonical_input_field_info(
             contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
         }
     } else {
-        if ((!has_extensions && !plain_reference && (!value_list_context || type.entries.size() > 1)) || composite_reference ||
+        if ((!type.entries.empty() && !has_extensions && !plain_reference && (!value_list_context || type.entries.size() > 1)) || composite_reference ||
             (data_composition_field && type.entries.size() > 1))
             contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
         if (!data_composition_field)
@@ -3525,6 +3538,8 @@ LV canonical_input_field_info(
     if (bool_atom(value.items[9], "$/InputField/ListChoiceMode")) {
         const auto list_choice = parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}");
         value.items[3] = list({raw("1"), list_choice});
+        if (owner == InputFieldOwner::form && is_single_string_type_domain(type))
+            value.items[2].items[0].items[input_field_length_slot] = raw("0");
     }
     return value;
 }
@@ -4654,10 +4669,6 @@ LV encode_owner_pages(
     return envelope;
 }
 
-
-bool is_single_string_type_domain(const model::TypeDomainPatternValue& value) {
-    return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::string;
-}
 
 bool decimal_fits_numeric_qualifiers(
     std::string_view canonical,
@@ -14699,11 +14710,9 @@ DecodedControl decode_input_field(
         std::stable_sort(pairs.items.begin() + 1, pairs.items.end(),
             [&](const LV& left, const LV& right) { return rank(left) < rank(right); });
     }
-    const bool reference_type = model::input_field_reference_type_compatible(control_type, input_extensions);
     const bool plain_reference = model::input_field_reference_type_compatible(control_type, {}, false);
-    const bool supported_type = default_system_enum || is_scalar_input_field_type_domain(control_type, true) ||
-        ((!input_extensions.empty() || list_choice_mode) ? reference_type : plain_reference);
-    if ((!input_extensions.empty() && !reference_type) || (!default_system_enum && value_list_type != value_list_pair_present) || !supported_type)
+    if ((!default_system_enum && value_list_type != value_list_pair_present) ||
+        !is_supported_form_input_field_domain(control_type, input_extensions, list_choice_mode))
         fail("OOF1122", child_path(info_path, 1), "supported InputField type for the active editor",
             describe(info.items[1]), "InputField editor cannot represent its ValueType");
     const auto& control_info = info.items[2];
@@ -14730,7 +14739,7 @@ DecodedControl decode_input_field(
             fail("OOF1114", info_path, "matching InputField Mask copies", {}, "InputField Mask copies differ");
     }
     const auto stored_length = integer_atom<std::uint32_t>(payload.items[14], child_path(payload_path, 14));
-    if (is_single_string_type_domain(control_type) &&
+    if (is_single_string_type_domain(control_type) && !(list_choice_mode && stored_length == 0) &&
         stored_length != (mask.empty() ? control_type.entries.front().string.length : 0)) {
         fail("OOF1114", info_path, "String length matching the named ValueType", {},
             "InputField payload length differs from its named String type");
@@ -14795,7 +14804,8 @@ DecodedControl decode_input_field(
             "InputField contexts must match their named type and flags");
     } else {
         std::vector<LV> expected_contexts{raw("0")};
-        if ((input_extensions.empty() && !plain_reference && !list_choice_mode && (!value_list_type || control_type.entries.size() > 1)) ||
+        if ((!control_type.entries.empty() && input_extensions.empty() && !plain_reference && !list_choice_mode &&
+             (!value_list_type || control_type.entries.size() > 1)) ||
             (!input_extensions.empty() && composite_reference)) {
             auto scalar_pair = canonical_input_field_scalar_pair(input_field_flags, mask);
             if (is_supported_input_numeric_type_domain(control_type) && !list_choice_mode) {
@@ -16756,14 +16766,10 @@ LV encode_input_field(
     if (links.choice_by_owner)
         catalog_settings.owner_link = encode_input_field_link(*links.choice_by_owner, document, "$/InputField/ChoiceByOwner");
     const bool list_choice_mode = explicit_bool(control.properties(), "ListChoiceMode", false);
-    const bool reference_type = model::input_field_reference_type_compatible(*effective_type, input_extensions);
-    const bool plain_reference = model::input_field_reference_type_compatible(*effective_type, {}, false);
-    if ((!input_extensions.empty() && (list_choice_mode || !reference_type)) ||
-        ((!model::input_field_has_default_system_enum(*effective_type) || list_choice_mode) &&
-        !is_scalar_input_field_type_domain(*effective_type, true) &&
-        !((!input_extensions.empty() || list_choice_mode) ? reference_type : plain_reference))) {
+    if ((!input_extensions.empty() && list_choice_mode) ||
+        !is_supported_form_input_field_domain(*effective_type, input_extensions, list_choice_mode)) {
         fail("OOF1122", attribute.has_value() ? "$/InputField/DataPath" : "$/InputField/ValueType",
-            "supported scalar or concrete nominal reference TypeDomainPattern", {},
+            "supported editor TypeDomainPattern", {},
             "InputField type is outside the supported profile");
     }
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);

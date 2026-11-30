@@ -19156,9 +19156,13 @@ void test_input_list_choice_mode_round_trip() {
     document.add_attribute(model::Attribute{model::ObjectId{1}, "Value", type});
     const auto mode_id = model::PropertyId::from_name("ListChoiceMode");
     const auto button_id = model::PropertyId::from_name("ChoiceListButton");
+    const auto value_type_id = model::PropertyId::from_name("ValueType");
     for (std::uint64_t index = 0; index < 12; ++index) {
         model::ControlNode input{model::ObjectId{10 + index}, "Input" + std::to_string(index), model::InputFieldPayload{}};
-        input.data_path = model::DataPath{model::AttributeRef{model::ObjectId{1}}, {}};
+        if (index < 4)
+            input.data_path = model::DataPath{model::AttributeRef{model::ObjectId{1}}, {}};
+        else
+            input.extension_properties.set_explicit(value_type_id, index < 8 ? type : model::TypeDomainPatternValue{});
         input.position.top.set(static_cast<std::int32_t>(index * 30));
         input.position.width.set(180);
         input.position.height.set(24);
@@ -19172,12 +19176,24 @@ void test_input_list_choice_mode_round_trip() {
     }
     const auto encoded = form_stream::encode_document(document);
     expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto legacy_length = encoded.value();
+    auto& records = legacy_length.items[1].items[2].items[2].items;
+    expect(records[9].items[2].items[3].items.size() == 1 &&
+        records[11].items[2].items[3].items.size() == 2,
+        "empty domains have no scalar controller and retain the independent list choice controller");
+    auto& inactive_length = records[3].items[2].items[2].items[0].items[14];
+    expect(inactive_length.atom == "0", "the inactive list choice length must be zero");
+    inactive_length = list_stream::ListValue::raw_atom("20");
+    const auto older = form_stream::decode_document(legacy_length, "InputListChoice");
+    expect(older && older.value().reconstruction_complete(), "a saved copy of the declared length remains readable");
     const auto decoded = form_stream::decode_document(encoded.value(), "InputListChoice");
     expect(decoded.ok() && decoded.value().reconstruction_complete(),
         decoded ? "all list choice mode records must decode completely" : decoded.diagnostics().front().message);
     for (std::uint64_t index = 0; index < 12; ++index) {
         const auto* input = decoded.value().find_control(model::ObjectId{10 + index});
         expect(input != nullptr, "every list choice input must survive the round trip");
+        expect(decoded.value().input_field_editor_type(*input) ==
+            (index < 8 ? type : model::TypeDomainPatternValue{}), "declared and empty domains must remain distinct");
         const auto* mode = input->properties().find(mode_id);
         const auto* button = input->properties().find(button_id);
         expect((index % 4 >= 2) ? mode && std::get<bool>(mode->value) : mode == nullptr,
@@ -19193,7 +19209,10 @@ void test_input_list_choice_mode_round_trip() {
             "list choice mode must coexist with named InputField properties");
     }
     const auto xml = source::serialize_form_xml(decoded.value());
-    expect(xml.ok(), "list choice mode must serialize to named XML");
+    expect(xml && xml.value().find("<ValueType/>") != std::string::npos,
+        "list choice mode and an explicitly empty type must serialize to named XML");
+    const auto older_xml = source::serialize_form_xml(older.value());
+    expect(older_xml && older_xml.value() == xml.value(), "both cache encodings must retain the same named type");
     const auto parsed = source::parse_form_xml(xml.value());
     expect(parsed.ok(), "list choice mode XML must parse");
     const auto rebuilt = form_stream::encode_document(parsed.value());
@@ -20767,16 +20786,15 @@ void test_canonical_unbound_input_fields_round_trip() {
     const_cast<model::ControlNode*>(independent.find_control(model::ObjectId{20}))->extension_properties.set_explicit(value_type, make_type(1));
     expect(form_stream::encode_document(independent).ok(),
         "a bound field may persist an independent editor type");
-    for (const auto& unsupported : {model::TypeDomainPatternValue{},
-            model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::value_table}}}}) {
-        expect(!form_stream::encode_document(make_standalone(unsupported)),
-            "unbound InputField must reject an empty domain or a collection type");
-        auto unsupported_stream = standalone.value();
-        unsupported_stream.items[1].items[2].items[2].items[1].items[2].items[1] =
-            list_stream::parse(value_codec::encode_type_domain(unsupported));
-        expect_failure(form_stream::decode_document(unsupported_stream, "StandaloneInput"), "OOF1122", "$/1/2/2/1/2/1",
-            "unbound InputField decoder must reject unsupported local domains");
-    }
+    const model::TypeDomainPatternValue unsupported{{model::TypeDomainEntry{
+        .term = model::TypeDomainTerm::value_table}}};
+    expect(!form_stream::encode_document(make_standalone(unsupported)),
+        "unbound InputField must reject a ValueTable domain");
+    auto unsupported_stream = standalone.value();
+    unsupported_stream.items[1].items[2].items[2].items[1].items[2].items[1] =
+        list_stream::parse(value_codec::encode_type_domain(unsupported));
+    expect_failure(form_stream::decode_document(unsupported_stream, "StandaloneInput"), "OOF1122", "$/1/2/2/1/2/1",
+        "unbound InputField decoder must reject unsupported local domains");
     auto residual_precision = standalone.value();
     auto unbound_with_bounds = form_stream::encode_document(make_standalone(make_type(1))).value();
     auto& unbound_info = unbound_with_bounds.items[1].items[2].items[2].items[1].items[2];
