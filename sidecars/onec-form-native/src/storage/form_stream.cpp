@@ -12901,6 +12901,99 @@ LV normalize_spreadsheet_view(LV view, std::string_view path) {
     return view;
 }
 
+std::optional<model::UuidValue> spreadsheet_initial_columns(const model::SpreadsheetDocument& document) {
+    const auto& row_sets = document.row_column_set_refs;
+    const auto found = std::ranges::find(row_sets, 1, &model::SpreadsheetDocumentRowColumnSetRef::row);
+    if (found == row_sets.end()) return std::nullopt;
+    return found->column_set_uuid;
+}
+
+LV encode_spreadsheet_view(const model::SpreadsheetViewSettings& view, const model::SpreadsheetDocument& document,
+    bool document_owner, bool fresh_add_default = false) {
+    LV encoded = parse_constant(R"LS({3,0,0,100,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"ru",0,0})LS");
+    for (const auto& property : model::metamodel::spreadsheet_view_numbers)
+        if (property.slot != 0) encoded.items[property.slot] = raw(std::to_string(view.*property.member));
+    for (const auto& property : model::metamodel::spreadsheet_view_flags)
+        if (document_owner || !property.document_only)
+            encoded.items[property.slot] = raw(view.*property.member ? "1" : "0");
+    encoded.items[21] = string_value(view.current_language);
+    const auto write_area = [&](const model::SpreadsheetViewSelection& selection) {
+        const auto& range = selection.range;
+        auto area = encode_spreadsheet_range(range);
+        area.insert(area.begin(), raw(std::to_string(static_cast<unsigned>(selection.kind))));
+        area.push_back(raw(range.column_set ? range.column_set->canonical : std::string(null_uuid)));
+        encoded.items.push_back(list(std::move(area)));
+    };
+    const bool initial_selection = !document_owner && !fresh_add_default && view.selection.empty();
+    encoded.items[23] = raw(std::to_string(view.selection.size() + (initial_selection ? 1 : 0)));
+    if (initial_selection)
+        write_area({model::SpreadsheetAreaKind::rectangle, {1, 1, 1, 1, spreadsheet_initial_columns(document)}});
+    for (const auto& selection : view.selection) write_area(selection);
+    encoded.items.push_back(raw(std::to_string(view.selected_drawings.size())));
+    for (const auto drawing : view.selected_drawings) encoded.items.push_back(raw(std::to_string(drawing)));
+    for (int i = 0; i < 3; ++i) encoded.items.push_back(raw("0"));
+    encoded.items.push_back(raw(std::to_string(view.fixed_column_row)));
+    return encoded;
+}
+
+model::SpreadsheetViewSettings decode_spreadsheet_view(const LV& view, std::string_view path,
+    const model::SpreadsheetDocument& document, bool document_owner) {
+    model::SpreadsheetViewSettings result(document_owner ? "" : "ru");
+    // Unrecognised values remain in the source projection for the owning codec to report.
+    for (const auto& property : model::metamodel::spreadsheet_view_numbers) {
+        const auto slot = property.slot == 0 ? view.items.size() - 1 : property.slot;
+        try {
+            result.*property.member = integer_atom<std::int64_t>(view.items[slot], child_path(path, slot));
+        } catch (const DecodeFailure&) {
+        }
+    }
+    for (const auto& property : model::metamodel::spreadsheet_view_flags) {
+        if (property.document_only && !document_owner) continue;
+        const auto& value = view.items[property.slot];
+        if (same_list_value(value, raw("0"))) result.*property.member = false;
+        if (same_list_value(value, raw("1"))) result.*property.member = true;
+    }
+    if (!view.items[21].is_list && view.items[21].atom_kind == LV::AtomKind::string)
+        result.current_language = view.items[21].atom;
+    const auto areas = integer_atom<std::uint32_t>(view.items[23], child_path(path, 23));
+    std::size_t cursor = 24;
+    for (std::uint32_t i = 0; i < areas; ++i) {
+        const auto& area = view.items[cursor];
+        const auto area_path = child_path(path, cursor++);
+        try {
+            require_arity(area, 6, area_path);
+            const auto kind = integer_atom<unsigned>(area.items[0], child_path(area_path, 0));
+            if (kind >= model::metamodel::spreadsheet_area_kinds.size()) continue;
+            auto range = decode_spreadsheet_range(list({area.items[1], area.items[2], area.items[3], area.items[4]}), area_path);
+            const auto uuid = uuid_atom(area.items[5], child_path(area_path, 5));
+            if (uuid.canonical != null_uuid) {
+                if (std::ranges::find(document.column_sets,
+                    uuid, &model::SpreadsheetDocumentColumnSet::uuid) == document.column_sets.end()) continue;
+                range.column_set = uuid;
+            }
+            result.selection.push_back({static_cast<model::SpreadsheetAreaKind>(kind), std::move(range)});
+        } catch (const DecodeFailure&) {
+        }
+    }
+    if (!document_owner && areas == 1 && result.selection.size() == 1) {
+        const auto& selected = result.selection.front();
+        if (selected.kind == model::SpreadsheetAreaKind::rectangle && selected.range.first_row == 1 &&
+            selected.range.first_column == 1 && selected.range.last_row == 1 && selected.range.last_column == 1 &&
+            (!selected.range.column_set || selected.range.column_set == spreadsheet_initial_columns(document)))
+            result.selection.clear();
+    }
+    const auto drawings = integer_atom<std::uint32_t>(view.items[cursor], child_path(path, cursor));
+    std::set<std::uint64_t> drawing_ids;
+    if (drawings != 0) model::visit_spreadsheet_drawings(document.drawings,
+        [&](const auto& drawing) { drawing_ids.insert(drawing.id); });
+    for (std::uint32_t i = 0; i < drawings; ++i) {
+        ++cursor;
+        const auto id = integer_atom<std::uint64_t>(view.items[cursor], child_path(path, cursor));
+        if (drawing_ids.contains(id)) result.selected_drawings.push_back(id);
+    }
+    return result;
+}
+
 LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     std::span<const model::PictureAsset> assets, SpreadsheetSections* sections) {
     LV document_info = list_stream::parse(R"LS({8,1,12,{"ru","ru",1,1,"ru","Русский","Русский",1},{128,72},{0},0,{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},0,2,0,{0,0,00000000-0000-0000-0000-000000000000,0},0,0,0,0,0,0,0,0,0,{0},{0},{0},{0},"",{{0,6,6,{"N",1000},7,{"N",1000},8,{"N",1000},9,{"N",1000},10,{"N",1000},11,{"N",1000}}},{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000},0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,2,{4,3,{-1},3},{4,3,{-3},3},0,0,0,"",0,{3,0,0,100,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0},{0},0,0,0,1,0,0,0})LS");
@@ -13126,6 +13219,7 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     // После таблиц следуют свойства документа, затем отдельный реестр масок.
     output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 34),
         factory.begin() + static_cast<std::ptrdiff_t>(tail + 40));
+    output[pictures_end + 4] = encode_spreadsheet_view(payload.default_view, payload, true);
     append_resources(resources.masks, [](const auto& v) { return list_stream::parse(value_codec::encode_localized_string(v)); });
     const auto masks_end = output.size();
     output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 41), factory.end());
@@ -13159,21 +13253,7 @@ LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload
     info.items[0] = raw(std::to_string(static_cast<unsigned>(payload.serialization_version)));
 
     info.items[11] = canonical_spreadsheet_document(payload.document, assets, sections);
-    auto& view_info = info.items[14];
-    if (fresh_add_default) {
-        view_info.items[1] = raw("0");
-        view_info.items[2] = raw("0");
-        view_info.items[23] = raw("0");
-        return info;
-    }
-    view_info.items[1] = raw("0");
-    view_info.items[2] = raw("0");
-    view_info.items[23] = raw("1");
-    const auto& row_sets = payload.document.row_column_set_refs;
-    const auto first_row_set = std::ranges::find(row_sets, 1, &model::SpreadsheetDocumentRowColumnSetRef::row);
-    view_info.items.insert(view_info.items.begin() + 24,
-        list({raw("3"), raw("0"), raw("0"), raw("0"), raw("0"),
-            raw(first_row_set == row_sets.end() ? std::string(null_uuid) : first_row_set->column_set_uuid.canonical)}));
+    info.items[14] = encode_spreadsheet_view(payload.view, payload.document, false, fresh_add_default);
     return info;
 }
 
@@ -13563,6 +13643,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     }
     for (const auto [row, set_index] : row_column_set_references)
         payload.row_column_set_refs.push_back({row, payload.column_sets[set_index].uuid});
+    payload.default_view = decode_spreadsheet_view(view, document_path + "/ViewSettings", payload, true);
     std::uint32_t derived_height = 0, derived_width = 0;
     for (const auto& row : payload.rows) derived_height = std::max(derived_height, row.index);
     for (const auto& column : payload.columns) derived_width = std::max(derived_width, column.index);
@@ -13647,20 +13728,9 @@ DecodedControl decode_spreadsheet_document_field(
     const auto [formats_start, print_settings_start, pictures_end, masks_end] = document.sections;
     const auto view_path = child_path(info_path, 14);
     const auto view_info = normalize_spreadsheet_view(at(info, 14, info_path), view_path);
-    if (view_info.items.size() != 29 && view_info.items.size() != 30)
-        fail("OOF1114", view_path, "fresh Add or normalized R1C1 default envelope", describe(view_info),
-            "SpreadsheetDocumentField cannot persist nondefault view settings");
     const auto area_count = integer_atom<std::uint32_t>(view_info.items.at(23), child_path(view_path, 23));
-    bool fresh_add_default = false;
-    if (view_info.items.size() == 29 && area_count == 0) {
-        fresh_add_default = true;
-    } else if (view_info.items.size() == 30 && area_count == 1) {
-        fresh_add_default = false;
-    } else {
-        fail("OOF1114", view_path, "fresh Add or normalized R1C1 default view envelope",
-            std::to_string(view_info.items.size()) + " fields with " + std::to_string(area_count) + " areas",
-            "SpreadsheetDocumentField cannot persist nondefault view settings");
-    }
+    const bool fresh_add_default = area_count == 0;
+    payload.view = decode_spreadsheet_view(view_info, view_path, payload.document, false);
     constexpr std::array spreadsheet_bool_slots{
         std::pair{"Enabled", 8U}, std::pair{"HorizontalScrollBar", 15U},
         std::pair{"VerticalScrollBar", 16U}, std::pair{"EnableStartDrag", 25U}, std::pair{"EnableDrag", 26U}};
@@ -13720,11 +13790,11 @@ DecodedControl decode_spreadsheet_document_field(
             normalized_info.items[slot] = expected_info.items[slot];
         }
     }
-    if (!fresh_add_default) {
+    if (area_count == 1 && payload.view.selection.empty()) {
         auto& selected = normalized_info.items[14].items[24];
         const auto& initial = expected_info.items[14].items[24];
         // An unbound initial selection acquires its column set when Designer opens the view.
-        if (selected.items.size() == initial.items.size() &&
+        if (selected.items.size() == 6 &&
             std::equal(selected.items.begin(), selected.items.begin() + 5,
                 initial.items.begin(), same_list_value) &&
             same_list_value(selected.items[5], raw(std::string(null_uuid)))) {

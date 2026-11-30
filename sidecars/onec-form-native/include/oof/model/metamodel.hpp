@@ -650,6 +650,50 @@ struct TableColumnEnumerationMember {
 
 // Один именованный контракт для форматирования документа, строк, колонок и ячеек.
 [[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_format_properties();
+template<class Value>
+struct SpreadsheetViewProperty {
+    std::string_view name;
+    Value SpreadsheetViewSettings::* member;
+    std::size_t slot;
+    bool document_only = false;
+};
+
+inline constexpr std::array spreadsheet_area_kinds{
+    std::pair{"Table", SpreadsheetAreaKind::table},
+    std::pair{"Rows", SpreadsheetAreaKind::rows},
+    std::pair{"Columns", SpreadsheetAreaKind::columns},
+    std::pair{"Rectangle", SpreadsheetAreaKind::rectangle},
+};
+
+inline constexpr std::array spreadsheet_view_numbers{
+    SpreadsheetViewProperty{"CurrentColumn", &SpreadsheetViewSettings::current_column, 1},
+    SpreadsheetViewProperty{"CurrentRow", &SpreadsheetViewSettings::current_row, 2},
+    SpreadsheetViewProperty{"Scale", &SpreadsheetViewSettings::scale, 3},
+    SpreadsheetViewProperty{"FixedColumn", &SpreadsheetViewSettings::fixed_column, 11},
+    // The version 3 field follows the variable-length selection collections.
+    SpreadsheetViewProperty{"FixedColumnRow", &SpreadsheetViewSettings::fixed_column_row, 0},
+    SpreadsheetViewProperty{"FixedRow", &SpreadsheetViewSettings::fixed_row, 12},
+    SpreadsheetViewProperty{"FixationPointColumn", &SpreadsheetViewSettings::fixation_point_column, 13},
+    SpreadsheetViewProperty{"FixationPointRow", &SpreadsheetViewSettings::fixation_point_row, 14},
+    SpreadsheetViewProperty{"TopFixationPointColumn", &SpreadsheetViewSettings::top_fixation_point_column, 15},
+    SpreadsheetViewProperty{"TopFixationPointRow", &SpreadsheetViewSettings::top_fixation_point_row, 16},
+    SpreadsheetViewProperty{"ScreenBeginPointColumn", &SpreadsheetViewSettings::screen_begin_point_column, 17},
+    SpreadsheetViewProperty{"ScreenBeginPointRow", &SpreadsheetViewSettings::screen_begin_point_row, 18},
+};
+
+inline constexpr std::array spreadsheet_view_flags{
+    SpreadsheetViewProperty{"ShowGrid", &SpreadsheetViewSettings::show_grid, 4, true},
+    SpreadsheetViewProperty{"ShowHeaders", &SpreadsheetViewSettings::show_headers, 5, true},
+    SpreadsheetViewProperty{"ShowNames", &SpreadsheetViewSettings::show_names, 6},
+    SpreadsheetViewProperty{"ShowGroups", &SpreadsheetViewSettings::show_groups, 7, true},
+    SpreadsheetViewProperty{"ShowGroupsText", &SpreadsheetViewSettings::show_groups_text, 8, true},
+    SpreadsheetViewProperty{"ShowPageBreaks", &SpreadsheetViewSettings::show_page_breaks, 9},
+    SpreadsheetViewProperty{"BlackAndWhite", &SpreadsheetViewSettings::black_and_white, 10, true},
+    SpreadsheetViewProperty{"ShowNamedRowsAndColumns", &SpreadsheetViewSettings::show_named_rows_and_columns, 19},
+    SpreadsheetViewProperty{"ShowNamedRowsAndColumnsText", &SpreadsheetViewSettings::show_named_rows_and_columns_text, 20},
+    SpreadsheetViewProperty{"ShowComments", &SpreadsheetViewSettings::show_comments, 22},
+};
+
 struct SpreadsheetHeaderFooterDescriptor {
     std::string_view name;
     std::size_t slot;

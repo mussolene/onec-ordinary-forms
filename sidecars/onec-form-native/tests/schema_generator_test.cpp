@@ -215,7 +215,9 @@ void expect_element_shape(
         "schema element name drift: expected " + std::string(name) + ", got " + attribute(element, "name"));
     expect(attribute(element, "type") == type, "schema element type drift");
     expect(attribute(element, "minOccurs") == min_occurs, "schema element minimum drift");
-    expect(attribute(element, "maxOccurs") == max_occurs, "schema element maximum drift");
+    expect(attribute(element, "maxOccurs") == max_occurs,
+        "schema element maximum drift for " + std::string(name) + ": expected " +
+            std::string(max_occurs) + ", got " + attribute(element, "maxOccurs"));
 }
 
 void expect_type_attribute(
@@ -1198,6 +1200,7 @@ void test_control_surfaces_and_property_order(
         } else {
             if (control.kind == oof::model::ControlKind::spreadsheet_document_field) {
                 expect_element_shape(elements[cursor++], "Document", "SpreadsheetDocumentType", "0", "1");
+                expect_element_shape(elements[cursor++], "ViewSettings", "SpreadsheetFieldViewType", "0", "");
             }
             if (control.kind == oof::model::ControlKind::choice_field)
                 expect_element_shape(elements[cursor++], "ChoiceList", "ChoiceFieldListType", "0", "");
@@ -1380,9 +1383,10 @@ void test_spreadsheet_document_schema(xmlNodePtr schema) {
         "named SpreadsheetDocument Cell type must exist");
     const auto cells = direct_children(sequence_for_type(schema, "SpreadsheetDocumentType"), "element");
     constexpr std::array print_parts{"LeftHeader", "CenterHeader", "RightHeader", "LeftFooter", "CenterFooter", "RightFooter"};
-    expect(cells.size() == 14 + print_parts.size(), "Spreadsheet Document must expose named sheet collections and print parts");
+    expect(cells.size() == 15 + print_parts.size(), "Spreadsheet Document must expose named sheet collections, print parts and view");
     for (std::size_t i = 0; i < print_parts.size(); ++i)
         expect_element_shape(cells.at(14 + i), print_parts[i], "SpreadsheetHeaderFooterPartType", "0", "");
+    expect_element_shape(cells.back(), "DefaultView", "SpreadsheetDocumentViewType", "0", "");
     expect_element_shape(cells.at(0), "LanguageSettings", "SpreadsheetLanguageSettingsType", "0", "");
     expect_element_shape(cells.at(1), "DefaultFormat", "SpreadsheetDocumentFormatType", "0", "");
     expect_element_shape(cells.at(2), "DefaultColumnFormat", "SpreadsheetDocumentFormatType", "0", "");

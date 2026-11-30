@@ -1505,11 +1505,39 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     </xs:sequence>
     <xs:element name="Format" type="SpreadsheetDocumentFormatType"/>
   </xs:choice></xs:complexType>
+)XSD";
+    output += R"XSD(  <xs:simpleType name="SpreadsheetAreaKindType"><xs:restriction base="xs:string">
+)XSD";
+    for (const auto& [name, kind] : model::metamodel::spreadsheet_area_kinds) {
+        (void)kind;
+        output += "    <xs:enumeration value=\"" + std::string(name) + "\"/>\n";
+    }
+    output += R"XSD(  </xs:restriction></xs:simpleType>
+  <xs:complexType name="SpreadsheetSelectionType"><xs:complexContent><xs:extension base="SpreadsheetRangeType"><xs:attribute name="type" type="SpreadsheetAreaKindType" use="required"/></xs:extension></xs:complexContent></xs:complexType>
+)XSD";
+    for (const bool document_owner : {false, true}) {
+        output += std::string("  <xs:complexType name=\"") +
+            (document_owner ? "SpreadsheetDocumentViewType" : "SpreadsheetFieldViewType") + "\">\n    <xs:sequence>\n";
+        const auto append_option = [&](std::string_view name, std::string_view type) {
+            output += "      <xs:element name=\"" + std::string(name) + "\" type=\"" + std::string(type) + "\" minOccurs=\"0\"/>\n";
+        };
+        for (const auto& property : model::metamodel::spreadsheet_view_numbers)
+            append_option(property.name, "xs:long");
+        for (const auto& property : model::metamodel::spreadsheet_view_flags)
+            if (document_owner || !property.document_only) append_option(property.name, "xs:boolean");
+        append_option("CurrentLanguage", "xs:string");
+        output += R"XSD(      <xs:element name="Selection" type="SpreadsheetSelectionType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="SelectedDrawing" type="xs:unsignedLong" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+)XSD";
+    }
+    output += R"XSD(
   <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Drawings" type="SpreadsheetDrawingsType" minOccurs="0"/><xs:element name="Merge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="NamedArea" type="SpreadsheetNamedAreaType"/><xs:element name="NamedDrawing" type="SpreadsheetNamedDrawingType"/></xs:choice>)XSD";
     for (const auto& part : model::metamodel::spreadsheet_header_footer_parts)
         output += "<xs:element name=\"" + std::string(part.name) +
             "\" type=\"SpreadsheetHeaderFooterPartType\" minOccurs=\"0\"/>";
-    output += R"XSD(</xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
+    output += R"XSD(<xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
 )XSD";
 
@@ -1837,7 +1865,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         } else {
             if (control.kind == model::ControlKind::spreadsheet_document_field) {
                 output +=
-                    "      <xs:element name=\"Document\" type=\"SpreadsheetDocumentType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+                    "      <xs:element name=\"Document\" type=\"SpreadsheetDocumentType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+                    "      <xs:element name=\"ViewSettings\" type=\"SpreadsheetFieldViewType\" minOccurs=\"0\"/>\n";
             }
             for (const auto& property : metamodel.properties_for(control.kind)) {
                 if (control.kind == model::ControlKind::button && property.api_name == "ActionSource") {

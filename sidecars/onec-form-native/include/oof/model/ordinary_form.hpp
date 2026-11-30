@@ -1395,6 +1395,44 @@ struct SpreadsheetRange final {
     std::uint32_t last_row{};
     std::uint32_t last_column{};
     std::optional<UuidValue> column_set;
+    friend bool operator==(const SpreadsheetRange&, const SpreadsheetRange&) = default;
+};
+enum class SpreadsheetAreaKind { table, rows, columns, rectangle };
+struct SpreadsheetViewSelection final {
+    SpreadsheetAreaKind kind = SpreadsheetAreaKind::rectangle;
+    SpreadsheetRange range;
+    friend bool operator==(const SpreadsheetViewSelection&, const SpreadsheetViewSelection&) = default;
+};
+struct SpreadsheetViewSettings final {
+    SpreadsheetViewSettings() = default;
+    explicit SpreadsheetViewSettings(std::string_view language) : current_language(language) {}
+    std::int64_t current_column{};
+    std::int64_t current_row{};
+    std::int64_t scale = 100;
+    std::int64_t fixed_column{};
+    std::int64_t fixed_column_row{};
+    std::int64_t fixed_row{};
+    std::int64_t fixation_point_column{};
+    std::int64_t fixation_point_row{};
+    std::int64_t top_fixation_point_column{};
+    std::int64_t top_fixation_point_row{};
+    std::int64_t screen_begin_point_column{};
+    std::int64_t screen_begin_point_row{};
+    // The field gets these five display options from its authoring properties.
+    bool show_grid = true;
+    bool show_headers = true;
+    bool show_groups = true;
+    bool show_groups_text = true;
+    bool black_and_white{};
+    bool show_names{};
+    bool show_page_breaks{};
+    bool show_named_rows_and_columns{};
+    bool show_named_rows_and_columns_text{};
+    bool show_comments{};
+    std::string current_language;
+    std::vector<SpreadsheetViewSelection> selection;
+    std::vector<std::uint64_t> selected_drawings;
+    friend bool operator==(const SpreadsheetViewSettings&, const SpreadsheetViewSettings&) = default;
 };
 struct SpreadsheetDrawingAnchor final {
     std::uint32_t row{};
@@ -1606,6 +1644,7 @@ struct SpreadsheetHeaderFooterPart final {
 };
 
 struct SpreadsheetDocument final {
+    SpreadsheetViewSettings default_view;
     std::vector<SpreadsheetDocumentCell> cells;
     std::vector<SpreadsheetDocumentRow> rows;
     std::vector<SpreadsheetDocumentColumn> columns;
@@ -1632,6 +1671,7 @@ struct SpreadsheetDocument final {
 struct SpreadsheetDocumentFieldPayload final
     : TypedControlPayload<ControlKind::spreadsheet_document_field> {
     SpreadsheetDocument document;
+    SpreadsheetViewSettings view{"ru"};
     SpreadsheetDocumentFieldSerializationVersion serialization_version =
         SpreadsheetDocumentFieldSerializationVersion::v18;
 };

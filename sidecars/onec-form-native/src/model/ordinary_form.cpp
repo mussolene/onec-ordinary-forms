@@ -4529,6 +4529,24 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (spreadsheet->last_drawing_id && std::ranges::any_of(spreadsheet->drawings, [&](const auto& drawing) {
                 return drawing.id > *spreadsheet->last_drawing_id;
             })) invalid_spreadsheet("Spreadsheet lastAssignedId must cover its top-level drawing IDs");
+            const SpreadsheetViewSettings default_view;
+            for (const auto& property : metamodel::spreadsheet_view_flags)
+                if (property.document_only && field->view.*property.member != default_view.*property.member)
+                    invalid_spreadsheet("Spreadsheet field display options belong to its authoring properties");
+            for (const auto* view : {&field->view, &spreadsheet->default_view}) {
+                if (!valid_language_text(view->current_language))
+                    invalid_spreadsheet("Spreadsheet view language must be a valid XML string");
+                for (const auto& selection : view->selection) {
+                    if (std::ranges::none_of(metamodel::spreadsheet_area_kinds,
+                        [&](const auto& item) { return item.second == selection.kind; }))
+                        invalid_spreadsheet("Spreadsheet view selection has an invalid area kind");
+                    if (selection.range.column_set && !set_ids.contains(selection.range.column_set->canonical))
+                        invalid_spreadsheet("Spreadsheet selection references a missing column set");
+                }
+                for (const auto id : view->selected_drawings)
+                    if (id > UINT32_MAX || !drawing_ids.contains(static_cast<std::uint32_t>(id)))
+                        invalid_spreadsheet("Spreadsheet view references a missing drawing");
+            }
             std::set<std::string> named_items;
             for (const auto& item : spreadsheet->named_items) {
                 if (item.name.empty() || !named_items.insert(item.name).second)

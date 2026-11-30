@@ -19083,6 +19083,30 @@ void test_spreadsheet_document_field_serialization_versions() {
             payload.document.column_sets.push_back({column_set, 1, {}, {}});
             payload.document.row_column_set_refs.push_back({1, column_set});
         }
+        payload.view.show_named_rows_and_columns = (variant & 1U) != 0;
+        payload.view.show_named_rows_and_columns_text = (variant & 2U) != 0;
+        payload.document.default_view.show_named_rows_and_columns = payload.view.show_named_rows_and_columns_text;
+        payload.document.default_view.show_named_rows_and_columns_text = payload.view.show_named_rows_and_columns;
+        if (variant == 3) {
+            payload.view.current_column = 1;
+            payload.view.fixed_row = 1;
+            payload.view.fixed_column_row = 2;
+            payload.view.screen_begin_point_column = 63;
+            payload.view.show_comments = true;
+            payload.view.selection = {
+                {model::SpreadsheetAreaKind::rectangle, {1, 2, 1, 2, column_set}},
+                {model::SpreadsheetAreaKind::rows, {2, 0, 2, 0, {}}},
+            };
+            model::SpreadsheetDrawing drawing;
+            drawing.id = 1;
+            drawing.begin = {1, 1, 0, 0};
+            drawing.end = {2, 1, 0, 0};
+            payload.document.drawings.push_back(std::move(drawing));
+            payload.view.selected_drawings = {1};
+            payload.document.default_view.current_language.clear();
+            payload.document.default_view.show_page_breaks = true;
+            payload.document.default_view.scale = 125;
+        }
         if (variant % output_modes.size() != 0)
             field.properties().set_explicit(model::PropertyId::from_name("Output"),
                 model::EnumerationValue{"Output", output_modes[variant % output_modes.size()]});
@@ -19135,7 +19159,10 @@ void test_spreadsheet_document_field_serialization_versions() {
     for (std::uint64_t index = 0; index < 12; ++index) {
         const auto id = model::ObjectId{10 + index};
         const auto& payload = std::get<model::SpreadsheetDocumentFieldPayload>(fresh.value().find_control(id)->payload);
+        const auto& original = std::get<model::SpreadsheetDocumentFieldPayload>(document.find_control(id)->payload);
         expect(payload.serialization_version == versions[index % versions.size()], "Версия должна принадлежать конкретному контролу");
+        expect(payload.view == original.view && payload.document.default_view == original.document.default_view,
+            "Оба владельца настроек должны независимо сохранять выделение, фиксацию и режимы вида");
         const auto owner = model::OrdinaryFormDocument::ObjectKey{model::ObjectCategory::control, id};
         const auto enabled = fresh.value().get_prop_val(owner, model::PropertyId::from_name("Enabled"));
         expect(enabled.value.has_value() && fresh.value().set_prop_val(owner, model::PropertyId::from_name("Enabled"), !std::get<bool>(*enabled.value)) ==
@@ -19830,12 +19857,12 @@ void test_spreadsheet_document_field_round_trip() {
         "SpreadsheetDocumentField unknown view columns ID must warn and preserve known cells");
     auto nondefault_view = encoded.value();
     auto& nondefault_record = nondefault_view.items.at(1).items.at(2).items.at(2).items.at(1);
-    nondefault_record.items.at(2).items.at(14).items.at(1) = list_stream::ListValue::raw_atom("1");
+    nondefault_record.items.at(2).items.at(14).items.at(1) = list_stream::ListValue::raw_atom("unknown");
     expect_partial_view_profile(nondefault_view,
         "SpreadsheetDocumentField unknown current-cell view data must warn and preserve known cells");
     auto unsupported_view_setting = encoded.value();
     auto& setting_record = unsupported_view_setting.items.at(1).items.at(2).items.at(2).items.at(1);
-    setting_record.items.at(2).items.at(14).items.at(22) = list_stream::ListValue::raw_atom("1");
+    setting_record.items.at(2).items.at(14).items.at(22) = list_stream::ListValue::raw_atom("2");
     expect_partial_view_profile(unsupported_view_setting,
         "SpreadsheetDocumentField unknown view setting must warn and preserve known cells");
     auto truncated_areas = encoded.value();
@@ -29477,8 +29504,8 @@ void test_partial_complex_and_spreadsheet_profiles_reject_build_from_xml() {
     auto sheet_stream = form_stream::encode_document(document);
     expect(sheet_stream.ok(), "SpreadsheetDocumentField fixture must encode before profile mutation");
     auto& view = sheet_stream.value().items[1].items[2].items[2].items[1].items[2].items[14].items;
-    for (const auto slot : {21U, 22U})
-        view[slot] = list_stream::ListValue::raw_atom(view[slot].atom == "0" ? "1" : "0");
+    view[21] = list_stream::ListValue::raw_atom("0");
+    view[22] = list_stream::ListValue::raw_atom("2");
     const auto partial_sheet = form_stream::decode_document(sheet_stream.value(), "PartialSheet");
     const auto* sheet_control = partial_sheet ? partial_sheet.value().find_control(model::ObjectId{9}) : nullptr;
     const auto* sheet_payload = sheet_control == nullptr ? nullptr :

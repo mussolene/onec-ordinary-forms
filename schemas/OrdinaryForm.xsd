@@ -1865,7 +1865,68 @@
     </xs:sequence>
     <xs:element name="Format" type="SpreadsheetDocumentFormatType"/>
   </xs:choice></xs:complexType>
-  <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Drawings" type="SpreadsheetDrawingsType" minOccurs="0"/><xs:element name="Merge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="NamedArea" type="SpreadsheetNamedAreaType"/><xs:element name="NamedDrawing" type="SpreadsheetNamedDrawingType"/></xs:choice><xs:element name="LeftHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="CenterHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="RightHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="LeftFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="CenterFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="RightFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
+  <xs:simpleType name="SpreadsheetAreaKindType"><xs:restriction base="xs:string">
+    <xs:enumeration value="Table"/>
+    <xs:enumeration value="Rows"/>
+    <xs:enumeration value="Columns"/>
+    <xs:enumeration value="Rectangle"/>
+  </xs:restriction></xs:simpleType>
+  <xs:complexType name="SpreadsheetSelectionType"><xs:complexContent><xs:extension base="SpreadsheetRangeType"><xs:attribute name="type" type="SpreadsheetAreaKindType" use="required"/></xs:extension></xs:complexContent></xs:complexType>
+  <xs:complexType name="SpreadsheetFieldViewType">
+    <xs:sequence>
+      <xs:element name="CurrentColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="CurrentRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="Scale" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixedColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixedColumnRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixedRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixationPointColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixationPointRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="TopFixationPointColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="TopFixationPointRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="ScreenBeginPointColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="ScreenBeginPointRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="ShowNames" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowPageBreaks" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowNamedRowsAndColumns" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowNamedRowsAndColumnsText" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowComments" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="CurrentLanguage" type="xs:string" minOccurs="0"/>
+      <xs:element name="Selection" type="SpreadsheetSelectionType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="SelectedDrawing" type="xs:unsignedLong" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentViewType">
+    <xs:sequence>
+      <xs:element name="CurrentColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="CurrentRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="Scale" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixedColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixedColumnRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixedRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixationPointColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="FixationPointRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="TopFixationPointColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="TopFixationPointRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="ScreenBeginPointColumn" type="xs:long" minOccurs="0"/>
+      <xs:element name="ScreenBeginPointRow" type="xs:long" minOccurs="0"/>
+      <xs:element name="ShowGrid" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowHeaders" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowNames" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowGroups" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowGroupsText" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowPageBreaks" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="BlackAndWhite" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowNamedRowsAndColumns" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowNamedRowsAndColumnsText" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="ShowComments" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="CurrentLanguage" type="xs:string" minOccurs="0"/>
+      <xs:element name="Selection" type="SpreadsheetSelectionType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="SelectedDrawing" type="xs:unsignedLong" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Drawings" type="SpreadsheetDrawingsType" minOccurs="0"/><xs:element name="Merge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="NamedArea" type="SpreadsheetNamedAreaType"/><xs:element name="NamedDrawing" type="SpreadsheetNamedDrawingType"/></xs:choice><xs:element name="LeftHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="CenterHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="RightHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="LeftFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="CenterFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="RightFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
   <xs:complexType name="GanttSeriesType"><xs:sequence>
     <xs:element name="Value" type="xs:string"/><xs:element name="Text" type="xs:string"/><xs:element name="Color" type="ColorValueType" minOccurs="0"/>
@@ -3437,6 +3498,7 @@
       <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Position" type="PositionType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="Document" type="SpreadsheetDocumentType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ViewSettings" type="SpreadsheetFieldViewType" minOccurs="0"/>
       <xs:element name="VerticalScrollBar" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HorizontalScrollBar" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
