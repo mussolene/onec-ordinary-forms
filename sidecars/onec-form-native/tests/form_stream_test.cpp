@@ -4988,6 +4988,20 @@ void test_button_alignments_and_tooltip_round_trip() {
     expect(normalized_storage.ok() && list_stream::dump_compact(normalized_storage.value()) ==
                list_stream::dump_compact(mixed_storage.value()),
         "normalizing a mixed-ending ToolTip through the model must preserve its storage record");
+
+    auto lf_storage = mixed_storage.value();
+    auto& tooltip = lf_storage.items.at(1).items.at(2).items.at(2).items.at(1)
+        .items.at(2).items.at(1).items.at(0).items.at(12);
+    tooltip = list_stream::parse(value_codec::encode_localized_string(
+        model::LocalizedStringValue{{{"ru", "first\nsecond\r\nthird\rlast"}}}));
+    const auto decoded_lf = form_stream::decode_document(lf_storage, "LineEndings");
+    expect(decoded_lf && decoded_lf.value().reconstruction_complete(),
+        "mixed LF and CRLF in stored localized text must allow complete reconstruction");
+    if (decoded_lf) {
+        const auto rebuilt = form_stream::encode_document(decoded_lf.value());
+        expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(mixed_storage.value()),
+            "rebuilding the localized ToolTip must preserve the text and the lone CR");
+    }
 }
 
 void test_check_box_tooltip_round_trip_and_validation() {

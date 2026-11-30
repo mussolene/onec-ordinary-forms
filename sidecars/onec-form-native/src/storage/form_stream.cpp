@@ -4024,6 +4024,9 @@ void warn_incomplete_profile(
 void report_unrepresented_fields(const LV& actual, const LV& expected, std::string_view path,
     std::string_view kind, std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete) {
     if (same_list_value(actual, expected)) return;
+    if (!actual.is_list && !expected.is_list &&
+        actual.atom_kind == LV::AtomKind::string && expected.atom_kind == LV::AtomKind::string &&
+        normalize_model_line_endings(actual.atom) == normalize_model_line_endings(expected.atom)) return;
     if (!actual.is_list || !expected.is_list || actual.items.size() != expected.items.size()) {
         warn_incomplete_profile(warnings, reconstruction_complete, id, path, kind);
         return;
