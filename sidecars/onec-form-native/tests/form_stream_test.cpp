@@ -1320,7 +1320,20 @@ void test_table_boolean_properties() {
 }
 
 void test_catalog_table_source_metadata_context() {
-    const auto parsed = source::parse_form_xml(R"XML(<Form id="1" name="Catalog" ordinaryFormVersion="2.1"><Attributes><Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns><Column name="Code"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType><Control type="InputField"><ValueType><Entry term="boolean"/></ValueType></Control></Column></Columns><CatalogListTableExtension/></Table></ChildItems></Form>)XML");
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="Catalog" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="0" name="Rows"><TypeDomain>
+          <Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns>
+          <Column name="Code"><Source><MetadataField name="Code"/></Source><Header/>
+            <ValueType><Entry term="string" length="9" variable="true"/></ValueType>
+            <Control type="InputField"><ValueType><Entry term="boolean"/></ValueType></Control>
+          </Column>
+          <Column name="Parent"><Source><MetadataField name="Parent"/></Source><Header/></Column>
+          <Column name="Owner"><Source><StandardPicture/><MetadataField name="Owner"/></Source><Header/></Column>
+        </Columns><CatalogListTableExtension/></Table></ChildItems>
+      </Form>)XML");
     expect(parsed.ok(), "CatalogList source context fixture parses");
     const auto encoded = form_stream::encode_document(parsed.value());
     expect(encoded.ok(), "CatalogList source context fixture encodes without a baseline");
@@ -1341,6 +1354,9 @@ void test_catalog_table_source_metadata_context() {
                 "a metadata column and its editor retain their own domains");
             const auto xml = source::serialize_form_xml(decoded.value());
             expect(xml.ok(), "separate column and editor types must serialize together");
+            expect(xml.value().find("<MetadataField name=\"Parent\"/>") != std::string::npos &&
+                xml.value().find("<MetadataField name=\"Owner\"/>") != std::string::npos,
+                "CatalogList restores named Parent and Owner bindings, independently of StandardPicture");
             const auto source = source::parse_form_xml(xml.value());
             expect(source.ok(), "separate column and editor types must parse together");
             const auto rebuilt = form_stream::encode_document(source.value());
@@ -31174,54 +31190,69 @@ void test_data_composition_field_column_editor() {
         "the named extension, type, and default string length must survive reconstruction");
 }
 
-void test_report_filter_check_data_index() {
-    const auto parsed = source::parse_form_xml(R"XML(
-      <Form id="1" name="ReportCheckData" ordinaryFormVersion="2.1">
-        <Attributes><Attribute id="2" name="Filter"><TypeDomain>
-          <Entry term="object" typeUuid="4652c4ec-1d1d-4af4-b835-e33fcb43af8c"/>
-        </TypeDomain></Attribute></Attributes>
-        <ChildItems><Table id="3" name="Report"><DataPath attributeId="2"/><Position/><Columns>
-          <Column name="Use" id="11"><Source><CheckData name="Use"/></Source><Header/></Column>
-          <Column name="Text" id="0"><Source/><Header/><Control type="InputField">
-            <DefaultStringLength>255</DefaultStringLength>
-          </Control></Column>
-        </Columns><ReportFilterTableExtension/></Table></ChildItems>
-      </Form>)XML");
-    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
-    const auto encoded = form_stream::encode_document(parsed.value());
-    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
-    auto stream = encoded.value();
-    auto* table = find_record_with_guid(stream, model::metamodel::descriptor_for(model::ControlKind::table).guid);
-    expect(table != nullptr, "report filter fixture must include its Table");
-    auto& columns = table->items[2].items[2].items[1].items[23].items;
-    auto& index = columns[1].items[1].items[1].items[1].items[7];
-    expect(index.atom == "0" && columns[2].items[1].items[1].items[1].items[7].atom == "-1",
-        "only a column with a named CheckData member receives a resolved field index");
-    const auto expected = source::serialize_form_xml(parsed.value());
-    for (const auto state : {"-1", "0"}) {
-        index.atom = state;
-        const auto loaded = form_stream::decode_document(stream, "ReportCheckData");
-        expect(loaded && loaded.value().reconstruction_complete(), "detached and resolved forms have the same named CheckData");
-        expect(source::serialize_form_xml(loaded.value()).value() == expected.value(),
-            "the native field index must be determined by the named CheckData binding");
+void test_table_check_data_index() {
+    struct Source {
+        std::string_view type_id;
+        std::string_view extension;
+        std::string_view check_index;
+    };
+    constexpr std::array sources{
+        Source{"4652c4ec-1d1d-4af4-b835-e33fcb43af8c", "ReportFilterTableExtension", "0"},
+        Source{"3c72ff56-7e04-4385-bc03-92d4bd6c351c", "DataCompositionSettingsTableExtension", "6"},
+        Source{"3300f132-2b00-4f2d-a0bc-a1495d02d706", "DataCompositionParametersTableExtension", "0"},
+        Source{"f6841c6b-6c71-4c82-ae9e-d08b49db326c", "DataCompositionFilterTableExtension", "0"},
+        Source{"11743ff3-2db3-4cfc-9404-90ed8209437f", "DataCompositionOrderTableExtension", "0"},
+        Source{"a549d202-3b0a-420b-ab2b-6b396fd38da2", "DataCompositionSelectionTableExtension", "0"},
+        Source{"93de27ad-a2d8-4b10-a82b-483c9b0648fe", "DataCompositionConditionalAppearanceTableExtension", "0"},
+    };
+    for (const auto& fixture : sources) {
+        const auto parsed = source::parse_form_xml(std::string(R"XML(
+          <Form id="1" name="CheckDataSources" ordinaryFormVersion="2.1">
+            <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+              <Entry term="object" typeUuid=")XML") + std::string(fixture.type_id) + R"XML("/>
+            </TypeDomain></Attribute></Attributes>
+            <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+              <Column name="Use" id="11"><Source><CheckData name="Use"/></Source><Header/></Column>
+              <Column name="Text" id="0"><Source/><Header/><Control type="InputField">
+                <DefaultStringLength>255</DefaultStringLength>
+              </Control></Column>
+            </Columns><)XML" + std::string(fixture.extension) + R"XML(/></Table></ChildItems>
+          </Form>)XML");
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto encoded = form_stream::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+        auto stream = encoded.value();
+        auto* table = find_record_with_guid(stream, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+        expect(table != nullptr, "fixture must include its Table");
+        auto& columns = table->items[2].items[2].items[1].items[23].items;
+        auto& index = columns[1].items[1].items[1].items[1].items[7];
+        expect(index.atom == fixture.check_index && columns[2].items[1].items[1].items[1].items[7].atom == "-1",
+            "only a column with a named CheckData member receives a resolved field index");
+        const auto expected = source::serialize_form_xml(parsed.value());
+        for (const auto state : {std::string_view{"-1"}, fixture.check_index}) {
+            index.atom = state;
+            const auto loaded = form_stream::decode_document(stream, "CheckDataSources");
+            expect(loaded && loaded.value().reconstruction_complete(), "detached and resolved forms have the same named CheckData");
+            expect(source::serialize_form_xml(loaded.value()).value() == expected.value(),
+                "the native field index must be determined by the named CheckData binding");
+        }
+        index.atom = "7";
+        const auto conflicting = form_stream::decode_document(stream, "CheckDataSources");
+        expect(conflicting && !conflicting.value().reconstruction_complete(),
+            "a conflicting resolved index requires additional evidence");
+        expect(expected.value().find("<DefaultStringLength>255</DefaultStringLength>") != std::string::npos,
+            "an untyped column editor exposes its stored length in named XML");
+        auto edited_xml = expected.value();
+        edited_xml.replace(edited_xml.find(">255</DefaultStringLength>"), 4, ">31");
+        const auto edited = source::parse_form_xml(edited_xml);
+        expect(edited.ok(), edited ? "" : edited.diagnostics().front().message);
+        const auto rebuilt = form_stream::encode_document(edited.value());
+        expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
+        const auto reopened = form_stream::decode_document(rebuilt.value(), "CheckDataSources");
+        expect(reopened && reopened.value().reconstruction_complete() &&
+            source::serialize_form_xml(reopened.value()).value() == edited_xml,
+            "editing the default string length rebuilds it without declaring a ValueType");
     }
-    index.atom = "6";
-    const auto conflicting = form_stream::decode_document(stream, "ReportCheckData");
-    expect(conflicting && !conflicting.value().reconstruction_complete(),
-        "a conflicting resolved index requires additional evidence");
-
-    expect(expected.value().find("<DefaultStringLength>255</DefaultStringLength>") != std::string::npos,
-        "an untyped column editor exposes its stored length in named XML");
-    auto edited_xml = expected.value();
-    edited_xml.replace(edited_xml.find(">255</DefaultStringLength>"), 4, ">31");
-    const auto edited = source::parse_form_xml(edited_xml);
-    expect(edited.ok(), edited ? "" : edited.diagnostics().front().message);
-    const auto rebuilt = form_stream::encode_document(edited.value());
-    expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
-    const auto reopened = form_stream::decode_document(rebuilt.value(), "ReportCheckData");
-    expect(reopened && reopened.value().reconstruction_complete() &&
-        source::serialize_form_xml(reopened.value()).value() == edited_xml,
-        "editing the default string length rebuilds it without declaring a ValueType");
 }
 
 void test_table_current_data_binding_round_trip() {
@@ -31727,7 +31758,7 @@ int main() {
         test_platform_member_binding_round_trip();
         test_default_choice_lists_in_report_editors();
         test_data_composition_field_column_editor();
-        test_report_filter_check_data_index();
+        test_table_check_data_index();
         test_metadata_member_binding_shared_round_trip();
         test_table_current_data_binding_round_trip();
         test_button_then_label_decoration_round_trip();

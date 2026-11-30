@@ -3595,11 +3595,11 @@ constexpr std::array composition_settings_fields{
     TableSourceFieldDescriptor{"Order", 3, u8"Порядок"},
     TableSourceFieldDescriptor{"ConditionalAppearance", 4, u8"УсловноеОформление"},
     TableSourceFieldDescriptor{"OutputParameters", 5, u8"ПараметрыВывода"},
-    TableSourceFieldDescriptor{"Use", 6, u8"Использование"},
+    TableSourceFieldDescriptor{"Use", 6, u8"Использование", 6},
 };
 
 constexpr std::array composition_parameters_fields{
-    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", 0},
     TableSourceFieldDescriptor{"Parameter", 1, u8"Параметр"},
     TableSourceFieldDescriptor{"Value", 2, u8"Значение"},
     TableSourceFieldDescriptor{"DatedParameter", 3, u8"ПараметрСДатой"},
@@ -3610,7 +3610,7 @@ constexpr std::array composition_parameters_fields{
 };
 
 constexpr std::array composition_filter_fields{
-    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", 0},
     TableSourceFieldDescriptor{"DetailedItemLeftValue", 1, u8"ЛевоеЗначениеДляПодробногоОтображенияЭлемента"},
     TableSourceFieldDescriptor{"DetailedItemComparisonType", 2, u8"ВидыСравненияДляПодробногоОтображенияЭлемента"},
     TableSourceFieldDescriptor{"DetailedItemRightValue", 3, u8"ПравоеЗначениеДляПодробногоОтображенияЭлемента"},
@@ -3677,20 +3677,20 @@ constexpr std::array composition_available_fields_fields{
 };
 
 constexpr std::array composition_selection_fields{
-    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", 0},
     TableSourceFieldDescriptor{"Title", 1, u8"Заголовок"},
     TableSourceFieldDescriptor{"Placement", 2, u8"Расположение"},
     TableSourceFieldDescriptor{"Field", 3, u8"Поле"},
 };
 
 constexpr std::array composition_order_fields{
-    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", 0},
     TableSourceFieldDescriptor{"Field", 1, u8"Поле"},
     TableSourceFieldDescriptor{"OrderType", 2, u8"ТипУпорядочивания"},
 };
 
 constexpr std::array composition_conditional_appearance_fields{
-    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", 0},
     TableSourceFieldDescriptor{"CompactItemAreas", 1, u8"ОбластиДляКраткогоОтображенияЭлемента"},
     TableSourceFieldDescriptor{"CompactItemFilter", 2, u8"ОтборДляКраткогоОтображенияЭлемента"},
     TableSourceFieldDescriptor{"CompactItemAppearance", 3, u8"ОформлениеДляКраткогоОтображенияЭлемента"},

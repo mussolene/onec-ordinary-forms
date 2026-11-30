@@ -416,6 +416,8 @@ inline constexpr std::array document_list_fields{
 };
 inline constexpr std::array catalog_list_fields{
     TableSourceFieldDescriptor{"Code", -2}, TableSourceFieldDescriptor{"Description", -3},
+    TableSourceFieldDescriptor{"Parent", -4, u8"Родитель"},
+    TableSourceFieldDescriptor{"Owner", -5, u8"Владелец"},
 };
 inline constexpr std::array characteristic_type_list_fields{
     TableSourceFieldDescriptor{"Code", -8}, TableSourceFieldDescriptor{"Description", -9},
