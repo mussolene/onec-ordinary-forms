@@ -1747,6 +1747,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "          <xs:element name=\"StandardPicture\" minOccurs=\"0\"><xs:complexType/></xs:element>\n"
         "          <xs:element name=\"MetadataField\" type=\"TableColumnMetadataFieldType\" minOccurs=\"0\"/>\n"
         "          <xs:element name=\"CheckData\" type=\"TableColumnMetadataFieldType\" minOccurs=\"0\"/>\n"
+        "          <xs:element name=\"PictureData\" type=\"TableColumnMetadataFieldType\" minOccurs=\"0\"/>\n"
         "        </xs:sequence></xs:complexType></xs:element>\n"
         "      </xs:choice>\n"
         "      <xs:element name=\"Header\" type=\"LocalizedStringValueType\" minOccurs=\"1\" maxOccurs=\"1\"/>\n"
@@ -2130,7 +2131,7 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         output += "><Properties>\n";
         append_palette_properties(output, model::metamodel::table_source_property_descriptors(extension.kind), "          ");
         output += "        </Properties>";
-        if (extension.builtin_layout) {
+        if (extension.property_layout) {
             output += "<Fields>\n";
             for (const auto& field : extension.standard_fields) {
                 output += "          <Field";

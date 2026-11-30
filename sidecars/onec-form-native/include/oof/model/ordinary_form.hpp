@@ -1573,12 +1573,13 @@ enum class TableSourceExtensionKind : std::uint8_t {
     characteristic_type_list, report_filter, report_available_fields, report_order, report_selected_fields,
     composition_settings, composition_parameters, composition_filter, composition_available_fields,
     composition_selection, composition_order, composition_conditional_appearance, composition_user_fields,
-    report_dimensions,
+    report_dimensions, value_list, information_register_record_set, accumulation_register_record_set, accounting_register_record_set,
 };
 
 struct TableMetadataColumnField {
     DataPathMember field;
     std::optional<DataPathMember> check_data{};
+    std::optional<DataPathMember> picture_data{};
     friend bool operator==(const TableMetadataColumnField&, const TableMetadataColumnField&) = default;
 };
 struct TableStandardPictureColumn : TableMetadataColumnField {

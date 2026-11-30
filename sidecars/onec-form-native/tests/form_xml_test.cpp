@@ -2813,9 +2813,9 @@ void test_builtin_table_source_matrix() {
     namespace list_stream = oof::storage::list_stream;
     std::size_t recognized_sources = 0;
     for (const auto& extension : mm::table_source_extension_descriptors()) {
-        if (!extension.builtin_layout) continue;
+        if (!extension.property_layout || extension.property_layout->type_ids.front().empty()) continue;
         ++recognized_sources;
-        const auto& layout = *extension.builtin_layout;
+        const auto& layout = *extension.property_layout;
         const auto& check_field = extension.standard_fields.front();
         const std::string extension_name(extension.xml_name);
         const std::string prefix = R"XML(<Form id="1" name="BuiltInSource" ordinaryFormVersion="2.1">
@@ -2872,6 +2872,129 @@ void test_builtin_table_source_matrix() {
         }
     }
     expect(recognized_sources == 13, "all thirteen observed built-in table controllers should share the codec");
+}
+
+void test_value_list_table_source() {
+    const std::string xml = R"XML(
+<Form id="1" name="List" ordinaryFormVersion="2.1">
+  <Attributes><Attribute id="2" name="Items"><TypeDomain><Entry term="valueList"/></TypeDomain></Attribute></Attributes>
+  <ChildItems><Table id="3" name="Items">
+    <DataPath attributeId="2"/><Position/>
+    <Columns>
+      <Column id="0" name="ItemValue"><Source><MetadataField name="Value"/></Source><Header/></Column>
+      <Column id="1" name="ItemLabel"><Source><MetadataField name="Presentation"/><CheckData name="Check"/>
+        <PictureData name="Picture"/></Source><Header/></Column>
+      <Column id="2" name="ItemCheck"><Source><CheckData name="Check"/></Source><Header/></Column>
+    </Columns>
+    <ValueListTableExtension>
+      <ValueListItemType><Entry term="numeric" length="12" precision="3" nonNegative="true"/></ValueListItemType>
+      <ChangeRowOrder>false</ChangeRowOrder>
+    </ValueListTableExtension>
+  </Table></ChildItems>
+</Form>)XML";
+    namespace storage = oof::storage::form_stream;
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto projected = source::serialize_form_xml(parsed.value());
+    const auto native = storage::encode_document(parsed.value());
+    expect(projected && native, "ValueList table must build without a metadata context");
+    const auto loaded = storage::decode_document(native.value(), "List");
+    expect(loaded && loaded.value().reconstruction_complete(), "ValueList table must be reconstructed in full");
+    const auto restored = source::serialize_form_xml(loaded.value());
+    expect(restored && restored.value() == projected.value(),
+        "ValueList item type, row order and all three column bindings must survive the native cycle");
+    for (const auto& [from, to] : std::array{
+        std::pair{"term=\"valueList\"", "term=\"valueTable\""},
+        std::pair{"<PictureData name=\"Picture\"/>", "<PictureData name=\"Unknown\"/>"},
+        std::pair{"<Source><MetadataField name=\"Value\"/>", "<Source><StandardPicture/><MetadataField name=\"Value\"/>"},
+    }) {
+        std::string invalid = xml;
+        invalid.replace(invalid.find(from), std::char_traits<char>::length(from), to);
+        expect(!source::parse_form_xml(invalid), "ValueList table must reject a foreign domain or foreign field layout");
+    }
+}
+
+void test_register_record_set_table_sources() {
+    namespace mm = oof::model::metamodel;
+    namespace storage = oof::storage::form_stream;
+    for (const auto kind : {oof::model::TableSourceExtensionKind::information_register_record_set,
+             oof::model::TableSourceExtensionKind::accumulation_register_record_set,
+             oof::model::TableSourceExtensionKind::accounting_register_record_set}) {
+        const auto* descriptor = mm::find_table_source_extension(kind);
+        expect(descriptor != nullptr, "register record set must have a source descriptor");
+        const std::string extension(descriptor->xml_name);
+        const std::string type_name = std::string(descriptor->generated_type_prefix) + "Probe";
+        std::string xml = R"XML(<Form id="1" name="Records" ordinaryFormVersion="2.1">
+  <Attributes><Attribute id="2" name="Records">
+    <TypeDomain><Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111" typeName=")XML" +
+            type_name + R"XML("/></TypeDomain>
+  </Attribute></Attributes>
+  <ChildItems><Table id="3" name="Records"><DataPath attributeId="2"/><Position/><Columns>)XML";
+        for (const auto& field : descriptor->standard_fields) {
+            xml += "<Column name=\"" + std::string(field.name) + "\"><Source><MetadataField name=\"" +
+                std::string(field.name) + "\"/></Source><Header/>";
+            if (field.name == "Period") xml += "<ShowTotalsInFooter>true</ShowTotalsInFooter>";
+            xml += "</Column>";
+        }
+        xml += "</Columns><" + extension + R"XML(>
+    <UpdateOnFilterChange>true</UpdateOnFilterChange>
+    <ChangeRowOrder>false</ChangeRowOrder>
+    <NewRowShowCheck type="NewRowShowCheckVariant" member="DontCheck"/>
+  </)XML" + extension + "></Table></ChildItems></Form>";
+        const auto parsed = source::parse_form_xml(xml);
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto native = storage::encode_document(parsed.value());
+        expect(native.ok(), native ? "" : native.diagnostics().front().message);
+        const auto loaded = storage::decode_document(native.value(), "Records");
+        expect(loaded && loaded.value().reconstruction_complete(), "record set and every standard field must reconstruct");
+        const auto restored = source::serialize_form_xml(loaded.value());
+        expect(restored && restored.value().find("<ChangeRowOrder>false</ChangeRowOrder>") != std::string::npos &&
+            restored.value().find("<UpdateOnFilterChange>true</UpdateOnFilterChange>") != std::string::npos &&
+            restored.value().find("<ShowTotalsInFooter>true</ShowTotalsInFooter>") != std::string::npos &&
+            restored.value().find("member=\"DontCheck\"") != std::string::npos,
+            "shared editable flags, footer totals and the nested row check must survive the native cycle");
+        xml.replace(xml.find(type_name), type_name.size(), "CatalogList.Probe");
+        expect(!source::parse_form_xml(xml), "record set source must reject a foreign generated type");
+    }
+}
+
+void test_register_record_set_column_owner() {
+    const auto register_metadata = [](std::string_view name, char digit) {
+        std::string xml = R"XML(
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">
+  <InformationRegister uuid="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaX">
+    <InternalInfo><xr:GeneratedType name="InformationRegisterRecordSet.PROBE" category="RecordSet">
+      <xr:TypeId>bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbX</xr:TypeId>
+    </xr:GeneratedType></InternalInfo>
+    <Properties><Name>PROBE</Name></Properties>
+    <ChildObjects><Resource uuid="cccccccc-cccc-4ccc-8ccc-cccccccccccX">
+      <Properties><Name>Measure</Name></Properties>
+    </Resource></ChildObjects>
+  </InformationRegister>
+</MetaDataObject>)XML";
+        std::ranges::replace(xml, 'X', digit);
+        for (auto at = xml.find("PROBE"); at != std::string::npos; at = xml.find("PROBE", at + name.size()))
+            xml.replace(at, 5, name);
+        return xml;
+    };
+    const std::array metadata_xml{register_metadata("First", '1'), register_metadata("Second", '2')};
+    auto metadata = source::parse_metadata_context(metadata_xml);
+    expect(metadata.ok(), metadata ? "" : metadata.diagnostics().front().message);
+    auto context = std::make_shared<const oof::MetadataContext>(metadata.take_value());
+    std::string xml = R"XML(<Form id="1" name="Records" ordinaryFormVersion="2.1">
+  <Attributes><Attribute id="2" name="Records"><TypeDomain>
+    <Entry term="object" typeUuid="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"/>
+  </TypeDomain></Attribute></Attributes>
+  <ChildItems><Table id="3" name="Records"><DataPath attributeId="2"/><Position/><Columns>
+    <Column name="Measure"><Source>
+      <MetadataField name="Measure" uuid="cccccccc-cccc-4ccc-8ccc-ccccccccccc1"/>
+    </Source><Header/></Column>
+  </Columns><InformationRegisterRecordSetTableExtension/></Table></ChildItems>
+</Form>)XML";
+    expect(source::parse_form_xml(xml, context).ok(), "column field must resolve in its own register");
+    const auto field = xml.find("ccccccccccc1");
+    xml[field + 11] = '2';
+    expect(!source::parse_form_xml(xml, context), "column field from another register must be rejected when metadata is available");
 }
 
 void test_tabular_section_table_xml_only_roundtrip() {
@@ -6189,6 +6312,9 @@ int main() {
         test_table_columns_named_profile();
         test_neutral_localized_text_xml();
         test_builtin_table_source_matrix();
+        test_value_list_table_source();
+        test_register_record_set_table_sources();
+        test_register_record_set_column_owner();
         test_tabular_section_table_xml_only_roundtrip();
         test_register_list_table_xml_only_roundtrip();
         test_characteristic_type_list_table_xml_only_roundtrip();

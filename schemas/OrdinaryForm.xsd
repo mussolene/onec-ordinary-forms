@@ -2567,6 +2567,7 @@
           <xs:element name="StandardPicture" minOccurs="0"><xs:complexType/></xs:element>
           <xs:element name="MetadataField" type="TableColumnMetadataFieldType" minOccurs="0"/>
           <xs:element name="CheckData" type="TableColumnMetadataFieldType" minOccurs="0"/>
+          <xs:element name="PictureData" type="TableColumnMetadataFieldType" minOccurs="0"/>
         </xs:sequence></xs:complexType></xs:element>
       </xs:choice>
       <xs:element name="Header" type="LocalizedStringValueType" minOccurs="1" maxOccurs="1"/>
@@ -2701,6 +2702,25 @@
     <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Autonumeration" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Bindings" type="CharacteristicTypeListTableExtensionBindingsType" minOccurs="0"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="ValueListTableExtensionType"><xs:sequence>
+    <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="InformationRegisterRecordSetTableExtensionType"><xs:sequence>
+    <xs:element name="UpdateOnFilterChange" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="AccumulationRegisterRecordSetTableExtensionType"><xs:sequence>
+    <xs:element name="UpdateOnFilterChange" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="AccountingRegisterRecordSetTableExtensionType"><xs:sequence>
+    <xs:element name="UpdateOnFilterChange" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
 </xs:sequence></xs:complexType>
   <xs:complexType name="ReportFilterTableExtensionType"><xs:sequence>
 </xs:sequence></xs:complexType>
@@ -3549,6 +3569,10 @@
       <xs:element name="InformationRegisterListTableExtension" type="InformationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AccumulationRegisterListTableExtension" type="AccumulationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="CharacteristicTypeListTableExtension" type="CharacteristicTypeListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ValueListTableExtension" type="ValueListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InformationRegisterRecordSetTableExtension" type="InformationRegisterRecordSetTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AccumulationRegisterRecordSetTableExtension" type="AccumulationRegisterRecordSetTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AccountingRegisterRecordSetTableExtension" type="AccountingRegisterRecordSetTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReportFilterTableExtension" type="ReportFilterTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReportAvailableFieldsTableExtension" type="ReportAvailableFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReportOrderTableExtension" type="ReportOrderTableExtensionType" minOccurs="0" maxOccurs="1"/>

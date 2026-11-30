@@ -3831,6 +3831,8 @@ private:
                             source.field = std::move(member);
                         else if (name == "CheckData" && !source.check_data)
                             source.check_data = std::move(member);
+                        else if (name == "PictureData" && !source.picture_data)
+                            source.picture_data = std::move(member);
                         else fail("OOF2003", source_node, std::string(owner), "Source", "unique named column bindings",
                             name, "Unknown or duplicate Table Column source binding");
                     }
@@ -6778,6 +6780,7 @@ private:
                     };
                     if (bindings.field != model::DataPathMember{}) write_field("MetadataField", bindings.field);
                     if (bindings.check_data) write_field("CheckData", *bindings.check_data);
+                    if (bindings.picture_data) write_field("PictureData", *bindings.picture_data);
                 }, *column.source);
                 writer_.close("Source");
             } else {

@@ -606,9 +606,10 @@ OACS `ev_e80684edad1241098ed5c7b2b4f0ace8`.
 восстанавливается дополнительная запись пути. Если во входном BIN есть обе
 записи, их пути должны совпадать.
 
-Текущие именованные семейства источников включают ValueTable, ValueTree,
-DocumentList, CatalogList, TabularSection и списки регистров сведений и
-накопления в пределах исполняемых проверок. Оба списка регистров используют
+Именованные семейства источников включают ValueTable, ValueTree,
+ValueList, DocumentList, CatalogList, TabularSection, списки регистров
+сведений и накопления, наборы записей регистров сведений, накопления и
+бухгалтерии. Оба списка регистров используют
 общий набор полей `Period`, `Recorder`, `LineNumber` и `Active`, а измерения,
 ресурсы и реквизиты приводятся по именам и идентификаторам метаданных.
 Свойства `NewRowShowCheck` и `EnablePeriodSetting` принадлежат обоим
@@ -617,6 +618,20 @@ DocumentList, CatalogList, TabularSection и списки регистров с�
 есть собственные свойства, события, стандартные колонки Code/Description
 и связи Owner, Parent, ActiveRow. Связь использует `DataPath` либо
 `EventSource` с `FormRef`/`ControlRef` и именем события.
+
+`ValueListTableExtension` хранит `ValueListItemType` и `ChangeRowOrder`.
+У колонки есть три независимые привязки в `Source`: `MetadataField`,
+`CheckData` и `PictureData`. Их имена задаются словарём `Value`,
+`Presentation`, `Check`, `Picture`. Неуказанный тип элемента соответствует
+пустому домену. По умолчанию порядок строк можно менять.
+
+У всех трёх наборов записей сохраняются `UpdateOnFilterChange`,
+`ChangeRowOrder` и `NewRowShowCheck`. Общие имена колонок включают
+`Period`, `Recorder`, `LineNumber`, `Active`. У набора записей регистра
+бухгалтерии доступны также `AccountDr` и `AccountCr`. Колонки могут хранить
+`StandardPicture` и `ShowTotalsInFooter`. При доступном индексе прикладное
+поле проверяется по владельцу. Для автономной сборки идентичность поля
+и тип коллекции уже есть в XML.
 
 Признак `StandardPicture` и привязки столбца задаются независимо.
 В `Column/Source` рядом с `StandardPicture` могут быть `MetadataField`

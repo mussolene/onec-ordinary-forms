@@ -371,16 +371,13 @@ struct TableSourceFieldDescriptor {
     std::optional<std::uint32_t> check_data_index{};
 };
 struct PropertyDescriptor;
-struct BuiltinTableSourceLayout {
+struct TableSourcePropertyLayout {
     std::array<std::string_view, 2> type_ids;
     unsigned version;
     std::span<const PropertyDescriptor> properties{};
     unsigned zero_suffix_size = 0;
     unsigned legacy_empty_version = 0;
-
-    [[nodiscard]] constexpr bool accepts_type(std::string_view type) const noexcept {
-        return !type.empty() && (type == type_ids[0] || type == type_ids[1]);
-    }
+    std::optional<unsigned> last_property_record_version{};
 };
 struct HierarchicalTableSourceLayout {
     unsigned current_version;
@@ -395,6 +392,8 @@ inline constexpr std::array catalog_list_binding_roles{
 inline constexpr std::array characteristic_type_list_binding_roles{
     TableSourceBindingRole::parent, TableSourceBindingRole::active_row,
 };
+enum class TableSourceColumnLayout : std::uint8_t { list, row_fields, value_list };
+
 struct TableSourceExtensionDescriptor {
     TableSourceExtensionKind kind;
     std::string_view guid;
@@ -403,7 +402,12 @@ struct TableSourceExtensionDescriptor {
     std::span<const TableSourceFieldDescriptor> standard_fields;
     std::string_view generated_type_prefix{};
     std::optional<HierarchicalTableSourceLayout> hierarchical_layout{};
-    std::optional<BuiltinTableSourceLayout> builtin_layout{};
+    std::optional<TableSourcePropertyLayout> property_layout{};
+    TypeDomainTerm source_term = TypeDomainTerm::object;
+    TableSourceColumnLayout column_layout = TableSourceColumnLayout::list;
+    std::string_view column_owner_category{};
+
+    [[nodiscard]] bool accepts_type(const TypeDomainPatternValue& type) const noexcept;
 };
 inline constexpr std::array document_list_fields{
     TableSourceFieldDescriptor{"Number", -2}, TableSourceFieldDescriptor{"Date", -3},
@@ -417,8 +421,8 @@ inline constexpr std::array characteristic_type_list_fields{
 };
 inline constexpr std::array tabular_section_fields{TableSourceFieldDescriptor{"LineNumber", -2}};
 inline constexpr std::array register_list_fields{
-    TableSourceFieldDescriptor{"Period", -2}, TableSourceFieldDescriptor{"Recorder", -3},
-    TableSourceFieldDescriptor{"LineNumber", -4}, TableSourceFieldDescriptor{"Active", -5},
+    TableSourceFieldDescriptor{"Period", -2, u8"Период"}, TableSourceFieldDescriptor{"Recorder", -3, u8"Регистратор"},
+    TableSourceFieldDescriptor{"LineNumber", -4, u8"НомерСтроки"}, TableSourceFieldDescriptor{"Active", -5, u8"Активность"},
 };
 inline constexpr TableSourceExtensionDescriptor document_list_table_extension{
     TableSourceExtensionKind::document_list,
@@ -447,7 +451,7 @@ inline constexpr TableSourceExtensionDescriptor tabular_section_table_extension{
     "51d1e122-c0f3-496f-901e-806df8206ba9",
     "TabularSectionTableExtension",
     u8"Расширение табличного поля табличной части",
-    tabular_section_fields,
+    tabular_section_fields, {}, {}, {}, TypeDomainTerm::object, TableSourceColumnLayout::row_fields, "TabularSection",
 };
 inline constexpr TableSourceExtensionDescriptor information_register_list_table_extension{
     TableSourceExtensionKind::information_register_list,

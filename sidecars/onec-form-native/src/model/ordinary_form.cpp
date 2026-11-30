@@ -4994,12 +4994,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 add_violation(report, InvariantCode::invalid_property, control.id, {}, std::move(reason));
             };
             bool tree_source = false;
-            const bool metadata_source = table->source_extension.has_value();
-            const bool tabular_section_source = table->source_extension == TableSourceExtensionKind::tabular_section;
-            const auto* source_descriptor = metadata_source
+            const bool has_source_extension = table->source_extension.has_value();
+            const auto* source_descriptor = has_source_extension
                 ? metamodel::find_table_source_extension(*table->source_extension) : nullptr;
             const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
-            const MetadataTypeDescriptor* tabular_section_type = nullptr;
+            const MetadataTypeDescriptor* column_owner = nullptr;
             const auto supported_roles = hierarchical_source ? source_descriptor->hierarchical_layout->binding_roles
                 : std::span<const TableSourceBindingRole>{};
             std::set<TableSourceBindingRole> binding_roles;
@@ -5041,7 +5040,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         invalid_table("Table event source must name a persisted event descriptor of its owner");
                 }
             }
-            if (metadata_source && !source_descriptor) {
+            if (has_source_extension && !source_descriptor) {
                 invalid_table("Table source extension is not declared");
             }
             if (!control.data_path) {
@@ -5050,29 +5049,23 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 const auto type = resolve_data_path_type(*control.data_path);
                 const TypeDomainEntry value_table{.term = TypeDomainTerm::value_table};
                 const TypeDomainEntry value_tree{.term = TypeDomainTerm::value_tree};
-                const bool valid_metadata_source = type && type->entries.size() == 1 &&
-                    type->entries.front().term == TypeDomainTerm::object && type->entries.front().type_uuid &&
-                    valid_typed_uuid(type->entries.front().type_uuid->canonical) &&
-                    type->entries.front().numeric == NumericQualifiers{} &&
-                    type->entries.front().string == LengthQualifiers{} &&
-                    type->entries.front().binary == LengthQualifiers{} &&
-                    type->entries.front().date == DateQualifiers{};
-                if (metadata_source) {
-                    if (!valid_metadata_source) invalid_table("Metadata Table DataPath requires one qualified object type GUID");
-                    if (valid_metadata_source && source_descriptor && source_descriptor->builtin_layout &&
-                        !source_descriptor->builtin_layout->accepts_type(type->entries.front().type_uuid->canonical))
-                        invalid_table("Built-in Table source requires its matching value type");
-                    if (valid_metadata_source && source_descriptor && !source_descriptor->generated_type_prefix.empty()) {
+                if (has_source_extension) {
+                    if (source_descriptor && (!type || !source_descriptor->accepts_type(*type))) {
+                        invalid_table("Table DataPath requires the type declared by its source");
+                    } else if (type && source_descriptor && type->entries.front().type_uuid) {
                         const auto& entry = type->entries.front();
+                        if (!valid_typed_uuid(entry.type_uuid->canonical))
+                            invalid_table("Table DataPath source type GUID is invalid");
                         const auto* metadata = metadata_context_ ? metadata_context_->lookup_type(*entry.type_uuid) : nullptr;
                         const std::string_view name = metadata ? metadata->name : entry.type_name ? entry.type_name->value : std::string_view{};
-                        if (!name.empty() && !name.starts_with(source_descriptor->generated_type_prefix))
+                        if (!source_descriptor->generated_type_prefix.empty() && !name.empty() &&
+                            !name.starts_with(source_descriptor->generated_type_prefix))
                             invalid_table("Table source requires its matching generated type family");
-                    }
-                    if (tabular_section_source && valid_metadata_source && metadata_context_) {
-                        tabular_section_type = metadata_context_->lookup_type(*type->entries.front().type_uuid);
-                        if (!tabular_section_type || tabular_section_type->category != "TabularSection")
-                            invalid_table("TabularSection Table source requires its generated metadata type");
+                        if (!source_descriptor->column_owner_category.empty() && metadata_context_) {
+                            column_owner = metadata;
+                            if (!column_owner || column_owner->category != source_descriptor->column_owner_category)
+                                invalid_table("Table source must match the generated metadata type of its column owner");
+                        }
                     }
                 } else if (!type || type->entries.size() != 1 ||
                     (type->entries.front() != value_table && type->entries.front() != value_tree)) {
@@ -5084,9 +5077,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (!tree_source && !hierarchical_source && control.properties().find(PropertyId::from_name("Tree")) != nullptr) {
                 invalid_table("Table Tree property requires a hierarchical source");
             }
-            if (metadata_source && !tabular_section_source &&
-                control.properties().find(PropertyId::from_name(detail::table_change_row_order)))
-                invalid_table("ChangeRowOrder requires a ValueTable, ValueTree, or TabularSection source");
+            const auto change_row_order = PropertyId::from_name(detail::table_change_row_order);
+            if (control.properties().find(change_row_order) && !metamodel::find_property(control, change_row_order))
+                invalid_table("ChangeRowOrder requires a Table source declaring the property");
             if (!tree_source) {
                 for (const EventRef reference : control.events) {
                     const Event* event = find_event(reference.id());
@@ -5095,10 +5088,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 }
             }
+            const bool row_fields = source_descriptor && source_descriptor->column_layout == metamodel::TableSourceColumnLayout::row_fields;
             std::set<std::string> column_names;
             for (const auto& column : table->columns) {
-                if (column.show_totals_in_footer && !tabular_section_source)
-                    invalid_table("ShowTotalsInFooter requires a TabularSection Table source");
+                if (column.show_totals_in_footer && !row_fields)
+                    invalid_table("ShowTotalsInFooter requires a Table source with editable row fields");
                 for (const auto& property : metamodel::table_column_presentation_descriptors()) {
                     const auto member = std::get_if<metamodel::TableColumnPictureMember>(&property.member);
                     if (member && column.*(*member)) require_picture(control.id, *(column.*(*member)));
@@ -5124,22 +5118,28 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (column.name.empty() || !column_names.insert(column.name).second) {
                     invalid_table("Table Column names must be non-empty and unique");
                 }
-                if (metadata_source && !column.source) invalid_table("Metadata Table columns require a named source");
-                if (!metadata_source && column.source) invalid_table("Table column source requires its named metadata source extension");
+                if (has_source_extension && !column.source) invalid_table("Table columns require the selected source's named bindings");
+                if (!has_source_extension && column.source) invalid_table("Table column source requires a named Table extension");
                 if (column.source && (!column.data_path.empty() || !column.check_data.empty()))
-                    invalid_table("Table Column collection paths must be empty when a metadata source is present");
+                    invalid_table("Table Column collection paths must be empty when a named source is present");
                 if (column.source) {
+                    const bool value_list_column = source_descriptor &&
+                        source_descriptor->column_layout == metamodel::TableSourceColumnLayout::value_list;
+                    if (value_list_column && std::holds_alternative<TableStandardPictureColumn>(*column.source))
+                        invalid_table("ValueList column uses PictureData to bind a picture field");
                     std::visit([&](const TableMetadataColumnField& source) {
                         const auto valid_field = [&](const DataPathMember& member) {
                             if (member.type) invalid_table("Table metadata field type belongs to the column or editor ValueType");
                             if (member.uuid) {
+                                if (value_list_column)
+                                    invalid_table("ValueList column source requires a named standard field");
                                 if (!valid_typed_uuid(member.uuid->canonical))
                                     invalid_table("Table metadata field GUID is invalid");
-                                if (tabular_section_type) {
-                                    const auto* field = metadata_context_->lookup_member(tabular_section_type->owner_id,
+                                if (column_owner) {
+                                    const auto* field = metadata_context_->lookup_member(column_owner->owner_id,
                                         MetadataMemberKey{*member.uuid});
                                     if (!field || (!member.name.empty() && field->name != member.name))
-                                        invalid_table("TabularSection column field must match the metadata owner and name");
+                                        invalid_table("Table column field must match the metadata owner and name");
                                 }
                             } else if (!source_descriptor || std::ranges::find(
                                 source_descriptor->standard_fields, member.name, &metamodel::TableSourceFieldDescriptor::name) ==
@@ -5149,6 +5149,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         };
                         if (source.field != DataPathMember{}) valid_field(source.field);
                         if (source.check_data) valid_field(*source.check_data);
+                        if (source.picture_data) {
+                            if (!value_list_column) invalid_table("PictureData requires a ValueList column");
+                            valid_field(*source.picture_data);
+                        }
                     }, *column.source);
                 }
                 for (const auto* localized : {&column.header, &column.header_tool_tip, &column.format}) {

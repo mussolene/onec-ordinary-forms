@@ -211,6 +211,51 @@
           <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" valueCodec="enumeration"/>
         </Properties><Events>
         </Events></NamedConcept>
+        <NamedConcept name="ValueListTableExtension" russianName="Расширение табличного поля списка значений"><Properties>
+          <Property name="ValueListItemType" apiName="ValueListItemType" russianName="Тип элементов списка значений" russianType="ОписаниеТипов" designerOnly="true" valueCodec="type-domain"/>
+          <Property name="ChangeRowOrder" apiName="ChangeRowOrder" russianName="ИзменятьПорядокСтрок" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Fields>
+          <Field name="Value" russianName="Значение"/>
+          <Field name="Presentation" russianName="Представление"/>
+          <Field name="Check" russianName="Пометка"/>
+          <Field name="Picture" russianName="Картинка"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="InformationRegisterRecordSetTableExtension" russianName="Расширение табличного поля набора записей регистра сведений"><Properties>
+          <Property name="UpdateOnFilterChange" apiName="UpdateOnFilterChange" russianName="ОбновлятьПриИзмененииОтбора" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ChangeRowOrder" apiName="ChangeRowOrder" russianName="ИзменятьПорядокСтрок" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Period" russianName="Период"/>
+          <Field name="Recorder" russianName="Регистратор"/>
+          <Field name="LineNumber" russianName="НомерСтроки"/>
+          <Field name="Active" russianName="Активность"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="AccumulationRegisterRecordSetTableExtension" russianName="Расширение табличного поля набора записей регистра накопления"><Properties>
+          <Property name="UpdateOnFilterChange" apiName="UpdateOnFilterChange" russianName="ОбновлятьПриИзмененииОтбора" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ChangeRowOrder" apiName="ChangeRowOrder" russianName="ИзменятьПорядокСтрок" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Period" russianName="Период"/>
+          <Field name="Recorder" russianName="Регистратор"/>
+          <Field name="LineNumber" russianName="НомерСтроки"/>
+          <Field name="Active" russianName="Активность"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="AccountingRegisterRecordSetTableExtension" russianName="Расширение табличного поля набора записей регистра бухгалтерии"><Properties>
+          <Property name="UpdateOnFilterChange" apiName="UpdateOnFilterChange" russianName="ОбновлятьПриИзмененииОтбора" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ChangeRowOrder" apiName="ChangeRowOrder" russianName="ИзменятьПорядокСтрок" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Period" russianName="Период"/>
+          <Field name="Recorder" russianName="Регистратор"/>
+          <Field name="LineNumber" russianName="НомерСтроки"/>
+          <Field name="Active" russianName="Активность"/>
+          <Field name="AccountDr" russianName="СчетДт"/>
+          <Field name="AccountCr" russianName="СчетКт"/>
+        </Fields><Events>
+        </Events></NamedConcept>
         <NamedConcept name="ReportFilterTableExtension" russianName="Отбор построителя отчета"><Properties>
         </Properties><Fields>
           <Field name="Use" russianName="Использование"/>

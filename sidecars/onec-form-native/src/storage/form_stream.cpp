@@ -5864,7 +5864,9 @@ constexpr TableColumnRecordDescriptor collection_column_record{
     "737535a4-21e6-4971-8513-3e3173a9fedd", {"8", 6}, false};
 constexpr TableColumnRecordDescriptor list_column_record{
     "48a6ebc3-fcc8-4f8f-b399-459fb32aa46b", {"4", 3}, true};
-constexpr TableColumnRecordDescriptor tabular_column_record{
+constexpr TableColumnRecordDescriptor value_list_column_record{
+    "fbacf851-e6ff-4107-9e08-4302dda1d14d", {"8", 5}, true};
+constexpr TableColumnRecordDescriptor row_fields_column_record{
     "c2cf1953-2796-4fe2-b78c-ff84140b124e", {"1", 4}, true};
 
 LV encode_table_column_field(const model::DataPathMember& member, std::string_view path,
@@ -5986,10 +5988,22 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
             if (!source.check_data->uuid && check != fields.end() && check->check_data_index)
                 properties.items[7] = raw(std::to_string(*check->check_data_index));
         }
-        auto fields = list({raw("8"), std::move(properties), std::move(field), std::move(check_data), list({raw("-1")})});
-        if (source_extension == model::TableSourceExtensionKind::tabular_section) {
-            return list({raw(std::string(tabular_column_record.guid)),
-                list({raw(std::string(tabular_column_record.body.version)), std::move(fields),
+        const auto* descriptor = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
+        const auto column_layout = descriptor ? descriptor->column_layout : model::metamodel::TableSourceColumnLayout::list;
+        LV picture_data = list({raw("-1")});
+        if (column_layout == model::metamodel::TableSourceColumnLayout::value_list) {
+            if (source.field != model::DataPathMember{}) properties.items[6] = raw("0");
+            if (source.picture_data) {
+                properties.items[8] = raw("0");
+                picture_data = encode_table_column_field(*source.picture_data, std::string(path) + "/Source/PictureData", source_extension);
+            }
+        }
+        auto fields = list({raw("8"), std::move(properties), std::move(field), std::move(check_data), std::move(picture_data)});
+        if (column_layout == model::metamodel::TableSourceColumnLayout::value_list)
+            return list({raw(std::string(value_list_column_record.guid)), std::move(fields)});
+        if (column_layout == model::metamodel::TableSourceColumnLayout::row_fields) {
+            return list({raw(std::string(row_fields_column_record.guid)),
+                list({raw(std::string(row_fields_column_record.body.version)), std::move(fields),
                     raw(picture ? "1" : "0"), raw(column.show_totals_in_footer ? "1" : "0")})});
         }
         return list({raw(std::string(list_column_record.guid)),
@@ -6253,6 +6267,14 @@ LV encode_table_source_property(const model::PropertySet& properties,
     const model::metamodel::PropertyDescriptor& descriptor, std::string_view path) {
     if (descriptor.value_codec == model::metamodel::ValueCodec::boolean)
         return raw(explicit_bool(properties, descriptor.api_name, descriptor.default_value.canonical == "true") ? "1" : "0");
+    if (descriptor.value_codec == model::metamodel::ValueCodec::type_domain) {
+        const auto* entry = properties.find(descriptor.id);
+        if (!entry) return encoded_type_domain(model::TypeDomainPatternValue{}, path);
+        const auto* domain = std::get_if<model::TypeDomainPatternValue>(&entry->value);
+        if (!domain)
+            fail("OOF1122", std::string(path), "type domain", "different type", "Table source property requires a named type domain");
+        return encoded_type_domain(*domain, path);
+    }
     const auto separator = descriptor.default_value.canonical.find('.');
     std::string_view member = descriptor.default_value.canonical.substr(separator + 1);
     if (const auto* entry = properties.find(descriptor.id)) {
@@ -6274,6 +6296,9 @@ void decode_table_source_property(const LV& atom, model::PropertySet& properties
     if (descriptor.value_codec == model::metamodel::ValueCodec::boolean) {
         const bool value = bool_atom(atom, path);
         if (value != (descriptor.default_value.canonical == "true")) properties.set_explicit(descriptor.id, value);
+    } else if (descriptor.value_codec == model::metamodel::ValueCodec::type_domain) {
+        auto domain = type_domain(atom, path);
+        if (!domain.entries.empty()) properties.set_explicit(descriptor.id, std::move(domain));
     } else {
         const auto ordinal = integer_atom<std::size_t>(atom, path);
         if (ordinal >= descriptor.enumeration_members.size())
@@ -6286,17 +6311,19 @@ void decode_table_source_property(const LV& atom, model::PropertySet& properties
     }
 }
 
-LV encode_builtin_table_source(const model::PropertySet& properties,
-    const model::metamodel::BuiltinTableSourceLayout& layout, std::string_view path) {
+LV encode_table_source_properties(const model::PropertySet& properties,
+    const model::metamodel::TableSourcePropertyLayout& layout, std::string_view path) {
     std::vector<LV> words{raw(std::to_string(layout.version))};
     for (const auto& property : layout.properties)
         words.push_back(encode_table_source_property(properties, property, child_path(path, words.size())));
+    if (layout.last_property_record_version)
+        words.back() = list({raw(std::to_string(*layout.last_property_record_version)), std::move(words.back())});
     words.insert(words.end(), layout.zero_suffix_size, raw("0"));
     return list(std::move(words));
 }
 
-void decode_builtin_table_source(const LV& source, model::PropertySet& properties,
-    const model::metamodel::BuiltinTableSourceLayout& layout, std::string_view path) {
+void decode_table_source_properties(const LV& source, model::PropertySet& properties,
+    const model::metamodel::TableSourcePropertyLayout& layout, std::string_view path) {
     const auto version = integer_atom<unsigned>(at(source, 0, path), child_path(path, 0));
     if (layout.legacy_empty_version && version == layout.legacy_empty_version) {
         require_arity(source, 1, path);
@@ -6304,11 +6331,20 @@ void decode_builtin_table_source(const LV& source, model::PropertySet& propertie
     }
     if (version != layout.version)
         fail("OOF1106", child_path(path, 0), std::to_string(layout.version),
-            std::to_string(version), "Built-in Table source generation is unsupported");
+            std::to_string(version), "Table source property generation is unsupported");
     const auto property_end = 1 + layout.properties.size();
     require_arity(source, property_end + layout.zero_suffix_size, path);
-    for (std::size_t slot = 1; slot < property_end; ++slot)
-        decode_table_source_property(source.items[slot], properties, layout.properties[slot - 1], child_path(path, slot));
+    for (std::size_t slot = 1; slot < property_end; ++slot) {
+        const auto property_path = child_path(path, slot);
+        const auto& item = source.items[slot];
+        if (layout.last_property_record_version && slot + 1 == property_end) {
+            require_arity(item, 2, property_path);
+            require_raw_constant(item.items[0], std::to_string(*layout.last_property_record_version), child_path(property_path, 0));
+            decode_table_source_property(item.items[1], properties, layout.properties[slot - 1], child_path(property_path, 1));
+        } else {
+            decode_table_source_property(item, properties, layout.properties[slot - 1], property_path);
+        }
+    }
     for (std::size_t slot = property_end; slot < source.items.size(); ++slot)
         require_raw_constant(source.items[slot], "0", child_path(path, slot));
 }
@@ -6456,10 +6492,10 @@ LV canonical_table_control_info(
         : list({raw("342cf854-134c-42bb-8af9-a2103d5d9723"), list({raw("5"), raw("0"), raw("0"), change_row_order})});
     if (source_extension) {
         const auto* extension = model::metamodel::find_table_source_extension(*source_extension);
-        if (extension && extension->builtin_layout) {
+        if (extension && extension->property_layout) {
             const model::PropertySet defaults;
-            source = list({raw(std::string(extension->guid)), encode_builtin_table_source(
-                source_properties ? *source_properties : defaults, *extension->builtin_layout, path)});
+            source = list({raw(std::string(extension->guid)), encode_table_source_properties(
+                source_properties ? *source_properties : defaults, *extension->property_layout, path)});
         } else if (extension && extension->hierarchical_layout) {
             const model::PropertySet defaults;
             source = list({raw(std::string(extension->guid)),
@@ -14868,8 +14904,10 @@ model::TableColumn decode_table_column(
     const model::OrdinaryFormDocument& document,
     std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt) {
     require_arity(value, 2, path);
-    const bool tabular_column = source_extension == model::TableSourceExtensionKind::tabular_section;
-    const auto& layout = tabular_column ? tabular_column_record :
+    const auto* source_descriptor = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
+    const bool row_fields_column = source_descriptor && source_descriptor->column_layout == model::metamodel::TableSourceColumnLayout::row_fields;
+    const bool value_list_column = source_descriptor && source_descriptor->column_layout == model::metamodel::TableSourceColumnLayout::value_list;
+    const auto& layout = value_list_column ? value_list_column_record : row_fields_column ? row_fields_column_record :
         !value.items[0].is_list && value.items[0].atom == list_column_record.guid ?
             list_column_record : collection_column_record;
     const bool metadata_column = layout.has_metadata_fields;
@@ -14878,8 +14916,8 @@ model::TableColumn decode_table_column(
     const auto& body = value.items[1];
     require_arity(body, layout.body.arity, body_path);
     require_raw_constant(body.items[0], layout.body.version, child_path(body_path, 0));
-    const auto info_path = child_path(body_path, 1);
-    const auto& info = body.items[1];
+    const auto info_path = value_list_column ? body_path : child_path(body_path, 1);
+    const auto& info = value_list_column ? body : body.items[1];
     require_arity(info, 5, info_path);
     require_raw_constant(info.items[0], "8", child_path(info_path, 0));
     const auto properties_path = child_path(info_path, 1);
@@ -14893,7 +14931,7 @@ model::TableColumn decode_table_column(
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {
         if (property.mask) column.*property.member = ((flags & *property.mask) != 0) != property.inverted;
     }
-    if (tabular_column) column.show_totals_in_footer = bool_atom(body.items[3], child_path(body_path, 3));
+    if (row_fields_column) column.show_totals_in_footer = bool_atom(body.items[3], child_path(body_path, 3));
     for (const auto& property : model::metamodel::table_column_enumeration_descriptors()) {
         const auto slot = table_column_property_slot(property.storage_slot, has_editor);
         const auto value = integer_atom<std::uint32_t>(properties.items[slot], child_path(properties_path, slot));
@@ -14926,7 +14964,7 @@ model::TableColumn decode_table_column(
             source_fields.end();
     bool source_resolves_check_data = false;
     if (metadata_column) {
-        const bool picture = bool_atom(body.items[2], child_path(body_path, 2));
+        const bool picture = !value_list_column && bool_atom(body.items[2], child_path(body_path, 2));
         const auto field_path = child_path(info_path, 2);
         model::TableMetadataColumnField source{
             decode_table_column_field(info.items[2], field_path, source_extension)};
@@ -14934,7 +14972,11 @@ model::TableColumn decode_table_column(
             auto check_data = decode_table_column_field(info.items[3], child_path(info_path, 3), source_extension);
             if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
         }
-        source_resolves_check_data = tabular_column && source.check_data && source.check_data->uuid;
+        if (value_list_column) {
+            auto picture_data = decode_table_column_field(info.items[4], child_path(info_path, 4), source_extension);
+            if (picture_data != model::DataPathMember{}) source.picture_data = std::move(picture_data);
+        }
+        source_resolves_check_data = source.check_data && (value_list_column || (row_fields_column && source.check_data->uuid));
         if (picture) column.source = model::TableStandardPictureColumn{std::move(source)};
         else column.source = std::move(source);
     } else {
@@ -15183,10 +15225,12 @@ model::TableColumn decode_table_column(
         report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
     }
     LV normalized = value;
-    normalized.items[1].items[1].items[1] = properties;
     const LV canonical = canonical_table_column_record(column, path, tree_source, ordinal, &document, model::ObjectId{table_id}, source_extension);
-    auto& normalized_properties = normalized.items[1].items[1].items[1].items;
-    const auto& canonical_properties = canonical.items[1].items[1].items[1].items;
+    auto& normalized_info = value_list_column ? normalized.items[1] : normalized.items[1].items[1];
+    const auto& canonical_info = value_list_column ? canonical.items[1] : canonical.items[1].items[1];
+    normalized_info.items[1] = properties;
+    auto& normalized_properties = normalized_info.items[1].items;
+    const auto& canonical_properties = canonical_info.items[1].items;
     for (const auto& property : model::metamodel::table_column_presentation_descriptors()) {
         const auto slot = property.storage_slot;
         const auto property_path = child_path(properties_path, slot);
@@ -15221,13 +15265,13 @@ model::TableColumn decode_table_column(
         const auto slot = table_column_property_slot(property.legacy_projection->storage_slot, has_editor);
         const auto legacy = integer_atom<std::uint32_t>(properties.items[slot], child_path(properties_path, slot));
         if (legacy <= property.legacy_projection->maximum_value)
-            normalized.items[1].items[1].items[1].items[slot] = canonical.items[1].items[1].items[1].items[slot];
+            normalized_properties[slot] = canonical_properties[slot];
     }
     for (const auto slot : {4U, 32U, 45U}) {
         const auto physical_slot = table_column_property_slot(slot, has_editor);
-        normalized.items[1].items[1].items[1].items[physical_slot] = canonical.items[1].items[1].items[1].items[physical_slot];
+        normalized_properties[physical_slot] = canonical_properties[physical_slot];
     }
-    normalized.items[1].items[1].items[1].items[6] = canonical.items[1].items[1].items[1].items[6];
+    normalized_properties[6] = canonical_properties[6];
     normalized_properties[5] = canonical_properties[5];
     if ((metadata_column && same_list_value(properties.items[7], raw("-1"))) ||
         (source_resolves_check_data &&
@@ -15236,9 +15280,9 @@ model::TableColumn decode_table_column(
         normalized_properties[7] = canonical_properties[7];
     }
     if (legacy_empty_check_data)
-        normalized.items[1].items[1].items[3] = canonical.items[1].items[1].items[3];
+        normalized_info.items[3] = canonical_info.items[3];
     if (has_editor)
-        normalized.items[1].items[1].items[1].items[39] = canonical.items[1].items[1].items[1].items[39];
+        normalized_properties[39] = canonical_properties[39];
     report_unrepresented_fields(normalized, canonical, path, "TableColumn", table_id, warnings, reconstruction_complete);
     return column;
 }
@@ -15278,21 +15322,15 @@ DecodedControl decode_table(
     }
     const bool document_list_source = source_extension == model::TableSourceExtensionKind::document_list;
     const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
-    const auto* builtin_source = source_descriptor && source_descriptor->builtin_layout
-        ? &*source_descriptor->builtin_layout : nullptr;
+    const auto* source_property_layout = source_descriptor && source_descriptor->property_layout
+        ? &*source_descriptor->property_layout : nullptr;
     const bool tabular_section_source = source_extension == model::TableSourceExtensionKind::tabular_section;
     const bool register_list_source = source_extension &&
         std::ranges::find(register_list_sources, *source_extension) != register_list_sources.end();
     const auto& bound_type = linked_attribute.required_type();
     const bool tree_source = is_single_value_tree_type_domain(bound_type);
-    bool supported_source = tree_source || is_single_value_table_type_domain(bound_type);
-    if (source_extension && bound_type.entries.size() == 1) {
-        const auto& entry = bound_type.entries.front();
-        supported_source = entry.term == model::TypeDomainTerm::object && entry.type_uuid &&
-            (!builtin_source || builtin_source->accepts_type(entry.type_uuid->canonical)) &&
-            entry.numeric == model::NumericQualifiers{} && entry.string == model::LengthQualifiers{} &&
-            entry.binary == model::LengthQualifiers{} && entry.date == model::DateQualifiers{};
-    } else if (source_extension) supported_source = false;
+    const bool supported_source = source_descriptor ? source_descriptor->accepts_type(bound_type)
+        : (tree_source || is_single_value_table_type_domain(bound_type));
     if (!supported_source)
         fail("OOF1122", child_path(path, 1), "matching Table source interface and named type domain",
             linked_attribute.name, "Table DataPath target must have a supported named collection type");
@@ -15306,9 +15344,9 @@ DecodedControl decode_table(
     std::vector<DecodedControlEvent> source_events;
     model::PropertySet source_properties;
     std::vector<PendingTableSourceBinding> source_bindings;
-    if (builtin_source) {
-        decode_builtin_table_source(info.items[3].items[1], source_properties,
-            *builtin_source, child_path(child_path(info_path, 3), 1));
+    if (source_property_layout) {
+        decode_table_source_properties(info.items[3].items[1], source_properties,
+            *source_property_layout, child_path(child_path(info_path, 3), 1));
     } else if (hierarchical_source) {
         const auto source_path = child_path(child_path(info_path, 3), 1);
         decode_hierarchical_table_source(info.items[3].items[1], source_properties, *source_descriptor, source_path);
@@ -15401,7 +15439,8 @@ DecodedControl decode_table(
     std::vector<DecodedTableColumnPicture> column_pictures;
     std::unordered_set<std::string> column_names;
     table.columns.reserve(stored_columns.items.size() - 1);
-    const auto* source_type = (tabular_section_source || register_list_source) && metadata_context
+    const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_category.empty();
+    const auto* source_type = (requires_column_owner || register_list_source) && metadata_context
         ? metadata_context->lookup_type(*bound_type.entries.front().type_uuid) : nullptr;
     for (std::size_t index = 1; index < stored_columns.items.size(); ++index) {
         const auto column_path = child_path(columns_path, index);
@@ -15446,10 +15485,10 @@ DecodedControl decode_table(
                         member.name = named->name;
                         return true;
                     }
-                    if (!tabular_section_source || mode != FormReadMode::draft) return true;
+                    if (!requires_column_owner || mode != FormReadMode::draft) return true;
                     reconstruction_complete = false;
                     warnings.push_back({"OOF1123", DiagnosticSeverity::warning, std::to_string(raw_id),
-                        column_path, std::string(property), "available TabularSection field", {},
+                        column_path, std::string(property), "named field in the source metadata owner", {},
                         "Column source field omitted from draft because it does not resolve in the owner"});
                     return false;
                 };
@@ -15499,7 +15538,7 @@ DecodedControl decode_table(
     normalized_info.items[2].items[0] = std::move(base);
     normalized_info.items[4] = list({raw("0")});
     if (document_list_source) normalized_info.items[3].items[1].items[1] = list({raw("0")});
-    if (builtin_source || hierarchical_source || tabular_section_source || register_list_source)
+    if (source_property_layout || hierarchical_source || tabular_section_source || register_list_source)
         normalized_info.items[3] = canonical_info.items[3];
     if (!read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
     auto& normalized_table_properties = normalized_info.items[2].items[1];
@@ -16799,11 +16838,11 @@ LV encode_table(
     const auto& table = std::get<model::TablePayload>(control.payload);
     const bool document_list_source = table.source_extension == model::TableSourceExtensionKind::document_list;
     const bool catalog_list_source = table.source_extension == model::TableSourceExtensionKind::catalog_list;
-    const bool metadata_source = table.source_extension.has_value();
-    const auto* source_descriptor = metadata_source
+    const bool has_source_extension = table.source_extension.has_value();
+    const auto* source_descriptor = has_source_extension
         ? model::metamodel::find_table_source_extension(*table.source_extension) : nullptr;
     const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
-    const auto source_properties = metadata_source
+    const auto source_properties = has_source_extension
         ? model::metamodel::table_source_property_descriptors(*table.source_extension)
         : std::span<const model::metamodel::PropertyDescriptor>{};
     require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "TextColor", "FieldBackColor", "FieldTextColor",
@@ -16818,20 +16857,12 @@ LV encode_table(
         model::detail::table_drag_auto_scroll, model::detail::table_change_row_order},
         "$/Table", control.kind(), source_properties);
     for (const auto& column : table.columns)
-        if (column.source.has_value() != metadata_source)
+        if (column.source.has_value() != has_source_extension)
             fail("OOF1122", "$/Table/Columns/Source", "column source matching the selected Table interface", column.name,
                 "Column source does not match its Table source extension");
-    bool supported_source = tree_source || is_single_value_table_type_domain(attribute->required_type());
-    if (metadata_source) {
-        const auto& type = attribute->required_type();
-        supported_source = type.entries.size() == 1 && type.entries.front().term == model::TypeDomainTerm::object &&
-            type.entries.front().type_uuid &&
-            (!source_descriptor || !source_descriptor->builtin_layout ||
-                source_descriptor->builtin_layout->accepts_type(type.entries.front().type_uuid->canonical)) &&
-            type.entries.front().numeric == model::NumericQualifiers{} &&
-            type.entries.front().string == model::LengthQualifiers{} && type.entries.front().binary == model::LengthQualifiers{} &&
-            type.entries.front().date == model::DateQualifiers{};
-    }
+    const auto& source_type = attribute->required_type();
+    const bool supported_source = has_source_extension ? source_descriptor && source_descriptor->accepts_type(source_type)
+        : (tree_source || is_single_value_table_type_domain(source_type));
     if (!supported_source) {
         fail("OOF1122", "$/Table/DataPath", "unqualified ValueTable or ValueTree Attribute", attribute->name,
             "Table DataPath must target a supported named collection type");
@@ -16854,7 +16885,7 @@ LV encode_table(
     encode_named_control_border(info.items[2].items[0], model::ControlKind::table, control.properties(), "$/Table");
     std::vector<model::EventRef> common_events;
     std::vector<model::EventRef> source_events;
-    const auto source_descriptors = metadata_source
+    const auto source_descriptors = has_source_extension
         ? model::metamodel::table_source_event_descriptors(*table.source_extension)
         : std::span<const model::metamodel::EventDescriptor>{};
     for (const auto reference : control.events) {

@@ -57,6 +57,30 @@ constexpr PropertyDescriptor change_row_order{
     ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write, VersionMask::platform_8_5,
     PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "true"}};
 
+constexpr std::array<std::string_view, 2> row_checks{"DontCheck", "FilterMismatchMessage"};
+constexpr PropertyDescriptor new_row_show_check{
+    PropertyId::from_name("NewRowShowCheck"), DescriptorOwner::control,
+    PropertySurface::control_payload, ControlKind::table, 7,
+    "NewRowShowCheck", "NewRowShowCheck", u8"ПроверкаОтображенияНовойСтроки", u8"ВариантПроверкиОтображенияНовойСтроки",
+    ValueKind::enumeration, ValueCodec::enumeration, ApiAccess::read_write, VersionMask::platform_8_5,
+    PersistenceClass::persisted_editable, StorageCodec::control_info,
+    {DefaultKind::enumeration, "NewRowShowCheckVariant.FilterMismatchMessage"}, "NewRowShowCheckVariant", row_checks};
+
+constexpr PropertyDescriptor value_list_item_type{
+    .id = PropertyId::from_name("ValueListItemType"),
+    .xml_name = "ValueListItemType",
+    .api_name = "ValueListItemType",
+    .russian_name = u8"Тип элементов списка значений",
+    .platform_type = u8"ОписаниеТипов",
+    .value_kind = ValueKind::object,
+    .value_codec = ValueCodec::type_domain,
+    .version_mask = VersionMask::platform_8_5,
+    .persistence = PersistenceClass::persisted_editable,
+    .storage_codec = StorageCodec::control_info,
+    .default_value = {DefaultKind::none, {}},
+    .designer_only = true,
+};
+
 constexpr std::array<ShortcutKeyDescriptor, 80> shortcut_keys{{
     {"None", 0}, {"BackSpace", 8}, {"Space", 32}, {"PageUp", 33}, {"PageDown", 34},
     {"Home", 36}, {"End", 35}, {"Left", 37}, {"Up", 38}, {"Right", 39}, {"Down", 40},
@@ -1938,22 +1962,10 @@ void apply_proven_storage_overrides(
         property.designer_only = true;
         input_field.push_back(property);
     }
-    input_field.push_back(PropertyDescriptor{
-        .id = PropertyId::from_name("ValueListItemType"),
-        .control_kind = ControlKind::input_field,
-        .order = scroll_bar_order,
-        .xml_name = "ValueListItemType",
-        .api_name = "ValueListItemType",
-        .russian_name = u8"Тип элементов списка значений",
-        .platform_type = u8"ОписаниеТипов",
-        .value_kind = ValueKind::object,
-        .value_codec = ValueCodec::type_domain,
-        .version_mask = VersionMask::platform_8_5,
-        .persistence = PersistenceClass::persisted_editable,
-        .storage_codec = StorageCodec::control_info,
-        .default_value = {DefaultKind::none, {}},
-        .designer_only = true,
-    });
+    auto list_item_type = value_list_item_type;
+    list_item_type.control_kind = ControlKind::input_field;
+    list_item_type.order = scroll_bar_order;
+    input_field.push_back(list_item_type);
 
     // Эти имена принадлежат расширениям полей формы и недоступны обычным контролам 8.5.1.1343.
     constexpr std::array unavailable_extension_properties{
@@ -3682,51 +3694,109 @@ constexpr std::array composition_user_fields_fields{
 }  // namespace
 
 std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept {
+    static constexpr std::array value_list_fields{
+        TableSourceFieldDescriptor{"Value", 0, u8"Значение"}, TableSourceFieldDescriptor{"Presentation", 1, u8"Представление"},
+        TableSourceFieldDescriptor{"Check", 2, u8"Пометка", 0}, TableSourceFieldDescriptor{"Picture", 3, u8"Картинка"},
+    };
+    static constexpr std::array accounting_register_record_set_fields{
+        register_list_fields[0], register_list_fields[1], register_list_fields[2], register_list_fields[3],
+        TableSourceFieldDescriptor{"AccountDr", -6, u8"СчетДт"}, TableSourceFieldDescriptor{"AccountCr", -7, u8"СчетКт"},
+    };
+    static constexpr auto value_list_properties = [] {
+        std::array result{value_list_item_type, change_row_order};
+        result[0].surface = PropertySurface::control_payload;
+        result[0].control_kind = ControlKind::table;
+        result[0].order = 0;
+        result[1].order = 1;
+        return result;
+    }();
+    static constexpr auto record_set_properties = [] {
+        std::array result{
+            PropertyDescriptor{PropertyId::from_name("UpdateOnFilterChange"), DescriptorOwner::control,
+                PropertySurface::control_payload, ControlKind::table, 0,
+                "UpdateOnFilterChange", "UpdateOnFilterChange", u8"ОбновлятьПриИзмененииОтбора", u8"Булево",
+                ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write, VersionMask::platform_8_5,
+                PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "false"}},
+            change_row_order, new_row_show_check};
+        result[1].order = 1;
+        result[2].order = 2;
+        return result;
+    }();
     static constexpr std::array descriptors{
         document_list_table_extension, catalog_list_table_extension, tabular_section_table_extension,
         information_register_list_table_extension, accumulation_register_list_table_extension,
         characteristic_type_list_table_extension,
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::value_list, "1a8e49a1-4dad-4421-8145-6b379f9935c7",
+            "ValueListTableExtension", u8"Расширение табличного поля списка значений", value_list_fields, {}, {},
+            TableSourcePropertyLayout{{}, 2, value_list_properties}, TypeDomainTerm::value_list, TableSourceColumnLayout::value_list},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::information_register_record_set,
+            "889101b1-b195-4125-88a8-4c7d6ed6d12b", "InformationRegisterRecordSetTableExtension",
+            u8"Расширение табличного поля набора записей регистра сведений", register_list_fields, "InformationRegisterRecordSet.", {},
+            TableSourcePropertyLayout{{}, 7, record_set_properties, 0, 0, 0},
+            TypeDomainTerm::object, TableSourceColumnLayout::row_fields, "RecordSet"},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::accumulation_register_record_set,
+            "ab2ec9e3-2af6-11d6-a3c7-0050bae0a776", "AccumulationRegisterRecordSetTableExtension",
+            u8"Расширение табличного поля набора записей регистра накопления", register_list_fields, "AccumulationRegisterRecordSet.", {},
+            TableSourcePropertyLayout{{}, 6, record_set_properties, 0, 0, 0},
+            TypeDomainTerm::object, TableSourceColumnLayout::row_fields, "RecordSet"},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::accounting_register_record_set,
+            "63a08578-32d4-41fc-ae5b-89b36c2d1302", "AccountingRegisterRecordSetTableExtension",
+            u8"Расширение табличного поля набора записей регистра бухгалтерии",
+            accounting_register_record_set_fields, "AccountingRegisterRecordSet.", {},
+            TableSourcePropertyLayout{{}, 2, record_set_properties, 0, 0, 0},
+            TypeDomainTerm::object, TableSourceColumnLayout::row_fields, "RecordSet"},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_filter, "0e9cdf36-6766-4c9d-b31b-08edb1404abb",
             "ReportFilterTableExtension", u8"Отбор построителя отчета", report_filter_fields, {}, {},
-            BuiltinTableSourceLayout{{"4652c4ec-1d1d-4af4-b835-e33fcb43af8c"}, 2}},
+            TableSourcePropertyLayout{{"4652c4ec-1d1d-4af4-b835-e33fcb43af8c"}, 2}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_available_fields, "faf09f19-d53d-4c77-b74f-c58f57530346",
             "ReportAvailableFieldsTableExtension", u8"Доступные поля построителя отчета", report_available_fields_fields, {}, {},
-            BuiltinTableSourceLayout{{"4d599114-9432-447f-ab67-2d9aafbce68e"}, 2, report_available_fields_properties}},
+            TableSourcePropertyLayout{{"4d599114-9432-447f-ab67-2d9aafbce68e"}, 2, report_available_fields_properties}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_order, "de673751-81ff-41a8-8de6-39bc49971960",
             "ReportOrderTableExtension", u8"Порядок построителя отчета", report_order_fields, {}, {},
-            BuiltinTableSourceLayout{{"0bbd3a56-3629-40a6-bf30-f3ea76d721a5"}, 1}},
+            TableSourcePropertyLayout{{"0bbd3a56-3629-40a6-bf30-f3ea76d721a5"}, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_selected_fields, "72ef1f4c-2696-40ac-ac9a-9aee494a1b07",
             "ReportSelectedFieldsTableExtension", u8"Выбранные поля построителя отчета", report_selected_fields_fields, {}, {},
-            BuiltinTableSourceLayout{{"12cf13c1-b5a6-4d5b-b089-f8faad42f56d"}, 1}},
+            TableSourcePropertyLayout{{"12cf13c1-b5a6-4d5b-b089-f8faad42f56d"}, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_dimensions, "788d52cc-d78d-4830-bf07-f880b1a63efe",
             "ReportDimensionsTableExtension", u8"Измерения построителя отчета", report_dimensions_fields, {}, {},
-            BuiltinTableSourceLayout{{"c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"}, 1}},
+            TableSourcePropertyLayout{{"c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"}, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_settings, "64bbd0e1-5ca6-4df7-aeb6-7a8e825ea9d1",
             "DataCompositionSettingsTableExtension", u8"Настройки компоновки данных", composition_settings_fields, {}, {},
-            BuiltinTableSourceLayout{{"3c72ff56-7e04-4385-bc03-92d4bd6c351c"}, 3, composition_settings_properties}},
+            TableSourcePropertyLayout{{"3c72ff56-7e04-4385-bc03-92d4bd6c351c"}, 3, composition_settings_properties}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_parameters, "b803753d-24b9-46e1-8a96-74cc73cb1b5d",
             "DataCompositionParametersTableExtension", u8"Параметры компоновки данных", composition_parameters_fields, {}, {},
-            BuiltinTableSourceLayout{{"3300f132-2b00-4f2d-a0bc-a1495d02d706", "6217eee1-6289-49d2-9315-d87888cd2d62"}, 2, {}, 1, 1}},
+            TableSourcePropertyLayout{{"3300f132-2b00-4f2d-a0bc-a1495d02d706", "6217eee1-6289-49d2-9315-d87888cd2d62"}, 2, {}, 1, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_filter, "44c6793c-98d3-4635-bbfe-58bbded2bb4e",
             "DataCompositionFilterTableExtension", u8"Отбор компоновки данных", composition_filter_fields, {}, {},
-            BuiltinTableSourceLayout{{"f6841c6b-6c71-4c82-ae9e-d08b49db326c"}, 3, composition_filter_properties}},
+            TableSourcePropertyLayout{{"f6841c6b-6c71-4c82-ae9e-d08b49db326c"}, 3, composition_filter_properties}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_available_fields, "52443d85-454a-4d26-8c5d-e0fc71a8e23b",
             "DataCompositionAvailableFieldsTableExtension", u8"Доступные поля компоновки данных", composition_available_fields_fields, {}, {},
-            BuiltinTableSourceLayout{{"9d9f5b23-a154-4b09-8a43-d8f7cbcff42e"}, 2, {}, 1}},
+            TableSourcePropertyLayout{{"9d9f5b23-a154-4b09-8a43-d8f7cbcff42e"}, 2, {}, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_selection, "7e0c08b7-bc6b-4422-9d63-d6cae918e5d2",
             "DataCompositionSelectionTableExtension", u8"Выбор компоновки данных", composition_selection_fields, {}, {},
-            BuiltinTableSourceLayout{{"a549d202-3b0a-420b-ab2b-6b396fd38da2"}, 1}},
+            TableSourcePropertyLayout{{"a549d202-3b0a-420b-ab2b-6b396fd38da2"}, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_order, "ee5b5ab5-3a8d-41ae-b8a3-a18d4f7ef07c",
             "DataCompositionOrderTableExtension", u8"Порядок компоновки данных", composition_order_fields, {}, {},
-            BuiltinTableSourceLayout{{"11743ff3-2db3-4cfc-9404-90ed8209437f"}, 1}},
+            TableSourcePropertyLayout{{"11743ff3-2db3-4cfc-9404-90ed8209437f"}, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_conditional_appearance, "de52c514-c814-4fe9-9ce1-6c80734b7bc2",
             "DataCompositionConditionalAppearanceTableExtension", u8"Условное оформление компоновки данных", composition_conditional_appearance_fields, {}, {},
-            BuiltinTableSourceLayout{{"93de27ad-a2d8-4b10-a82b-483c9b0648fe"}, 2, composition_conditional_appearance_properties}},
+            TableSourcePropertyLayout{{"93de27ad-a2d8-4b10-a82b-483c9b0648fe"}, 2, composition_conditional_appearance_properties}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_user_fields, "93c7a11a-e116-40d6-a99d-5ef45c7d3ca6",
             "DataCompositionUserFieldsTableExtension", u8"Пользовательские поля компоновки данных", composition_user_fields_fields, {}, {},
-            BuiltinTableSourceLayout{{"58f85874-8948-4976-b0a6-b1b5fee095ba"}, 1}},
+            TableSourcePropertyLayout{{"58f85874-8948-4976-b0a6-b1b5fee095ba"}, 1}},
     };
     return descriptors;
+}
+
+bool TableSourceExtensionDescriptor::accepts_type(const TypeDomainPatternValue& type) const noexcept {
+    if (type.entries.size() != 1) return false;
+    const auto& entry = type.entries.front();
+    if (source_term != TypeDomainTerm::object) return entry == TypeDomainEntry{.term = source_term};
+    return entry.term == source_term && entry.type_uuid &&
+        (!property_layout || property_layout->type_ids.front().empty() ||
+            std::ranges::find(property_layout->type_ids, entry.type_uuid->canonical) != property_layout->type_ids.end()) &&
+        entry.numeric == NumericQualifiers{} && entry.string == LengthQualifiers{} &&
+        entry.binary == LengthQualifiers{} && entry.date == DateQualifiers{};
 }
 
 const TableSourceExtensionDescriptor* find_table_source_extension(TableSourceExtensionKind kind) noexcept {
@@ -3804,8 +3874,8 @@ std::span<const TableColumnPresentationDescriptor> table_column_presentation_des
 }
 
 std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourceExtensionKind kind) noexcept {
-    if (const auto* descriptor = find_table_source_extension(kind); descriptor && descriptor->builtin_layout)
-        return descriptor->builtin_layout->properties;
+    if (const auto* descriptor = find_table_source_extension(kind); descriptor && descriptor->property_layout)
+        return descriptor->property_layout->properties;
     static const std::array document_properties{
         PropertyDescriptor{PropertyId::from_name("EnablePeriodSetting"), DescriptorOwner::control,
             PropertySurface::control_payload, ControlKind::table, 0, "EnablePeriodSetting", "EnablePeriodSetting",
@@ -3816,7 +3886,6 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
     static constexpr std::array<std::string_view, 2> edit_modes{"InList", "InDialog"};
     static constexpr std::array<std::string_view, 3> folder_modes{"Items", "Folders", "FoldersAndItems"};
     static constexpr std::array<std::string_view, 2> autonumeration{"Auto", "DontUse"};
-    static constexpr std::array<std::string_view, 2> row_checks{"DontCheck", "FilterMismatchMessage"};
     static constexpr std::array<std::string_view, 3> slice_modes{"DontUse", "First", "Last"};
     static const auto catalog_properties = [] {
         std::array<PropertyDescriptor, 9> result{};
@@ -3829,7 +3898,8 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
             Spec{"ViewFoldersAndItems", u8"ПросмотрГруппИЭлементов", DefaultKind::enumeration, "FoldersAndItemsUse.FoldersAndItems"},
             Spec{"ChangeCurrentParent", u8"ИзменятьТекущегоРодителя", DefaultKind::boolean, "true"},
             Spec{"ChangeEditingMode", u8"ИзменятьСпособРедактирования", DefaultKind::boolean, "false"},
-            Spec{"NewRowShowCheck", u8"ПроверкаОтображенияНовойСтроки", DefaultKind::enumeration, "NewRowShowCheckVariant.FilterMismatchMessage"},
+            Spec{new_row_show_check.api_name, new_row_show_check.russian_name, new_row_show_check.default_value.kind,
+                new_row_show_check.default_value.canonical},
             Spec{"Autonumeration", u8"Автонумерация", DefaultKind::enumeration, "AutonumerationInForm.Auto"}};
         for (std::size_t index = 0; index < specs.size(); ++index) {
             const auto& spec = specs[index];
@@ -3843,11 +3913,10 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
         }
         result[1].platform_type = u8"СпособРедактированияСписка";
         result[4].platform_type = u8"ИспользованиеГруппИЭлементов";
-        result[7].platform_type = u8"ВариантПроверкиОтображенияНовойСтроки";
+        result[7] = new_row_show_check;
         result[8].platform_type = u8"АвтонумерацияВФорме";
         result[1].enumeration_type = "ListEditMode"; result[1].enumeration_members = edit_modes;
         result[4].enumeration_type = "FoldersAndItemsUse"; result[4].enumeration_members = folder_modes;
-        result[7].enumeration_type = "NewRowShowCheckVariant"; result[7].enumeration_members = row_checks;
         result[8].enumeration_type = "AutonumerationInForm"; result[8].enumeration_members = autonumeration;
         return result;
     }();
