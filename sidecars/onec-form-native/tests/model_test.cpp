@@ -184,6 +184,16 @@ void test_descriptors() {
         find_by_russian_name(u8"РамкаГруппы")->kind == ControlKind::usual_group,
         "Russian-name lookup must resolve UsualGroup");
     const auto* group_enabled = find_property(ControlKind::usual_group, "Enabled");
+    for (const auto kind : {ControlKind::button, ControlKind::usual_group}) {
+        for (const auto name : {"FieldBackColor", "FieldTextColor"}) {
+            const auto* property = find_property(kind, name);
+            expect(property && property->designer_only && property->value_codec == ValueCodec::color &&
+                       property->storage_record == StorageRecordFamily::common_control_base &&
+                       property->default_value.kind == DefaultKind::color &&
+                       property->default_value.canonical == "automatic",
+                std::string("Common field color must use the automatic default and base codec: ") + name);
+        }
+    }
     for (const auto name : {"Enabled", "ToolTip", "Font", "Transparent"}) {
         const auto* property = find_property(ControlKind::panel, name);
         expect(property && property->storage_codec == StorageCodec::control_base &&
@@ -3347,7 +3357,7 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 480,
+        coverage.control_property_occurrences == 484,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(

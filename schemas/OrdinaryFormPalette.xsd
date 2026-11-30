@@ -497,6 +497,8 @@
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" valueCodec="color"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" designerOnly="true" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="ActionSource" apiName="ActionSource" russianName="ИсточникДействий" russianType="" valueCodec="action-source-reference"/>
             </Properties>
             <Events>
@@ -696,6 +698,8 @@
               <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" valueCodec="color"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
             </Properties>
             <Events>
             </Events>

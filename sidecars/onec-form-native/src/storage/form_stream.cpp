@@ -1725,6 +1725,8 @@ struct ControlColorPropertySpec {
 constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::button, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::button, "BackColor", 2, ControlColorDefault::automatic},
+    {model::ControlKind::button, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::button, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::input_field, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::input_field, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::check_box, "TextColor", 3, ControlColorDefault::automatic},
@@ -1748,6 +1750,8 @@ constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::choice_field, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::usual_group, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::usual_group, "BackColor", 2, ControlColorDefault::automatic},
+    {model::ControlKind::usual_group, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::usual_group, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::input_field, "ButtonTextColor", 10, ControlColorDefault::button_text},
     {model::ControlKind::input_field, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::input_field, "ButtonBackColor", 9, ControlColorDefault::button_back},
@@ -15733,6 +15737,9 @@ void require_allowed_properties(
         for (const auto& scalar : common_control_base_scalars)
             if (const auto* descriptor = common_control_base_scalar(*common_base_kind, scalar.name))
                 allowed.insert(descriptor->id);
+        for (const auto& color : base_color_properties)
+            if (color.control == *common_base_kind)
+                allowed.insert(model::PropertyId::from_name(color.property));
     }
     properties.for_each_explicit([&](const model::PropertyEntry& entry) {
         if (!allowed.contains(entry.id)) {
@@ -15779,8 +15786,8 @@ LV encode_button(
     }
     require_allowed_properties(control.properties(),
         {"Caption", "Enabled", "MultiLine", "ToolTip", "HorizontalAlign", "VerticalAlign",
-            "PictureLocation", "PictureSize", "MenuMode", "BorderColor", "ButtonTextColor", "ButtonBackColor", "BackColor", "TextColor", "Font", "Shortcut", "Picture",
-            "Transparent"}, "$/Button");
+            "PictureLocation", "PictureSize", "MenuMode", "BorderColor", "ButtonTextColor", "ButtonBackColor",
+            "Font", "Shortcut", "Picture", "Transparent"}, "$/Button", model::ControlKind::button);
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto caption = explicit_localized_text(control.properties(), "Caption", "$/Button");
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/Button");
@@ -19514,8 +19521,8 @@ Result<list_stream::ListValue> encode_document(
                             control->name, "UsualGroup uses an unsupported storage concept");
                     }
                     require_allowed_properties(control->properties(),
-                        {"Caption", "Enabled", "ToolTip", "BorderColor", "Font", "TextColor", "BackColor", "Border", "Transparent"},
-                        child_path(path, ordinal) + "/UsualGroup");
+                        {"Caption", "Enabled", "ToolTip", "BorderColor", "Font", "Border", "Transparent"},
+                        child_path(path, ordinal) + "/UsualGroup", model::ControlKind::usual_group);
                     const bool enabled = explicit_bool(control->properties(), "Enabled", true);
                     const auto caption = explicit_localized_text(control->properties(), "Caption", "$/UsualGroup");
                     const auto tool_tip = explicit_localized_text(control->properties(), "ToolTip", "$/UsualGroup");

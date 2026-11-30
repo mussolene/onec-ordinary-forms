@@ -1302,20 +1302,6 @@ void apply_proven_storage_overrides(
         DefaultKind::color, "automatic");
     classify_property(command_bar, "ButtonTextColor", StorageCodec::control_base,
         DefaultKind::color, "StyleColors.ButtonTextColor");
-    for (const auto& [name, russian_name] : std::array{
-             std::pair{"TextColor", u8"Цвет текста"},
-             std::pair{"FieldBackColor", u8"Цвет фона поля"},
-             std::pair{"FieldTextColor", u8"Цвет текста поля"},
-             std::pair{"PictureColor", u8"Цвет картинки"}}) {
-        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
-            PropertySurface::control_payload, ControlKind::command_bar,
-            std::ranges::max_element(command_bar, {}, &PropertyDescriptor::order)->order + 1,
-            name, name, russian_name, u8"Цвет", ValueKind::color, ValueCodec::color,
-            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
-            StorageCodec::control_base, {DefaultKind::color, "automatic"}};
-        property.designer_only = true;
-        command_bar.push_back(property);
-    }
     classify_property(command_bar, "Buttons", StorageCodec::control_info, DefaultKind::none, "");
     std::ranges::find(command_bar, "Buttons", &PropertyDescriptor::api_name)->value_codec = ValueCodec::command_bar_buttons;
     PropertyDescriptor button_transparent{PropertyId::from_name("Transparent"), DescriptorOwner::control,
@@ -1327,6 +1313,25 @@ void apply_proven_storage_overrides(
     button_transparent.designer_only = true;
     button_transparent.authoring_id = 16;
     button.push_back(button_transparent);
+    for (const auto& [kind, name, russian_name] : std::array{
+             std::tuple{ControlKind::command_bar, "TextColor", u8"Цвет текста"},
+             std::tuple{ControlKind::command_bar, "FieldBackColor", u8"Цвет фона поля"},
+             std::tuple{ControlKind::command_bar, "FieldTextColor", u8"Цвет текста поля"},
+             std::tuple{ControlKind::command_bar, "PictureColor", u8"Цвет картинки"},
+             std::tuple{ControlKind::button, "FieldBackColor", u8"Цвет фона поля"},
+             std::tuple{ControlKind::button, "FieldTextColor", u8"Цвет текста поля"},
+             std::tuple{ControlKind::usual_group, "FieldBackColor", u8"Цвет фона поля"},
+             std::tuple{ControlKind::usual_group, "FieldTextColor", u8"Цвет текста поля"}}) {
+        auto& owner = properties[static_cast<std::size_t>(kind)];
+        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, kind,
+            std::ranges::max_element(owner, {}, &PropertyDescriptor::order)->order + 1,
+            name, name, russian_name, u8"Цвет", ValueKind::color, ValueCodec::color,
+            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_base, {DefaultKind::color, "automatic"}};
+        property.designer_only = true;
+        owner.push_back(property);
+    }
     classify_property(
         button,
         "Caption",

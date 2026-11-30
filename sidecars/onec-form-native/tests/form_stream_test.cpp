@@ -6046,7 +6046,8 @@ void test_button_colors_round_trip_and_validation() {
     form.id = model::ObjectId{1};
     form.name = "ButtonColors";
     form.children = {model::ControlRef{model::ObjectId{2}}, model::ControlRef{model::ObjectId{4}},
-        model::ControlRef{model::ObjectId{6}}, model::ControlRef{model::ObjectId{8}}};
+        model::ControlRef{model::ObjectId{6}}, model::ControlRef{model::ObjectId{8}},
+        model::ControlRef{model::ObjectId{10}}};
     model::OrdinaryFormDocument document(std::move(form));
     model::ControlNode rgb{model::ObjectId{2}, "RGB", model::ButtonPayload{}};
     model::ColorValue absolute;
@@ -6054,6 +6055,12 @@ void test_button_colors_round_trip_and_validation() {
     absolute.red = 17;
     absolute.green = 83;
     absolute.blue = 201;
+    const model::ColorValue style{model::ColorKind::style_reference, 0, 0, 0, 255,
+        model::QualifiedName{"StyleColors.FieldTextColor"}};
+    const auto field_back = model::PropertyId::from_name("FieldBackColor");
+    const auto field_text = model::PropertyId::from_name("FieldTextColor");
+    rgb.properties().set_explicit(field_back, absolute);
+    rgb.properties().set_explicit(field_text, style);
     rgb.properties().set_explicit(model::PropertyId::from_name("BorderColor"), absolute);
     rgb.properties().set_explicit(model::PropertyId::from_name("ButtonBackColor"), absolute);
     rgb.properties().set_explicit(model::PropertyId::from_name("ButtonTextColor"),
@@ -6095,6 +6102,10 @@ void test_button_colors_round_trip_and_validation() {
     copied_scale_font.scale_override = true;
     copied_scale_button.properties().set_explicit(model::PropertyId::from_name("Font"), copied_scale_font);
     document.add_control(std::move(copied_scale_button));
+    model::ControlNode group{model::ObjectId{10}, "Group", model::UsualGroupPayload{}};
+    group.properties().set_explicit(field_back, style);
+    group.properties().set_explicit(field_text, absolute);
+    document.add_control(std::move(group));
 
     const auto encoded = form_stream::encode_document(document);
     expect(encoded.ok(), "Button absolute, automatic, and style colors must encode");
@@ -6106,6 +6117,12 @@ void test_button_colors_round_trip_and_validation() {
                rgb_base.items[9].items[1].atom == "0" &&
                rgb_base.items[9].items[2].items[0].atom == "13194001",
         "Button style colors must use their named platform identifiers independently");
+    const auto& group_base = records[5].items[2].items[1].items[0];
+    expect(list_stream::dump_compact(rgb_base.items[7]) == "{4,0,{13194001},0}" &&
+        list_stream::dump_compact(rgb_base.items[8]) == "{4,3,{-11},3}" &&
+        list_stream::dump_compact(group_base.items[7]) == "{4,3,{-11},3}" &&
+        list_stream::dump_compact(group_base.items[8]) == "{4,0,{13194001},0}",
+        "Button and UsualGroup must use both shared color slots independently");
     expect(list_stream::dump_compact(records[1].items[2].items[1].items[9]) == "{0,13,8}",
         "Button.Shortcut must occupy info properties[9] independently of base[9] color");
     expect(list_stream::dump_compact(rgb_base.items[4]) ==
@@ -6123,7 +6140,15 @@ void test_button_colors_round_trip_and_validation() {
         "Button Font scale override marker must remain independent from the scale");
 
     const auto decoded = form_stream::decode_document(encoded.value(), "ButtonColors");
-    expect(decoded.ok(), "Button color values must decode");
+    expect(decoded && decoded.value().reconstruction_complete(), "Button and UsualGroup color values must decode");
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml && xml.value().find("<FieldBackColor ") != std::string::npos &&
+        xml.value().find("<FieldTextColor ") != std::string::npos, "common colors must be named in editable XML");
+    const auto source_document = source::parse_form_xml(xml.value());
+    expect(source_document.ok(), source_document ? "" : source_document.diagnostics().front().message);
+    const auto from_xml = form_stream::encode_document(source_document.value());
+    expect(from_xml && list_stream::dump_compact(from_xml.value()) == list_stream::dump_compact(encoded.value()),
+        "named field colors must round-trip without any baseline BIN");
     const auto* decoded_rgb = decoded.value().find_control(model::ObjectId{2});
     const auto* decoded_auto = decoded.value().find_control(model::ObjectId{4});
     const auto* decoded_named = decoded.value().find_control(model::ObjectId{6});
