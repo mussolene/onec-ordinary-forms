@@ -44,10 +44,10 @@ constexpr std::uintmax_t max_input_bytes = 64U * 1024U * 1024U;
 
 void print_usage(std::ostream& output) {
     output
-        << "Usage: oof dump <Form.bin> <Form.xml> [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
-        << "       oof build <Form.xml> <Form.bin> [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>] (requires <XML-stem>/Module.bsl)\n"
-        << "       oof dump <platform-tree> <new-source-tree> [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
-        << "       oof build <source-tree> <new-platform-tree> [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
+        << "Usage: oof dump <Form.bin> <Form.xml> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
+        << "       oof build <Form.xml> <Form.bin> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>] (requires <XML-stem>/Module.bsl)\n"
+        << "       oof dump <platform-tree> <new-source-tree> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
+        << "       oof build <source-tree> <new-platform-tree> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
         << "       oof --coverage [--json]\n"
         << "       oof --version\n";
 }
@@ -58,13 +58,16 @@ bool requests_json(int argc, char** argv) {
     });
 }
 
-std::vector<std::string_view> positional_arguments(int argc, char** argv) {
+std::vector<std::string_view> positional_arguments(int argc, char** argv, bool& draft) {
     std::vector<std::string_view> result;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument = argv[index];
         if (argument == "--metadata" || argument == "--type-schema") {
             if (++index >= argc || std::string_view(argv[index]).starts_with("--"))
                 throw std::invalid_argument(std::string(argument) + " requires an input path");
+        } else if (argument == "--draft") {
+            if (draft) throw std::invalid_argument("Specify --draft at most once");
+            draft = true;
         } else if (argument != "--json") {
             result.push_back(argument);
         }
@@ -126,18 +129,7 @@ void print_json_string(std::ostream& output, std::string_view value) {
     output << '"';
 }
 
-void print_diagnostics(const oof::Diagnostics& diagnostics, bool json) {
-    if (!json) {
-        for (const auto& item : diagnostics) {
-            std::cerr << item.code << ": " << item.message;
-            if (!item.path.empty()) {
-                std::cerr << " [" << item.path << ']';
-            }
-            std::cerr << '\n';
-        }
-        return;
-    }
-    std::cout << "{\"ok\":false,\"diagnostics\":[";
+void print_json_diagnostics(const oof::Diagnostics& diagnostics) {
     for (std::size_t index = 0; index < diagnostics.size(); ++index) {
         if (index != 0) {
             std::cout << ',';
@@ -161,56 +153,51 @@ void print_diagnostics(const oof::Diagnostics& diagnostics, bool json) {
         print_json_string(std::cout, item.message);
         std::cout << '}';
     }
+}
+
+void print_diagnostics(const oof::Diagnostics& diagnostics, bool json) {
+    if (!json) {
+        for (const auto& item : diagnostics) {
+            std::cerr << item.code << ": " << item.message;
+            if (!item.path.empty()) {
+                std::cerr << " [" << item.path << ']';
+            }
+            std::cerr << '\n';
+        }
+        return;
+    }
+    std::cout << "{\"ok\":false,\"diagnostics\":[";
+    print_json_diagnostics(diagnostics);
     std::cout << "]}\n";
 }
 
-void print_success(
+void print_conversion_result(
     std::string_view command,
     const std::filesystem::path& output,
     const oof::Diagnostics& diagnostics,
     bool json,
-    std::optional<std::size_t> converted_forms = std::nullopt) {
+    std::optional<std::size_t> converted_forms = std::nullopt, std::size_t failed_forms = 0) {
     if (!json) {
         if (converted_forms) {
-            std::cout << "Converted ordinary forms: " << *converted_forms << " [" << output.string() << "]\n";
+            std::cout << "Converted ordinary forms: " << *converted_forms;
+            if (failed_forms) std::cout << ", failed: " << failed_forms;
+            std::cout << " [" << output.string() << "]\n";
         }
         for (const auto& item : diagnostics) {
-            if (item.severity != oof::DiagnosticSeverity::warning &&
-                item.severity != oof::DiagnosticSeverity::info) continue;
             std::cerr << oof::to_string(item.severity) << ' ' << item.code << ": " << item.message;
             if (!item.path.empty()) std::cerr << " [" << item.path << ']';
             std::cerr << '\n';
         }
         return;
     }
-    std::cout << "{\"ok\":true,\"command\":";
+    std::cout << "{\"ok\":" << (failed_forms ? "false" : "true") << ",\"command\":";
     print_json_string(std::cout, command);
     std::cout << ",\"output\":";
     print_json_string(std::cout, output.string());
     if (converted_forms) std::cout << ",\"convertedForms\":" << *converted_forms;
+    if (failed_forms) std::cout << ",\"failedForms\":" << failed_forms;
     std::cout << ",\"diagnostics\":[";
-    bool first = true;
-    for (const auto& item : diagnostics) {
-        if (!first) std::cout << ',';
-        first = false;
-        std::cout << "{\"code\":";
-        print_json_string(std::cout, item.code);
-        std::cout << ",\"severity\":";
-        print_json_string(std::cout, oof::to_string(item.severity));
-        std::cout << ",\"objectId\":";
-        print_json_string(std::cout, item.object_id);
-        std::cout << ",\"path\":";
-        print_json_string(std::cout, item.path);
-        std::cout << ",\"property\":";
-        print_json_string(std::cout, item.property);
-        std::cout << ",\"expected\":";
-        print_json_string(std::cout, item.expected);
-        std::cout << ",\"actual\":";
-        print_json_string(std::cout, item.actual);
-        std::cout << ",\"message\":";
-        print_json_string(std::cout, item.message);
-        std::cout << '}';
-    }
+    print_json_diagnostics(diagnostics);
     std::cout << "]}\n";
 }
 
@@ -643,12 +630,13 @@ oof::Result<void> dump_form(
     const std::filesystem::path& input,
     const std::filesystem::path& output,
     std::shared_ptr<const oof::MetadataContext> metadata_context,
-    const TypeSchemaInput* types) {
+    const TypeSchemaInput* types,
+    bool draft) {
     const auto loaded = oof::load_form_bin(read_bytes(input), "Form", std::move(metadata_context));
     if (!loaded) {
         return oof::Result<void>::failure(loaded.diagnostics());
     }
-    if (!loaded.value().reconstruction_complete()) {
+    if (!draft && !loaded.value().reconstruction_complete()) {
         auto diagnostics = loaded.diagnostics();
         diagnostics.push_back({"OOF1140", oof::DiagnosticSeverity::error, {}, "$", "reconstructionComplete",
             "true", "false", "Cannot export an incomplete form as an editable source package. No output files were written."});
@@ -681,12 +669,49 @@ oof::Result<void> dump_form(
     return oof::Result<void>::success(std::move(diagnostics));
 }
 
+oof::Result<std::vector<std::uint8_t>> build_available_model(oof::model::OrdinaryFormDocument& document) {
+    using Binary = oof::Result<std::vector<std::uint8_t>>;
+    const auto before = oof::source::serialize_form_xml(document);
+    if (!before) return Binary::failure(before.diagnostics());
+
+    // A draft writes a new form from the supplied named projection. The source
+    // XML and its incomplete marker remain the input of record.
+    document.set_reconstruction_complete(true);
+    auto encoded = oof::save_form_bin(document);
+    document.set_reconstruction_complete(false);
+    if (!encoded) return encoded;
+
+    auto reopened = oof::load_form_bin(encoded.value(), document.form().name, document.metadata_context());
+    if (!reopened) return Binary::failure(reopened.diagnostics());
+    reopened.value().set_reconstruction_complete(false);
+    const auto after = oof::source::serialize_form_xml(reopened.value());
+    if (!after) return Binary::failure(after.diagnostics());
+    if (before.value() != after.value())
+        return Binary::failure(cli_failure("OOF1140", "$", "unchanged named model", "changed named model",
+            "Draft readback changed the available named model. No binary was written."));
+
+    const auto& resources = reopened.value();
+    const bool assets_match = document.assets().size() == resources.assets().size() &&
+        std::ranges::all_of(document.assets(), [&](const auto& asset) {
+            const auto* rebuilt = resources.find_asset(asset.id);
+            return rebuilt && rebuilt->relative_path == asset.relative_path && rebuilt->bytes == asset.bytes &&
+                rebuilt->format == asset.format && rebuilt->transparent == asset.transparent &&
+                rebuilt->transparent_x == asset.transparent_x && rebuilt->transparent_y == asset.transparent_y &&
+                rebuilt->uuid == asset.uuid;
+        });
+    if (!assets_match)
+        return Binary::failure(cli_failure("OOF1140", "$/Assets", "unchanged assets", "changed assets",
+            "Draft readback changed available picture assets. No binary was written."));
+    return encoded;
+}
+
 oof::Result<std::vector<fs::path>> build_form(
     const std::filesystem::path& input,
     const std::filesystem::path& output,
     std::string_view xml,
     std::shared_ptr<const oof::MetadataContext> metadata_context,
-    const TypeSchemaInput* types) {
+    const TypeSchemaInput* types,
+    bool draft) {
     using BuildResult = oof::Result<std::vector<fs::path>>;
     reject_input_output_overlap(input, output);
     auto parsed = oof::source::parse_form_xml(xml, std::move(metadata_context),
@@ -714,8 +739,14 @@ oof::Result<std::vector<fs::path>> build_form(
     reject_input_output_overlap(checked_module_path, output);
     parsed.value().set_module(oof::model::FormModule{read_text(checked_module_path)});
     sidecars.push_back(checked_module_path);
-    const auto encoded = oof::save_form_bin(parsed.value());
+    const bool incomplete_draft = draft && !parsed.value().reconstruction_complete();
+    const auto encoded = incomplete_draft ? build_available_model(parsed.value()) : oof::save_form_bin(parsed.value());
     if (!encoded) {
+        if (incomplete_draft) {
+            auto diagnostics = encoded.diagnostics();
+            diagnostics.insert(diagnostics.end(), parsed.diagnostics().begin(), parsed.diagnostics().end());
+            return BuildResult::failure(std::move(diagnostics));
+        }
         return BuildResult::failure(encoded.diagnostics());
     }
     write_file_set({PendingWrite{output, &encoded.value()}});
@@ -793,7 +824,7 @@ void append_form_diagnostics(oof::Diagnostics& diagnostics, const oof::Diagnosti
 
 int convert_tree(std::string_view command, const fs::path& input, const fs::path& output,
                  bool json, const std::shared_ptr<const oof::MetadataContext>& metadata,
-                 const TypeSchemaInput* types) {
+                 const TypeSchemaInput* types, bool draft) {
     const auto input_entry = input.has_filename() ? input : input.parent_path();
     if (fs::is_symlink(fs::symlink_status(input_entry))) {
         throw std::runtime_error("input tree cannot be a symbolic link");
@@ -841,14 +872,16 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
         }
     }
     std::set<fs::path> consumed;
+    std::set<fs::path> failed_forms;
     oof::Diagnostics diagnostics;
     const bool exporting = command == "dump";
-    bool conversion_failed = false;
     std::size_t converted = 0;
     for (const auto& relative : files) {
         const auto name = relative.filename();
         if (!is_form_location(relative) || (name != "Form.bin" && name != "Form.xml") ||
             (exporting && name != "Form.bin")) continue;
+        const auto form_dir = relative.parent_path().parent_path();
+        if (draft && failed_forms.contains(form_dir)) continue;
         const auto source = root / relative;
         const auto converted_path = relative.parent_path() / (exporting ? "Form.xml" : "Form.bin");
         const auto destination = stage.path / converted_path;
@@ -867,17 +900,17 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
                                          converted_path.generic_string());
             }
             if (exporting) {
-                const auto result = dump_form(source, destination, metadata, types);
+                const auto result = dump_form(source, destination, metadata, types, draft);
                 append_form_diagnostics(diagnostics, result.diagnostics(), relative);
                 if (!result) {
-                    conversion_failed = true;
+                    failed_forms.insert(form_dir);
                     continue;
                 }
             } else {
-                const auto result = build_form(source, destination, xml, metadata, types);
+                const auto result = build_form(source, destination, xml, metadata, types, draft);
                 append_form_diagnostics(diagnostics, result.diagnostics(), relative);
                 if (!result) {
-                    conversion_failed = true;
+                    failed_forms.insert(form_dir);
                     continue;
                 }
                 for (const auto& sidecar : result.value()) consumed.insert(sidecar.lexically_relative(root));
@@ -885,30 +918,39 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
         } catch (const std::exception& error) {
             const auto issues = cli_failure("OOF0004", relative.generic_string(), "convertible form", {}, error.what());
             diagnostics.insert(diagnostics.end(), issues.begin(), issues.end());
-            conversion_failed = true;
+            failed_forms.insert(form_dir);
             continue;
         }
         consumed.insert(relative);
         ++converted;
     }
-    if (conversion_failed) {
+    if (!failed_forms.empty() && (!draft || converted == 0)) {
         print_diagnostics(diagnostics, json);
         return 1;
     }
 
+    for (const auto& failed : failed_forms) {
+        // The failing form and its metadata are outside the diagnostic output.
+        fs::remove_all(stage.path / failed);
+        auto metadata_file = failed;
+        metadata_file += ".xml";
+        consumed.insert(std::move(metadata_file));
+    }
     for (const auto& relative : files) {
         if (consumed.contains(relative)) continue;
-        fs::copy_file(root / relative, stage.path / relative);
+        const auto destination = stage.path / relative;
+        if (!failed_forms.empty() && !fs::is_directory(destination.parent_path())) continue;
+        fs::copy_file(root / relative, destination);
     }
     // Drop directories emptied by replacing XML sidecars, while retaining empty input directories.
     for (auto directory = directories.rbegin(); directory != directories.rend(); ++directory) {
         const auto& [relative, originally_empty] = *directory;
         const auto path = stage.path / relative;
-        if (!originally_empty && fs::is_empty(path)) fs::remove(path);
+        if (!originally_empty && fs::is_directory(path) && fs::is_empty(path)) fs::remove(path);
     }
     stage.publish(target);
-    print_success(command, output, diagnostics, json, converted);
-    return 0;
+    print_conversion_result(command, output, diagnostics, json, converted, failed_forms.size());
+    return failed_forms.empty() ? 0 : 1;
 }
 
 }  // namespace
@@ -925,7 +967,8 @@ int main(int argc, char** argv) {
 
     const bool json = requests_json(argc, argv);
     try {
-        const auto arguments = positional_arguments(argc, argv);
+        bool draft = false;
+        const auto arguments = positional_arguments(argc, argv, draft);
         if (arguments.empty()) {
             print_usage(std::cerr);
             return 64;
@@ -943,7 +986,7 @@ int main(int argc, char** argv) {
             return 64;
         }
         if (command == "--coverage") {
-            if (arguments.size() != 1) {
+            if (arguments.size() != 1 || draft) {
                 print_diagnostics(
                     cli_failure("OOF0003", {}, "--coverage [--json]", "extra operands", "Wrong command arity"),
                     json);
@@ -958,11 +1001,11 @@ int main(int argc, char** argv) {
             const auto types = load_type_schema(argc, argv, output);
             const auto* schema = types ? &*types : nullptr;
             auto metadata = load_metadata_context(argc, argv, output);
-            if (fs::is_directory(input)) return convert_tree(command, input, output, json, metadata, schema);
+            if (fs::is_directory(input)) return convert_tree(command, input, output, json, metadata, schema, draft);
             const auto result = command == "dump"
-                ? dump_form(input, output, std::move(metadata), schema)
+                ? dump_form(input, output, std::move(metadata), schema, draft)
                 : [&] {
-                    const auto built = build_form(input, output, read_text(input), std::move(metadata), schema);
+                    const auto built = build_form(input, output, read_text(input), std::move(metadata), schema, draft);
                     return built ? oof::Result<void>::success(built.diagnostics())
                                  : oof::Result<void>::failure(built.diagnostics());
                 }();
@@ -970,7 +1013,7 @@ int main(int argc, char** argv) {
                 print_diagnostics(result.diagnostics(), json);
                 return 1;
             }
-            print_success(command, output, result.diagnostics(), json);
+            print_conversion_result(command, output, result.diagnostics(), json);
             return 0;
         }
         print_diagnostics(
