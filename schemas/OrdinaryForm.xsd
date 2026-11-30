@@ -2543,6 +2543,7 @@
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
@@ -3118,6 +3119,7 @@
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HorizontalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="VerticalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="InputFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

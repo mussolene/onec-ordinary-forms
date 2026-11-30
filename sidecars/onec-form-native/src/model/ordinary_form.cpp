@@ -339,7 +339,9 @@ bool property_value_matches(
             } else if constexpr (std::is_same_v<Value, CompositeIdValue>) {
                 return expected == metamodel::ValueCodec::composite_id;
             } else if constexpr (std::is_same_v<Value, TypeDomainPatternValue>) {
-                return expected == metamodel::ValueCodec::type_domain && type_domain_numeric_precision_normalized(typed_value);
+                return expected == metamodel::ValueCodec::type_domain &&
+                    (descriptor.api_name != "ValueListItemType" || !typed_value.entries.empty()) &&
+                    type_domain_numeric_precision_normalized(typed_value);
             } else if constexpr (std::is_same_v<Value, EnumerationValue>) {
                 if (expected != metamodel::ValueCodec::enumeration) return false;
                 if (!descriptor.enumeration_type.empty()) {
@@ -1872,8 +1874,18 @@ std::optional<TypeDomainPatternValue> effective_input_type(
     return type ? std::optional{*type} : std::nullopt;
 }
 
-bool input_limit_applicable(const OrdinaryFormDocument& document, const ControlNode& control,
+bool list_item_type_applicable(const TypeDomainPatternValue& type, const PropertySet& properties) {
+    const auto* list_mode = properties.find(PropertyId::from_name("ListChoiceMode"));
+    return (!list_mode || list_mode->value != PropertyValue{true}) &&
+        std::ranges::find(type.entries, TypeDomainTerm::value_list, &TypeDomainEntry::term) != type.entries.end();
+}
+
+bool input_typed_property_applicable(const OrdinaryFormDocument& document, const ControlNode& control,
     const metamodel::PropertyDescriptor& descriptor) {
+    if (control.kind() == ControlKind::input_field && descriptor.api_name == "ValueListItemType") {
+        const auto type = effective_input_type(document, control);
+        return type && list_item_type_applicable(*type, control.properties());
+    }
     if (control.kind() != ControlKind::input_field ||
         (descriptor.api_name != "MinValue" && descriptor.api_name != "MaxValue")) return true;
     const auto type = effective_input_type(document, control);
@@ -2360,7 +2372,7 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
             return {PropertyReadStatus::unsupported_surface, std::nullopt};
         if (descriptor->api_name == "Name")
             return {PropertyReadStatus::computed_value, PropertyValue{control.name}};
-        if (!input_limit_applicable(*this, control, *descriptor))
+        if (!input_typed_property_applicable(*this, control, *descriptor))
             return {PropertyReadStatus::unsupported_surface, std::nullopt};
         if (is_string_input_property(*descriptor) ||
             (control.kind() == ControlKind::input_field && descriptor->api_name == "TypeRestriction")) {
@@ -3023,7 +3035,7 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         descriptor->persistence == metamodel::PersistenceClass::version_specific) {
         return PropertyMutationStatus::unsupported_surface;
     }
-    if (property_control && !input_limit_applicable(*this, *property_control, *descriptor))
+    if (property_control && !input_typed_property_applicable(*this, *property_control, *descriptor))
         return PropertyMutationStatus::unsupported_surface;
     if (is_positive_int32_property(*descriptor)) {
         std::optional<std::int32_t> normalized;
@@ -3439,7 +3451,7 @@ PropertyMutationStatus OrdinaryFormDocument::reset_prop_val(ObjectKey owner, Pro
         return PropertyMutationStatus::unsupported_surface;
     }
 
-    if (property_control && !input_limit_applicable(*this, *property_control, *descriptor))
+    if (property_control && !input_typed_property_applicable(*this, *property_control, *descriptor))
         return PropertyMutationStatus::unsupported_surface;
 
     if (position_control != nullptr) {
@@ -4478,6 +4490,13 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
         const auto& descriptor = metamodel::descriptor_for(control.kind());
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
+            const auto item_type = PropertyId::from_name("ValueListItemType");
+            if (control.properties().contains(item_type)) {
+                const auto type = effective_input_type(*this, control);
+                if (!type || !list_item_type_applicable(*type, control.properties()))
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "ValueListItemType requires a ValueList editor");
+            }
             if (!input->extensions.empty()) {
                 if (std::ranges::any_of(input->extensions, [](const auto& value) {
                     const auto extension = std::ranges::find(metamodel::input_field_extensions, value.kind,
@@ -5201,6 +5220,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         (mode && mode->value == PropertyValue{true}) || *column.control->default_string_length == 0U)
                         invalid_table("DefaultStringLength requires a compatible text editor and a positive length");
                 }
+                if (column.control->properties.contains(PropertyId::from_name("ValueListItemType")) &&
+                    (!column.control->value_type ||
+                     !list_item_type_applicable(*column.control->value_type, column.control->properties)))
+                    invalid_table("ValueListItemType requires a ValueList editor");
                 column.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
                     if (column.control->kind == ControlKind::input_field &&
                         has_input_field_extension(column.control->extensions, InputFieldExtensionKind::catalog)) {

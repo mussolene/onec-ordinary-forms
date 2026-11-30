@@ -2233,7 +2233,8 @@ void test_table_input_field_value_type_round_trip() {
         if (index == 0) column.control->properties.set_explicit(model::PropertyId::from_name("BorderColor"),
             model::ColorValue{model::ColorKind::style_reference, 0, 0, 0, 255,
                 model::QualifiedName{"StyleColors.BorderColor"}});
-        if (index == 0) column.control->properties.set_explicit(model::PropertyId::from_name("Font"), editor_font);
+        if (index == 0 || index == 4)
+            column.control->properties.set_explicit(model::PropertyId::from_name("Font"), editor_font);
         if (index == 0) {
             auto& properties = column.control->properties;
             properties.set_explicit(model::PropertyId::from_name("Format"), std::string("ЧДЦ=2"));
@@ -2486,8 +2487,19 @@ void test_table_input_field_value_type_round_trip() {
     malformed_value_list_editor.items[3].items[1].items[1].items[1] =
         list_stream::parse(value_codec::encode_type_domain(nonempty_restriction));
     replace_table_column_editor_info(restricted_value_list, 4, malformed_value_list_editor);
-    expect(!form_stream::decode_document(restricted_value_list, "RestrictedValueListPair").ok(),
-        "ValueList paired record must reject an unproven nonempty TypeDomain restriction");
+    const auto restricted = form_stream::decode_document(restricted_value_list, "RestrictedValueListPair");
+    expect(restricted.ok() && restricted.value().reconstruction_complete(),
+        "ValueList column editor must read a nonempty item type");
+    const auto named_restriction = source::serialize_form_xml(restricted.value());
+    expect(named_restriction.ok() && named_restriction.value().find("<ValueListItemType>") != std::string::npos,
+        "ValueList column editor item type must have its own XML property");
+    const auto parsed_restriction = source::parse_form_xml(named_restriction.value());
+    expect(parsed_restriction.ok(), "ValueList column item type XML must parse");
+    auto rebuilt_restriction = form_stream::encode_document(parsed_restriction.value());
+    expect(rebuilt_restriction.ok() && list_stream::dump_compact(
+        table_column_editor_info(rebuilt_restriction.value(), 4).items[3]) ==
+        list_stream::dump_compact(malformed_value_list_editor.items[3]),
+        "ValueList column item type must rebuild the typed context from XML");
 
     auto mismatch = encoded.value();
     auto* table_record = find_record_with_guid(mismatch,
@@ -29505,6 +29517,8 @@ void test_input_field_value_list_contexts() {
         R"XML(<Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>)XML";
     constexpr std::string_view string = R"XML(<Entry term="string" length="25"/>)XML";
     constexpr std::string_view list = R"XML(<Entry term="valueList"/>)XML";
+    constexpr std::string_view item_type =
+        R"XML(<ValueListItemType><Entry term="numeric" length="12" precision="2"/><Entry term="boolean"/></ValueListItemType>)XML";
     for (const auto& [entries, extension, count] : std::array{
         std::tuple{std::string(list), "", 1U},
         std::tuple{std::string(list) + std::string(string), "", 2U},
@@ -29512,7 +29526,8 @@ void test_input_field_value_list_contexts() {
         std::tuple{std::string(string) + std::string(list) + std::string(reference), "<CatalogInputFieldExtension/>", 3U},
     }) {
         const auto xml = std::string(R"XML(<Form id="1" name="Choices" ordinaryFormVersion="2.1"><ChildItems><InputField id="2" name="Choices">)XML") +
-            extension + "<ValueType>" + entries + "</ValueType><Position/></InputField></ChildItems></Form>";
+            extension + "<ValueType>" + entries + "</ValueType><Position/>" + std::string(item_type) +
+            "</InputField></ChildItems></Form>";
         const auto parsed = source::parse_form_xml(xml);
         expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
         const auto encoded = form_stream::encode_document(parsed.value());
@@ -29529,14 +29544,19 @@ void test_input_field_value_list_contexts() {
         expect(decoded.ok() && decoded.value().reconstruction_complete(),
             decoded ? "reordered editor contexts must decode completely" : decoded.diagnostics().front().message);
         const auto named = source::serialize_form_xml(decoded.value());
-        expect(named.ok() && named.value().find("<Entry term=\"valueList\"/>") != std::string::npos,
-            "editor type must remain named in public XML");
+        expect(named.ok() && named.value().find("<Entry term=\"valueList\"/>") != std::string::npos &&
+            named.value().find("<ValueListItemType>") != std::string::npos,
+            "editor ValueType and list item type must remain distinct in public XML");
         const auto reparsed = source::parse_form_xml(named.value());
         expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
         const auto rebuilt = form_stream::encode_document(reparsed.value());
         expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
             "editor contexts must rebuild in canonical order after named XML round trip");
     }
+    const auto wrong_type = std::string(R"XML(<Form id="1" name="Invalid" ordinaryFormVersion="2.1"><ChildItems>
+        <InputField id="2" name="Input"><ValueType><Entry term="string"/></ValueType><Position/>)XML") +
+        std::string(item_type) + "</InputField></ChildItems></Form>";
+    expect(!source::parse_form_xml(wrong_type), "item type requires a ValueList editor");
 }
 
 void test_document_form_extension_named_round_trip_and_guards() {

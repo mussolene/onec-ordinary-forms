@@ -1934,6 +1934,22 @@ void apply_proven_storage_overrides(
         property.designer_only = true;
         input_field.push_back(property);
     }
+    input_field.push_back(PropertyDescriptor{
+        .id = PropertyId::from_name("ValueListItemType"),
+        .control_kind = ControlKind::input_field,
+        .order = scroll_bar_order,
+        .xml_name = "ValueListItemType",
+        .api_name = "ValueListItemType",
+        .russian_name = u8"Тип элементов списка значений",
+        .platform_type = u8"ОписаниеТипов",
+        .value_kind = ValueKind::object,
+        .value_codec = ValueCodec::type_domain,
+        .version_mask = VersionMask::platform_8_5,
+        .persistence = PersistenceClass::persisted_editable,
+        .storage_codec = StorageCodec::control_info,
+        .default_value = {DefaultKind::none, {}},
+        .designer_only = true,
+    });
 
     // Эти имена принадлежат расширениям полей формы и недоступны обычным контролам 8.5.1.1343.
     constexpr std::array unavailable_extension_properties{
@@ -2343,7 +2359,8 @@ std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties(std::opti
                 result[index].push_back(named);
                 if (std::ranges::find(all, name, &PropertyDescriptor::api_name) == all.end()) all.push_back(named);
             };
-            for (const auto name : table_column_editor_property_names(editor)) append(name);
+            for (const auto name : table_column_editor_property_names(editor))
+                if (name != "ValueListItemType") append(name);
             if (editor == ControlKind::input_field) append("ValueType");
             if (editor == ControlKind::check_box) {
                 for (const auto name : {"ThreeState", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"})
