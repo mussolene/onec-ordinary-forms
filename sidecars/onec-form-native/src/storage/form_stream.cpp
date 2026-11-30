@@ -14617,14 +14617,6 @@ DecodedControl decode_input_field(
     const bool plain_reference = model::input_field_reference_type_compatible(control_type, {}, false);
     const bool supported_type = default_system_enum || is_scalar_input_field_type_domain(control_type, true) ||
         ((!input_extensions.empty() || list_choice_mode) ? reference_type : plain_reference);
-    if (linked_attribute != nullptr && control_type != linked_attribute->required_type()) {
-        fail(
-            "OOF1122",
-            child_path(info_path, 1),
-            "supported scalar or concrete nominal InputField TypeDomainPattern matching linked Attribute",
-            describe(info.items[1]),
-            "InputField type must match its linked attribute");
-    }
     if ((!input_extensions.empty() && !reference_type) || (!default_system_enum && value_list_type != value_list_pair_present) || !supported_type)
         fail("OOF1122", child_path(info_path, 1), "supported InputField type for the active editor",
             describe(info.items[1]), "InputField editor cannot represent its ValueType");
@@ -14792,7 +14784,7 @@ DecodedControl decode_input_field(
         control.properties().set_explicit(model::PropertyId::from_name("ValueListItemType"), std::move(value_list_item_type));
     apply_catalog_input_field_settings(control.properties(), catalog_settings);
     decode_control_metadata(metadata, metadata_path, control);
-    if (linked_attribute == nullptr)
+    if (linked_attribute == nullptr || linked_attribute->type != control_type)
         control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), control_type);
     apply_common_control_base(control.properties(), common);
     if (links.type_link && type_link_index != 0)
@@ -16658,10 +16650,9 @@ LV encode_input_field(
     if (local_type_entry != nullptr && local_type == nullptr)
         fail("OOF1122", "$/InputField/ValueType", "TypeDomainPattern", "different value kind",
             "InputField ValueType must be a TypeDomainPattern");
-    if (attribute.has_value() && local_type != nullptr && *local_type != attribute->required_type())
-        fail("OOF1122", "$/InputField/ValueType", "ValueType matching linked Attribute", {},
-            "InputField ValueType differs from its linked Attribute type");
-    const auto* effective_type = attribute.has_value() ? &attribute->required_type() : local_type;
+    // Designer persists this editor type independently of the runtime binding.
+    const auto* effective_type = local_type ? local_type :
+        attribute && attribute->type ? &*attribute->type : nullptr;
     if (effective_type == nullptr)
         fail("OOF1122", "$/InputField/ValueType", "explicit local ValueType for an unbound InputField", "absent",
             "Unbound InputField requires an explicit ValueType");
@@ -18463,7 +18454,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                                 binding->type = model::TypeDomainPatternValue{{entry}};
                             }
                             if (resolved_type) {
-                                if (binding->type && *binding->type != *resolved_type)
+                                if (guid != input_descriptor.guid && binding->type && *binding->type != *resolved_type)
                                     fail("OOF1123", "$/2/3", "member type matching metadata context", "type mismatch",
                                         "Stored control type disagrees with the supplied metadata descriptor");
                                 binding->type = resolved_type;

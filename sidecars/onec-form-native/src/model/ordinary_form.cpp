@@ -4474,8 +4474,19 @@ ValidationReport OrdinaryFormDocument::validate() const {
         const auto& descriptor = metamodel::descriptor_for(control.kind());
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
             const auto item_type = PropertyId::from_name("ValueListItemType");
-            if (control.properties().contains(item_type)) {
-                const auto type = effective_input_type(*this, control);
+            const bool has_item_type = control.properties().contains(item_type);
+            const TypeDomainPatternValue* type = nullptr;
+            std::optional<TypeDomainPatternValue> bound_type;
+            if (has_item_type || !input->extensions.empty()) {
+                // Validate the controller against its persisted definition.
+                const auto* local = control.extension_properties.find(PropertyId::from_name("ValueType"));
+                if (local) type = std::get_if<TypeDomainPatternValue>(&local->value);
+                else if (control.data_path) {
+                    bound_type = resolve_data_path_type(*control.data_path);
+                    if (bound_type) type = &*bound_type;
+                }
+            }
+            if (has_item_type) {
                 if (!type || !list_item_type_applicable(*type, control.properties()))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "ValueListItemType requires a ValueList editor");
@@ -4492,7 +4503,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (list_mode && std::get_if<bool>(&list_mode->value) && std::get<bool>(list_mode->value))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField reference extension is inapplicable in active list-choice mode");
-                const auto type = effective_input_type(*this, control);
                 if (!type || !input_field_reference_type_compatible(*type, input->extensions))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField ValueType must be compatible with its reference extension");

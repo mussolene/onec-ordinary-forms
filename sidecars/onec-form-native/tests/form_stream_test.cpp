@@ -18064,9 +18064,25 @@ void test_button_label_input_field_round_trip() {
     mismatch_info.items[1] = list_stream::parse("{\"Pattern\",{\"S\",20,1}}");
     expect_failure(
         form_stream::decode_document(mismatch, "Main"),
-        "OOF1122",
-        "$/1/2/2/3/2/1",
-        "InputField type must match its linked Attribute");
+        "OOF1114",
+        "$/1/2/2/3/2",
+        "InputField length must match its stored type");
+    mismatch_info.items[2].items[0].items[14] = list_stream::ListValue::raw_atom("20");
+    const auto independent_type = form_stream::decode_document(mismatch, "Main");
+    expect(independent_type.ok() && independent_type.value().reconstruction_complete(),
+        "InputField must preserve a consistent editor type independent of its bound attribute");
+    const auto independent_editor = independent_type.value().get_prop_val(
+        {model::ObjectCategory::control, model::ObjectId{9}}, model::PropertyId::from_name("ValueType"));
+    expect(independent_editor.value == model::PropertyValue{string10},
+        "the live ValueType getter must use the bound attribute");
+    const auto independent_xml = source::serialize_form_xml(independent_type.value());
+    expect(independent_xml.ok() && independent_xml.value().find("length=\"20\"") != std::string::npos,
+        "the named XML must preserve the editor type");
+    const auto independent_source = source::parse_form_xml(independent_xml.value());
+    expect(independent_source.ok(), "the editor type and binding must parse together");
+    const auto independent_rebuilt = form_stream::encode_document(independent_source.value());
+    expect(independent_rebuilt.ok() && list_stream::dump_compact(independent_rebuilt.value()) ==
+        list_stream::dump_compact(mismatch), "both types must survive an autonomous rebuild");
 
     const auto mixed_type = form_stream::encode_document(make_input_document(10, true, false, true));
     expect(mixed_type.ok(), "compound scalar InputField attribute types must encode");
@@ -18250,8 +18266,8 @@ void test_input_field_date_type_domain_round_trip() {
     string_entry.string = {10, true};
     mismatched_attribute.items[1].items[2].items[2].items[1].items[2].items[1] =
         list_stream::parse(value_codec::encode_type_domain(model::TypeDomainPatternValue{{string_entry}}));
-    expect_failure(form_stream::decode_document(mismatched_attribute, "DateInput"), "OOF1122",
-        "$/1/2/2/1/2/1", "Date-only InputField TypeDomain must still match its linked Attribute");
+    expect_failure(form_stream::decode_document(mismatched_attribute, "DateInput"), "OOF1114",
+        "$/1/2/2/1/2", "the stored String editor type still requires its own matching length");
 }
 
 void test_shared_recursive_typed_values() {
@@ -20686,10 +20702,10 @@ void test_canonical_unbound_input_fields_round_trip() {
     const_cast<model::ControlNode*>(nested.find_control(model::ObjectId{20}))->data_path->members = {"Member"};
     expect_failure(form_stream::encode_document(nested), "OOF1123", "$/DataPath/Member",
         "InputField custom members require their declared UUID");
-    auto conflicting = document;
-    const_cast<model::ControlNode*>(conflicting.find_control(model::ObjectId{20}))->extension_properties.set_explicit(value_type, make_type(1));
-    expect_failure(form_stream::encode_document(conflicting), "OOF1122", "$/InputField/ValueType",
-        "a local type must not override a bound Attribute type");
+    auto independent = document;
+    const_cast<model::ControlNode*>(independent.find_control(model::ObjectId{20}))->extension_properties.set_explicit(value_type, make_type(1));
+    expect(form_stream::encode_document(independent).ok(),
+        "a bound field may persist an independent editor type");
     for (const auto& unsupported : {model::TypeDomainPatternValue{},
             model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::value_table}}}}) {
         expect(!form_stream::encode_document(make_standalone(unsupported)),
@@ -31131,6 +31147,36 @@ void test_metadata_member_binding_shared_round_trip() {
         standard_with_context.value().find_control(model::ObjectId{2})->data_path->members.front().name == "Code" &&
         standard_with_context.value().find_control(model::ObjectId{3})->data_path->members.front().name == "Description",
         "optional configured descriptors must not intercept standard Code or untyped Description bindings");
+    model::Form independent_form;
+    independent_form.id = model::ObjectId{1};
+    independent_form.name = "IndependentEditor";
+    independent_form.children.emplace_back(model::ControlRef{model::ObjectId{2}});
+    model::OrdinaryFormDocument independent_document(std::move(independent_form), legacy_context);
+    independent_document.add_attribute(model::Attribute{model::ObjectId{0}, "Root", object_type});
+    model::ControlNode independent_field{model::ObjectId{2}, "Text", model::InputFieldPayload{}};
+    independent_field.data_path = model::DataPath{model::AttributeRef{model::ObjectId{0}}, {{"Text", text_key, string_type}}};
+    auto editor_type = string_type;
+    editor_type.entries.front().string.length = 24;
+    independent_field.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), editor_type);
+    independent_document.add_control(std::move(independent_field));
+    const auto independent_bytes = oof::save_form_bin(independent_document);
+    expect(independent_bytes.ok(), "the stored editor type must not constrain the metadata member");
+    const auto read_editor = oof::load_form_bin(independent_bytes.value(), "IndependentEditor", legacy_context);
+    expect(read_editor.ok() && read_editor.value().reconstruction_complete(),
+        "metadata validation must accept an independent stored editor type");
+    const auto* retained_field = read_editor.value().find_control(model::ObjectId{2});
+    expect(retained_field && retained_field->data_path && retained_field->data_path->members.front().type == string_type,
+        "readback must preserve the resolved field type");
+    const auto* retained_type = retained_field->extension_properties.find(model::PropertyId::from_name("ValueType"));
+    expect(retained_type && retained_type->value == model::PropertyValue{editor_type},
+        "readback must preserve the resolved field type and the independently stored editor type");
+    const auto independent_xml = source::serialize_form_xml(read_editor.value());
+    expect(independent_xml.ok(), "both types must be represented in XML");
+    const auto parsed_editor = source::parse_form_xml(independent_xml.value());
+    expect(parsed_editor.ok(), "the editor type and field type must parse together");
+    const auto rebuilt_editor = oof::save_form_bin(parsed_editor.value());
+    expect(rebuilt_editor.ok() && rebuilt_editor.value() == independent_bytes.value(),
+        "the two types must rebuild without a configuration index");
     model::Form context_form;
     context_form.id = model::ObjectId{1};
     context_form.name = "NoResolverFallback";
