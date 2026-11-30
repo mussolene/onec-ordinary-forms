@@ -3772,14 +3772,16 @@ private:
             }
             for (xmlAttrPtr attr = column_node->properties; attr != nullptr; attr = attr->next) {
                 const std::string_view attr_name(reinterpret_cast<const char*>(attr->name));
-                if (attr_name != "name") {
+                if (attr_name != "name" && attr_name != "id") {
                     fail("OOF2003", column_node, std::string(owner), std::string(attr_name),
-                        "name attribute", std::string(attr_name), "Unsupported Table Column attribute");
+                        "name or id attribute", std::string(attr_name), "Unsupported Table Column attribute");
                 }
             }
             model::TableColumn column;
             column.control.reset();
             column.name = required_attribute(column_node, "name", owner);
+            if (const auto id = optional_attribute(column_node, "id"))
+                column.local_id = parse_integer<std::uint32_t>(*id, column_node, "id", owner);
             if (column.name.empty() || !names.insert(column.name).second) {
                 fail("OOF2003", column_node, std::string(owner), "name",
                     "non-empty unique Column name", column.name, "Table Column name is empty or duplicated");
@@ -6756,7 +6758,9 @@ private:
                     }
                 });
             }
-            writer_.open("Column", {{"name", column.name}});
+            XmlAttributes attributes{{"name", column.name}};
+            if (column.local_id) attributes.emplace_back("id", std::to_string(*column.local_id));
+            writer_.open("Column", attributes);
             const bool standard_picture = column.source &&
                 std::holds_alternative<model::TableStandardPictureColumn>(*column.source);
             if (column.source) {

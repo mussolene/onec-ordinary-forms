@@ -2614,6 +2614,7 @@
       <xs:element name="Control" type="TableColumnControlType" minOccurs="0"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="id" type="xs:unsignedInt"/>
   </xs:complexType>
   <xs:complexType name="TableColumnsType">
     <xs:sequence>

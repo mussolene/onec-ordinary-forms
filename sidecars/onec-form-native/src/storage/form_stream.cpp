@@ -5894,10 +5894,11 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
             properties.items[table_column_property_slot(property.legacy_projection->storage_slot, has_editor)] =
                 raw(std::to_string(std::min(member->storage_value, property.legacy_projection->maximum_value)));
     }
-    if (tree_source) {
+    if (tree_source || column.source) {
         properties.items[5] = raw(std::to_string(ordinal));
         properties.items[6] = raw("-1");
     }
+    if (column.local_id) properties.items[5] = raw(std::to_string(*column.local_id));
     if (column.layout_width) {
         std::string width;
         try { width = value_codec::canonical_decimal(column.layout_width->canonical); }
@@ -5943,8 +5944,6 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
             column.control->kind, std::string(path) + "/Control");
     }
     if (column.source) {
-        properties.items[5] = raw(std::to_string(ordinal));
-        properties.items[6] = raw("-1");
         const auto& source = std::visit([](const model::TableMetadataColumnField& bindings)
             -> const model::TableMetadataColumnField& { return bindings; }, *column.source);
         auto field = encode_table_column_field(source.field, std::string(path) + "/Source/MetadataField", source_extension);
@@ -14872,6 +14871,7 @@ model::TableColumn decode_table_column(
         same_list_value(info.items[3], list({raw("0")})) &&
         std::ranges::find(source_fields, 0, &model::metamodel::TableSourceFieldDescriptor::storage_identity) ==
             source_fields.end();
+    bool source_resolves_check_data = false;
     if (metadata_column) {
         const bool picture = bool_atom(body.items[2], child_path(body_path, 2));
         const auto field_path = child_path(info_path, 2);
@@ -14881,13 +14881,16 @@ model::TableColumn decode_table_column(
             auto check_data = decode_table_column_field(info.items[3], child_path(info_path, 3), source_extension);
             if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
         }
+        source_resolves_check_data = tabular_column && source.check_data && source.check_data->uuid;
         if (picture) column.source = model::TableStandardPictureColumn{std::move(source)};
         else column.source = std::move(source);
-        (void)integer_atom<std::uint32_t>(properties.items[5], child_path(properties_path, 5));
     } else {
         column.data_path = string_atom(body.items[2], child_path(body_path, 2));
         column.check_data = string_atom(body.items[3], child_path(body_path, 3));
+        source_resolves_check_data = !column.check_data.empty();
     }
+    const auto local_id = integer_atom<std::uint32_t>(properties.items[5], child_path(properties_path, 5));
+    if (metadata_column || tree_source || local_id != 0) column.local_id = local_id;
     // Владелец пересоздает индекс колонки при загрузке формы; DataPath хранится отдельно.
     (void)integer_atom<std::int32_t>(properties.items[6], child_path(properties_path, 6));
     const auto read_column_text = [&](std::size_t slot, std::string_view name) {
@@ -15169,15 +15172,11 @@ model::TableColumn decode_table_column(
         normalized.items[1].items[1].items[1].items[physical_slot] = canonical.items[1].items[1].items[1].items[physical_slot];
     }
     normalized.items[1].items[1].items[1].items[6] = canonical.items[1].items[1].items[1].items[6];
-    if (metadata_column)
-        normalized.items[1].items[1].items[1].items[5] = canonical.items[1].items[1].items[1].items[5];
-    if (metadata_column && same_list_value(properties.items[7], raw("-1"))) {
-        // A detached source may leave its named CheckData without a resolved field index.
-        normalized.items[1].items[1].items[1].items[7] = canonical.items[1].items[1].items[1].items[7];
-    }
-    if (!metadata_column && !column.check_data.empty() &&
-        integer_atom<std::int32_t>(properties.items[7], child_path(properties_path, 7)) >= -1) {
-        // The collection resolves CheckData by name when its source is attached.
+    normalized_properties[5] = canonical_properties[5];
+    if ((metadata_column && same_list_value(properties.items[7], raw("-1"))) ||
+        (source_resolves_check_data &&
+         integer_atom<std::int32_t>(properties.items[7], child_path(properties_path, 7)) >= -1)) {
+        // При подключении источника индекс вычисляется заново по имени или UUID поля.
         normalized_properties[7] = canonical_properties[7];
     }
     if (legacy_empty_check_data)
@@ -18536,6 +18535,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (mode == FormReadMode::draft) {
                         if (issue.path == "$") issue.path = slot->path;
                         if (issue.object_id.empty()) issue.object_id = slot->record->items[1].atom;
+                        if (issue.property.empty()) {
+                            const auto* descriptor = model::metamodel::find_by_guid(slot->record->items[0].atom);
+                            if (descriptor) issue.property = descriptor->public_name;
+                        }
                         issue.message = "Control omitted from draft: " + issue.message;
                     }
                     report_child_error(std::move(issue));

@@ -1905,6 +1905,7 @@ void test_table_column_name_and_data_path_runtime_slots() {
     column_properties.items[30] = list_stream::ListValue::string_atom("Code");
     column_body.items[2] = list_stream::ListValue::string_atom("Choice");
     column_body.items[3] = list_stream::ListValue::string_atom("Flag");
+    column_properties.items[5] = list_stream::ListValue::raw_atom("34");
     column_properties.items[7] = list_stream::ListValue::raw_atom("3");
     auto decoded = form_stream::decode_document(literal, "LiteralTableColumnSlots");
     expect(decoded && decoded.value().reconstruction_complete(),
@@ -1917,12 +1918,15 @@ void test_table_column_name_and_data_path_runtime_slots() {
     auto& named_column = std::get<model::TablePayload>(const_cast<model::ControlNode&>(*table).payload).columns.front();
     expect(named_column.name == "Code" && named_column.data_path == "Choice" && named_column.check_data == "Flag",
         "The column name, DataPath and CheckData must decode independently");
+    expect(named_column.local_id == 34, "Column identity must survive reading with unrelated bindings");
 
     named_column.name = "Choice";
     named_column.data_path = "Code";
     const auto xml = source::serialize_form_xml(decoded.value());
     expect(xml && xml.value().find("<CheckData>Flag</CheckData>") != std::string::npos,
         "Collection CheckData must be an editable field name in XML");
+    expect(xml.value().find("<Column name=\"Choice\" id=\"34\">") != std::string::npos,
+        "Renaming the column and changing DataPath must preserve the local id in XML");
     const auto parsed = source::parse_form_xml(xml.value());
     expect(parsed.ok(), "The named collection column must parse from XML");
     auto encoded = form_stream::encode_document(parsed.value());
@@ -1941,6 +1945,42 @@ void test_table_column_name_and_data_path_runtime_slots() {
         "writer must put the source DataPath in outer body slot 2 without replacing the alias");
     expect(encoded_body.items[3].atom == "Flag" && encoded_body.items[1].items[1].items[7].atom == "-1",
         "The writer must rebuild CheckData from the field name with a detached index");
+    expect(encoded_body.items[1].items[1].items[5].atom == "34",
+        "The writer must serialize the same local column id");
+}
+
+void test_tabular_section_column_resolves_check_data_by_uuid() {
+    constexpr auto xml = R"XML(<Form id="1" name="TabularCheck" ordinaryFormVersion="2.1">
+      <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+        <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+      </TypeDomain></Attribute></Attributes>
+      <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+        <Column name="Checked" id="47"><Source>
+          <CheckData uuid="44444444-4444-4444-8444-444444444444"/>
+        </Source><Header/></Column>
+      </Columns><TabularSectionTableExtension/></Table></ChildItems>
+    </Form>)XML";
+    auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), "Named tabular CheckData must parse from XML");
+    auto stored = form_stream::encode_document(parsed.value());
+    expect(stored.ok(), "Named tabular CheckData must encode into the form stream");
+    auto* table = find_record_with_guid(
+        stored.value(), model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(table != nullptr, "The form stream must contain its Table");
+    auto& cache = table->items[2].items[2].items[1].items[23].items[1].items[1].items[1].items[1].items[7];
+    expect(cache.atom == "-1", "An unattached CheckData must encode with a detached index");
+    cache = list_stream::ListValue::raw_atom("3");
+    auto decoded = form_stream::decode_document(stored.value(), "TabularCheck");
+    expect(decoded && decoded.value().reconstruction_complete(),
+        "A saved tabular index is derived when the source has a CheckData field UUID");
+    const auto named = source::serialize_form_xml(decoded.value());
+    expect(named && named.value().find("<Column name=\"Checked\" id=\"47\">") != std::string::npos,
+        "The metadata-bound column must retain its own id independently of the field UUID");
+    auto rebuilt = form_stream::encode_document(decoded.value());
+    expect(rebuilt.ok(), "The loaded tabular CheckData must re-encode");
+    cache = list_stream::ListValue::raw_atom("-1");
+    expect(list_stream::dump_compact(stored.value()) == list_stream::dump_compact(rebuilt.value()),
+        "Only the derived index may change after rebuilding the tabular CheckData field");
 }
 
 void test_table_column_choice_and_check_box_profiles() {
@@ -30629,8 +30669,8 @@ void test_report_filter_check_data_index() {
           <Entry term="object" typeUuid="4652c4ec-1d1d-4af4-b835-e33fcb43af8c"/>
         </TypeDomain></Attribute></Attributes>
         <ChildItems><Table id="3" name="Report"><DataPath attributeId="2"/><Position/><Columns>
-          <Column name="Use"><Source><CheckData name="Use"/></Source><Header/></Column>
-          <Column name="Text"><Source/><Header/><Control type="InputField">
+          <Column name="Use" id="11"><Source><CheckData name="Use"/></Source><Header/></Column>
+          <Column name="Text" id="0"><Source/><Header/><Control type="InputField">
             <DefaultStringLength>255</DefaultStringLength>
           </Control></Column>
         </Columns><ReportFilterTableExtension/></Table></ChildItems>
@@ -31047,6 +31087,7 @@ int main() {
         test_table_first_in_group_observed_metadata();
         test_table_first_in_group_fresh_model_xml_bin();
         test_table_column_name_and_data_path_runtime_slots();
+        test_tabular_section_column_resolves_check_data_by_uuid();
         test_table_column_choice_and_check_box_profiles();
         test_table_input_field_value_type_round_trip();
         test_captured_table_packet_rejections_and_alternate_deflate();

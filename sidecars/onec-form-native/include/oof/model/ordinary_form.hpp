@@ -1587,6 +1587,7 @@ using TableColumnSource = std::variant<TableMetadataColumnField, TableStandardPi
 
 struct TableColumn {
     std::string name;
+    std::optional<std::uint32_t> local_id;
     std::string data_path;
     std::string check_data;
     std::optional<TableColumnSource> source;

@@ -2824,8 +2824,10 @@ void test_builtin_table_source_matrix() {
             if (type_id.empty()) continue;
             std::string xml = prefix + std::string(type_id) + R"XML("/></TypeDomain></Attribute></Attributes>
               <ChildItems><Table id="3" name="Table"><DataPath attributeId="2"/><Position/><Columns>)XML";
+            std::uint32_t column_id = 0;
             for (const auto& field : extension.standard_fields)
-                xml += "<Column name=\"" + std::string(field.name) + "\"><Source><MetadataField name=\"" +
+                xml += "<Column name=\"" + std::string(field.name) + "\" id=\"" + std::to_string(column_id++) +
+                    "\"><Source><MetadataField name=\"" +
                     std::string(field.name) + "\"/><CheckData name=\"" + std::string(check_field.name) +
                     "\"/></Source><Header/></Column>";
             xml += "</Columns><" + extension_name + ">";
@@ -2969,7 +2971,7 @@ void test_register_list_table_xml_only_roundtrip() {
   </TypeDomain></Attribute></Attributes>
   <ChildItems><Table id="3" name="RegisterRows">
     <DataPath attributeId="20"/><Position/>
-    <Columns><Column name="Line"><Source>
+    <Columns><Column name="Line" id="0"><Source>
       <MetadataField name="LineNumber"/><CheckData name="Active"/>
     </Source><Header/></Column></Columns>)XML";
         xml += "<" + extension + ">";
@@ -3006,9 +3008,9 @@ void test_characteristic_type_list_table_xml_only_roundtrip() {
   <ChildItems><Table id="3" name="Types">
     <DataPath attributeId="20"/><Position/>
     <Columns>
-      <Column name="Code"><Source><MetadataField name="Code"/></Source><Header/></Column>
-      <Column name="Description"><Source><StandardPicture/><MetadataField name="Description"/></Source><Header/></Column>
-      <Column name="Type"><Source><MetadataField name="ValueType"/></Source><Header/>
+      <Column name="Code" id="0"><Source><MetadataField name="Code"/></Source><Header/></Column>
+      <Column name="Description" id="1"><Source><StandardPicture/><MetadataField name="Description"/></Source><Header/></Column>
+      <Column name="Type" id="2"><Source><MetadataField name="ValueType"/></Source><Header/>
         <Control type="InputField">
           <ValueType><Entry term="object" typeUuid="f5c65050-3bbb-11d5-b988-0050bae0a95d"/></ValueType>
           <TypeDescriptionInputFieldExtension/>
@@ -3077,13 +3079,13 @@ void test_table_editor_links_roundtrip() {
     <Table id="3" name="Rows">
       <DataPath attributeId="0"/><Position/>
       <Columns>
-        <Column name="Attribute"><Source><MetadataField name="Code"/></Source><Header/>
+        <Column name="Attribute" id="0"><Source><MetadataField name="Code"/></Source><Header/>
           <Control type="InputField">
             <ValueType><Entry term="string" length="20"/></ValueType>
             <TypeLink attributeId="2"/>
           </Control>
         </Column>
-        <Column name="CurrentData"><Source><MetadataField name="Description"/></Source><Header/>
+        <Column name="CurrentData" id="1"><Source><MetadataField name="Description"/></Source><Header/>
           <Control type="InputField">
             <ValueType><Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/></ValueType>
             <CatalogInputFieldExtension>
@@ -3139,10 +3141,10 @@ void test_table_editor_links_roundtrip() {
 
 void test_catalog_list_table_source_matrix() {
     const std::string prefix = R"XML(<Form id="1" name="CatalogRows" ordinaryFormVersion="2.1"><Attributes><Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns>
-<Column name="Picture"><Source><StandardPicture/></Source><Header/></Column>
-<Column name="Code"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column>
-<Column name="Description"><Source><MetadataField name="Description"/></Source><Header/><Control type="InputField"><ValueType><Entry term="string" length="40" variable="true"/></ValueType></Control></Column>
-<Column name="Flag"><Source><MetadataField uuid="44444444-4444-4444-4444-444444444444"/></Source><Header/><ValueType><Entry term="boolean"/></ValueType></Column>
+<Column name="Picture" id="0"><Source><StandardPicture/></Source><Header/></Column>
+<Column name="Code" id="1"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column>
+<Column name="Description" id="2"><Source><MetadataField name="Description"/></Source><Header/><Control type="InputField"><ValueType><Entry term="string" length="40" variable="true"/></ValueType></Control></Column>
+<Column name="Flag" id="3"><Source><MetadataField uuid="44444444-4444-4444-4444-444444444444"/></Source><Header/><ValueType><Entry term="boolean"/></ValueType></Column>
 </Columns><CatalogListTableExtension>)XML";
     const std::string suffix = "</CatalogListTableExtension></Table></ChildItems></Form>";
     const std::array<std::string, 12> variants{
@@ -3215,9 +3217,9 @@ void test_catalog_source_bindings_matrix() {
     const std::string prefix = R"XML(<Form id="1" name="CatalogBindings" ordinaryFormVersion="2.1"><Attributes>
 <Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute>
 <Attribute id="2" name="Current"><TypeDomain><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/></TypeDomain></Attribute>
-</Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns><Column name="Code"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column></Columns><CatalogListTableExtension><Bindings>)XML";
+</Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns><Column name="Code" id="0"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column></Columns><CatalogListTableExtension><Bindings>)XML";
     const std::string suffix = R"XML(</Bindings></CatalogListTableExtension></Table>
-<Table id="8" name="EventOwner"><DataPath attributeId="0"/><Position/><Columns><Column name="Code"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column></Columns><CatalogListTableExtension/></Table>
+<Table id="8" name="EventOwner"><DataPath attributeId="0"/><Position/><Columns><Column name="Code" id="0"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column></Columns><CatalogListTableExtension/></Table>
 </ChildItems></Form>)XML";
     constexpr std::array<std::string_view, 3> roles{"Owner", "Parent", "ActiveRow"};
     std::vector<std::string> variants;

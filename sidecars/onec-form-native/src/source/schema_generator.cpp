@@ -1776,6 +1776,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      <xs:element name=\"Control\" type=\"TableColumnControlType\" minOccurs=\"0\"/>\n"
         "    </xs:sequence>\n"
         "    <xs:attribute name=\"name\" type=\"xs:string\" use=\"required\"/>\n"
+        "    <xs:attribute name=\"id\" type=\"xs:unsignedInt\"/>\n"
         "  </xs:complexType>\n"
         "  <xs:complexType name=\"TableColumnsType\">\n"
         "    <xs:sequence>\n"
