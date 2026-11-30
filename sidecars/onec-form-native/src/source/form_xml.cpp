@@ -4615,8 +4615,8 @@ public:
     DocumentSerializer(
         const model::OrdinaryFormDocument& document,
         const mm::Metamodel& metamodel,
-        FormXmlMetadataNames metadata_names
-    ) : document_(document), metamodel_(metamodel), metadata_names_(metadata_names) {}
+        FormXmlMetadataAnnotations metadata_annotations
+    ) : document_(document), metamodel_(metamodel), metadata_annotations_(metadata_annotations) {}
 
     std::string serialize() {
         const model::Form& form = document_.form();
@@ -4883,7 +4883,7 @@ private:
                     trim_ascii(entry.type_name->value).empty())
                     serialization_fail(std::string(object_id), std::string(name), "named concrete type UUID",
                         "invalid type name", "Type name requires a concrete object, reference, list, or type UUID");
-                if (metadata_names_ == FormXmlMetadataNames::include)
+                if (metadata_annotations_ == FormXmlMetadataAnnotations::include)
                     attributes.emplace_back("typeName", entry.type_name->value);
             }
             writer_.empty("Entry", attributes);
@@ -5672,7 +5672,7 @@ private:
     }
 
     void write_data_path(std::string_view name, const XmlAttributes& attributes,
-        const std::vector<model::DataPathMember>& members) {
+        const std::vector<model::DataPathMember>& members, bool leaf_type_from_metadata) {
         if (members.empty()) {
             writer_.empty(name, attributes);
             return;
@@ -5693,9 +5693,11 @@ private:
             }
             XmlAttributes member_attributes;
             if (member.uuid) member_attributes.emplace_back("uuid", canonical_uuid(member.uuid->canonical));
-            if (!member.name.empty() && (!member.uuid || metadata_names_ == FormXmlMetadataNames::include))
+            if (!member.name.empty() && (!member.uuid || metadata_annotations_ == FormXmlMetadataAnnotations::include))
                 member_attributes.emplace_back("name", member.name);
-            if (member.type) {
+            const bool omit_leaf_type = metadata_annotations_ == FormXmlMetadataAnnotations::omit &&
+                leaf_type_from_metadata && member.uuid && &member == &members.back();
+            if (member.type && !omit_leaf_type) {
                 writer_.open("Member", member_attributes);
                 write_type_domain("TypeDomain", *member.type, {});
                 writer_.close("Member");
@@ -5704,11 +5706,12 @@ private:
         writer_.close(name);
     }
 
-    void write_data_path(const model::DataPath& path, std::string_view name = "DataPath") {
+    void write_data_path(const model::DataPath& path, std::string_view name = "DataPath",
+        bool leaf_type_from_metadata = false) {
         if (const auto table = path.table())
-            write_data_path(name, {{"tableId", object_id_text(table.id())}}, path.members);
+            write_data_path(name, {{"tableId", object_id_text(table.id())}}, path.members, leaf_type_from_metadata);
         else
-            write_data_path(name, {{"attributeId", object_id_text(path.attribute().id())}}, path.members);
+            write_data_path(name, {{"attributeId", object_id_text(path.attribute().id())}}, path.members, leaf_type_from_metadata);
     }
 
     void write_enumeration(std::string_view name, const model::EnumerationValue& value) {
@@ -6542,7 +6545,8 @@ private:
             spreadsheet != nullptr && spreadsheet->serialization_version != model::SpreadsheetDocumentFieldSerializationVersion::v18)
             attributes.emplace_back("serializationVersion", std::to_string(static_cast<unsigned>(spreadsheet->serialization_version)));
         writer_.open(descriptor.public_name, attributes);
-        if (control.data_path.has_value()) write_data_path(*control.data_path);
+        if (control.data_path)
+            write_data_path(*control.data_path, "DataPath", descriptor.data_path_leaf_type_from_metadata);
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload);
             input_field != nullptr && input_field->links.type_link)
             write_data_path(*input_field->links.type_link, "TypeLink");
@@ -6777,7 +6781,7 @@ private:
                 std::visit([&](const model::TableMetadataColumnField& bindings) {
                     const auto write_field = [&](std::string_view tag, const model::DataPathMember& member) {
                         XmlAttributes attributes;
-                        if (!member.name.empty() && (!member.uuid || metadata_names_ == FormXmlMetadataNames::include))
+                        if (!member.name.empty() && (!member.uuid || metadata_annotations_ == FormXmlMetadataAnnotations::include))
                             attributes.emplace_back("name", member.name);
                         if (member.uuid) attributes.emplace_back("uuid", canonical_uuid(member.uuid->canonical));
                         writer_.empty(tag, attributes);
@@ -6894,7 +6898,7 @@ private:
 
     const model::OrdinaryFormDocument& document_;
     const mm::Metamodel& metamodel_;
-    const FormXmlMetadataNames metadata_names_;
+    const FormXmlMetadataAnnotations metadata_annotations_;
     CanonicalXmlWriter writer_;
 };
 
@@ -6962,18 +6966,18 @@ Result<model::OrdinaryFormDocument> parse_form_xml(
 }
 
 Result<std::string> serialize_form_xml(const model::OrdinaryFormDocument& document,
-    const ConfigurationTypeSchema* types, FormXmlMetadataNames metadata_names) {
+    const ConfigurationTypeSchema* types, FormXmlMetadataAnnotations metadata_annotations) {
     const model::ValidationReport report = document.validate();
     if (!report.ok()) {
         return Result<std::string>::failure(invariant_diagnostics(report));
     }
     try {
-        DocumentSerializer serializer(document, mm::Metamodel::instance(), metadata_names);
+        DocumentSerializer serializer(document, mm::Metamodel::instance(), metadata_annotations);
         std::string xml = serializer.serialize();
         Diagnostics diagnostics;
         try {
             XmlDoc validated = parse_and_validate_xml(xml, types != nullptr);
-            if (types != nullptr && metadata_names == FormXmlMetadataNames::include &&
+            if (types != nullptr && metadata_annotations == FormXmlMetadataAnnotations::include &&
                 apply_configuration_type_names(validated.get(), *types, diagnostics)) {
                 xmlChar* raw = nullptr;
                 int size = 0;

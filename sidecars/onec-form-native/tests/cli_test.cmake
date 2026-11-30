@@ -822,7 +822,18 @@ file(WRITE "${draft_with_labels}/Form.xml" [=[
       <MetadataField name="Measure" uuid="22222222-2222-4222-8222-222222222222"/>
     </Source><Header/></Column>
     <Column name="Period" id="1"><Source><MetadataField name="Period"/></Source><Header/></Column>
-  </Columns><InformationRegisterRecordSetTableExtension/></Table></ChildItems>
+  </Columns><InformationRegisterRecordSetTableExtension/></Table>
+    <LabelDecoration id="4" name="Caption"><DataPath attributeId="2">
+      <Member uuid="22222222-2222-4222-8222-222222222222"><TypeDomain>
+        <Entry term="string" length="20"/>
+      </TypeDomain></Member>
+    </DataPath><Position/><HorizontalAlign type="HorizontalAlign" member="Left"/></LabelDecoration>
+    <ChoiceField id="5" name="Choice"><DataPath attributeId="2">
+      <Member uuid="22222222-2222-4222-8222-222222222222"><TypeDomain>
+        <Entry term="string" length="20"/>
+      </TypeDomain></Member>
+    </DataPath><Position/></ChoiceField>
+  </ChildItems>
 </Form>
 ]=])
 file(WRITE "${draft_with_labels}/Form/Module.bsl" "${module_text}")
@@ -835,6 +846,7 @@ file(READ "${draft_with_labels}/Restored.xml" draft_identity_xml)
 require_contains("${draft_identity_xml}" "typeUuid=\"11111111-1111-4111-8111-111111111111\"" "draft source type identity")
 require_contains("${draft_identity_xml}" "<MetadataField uuid=\"22222222-2222-4222-8222-222222222222\"/>" "draft field identity")
 require_contains("${draft_identity_xml}" "<MetadataField name=\"Period\"/>" "draft standard field name")
+require_contains("${draft_identity_xml}" "<Member uuid=\"22222222-2222-4222-8222-222222222222\"/>" "draft contextual field identity")
 require_file_equals("${draft_with_labels}/Restored/Module.bsl" "${module_text}" "index-free draft module")
 
 set(list_filter_case "${test_root}/list-filter")

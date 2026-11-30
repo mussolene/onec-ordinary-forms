@@ -672,10 +672,10 @@ oof::Result<void> dump_form(
 
 oof::Result<std::vector<std::uint8_t>> build_available_model(oof::model::OrdinaryFormDocument& document) {
     using Binary = oof::Result<std::vector<std::uint8_t>>;
-    // При чтении без индекса у прикладных типов и полей доступны их UUID.
-    const auto metadata_names = document.metadata_context() ? oof::source::FormXmlMetadataNames::include
-        : oof::source::FormXmlMetadataNames::omit;
-    const auto before = oof::source::serialize_form_xml(document, nullptr, metadata_names);
+    // По UUID сравниваются идентичности. Тип конечного поля, который контрол получает из индекса, тоже служит аннотацией.
+    const auto metadata_annotations = document.metadata_context() ? oof::source::FormXmlMetadataAnnotations::include
+        : oof::source::FormXmlMetadataAnnotations::omit;
+    const auto before = oof::source::serialize_form_xml(document, nullptr, metadata_annotations);
     if (!before) return Binary::failure(before.diagnostics());
 
     // A draft writes a new form from the supplied named projection. The source
@@ -688,7 +688,7 @@ oof::Result<std::vector<std::uint8_t>> build_available_model(oof::model::Ordinar
     auto reopened = oof::load_form_bin(encoded.value(), document.form().name, document.metadata_context());
     if (!reopened) return Binary::failure(reopened.diagnostics());
     reopened.value().set_reconstruction_complete(false);
-    const auto after = oof::source::serialize_form_xml(reopened.value(), nullptr, metadata_names);
+    const auto after = oof::source::serialize_form_xml(reopened.value(), nullptr, metadata_annotations);
     if (!after) return Binary::failure(after.diagnostics());
     if (before.value() != after.value())
         return Binary::failure(cli_failure("OOF1140", "$", "unchanged named model", "changed named model",

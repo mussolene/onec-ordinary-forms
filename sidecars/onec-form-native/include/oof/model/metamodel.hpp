@@ -223,6 +223,7 @@ struct ControlDescriptor {
     std::span<const StorageRecordLayout> geometry_generations{};
     std::span<const StorageRecordLayout> property_generations{};
     std::span<const StorageRecordLayout> picture_style_generations{};
+    bool data_path_leaf_type_from_metadata = false;
 };
 
 enum class FormExtensionStorageKind : std::uint8_t {
