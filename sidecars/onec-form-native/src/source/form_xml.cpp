@@ -3271,8 +3271,8 @@ private:
                 if (name == "Value") {
                     if (!contains_value_seen || !value_type_seen || value_seen || content_stage != 3)
                         fail("OOF2003", value_node, id_text, "Value", "after ContainsValue and ValueType", "duplicate or out of order", "Spreadsheet Cell typed children are out of order");
-                    if (value_node->properties != nullptr || !element_children(value_node).empty())
-                        fail("OOF2003", value_node, id_text, "Value", "plain scalar text", "structured content", "Spreadsheet Cell Value must be plain text");
+                    if (value_node->properties != nullptr)
+                        fail("OOF2003", value_node, id_text, "Value", "scalar without attributes", "attributes", "Spreadsheet Cell Value does not accept attributes");
                     if (value_type->entries.size() != 1)
                         fail("OOF2003", value_node, id_text, "ValueType", "one supported type entry", std::to_string(value_type->entries.size()), "Spreadsheet Cell ValueType must contain exactly one type");
                     const auto term = value_type->entries.front().term;
@@ -3282,8 +3282,10 @@ private:
                         term == model::TypeDomainTerm::date ? mm::ValueCodec::date : mm::ValueCodec::unclassified;
                     if (codec == mm::ValueCodec::unclassified)
                         fail("OOF2003", value_node, id_text, "ValueType", "String, Number, Boolean, or Date", "unsupported type entry", "Spreadsheet Cell typed value kind is unsupported");
-                    consume_typed_value_budget(typed_budget_, 0, value_node, id_text);
-                    typed_value = parse_property_value(value_node, codec, id_text, typed_budget_);
+                    if (element_children(value_node).empty()) {
+                        consume_typed_value_budget(typed_budget_, 0, value_node, id_text);
+                        typed_value = parse_property_value(value_node, codec, id_text, typed_budget_);
+                    } else typed_value = parse_typed_value(value_node, id_text, typed_budget_);
                     if (std::holds_alternative<model::UndefinedValue>(*typed_value))
                         fail("OOF2003", value_node, id_text, "Value", "defined String, Number, Boolean, or Date", "undefined", "Undefined Spreadsheet Cell values are unsupported");
                     value_seen = true;
@@ -6395,24 +6397,24 @@ private:
                 writer_.text("ContainsValue", "true");
                 write_type_domain("ValueType", typed.type, id);
                 {
-                    const auto& type = typed.type.entries.front();
+                    const auto term = typed.type.entries.front().term;
+                    const auto write_value = [&](model::TypeDomainTerm kind, std::string_view text) {
+                        if (term == kind) writer_.text("Value", text);
+                        else {
+                            writer_.open("Value");
+                            write_typed_value_node(typed.value, id);
+                            writer_.close("Value");
+                        }
+                    };
                     if (const auto* value = std::get_if<std::string>(&typed.value)) {
-                        if (type.term != model::TypeDomainTerm::string)
-                            serialization_fail(id, "Document/Cell/Value", "String matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
-                        writer_.text("Value", *value);
+                        write_value(model::TypeDomainTerm::string, *value);
                     } else if (const auto* value = std::get_if<model::DecimalValue>(&typed.value)) {
-                        if (type.term != model::TypeDomainTerm::numeric)
-                            serialization_fail(id, "Document/Cell/Value", "Number matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
-                        writer_.text("Value", canonical_decimal(value->canonical, nullptr, "Value", id));
+                        write_value(model::TypeDomainTerm::numeric, canonical_decimal(value->canonical, nullptr, "Value", id));
                     } else if (const auto* value = std::get_if<bool>(&typed.value)) {
-                        if (type.term != model::TypeDomainTerm::boolean)
-                            serialization_fail(id, "Document/Cell/Value", "Boolean matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
-                        writer_.text("Value", *value ? "true" : "false");
+                        write_value(model::TypeDomainTerm::boolean, *value ? "true" : "false");
                     } else if (const auto* value = std::get_if<model::DateValue>(&typed.value)) {
-                        if (type.term != model::TypeDomainTerm::date)
-                            serialization_fail(id, "Document/Cell/Value", "Date matching ValueType", "mismatched value", "Spreadsheet Cell Value does not match ValueType");
                         (void)storage::value_codec::date_to_platform(value->canonical);
-                        writer_.text("Value", value->canonical);
+                        write_value(model::TypeDomainTerm::date, value->canonical);
                     } else {
                         serialization_fail(id, "Document/Cell/Value", "String, Number, Boolean, or Date", "unsupported value", "Spreadsheet Cell Value kind is unsupported");
                     }

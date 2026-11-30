@@ -1469,7 +1469,7 @@ void test_spreadsheet_document_localized_text_xml_round_trip() {
         cells += "<Cell row=\"" + std::to_string(row) + "\" column=\"1\"><Text>";
         if (row % 4 == 1) cells += " Plain Ω &amp; &lt;text&gt; ";
         else if (row % 4 == 2) cells += "<DefaultText>Reference &amp; neutral</DefaultText>";
-        else if (row % 4 == 3) cells += "<DefaultText>Reference</DefaultText><Item language=\"ru\">Ссылка</Item><Item language=\"en\">Link 世界</Item>";
+        else if (row % 4 == 3) cells += "<DefaultText>Reference</DefaultText><Item language=\"ru1\">Ссылка</Item><Item language=\"en_US\">Link 世界</Item>";
         else cells += "<DefaultText>Hash neutral</DefaultText><Item language=\"\">Empty language</Item><Item language=\"ru\">Ссылка</Item>";
         cells += "</Text></Cell>";
     }
@@ -1492,7 +1492,7 @@ void test_spreadsheet_document_localized_text_xml_round_trip() {
             expect(std::get<model::LocalizedStringValue>(text) == model::LocalizedStringValue{{{"#", "Reference & neutral"}}},
                 "neutral spreadsheet text must retain its localized value identity");
         else if (index % 4 == 2) expect(std::get<model::LocalizedStringValue>(text) ==
-            model::LocalizedStringValue{{{"#", "Reference"}, {"ru", "Ссылка"}, {"en", "Link 世界"}}},
+            model::LocalizedStringValue{{{"#", "Reference"}, {"ru1", "Ссылка"}, {"en_US", "Link 世界"}}},
             "multilingual spreadsheet text must retain every named language and the neutral value");
         else expect(std::get<model::LocalizedStringValue>(text) ==
             model::LocalizedStringValue{{{"#", "Hash neutral"}, {"", "Empty language"}, {"ru", "Ссылка"}}},

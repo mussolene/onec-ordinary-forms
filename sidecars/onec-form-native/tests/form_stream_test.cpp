@@ -10700,13 +10700,13 @@ void test_common_control_tooltip_localized_text_round_trip_and_rejections() {
                *default_read.value == model::PropertyValue{std::string{}},
         "ordinary control ToolTip must preserve the proven empty std::string default");
 
-    for (const auto& invalid_tag : {std::string("en_US"), std::string("123")}) {
+    for (const auto& invalid_tag : {std::string("en__US"), std::string("123")}) {
         auto document = make_document(std::string{});
         expect(document.set_prop_val({model::ObjectCategory::control, model::ObjectId{2}},
                    model::PropertyId::from_name("ToolTip"),
                    model::LocalizedStringValue{{{invalid_tag, "bad"}}}) ==
                    model::PropertyMutationStatus::invalid_value,
-            "localized ToolTip must reject language tags outside xs:language");
+            "localized ToolTip must reject malformed language codes");
     }
     auto duplicate_languages = make_document(std::string{});
     expect(duplicate_languages.set_prop_val({model::ObjectCategory::control, model::ObjectId{2}},
@@ -10719,7 +10719,7 @@ void test_common_control_tooltip_localized_text_round_trip_and_rejections() {
     expect(valid_encoded.ok(), "valid plain ToolTip fixture must encode before malformed storage checks");
     constexpr std::string_view property_path = "$/1/2/2/1/2/1/0/12";
     for (const auto& bad : {
-             model::LocalizedStringValue{{{"en_US", "Invalid tag"}}},
+             model::LocalizedStringValue{{{"en__US", "Invalid tag"}}},
              model::LocalizedStringValue{{{"ru", "Первый"}, {"ru", "Дубликат"}}},
          }) {
         auto malformed = valid_encoded.value();
@@ -11141,7 +11141,7 @@ void test_picture_decoration_default_enabled_tooltip_round_trip_and_rejections()
                 "all language items must survive XML and native rebuild");
         }
         const model::LocalizedStringValue duplicate{{{"ru", "one"}, {"ru", "two"}}};
-        const model::LocalizedStringValue invalid_language{{{"bad_tag", "text"}}};
+        const model::LocalizedStringValue invalid_language{{{"bad__tag", "text"}}};
         expect(text_document.set_prop_val(key, property, duplicate) == model::PropertyMutationStatus::invalid_value &&
                 text_document.set_prop_val(key, property, invalid_language) == model::PropertyMutationStatus::invalid_value,
             "model API must reject duplicate and invalid language identifiers");
@@ -11155,7 +11155,7 @@ void test_picture_decoration_default_enabled_tooltip_round_trip_and_rejections()
                 std::string(content) + R"XML(</NonselectedPictureText></PictureDecoration></ChildItems></Form>)XML";
         };
         expect(!source::parse_form_xml(xml_with(R"XML(<Item language="ru">one</Item><Item language="ru">two</Item>)XML")) &&
-                !source::parse_form_xml(xml_with(R"XML(<Item language="bad_tag">text</Item>)XML")) &&
+                !source::parse_form_xml(xml_with(R"XML(<Item language="bad__tag">text</Item>)XML")) &&
                 !source::parse_form_xml(xml_with(R"XML(direct<Item language="ru">text</Item>)XML")),
             "public XML must reject duplicate languages, invalid tags and mixed direct text");
     }
@@ -12272,7 +12272,7 @@ void test_form_caption_localized_text_round_trip_and_rejections() {
                model::LocalizedStringValue{{{"", "No language"}}}) ==
                model::PropertyMutationStatus::applied &&
                invalid_values.set_prop_val(form_key, property,
-               model::LocalizedStringValue{{{"bad_tag", "Invalid language"}}}) ==
+               model::LocalizedStringValue{{{"bad__tag", "Invalid language"}}}) ==
                model::PropertyMutationStatus::invalid_value &&
                invalid_values.set_prop_val(form_key, property,
                model::LocalizedStringValue{{{"ru", "First"}, {"ru", "Duplicate"}}}) ==
@@ -12294,7 +12294,7 @@ void test_form_caption_localized_text_round_trip_and_rejections() {
     expect(invalid_language_slot != nullptr, "Form.Caption root slot must be bounds-checkable");
     if (invalid_language_slot) {
         *invalid_language_slot = list_stream::parse(
-            value_codec::encode_localized_string(model::LocalizedStringValue{{{"bad_tag", "Invalid"}}}));
+            value_codec::encode_localized_string(model::LocalizedStringValue{{{"bad__tag", "Invalid"}}}));
         expect(!form_stream::decode_document(invalid_language_stream, "InvalidFormCaptionLanguage"),
             "native Form.Caption with an invalid language tag must be rejected");
     }
@@ -12774,6 +12774,15 @@ void test_radio_button_group_order_inherited_decimal_selection_and_boundaries() 
     expect(ordered_reencoded.ok() && list_stream::dump_compact(ordered_reencoded.value()) ==
                list_stream::dump_compact(ordered_encoded.value()),
         "inherited member decimal selection must round-trip without normalization or drift");
+
+    model::OrdinaryFormDocument unrestricted(make_form({
+        model::ControlRef{model::ObjectId{901}}, model::ControlRef{model::ObjectId{17}}}));
+    add_head(unrestricted, 901, 1001, "Head", "Choice", numeric_type(0, 0, false), "0");
+    add_member(unrestricted, 17, "Member", "1");
+    const auto unrestricted_stream = form_stream::encode_document(unrestricted);
+    expect(unrestricted_stream &&
+        form_stream::decode_document(unrestricted_stream.value(), "RadioGroupUnrestricted").ok(),
+        "A numeric ValueType without qualifiers must allow a nonzero inherited SelectionValue");
 
     auto repeated_member_type = ordered;
     auto* typed_member = const_cast<model::ControlNode*>(repeated_member_type.find_control(model::ObjectId{17}));
@@ -20306,11 +20315,23 @@ void test_spreadsheet_document_field_round_trip() {
     expect(!form_stream::decode_document(excessive_cell_count, "Main").ok(),
         "SpreadsheetDocumentField must reject an unrepresentable storage cell count before iterating");
 
-    auto bad_typed_reference = encoded.value();
-    auto& bad_reference_info = bad_typed_reference.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(11);
-    bad_reference_info.items.at(32).items.at(1) = list_stream::ListValue::raw_atom("2");
-    expect(!form_stream::decode_document(bad_typed_reference, "Main").ok(),
-        "SpreadsheetDocumentField must reject a reference conflicting with its typed value");
+    auto independent_cell_type = encoded.value();
+    auto& independent_cell_info = independent_cell_type.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(11);
+    independent_cell_info.items.at(32).items.at(1) = list_stream::ListValue::raw_atom("2");
+    const auto independent_cell = form_stream::decode_document(independent_cell_type, "Main");
+    expect(independent_cell.ok(), "SpreadsheetDocumentField must read a String stored under a numeric ValueType");
+    const auto independent_xml = source::serialize_form_xml(independent_cell.value());
+    expect(independent_xml && independent_xml.value().find("<Value>\n") != std::string::npos,
+        "XML must carry an explicit stored value type when it differs from ValueType");
+    auto independent_source = source::parse_form_xml(independent_xml.value());
+    expect(independent_source.ok(), "XML must read the independent stored value type");
+    const auto independent_rebuilt = form_stream::encode_document(independent_source.value());
+    expect(independent_rebuilt.ok(), "SpreadsheetDocumentField must write a String stored under a numeric ValueType");
+    const auto rebuilt_cell = form_stream::decode_document(independent_rebuilt.value(), "Main");
+    expect(rebuilt_cell.ok(), "SpreadsheetDocumentField must reopen the rebuilt independent stored value");
+    const auto rebuilt_cell_xml = source::serialize_form_xml(rebuilt_cell.value());
+    expect(rebuilt_cell_xml && rebuilt_cell_xml.value() == independent_xml.value(),
+        "Both ValueType and stored value must survive the named source round trip");
     for (const std::string invalid_decimal : {"1e3", "bad", "0.00", "-0"}) {
         auto malformed_number = encoded.value();
         auto& malformed_info = malformed_number.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(11);
@@ -27782,14 +27803,19 @@ void test_page_table_codec() {
             "edited Page4 and Page5 rows must canonicalize to the exact Page6 writer output");
     }
 
-    auto nondefault_v4_style = legacy_v4;
-    nondefault_v4_style.items[2].items[2].items[5] = list_stream::ListValue::raw_atom("99");
-    expect_failure(form_stream::decode_page_table(nondefault_v4_style, 40), "OOF1114", "$/Pages/2/2",
-        "Page4 must reject nondefault style values");
+    auto empty_v4_style = legacy_v4;
+    empty_v4_style.items[2].items[2].items[5] = list_stream::ListValue::raw_atom("125");
+    const auto empty_scaled = form_stream::decode_page_table(empty_v4_style, 40);
+    expect(empty_scaled.ok() && empty_scaled.diagnostics().empty(),
+        "Page4 must accept the display scale of a title style with no pictures");
     auto nondefault_v5_color = legacy_v5;
     nondefault_v5_color.items[2].items[8] = list_stream::parse("{4,3,{-7},3}");
     expect_failure(form_stream::decode_page_table(nondefault_v5_color, 40), "OOF1114", "$/Pages/2/8",
         "Page5 must reject nondefault color values");
+    const auto draft_color = form_stream::decode_page_table(nondefault_v5_color, 40, "$/Pages", oof::FormReadMode::draft);
+    expect(draft_color && draft_color.value().size() == 1 && draft_color.diagnostics().size() == 1 &&
+        draft_color.diagnostics().front().property == "Page/Color",
+        "Page5 draft must retain the named page and report the unrepresented color");
     auto nondefault_v5_font = legacy_v5;
     nondefault_v5_font.items[2].items[10] = list_stream::parse("{8,2,0,{-20},1,100}");
     expect_failure(form_stream::decode_page_table(nondefault_v5_font, 40), "OOF1114", "$/Pages/2/10",

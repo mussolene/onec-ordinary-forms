@@ -470,7 +470,7 @@ void test_localized_text_schema(xmlNodePtr schema, xmlSchemaPtr compiled_schema)
     expect(validate_document(compiled_schema, document("simple text")) == 0 &&
                validate_document(compiled_schema, document(R"XML(<Item language="ru">Текст</Item><Item language="en">Text</Item>)XML")) == 0,
         "plain and named multilingual values must both satisfy the public schema");
-    expect(validate_document(compiled_schema, document(R"XML(<Item language="bad_tag">Text</Item>)XML")) != 0,
+    expect(validate_document(compiled_schema, document(R"XML(<Item language="bad__tag">Text</Item>)XML")) != 0,
         "localized text schema must reject malformed language tags");
     expect(validate_document(compiled_schema, document("<DefaultText>Neutral</DefaultText><Item language=\"en\">English</Item>")) == 0 &&
         validate_document(compiled_schema, document("<DefaultText>A</DefaultText><DefaultText>B</DefaultText>")) != 0,

@@ -1193,7 +1193,7 @@ LV encode_page_record(const model::Page& page, std::string_view path) {
     });
 }
 
-model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_view path) {
+model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_view path, Diagnostics* draft_warnings) {
     require_list(row, path);
     const auto version = !row.items.empty() &&
         !row.items[0].is_list &&
@@ -1220,16 +1220,37 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
         fail("OOF1108", child_path(path, 1), "LocalizedString record", describe(row.items[1]), error.what());
     }
     validate_localized_languages(title, child_path(path, 1));
-    const auto style = normalize_empty_picture_style(row.items[2], PictureStyleOwner::page_title);
-    const auto style_version = picture_style_version(style);
-    if (style_version == 3) {
-        require_exact(style,
-            parse_constant("{3,0,{3,0,{0},\"\",-1,-1,1,0}}"), child_path(path, 2),
-            "Legacy Page style contains an unsupported variation");
-    } else {
-        require_exact(style, canonical_style_record(style_version >= 4 ? style_version : 10), child_path(path, 2),
-            "Page style contains an unsupported variation");
-    }
+    const auto read_decoration = [&](std::string_view name, const auto& check) {
+        try {
+            check();
+        } catch (const DecodeFailure& error) {
+            if (!draft_warnings) throw;
+            auto issue = error.diagnostic();
+            issue.object_id = std::to_string(id.value());
+            issue.property = std::string(name);
+            issue.severity = DiagnosticSeverity::warning;
+            issue.message = "Page decoration omitted from draft: " + issue.message;
+            draft_warnings->push_back(std::move(issue));
+        }
+    };
+    read_decoration("Page/Style", [&] {
+        auto style = normalize_empty_picture_style(row.items[2], PictureStyleOwner::page_title);
+        const auto style_version = picture_style_version(style);
+        const auto style_path = child_path(path, 2);
+        if (style_version == 3) {
+            require_exact(style, parse_constant("{3,0,{3,0,{0},\"\",-1,-1,1,0}}"), style_path,
+                "Legacy Page style contains an unsupported variation");
+            return;
+        }
+        const auto expected = canonical_style_record(style_version >= 4 ? style_version : 10);
+        if (style_version >= 5 && style.items.size() == expected.items.size() &&
+            std::ranges::all_of(std::span(style.items).subspan(2, 3), is_empty_picture_descriptor)) {
+            // Designer resets the display scale of a title style with no pictures.
+            const auto scale = integer_atom<std::int32_t>(style.items[5], child_path(style_path, 5));
+            if (scale > 0) style.items[5] = expected.items[5];
+        }
+        require_exact(style, expected, style_path, "Page style contains an unsupported variation");
+    });
     require_raw_constant(row.items[3], "-1", child_path(path, 3));
     const bool visible = bool_atom(row.items[4], child_path(path, 4));
     const bool enabled = bool_atom(row.items[5], child_path(path, 5));
@@ -1237,18 +1258,20 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
     require_raw_constant(row.items[7], "1", child_path(path, 7));
     if (!legacy_v3) {
         for (const auto slot : {8U, 9U}) {
-            if (decode_control_color(row.items[slot], child_path(path, slot)) != model::ColorValue{}) {
-                fail("OOF1114", child_path(path, slot), "automatic Page color", describe(row.items[slot]),
-                    "Page color contains an unsupported variation");
-            }
+            read_decoration("Page/Color", [&] {
+                if (decode_control_color(row.items[slot], child_path(path, slot)) != model::ColorValue{})
+                    fail("OOF1114", child_path(path, slot), "automatic Page color", describe(row.items[slot]),
+                        "Page color contains an unsupported variation");
+            });
         }
         if (!legacy_v4) {
-            const auto font_path = child_path(path, 10);
-            if (decode_control_font(row.items[10], font_path) !=
-                decode_control_font(parse_constant("{8,3,0,1,100}"), font_path)) {
-                fail("OOF1114", font_path, "default Page font", describe(row.items[10]),
-                    "Page font contains an unsupported variation");
-            }
+            read_decoration("Page/Font", [&] {
+                const auto font_path = child_path(path, 10);
+                if (decode_control_font(row.items[10], font_path) !=
+                    decode_control_font(parse_constant("{8,3,0,1,100}"), font_path))
+                    fail("OOF1114", font_path, "default Page font", describe(row.items[10]),
+                        "Page font contains an unsupported variation");
+            });
         }
         if (!legacy_v4 && !legacy_v5) {
             require_raw_constant(row.items[11], "1", child_path(path, 11));
@@ -4028,18 +4051,34 @@ DecodedOwnerPages decode_owner_pages(
     bool& reconstruction_complete,
     std::string_view path,
     FormReadMode mode) {
+    const auto owner_loss = [&](Diagnostic diagnostic, std::string_view property) {
+        if (mode == FormReadMode::strict) {
+            diagnostic.severity = DiagnosticSeverity::error;
+            throw DecodeFailure(std::move(diagnostic));
+        }
+        reconstruction_complete = false;
+        diagnostic.object_id = std::to_string(owner_id);
+        diagnostic.property = property;
+        diagnostic.severity = DiagnosticSeverity::warning;
+        warnings.push_back(std::move(diagnostic));
+    };
     require_arity(envelope, 3, path);
     require_exact(envelope.items[0], raw("1"), child_path(path, 0), "Owner page envelope marker is unsupported");
-    if (!panel) require_exact(envelope.items[2], list({raw("0")}), child_path(path, 2),
-        "Owner page envelope trailer is unsupported");
+    if (!panel && !same_list_value(envelope.items[2], list({raw("0")})))
+        owner_loss({"OOF1114", DiagnosticSeverity::warning, {}, child_path(path, 2), {},
+            "empty root Page event collection", {}, "Unrepresented root Page events omitted from draft"}, "Events");
     const auto& payload = envelope.items[1];
     std::size_t incoming_end = 2;
     decode_incoming_anchor_lists(payload, incoming_end, path);
     auto normalized = payload;
     normalized.items.erase(normalized.items.begin() + 2,
         normalized.items.begin() + static_cast<std::ptrdiff_t>(incoming_end));
-    auto decoded_pages = decode_page_table(at(normalized, 5, path), next_page_id, child_path(path, 5));
+    auto decoded_pages = decode_page_table(at(normalized, 5, path), next_page_id, child_path(path, 5), mode);
     if (!decoded_pages) throw DecodeFailure(decoded_pages.diagnostics().front());
+    if (!decoded_pages.diagnostics().empty()) {
+        reconstruction_complete = false;
+        warnings.insert(warnings.end(), decoded_pages.diagnostics().begin(), decoded_pages.diagnostics().end());
+    }
     auto pages = std::move(decoded_pages.value());
     if (pages.empty()) {
         fail("OOF1122", child_path(path, 5), "non-empty owner Page table", "empty",
@@ -4074,7 +4113,9 @@ DecodedOwnerPages decode_owner_pages(
         require_raw_constant(row.items[0], "2", child_path(row_path, 0));
         require_raw_constant(row.items[3], "1", child_path(row_path, 3));
         require_raw_constant(row.items[6], "0", child_path(row_path, 6));
-        require_raw_constant(row.items[7], "0", child_path(row_path, 7));
+        if (integer_atom<std::int32_t>(row.items[7], child_path(row_path, 7)) != 0)
+            owner_loss({"OOF1106", DiagnosticSeverity::warning, {}, child_path(row_path, 7), {},
+                "supported LevelLine geometry", {}, "Unrepresented LevelLine setting omitted from draft"}, "LevelLines");
         const bool global = bool_atom(row.items[8], child_path(row_path, 8));
         if (global ? index != global_line_page : index >= pages.size())
             fail("OOF1114", row_path, "level line assigned to its Page or to all pages",
@@ -4096,7 +4137,26 @@ DecodedOwnerPages decode_owner_pages(
         }
         const auto page_index = static_cast<std::uint32_t>(index);
         auto position = decode_page_position(list(std::move(rows)), page_index, owner);
-        if (!position) throw DecodeFailure(position.diagnostics().front());
+        if (!position) {
+            auto issue = position.diagnostics().front();
+            if (mode == FormReadMode::draft)
+                issue.message = "Page position replaced by an empty rectangle in draft: " + issue.message;
+            owner_loss(std::move(issue), "Page/Position");
+            model::Position projected;
+            projected.left.set(0);
+            projected.top.set(0);
+            projected.width.set(0);
+            projected.height.set(0);
+            for (const auto edge : {model::BindingCoordinate::right, model::BindingCoordinate::bottom}) {
+                model::AnchorBinding binding;
+                binding.coordinate = edge;
+                binding.target_coordinate = edge;
+                binding.target = owner;
+                binding.offset.set(0);
+                projected.bindings.anchors.push_back(std::move(binding));
+            }
+            position = Result<model::Position>::success(std::move(projected));
+        }
         auto canonical = encode_page_position(position.value(), page_index, owner);
         if (!canonical) throw DecodeFailure(canonical.diagnostics().front());
         auto& canonical_edges = canonical.value().items;
@@ -4142,17 +4202,19 @@ DecodedOwnerPages decode_owner_pages(
         fail("OOF1114", child_path(child_path(path, 1), 1), "root owner version 20, 21, 25, or 26 for the proven outer27 tuple",
             owner_version_is_raw ? normalized.items[1].atom : "non-raw owner version",
             "Root owner version is unsupported for the outer27 legacy layout");
-    if (outer27_legacy_tuple && ((owner_version20 && normalized.items.size() != 18) ||
-            (owner_version21 && normalized.items.size() != 19)))
-        fail("OOF1114", child_path(path, 1), "owner20/18 or owner21/19 for the proven outer27 tuple",
+    const auto current_owner_arity = expected.items[1].items.size();
+    if (outer27_legacy_tuple && ((owner_version20 && normalized.items.size() != current_owner_arity - 7) ||
+            (owner_version21 && normalized.items.size() != current_owner_arity - 6)))
+        fail("OOF1114", child_path(path, 1), "owner20 or owner21 arity for the decoded Page geometry",
             std::to_string(normalized.items.size()), "Root owner version and arity do not match a proven layout");
     const bool proven_root_owner20_layout =
         (layout.outer_format == OuterFormat::v25 && layout.root_arity == 18) ||
         (layout.outer_format == OuterFormat::v26 && layout.root_arity == 19) || outer27_legacy_tuple;
     const bool legacy_root_owner20 = !panel && proven_root_owner20_layout &&
         layout.kind == LayoutKind::form_section_16 && layout.page_style_section_version == 3 &&
-        normalized.items.size() == 18 && owner_version20;
-    const bool legacy_root_owner21 = outer27_legacy_tuple && owner_version21 && normalized.items.size() == 19;
+        normalized.items.size() == current_owner_arity - 7 && owner_version20;
+    const bool legacy_root_owner21 = outer27_legacy_tuple && owner_version21 &&
+        normalized.items.size() == current_owner_arity - 6;
     if (panel && (owner_version20 || owner_version21)) {
         const auto omitted_count = owner_version20 ? 7U : 6U;
         require_arity(normalized, expected.items[1].items.size() - omitted_count, child_path(path, 1));
@@ -4175,9 +4237,6 @@ DecodedOwnerPages decode_owner_pages(
         normalized.items[normalized.items.size() - 6] = normalized.items[0].items[2];
     }
     if (legacy_root_owner18 || legacy_root_owner20 || legacy_root_owner21) {
-        if (pages.size() != 1)
-            fail("OOF1114", child_path(path, 5), "one Page for the proven legacy root-owner layout",
-                std::to_string(pages.size()), "Legacy root-owner geometry is proven only for one Page");
         const auto source_base_path = child_path(child_path(path, 1), 0);
         const auto& source_base = normalized.items[0];
         if (!legacy_root_owner18) {
@@ -4214,14 +4273,22 @@ DecodedOwnerPages decode_owner_pages(
         normalized.items.insert(normalized.items.end(),
             expected.items[1].items.begin() + static_cast<std::ptrdiff_t>(first_omitted_slot),
             expected.items[1].items.end());
-        normalized.items[19] = normalized.items[0].items[2];
+        normalized.items[normalized.items.size() - 6] = normalized.items[0].items[2];
         // AutoTabOrder and DefaultControl use the typed validation and named mappings below.
-        for (const auto slot : {3U, 4U, 8U, 9U, 10U, 11U, 12U, 13U, 16U, 17U})
-            require_exact(normalized.items[slot], expected.items[1].items[slot],
-                child_path(child_path(path, 1), slot), "Legacy root owner field is unsupported");
-        if (legacy_root_owner21)
-            require_exact(normalized.items[18], expected.items[1].items[18],
-                child_path(child_path(path, 1), 18), "Legacy root owner field is unsupported");
+        if (mode == FormReadMode::strict)
+            for (const auto slot : {3U, 8U, 9U})
+                require_exact(normalized.items[slot], expected.items[1].items[slot],
+                    child_path(child_path(path, 1), slot), "Legacy root owner field is unsupported");
+        const auto first_legacy_setting = 11 + boundary_page_count * 5;
+        const auto legacy_setting_count = legacy_root_owner21 ? 3U : 2U;
+        for (auto slot = first_legacy_setting; slot < first_legacy_setting + legacy_setting_count; ++slot) {
+            if (!same_list_value(normalized.items[slot], expected.items[1].items[slot])) {
+                owner_loss({"OOF1114", DiagnosticSeverity::warning, {},
+                    child_path(child_path(path, 1), slot), {}, "supported legacy owner setting", {},
+                    "Unrepresented legacy owner setting omitted from draft"}, "Pages");
+                normalized.items[slot] = expected.items[1].items[slot];
+            }
+        }
     }
     if (owner_version25) {
         require_arity(normalized, expected.items[1].items.size() - 1, child_path(path, 1));
@@ -4558,6 +4625,7 @@ bool decimal_fits_numeric_qualifiers(
     std::string_view canonical,
     const model::NumericQualifiers& qualifiers) {
     if (canonical.empty()) return false;
+    if (qualifiers == model::NumericQualifiers{}) return true;
     const bool negative = canonical.front() == '-';
     if (negative && qualifiers.non_negative) return false;
     if (negative) canonical.remove_prefix(1);
@@ -7783,6 +7851,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 id, warnings, reconstruction_complete);
             const auto mask = action_record.mask;
             std::size_t cursor = 6;
+            const auto saved_assets = decoded.assets.size();
             const auto take = [&]() -> const LV& { return at(action, cursor++, action_path); };
             if (mask & 2) {
                 const auto slot = cursor;
@@ -7839,6 +7908,20 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                         std::to_string(theme), "Client interface theme is unsupported");
             }
             require_arity(action, cursor, action_path);
+            if (mode == FormReadMode::draft && entry.type == model::CommandBarButtonKind::separator &&
+                (!entry.enabled || entry.checked || entry.changes_data || entry.shortcut != model::ShortcutValue{} ||
+                    entry.picture || entry.clear_picture || entry.action || entry.standard_action)) {
+                warn_incomplete_profile(warnings, reconstruction_complete, id, path, "Separator");
+                entry.enabled = true;
+                entry.checked = false;
+                entry.changes_data = false;
+                entry.shortcut = {};
+                entry.picture.reset();
+                entry.clear_picture = false;
+                entry.action.reset();
+                entry.standard_action.reset();
+                decoded.assets.resize(saved_assets);
+            }
             if (type == 1) {
                 ++submenu_count;
                 submenu_refs.push_back(raw(item_owner)); submenu_refs.push_back(raw(std::to_string(id)));
@@ -15233,6 +15316,7 @@ DecodedControl decode_table(
     if (!enable_period_setting) control.properties().set_explicit(model::PropertyId::from_name("EnablePeriodSetting"), false);
     std::vector<DecodedTableColumnEvent> column_events;
     std::vector<DecodedTableColumnPicture> column_pictures;
+    std::unordered_set<std::string> column_names;
     table.columns.reserve(stored_columns.items.size() - 1);
     const auto* source_type = (tabular_section_source || register_list_source) && metadata_context
         ? metadata_context->lookup_type(*bound_type.entries.front().type_uuid) : nullptr;
@@ -15241,9 +15325,13 @@ DecodedControl decode_table(
         const auto event_count = column_events.size();
         const auto picture_count = column_pictures.size();
         auto read = capture_decode_failure<model::TableColumn>([&] {
-            return decode_table_column(stored_columns.items[index], column_path, raw_id,
+            auto column = decode_table_column(stored_columns.items[index], column_path, raw_id,
                 warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
                 document, source_extension);
+            if (column.name.empty() || !column_names.insert(column.name).second)
+                fail("OOF1122", column_path, "non-empty unique Table Column name", column.name,
+                    "Table Column name is blank or duplicated");
+            return column;
         });
         if (!read) {
             auto diagnostic = read.diagnostics().front();
@@ -17321,8 +17409,10 @@ Result<AttributesRecord> decode_attributes(
 Result<std::vector<model::Page>> decode_page_table(
     const list_stream::ListValue& table,
     std::uint64_t starting_id,
-    std::string_view path) {
-    return capture_decode_failure<std::vector<model::Page>>([&table, starting_id, path] {
+    std::string_view path,
+    FormReadMode mode) {
+    Diagnostics warnings;
+    auto decoded = capture_decode_failure<std::vector<model::Page>>([&table, starting_id, path, mode, &warnings] {
         require_list(table, path);
         if (starting_id == 0) {
             fail("OOF1122", std::string(path), "positive starting Page ID", "0",
@@ -17345,20 +17435,40 @@ Result<std::vector<model::Page>> decode_page_table(
         }
         std::vector<model::Page> pages;
         pages.reserve(count);
-        std::unordered_set<std::string> names;
         for (std::uint32_t index = 0; index < count; ++index) {
             auto page = decode_page_record(
                 table.items[static_cast<std::size_t>(index) + 2],
                 model::ObjectId{starting_id + index},
-                child_path(path, static_cast<std::size_t>(index) + 2));
-            if (!names.insert(page.name).second) {
-                fail("OOF1122", child_path(child_path(path, static_cast<std::size_t>(index) + 2), 6),
-                    "unique Page Name within owner table", page.name, "Page table contains a duplicate Name");
-            }
+                child_path(path, static_cast<std::size_t>(index) + 2),
+                mode == FormReadMode::draft ? &warnings : nullptr);
             pages.push_back(std::move(page));
+        }
+        std::unordered_set<std::string> names;
+        std::unordered_set<std::string> reserved_names;
+        for (const auto& page : pages) reserved_names.insert(page.name);
+        for (std::size_t index = 0; index < pages.size(); ++index) {
+            auto& page = pages[index];
+            if (names.insert(page.name).second) continue;
+            const auto name_path = child_path(child_path(path, index + 2), 6);
+            if (mode == FormReadMode::strict)
+                fail("OOF1122", name_path, "unique Page Name within owner table", page.name,
+                    "Page table contains a duplicate Name");
+            const auto base = page.name + "_" + std::to_string(page.id.value());
+            auto replacement = base;
+            for (std::size_t suffix = 2; !reserved_names.insert(replacement).second; ++suffix)
+                replacement = base + "_" + std::to_string(suffix);
+            warnings.push_back({"OOF1122", DiagnosticSeverity::warning, std::to_string(page.id.value()),
+                name_path, "Name", replacement, page.name, "Duplicate Page name replaced in draft"});
+            page.name = std::move(replacement);
         }
         return pages;
     });
+    if (!decoded) {
+        auto diagnostics = decoded.diagnostics();
+        diagnostics.insert(diagnostics.end(), warnings.begin(), warnings.end());
+        return Result<std::vector<model::Page>>::failure(std::move(diagnostics));
+    }
+    return Result<std::vector<model::Page>>::success(decoded.take_value(), std::move(warnings));
 }
 
 Result<list_stream::ListValue> encode_page_table(const std::vector<model::Page>& pages) {
@@ -17773,7 +17883,10 @@ Result<model::OrdinaryFormDocument> decode_document(
         require_list(style_reference, "$/12");
         if (style_reference.items.size() != 1 && style_reference.items.size() != 2)
             fail("OOF1114", "$/12", "automatic style or one configuration style reference", describe(style_reference), "Invalid Form Style reference record");
-        require_raw_constant(style_reference.items[0], "0", "$/12/0");
+        if (mode == FormReadMode::draft && style_reference.items.size() == 1 && same_list_value(style_reference.items[0], raw("-1")))
+            report_draft_loss({"OOF1114", DiagnosticSeverity::warning, "1", "$/12/0", "Style",
+                "canonical automatic style", "-1", "Legacy form style setting omitted from draft"});
+        else require_raw_constant(style_reference.items[0], "0", "$/12/0");
         std::optional<model::UuidValue> configuration_style;
         if (style_reference.items.size() == 2) {
             configuration_style = uuid_atom(style_reference.items[1], "$/12/1");
@@ -17785,18 +17898,32 @@ Result<model::OrdinaryFormDocument> decode_document(
             const auto& root_style = payload.items[13];
             const auto style_version = layout.value().page_style_section_version;
             auto normalized_root_style = root_style;
-            if (style_version == 3) {
-                if (root_style.items[2].is_list) {
+            try {
+                if (style_version == 3) {
+                    if (root_style.items[2].is_list) {
+                        caption_picture = decode_button_picture(root_style.items[2], "$/13/2");
+                        normalized_root_style.items[2] = raw("0");
+                    }
+                } else {
                     caption_picture = decode_button_picture(root_style.items[2], "$/13/2");
-                    normalized_root_style.items[2] = raw("0");
+                    normalized_root_style = normalize_empty_picture_style(root_style);
+                    normalized_root_style.items[2] = canonical_button_picture();
                 }
-            } else {
-                caption_picture = decode_button_picture(root_style.items[2], "$/13/2");
-                normalized_root_style = normalize_empty_picture_style(root_style);
-                normalized_root_style.items[2] = canonical_button_picture();
+            } catch (const DecodeFailure& error) {
+                if (mode == FormReadMode::strict) throw;
+                auto issue = error.diagnostic();
+                issue.object_id = "1";
+                issue.property = "CaptionPicture";
+                issue.message = "Form caption picture omitted from draft: " + issue.message;
+                report_draft_loss(std::move(issue));
+                normalized_root_style.items[2] = style_version == 3 ? raw("0") : canonical_button_picture();
             }
-            require_exact(normalized_root_style, canonical_style_record(style_version), "$/13",
-                "Unsupported page-style record");
+            const auto expected_style = canonical_style_record(style_version);
+            if (mode == FormReadMode::strict)
+                require_exact(normalized_root_style, expected_style, "$/13", "Unsupported page-style record");
+            else
+                report_unrepresented_fields(normalized_root_style, expected_style, "$/13",
+                    "Form", 1, warnings, reconstruction_complete);
         }
         // The older root layouts retain the window defaults for omitted properties.
         const auto root_arity = layout.value().root_arity;
@@ -17812,7 +17939,10 @@ Result<model::OrdinaryFormDocument> decode_document(
         const bool desktop_mode = root_arity > 17 && bool_atom(payload.items[17], "$/17");
         const bool allow_close = root_arity < 19 || bool_atom(payload.items[18], "$/18");
         if (root_arity == 20) {
-            require_raw_constant(payload.items[19], "1", "$/19");
+            if (mode == FormReadMode::draft && same_list_value(payload.items[19], raw("0")))
+                report_draft_loss({"OOF1114", DiagnosticSeverity::warning, "1", "$/19", {},
+                    "supported window trailer value", "0", "Unrepresented window setting omitted from draft"});
+            else require_raw_constant(payload.items[19], "1", "$/19");
         }
 
         const auto& form_section = payload.items[1];
@@ -18407,6 +18537,169 @@ Result<model::OrdinaryFormDocument> decode_document(
         decode_child_table(root_panel.items[2], root_pages, GeometryOwner{FormGeometryOwner{}}, root_owner.default_controls, "$/1/2/2");
         if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
 
+        if (metadata_context || std::ranges::any_of(pending_controls, [](const auto& item) {
+                return item.pending_standard_row_field.has_value();
+            }) || mode == FormReadMode::draft) {
+            std::unordered_map<std::uint64_t, const model::ControlNode*> tables;
+            std::unordered_map<std::uint64_t, std::vector<DecodedControl*>> dependent_controls;
+            std::unordered_set<std::uint64_t> omitted_controls;
+            std::vector<std::uint64_t> omitted_order;
+            for (const auto& item : pending_controls) {
+                if (item.control.kind() == model::ControlKind::table && item.control.data_path)
+                    tables.emplace(item.control.id.value(), &item.control);
+            }
+            if (mode == FormReadMode::draft) {
+                for (auto& item : pending_controls) {
+                    const auto& path = item.control.data_path;
+                    if (path && path->table())
+                        dependent_controls[path->table().id().value()].push_back(&item);
+                }
+            }
+            const auto resolve_table_link = [&](std::optional<model::DataPath>& link) -> bool {
+                if (!link) return true;
+                if (link->attribute())
+                    return mode == FormReadMode::strict || document.find_attribute(link->attribute().id());
+                if (!link->table() || link->members.empty()) return true;
+                const auto table = tables.find(link->table().id().value());
+                if (!metadata_context) return mode == FormReadMode::strict || table != tables.end();
+                if (table == tables.end() || !table->second->data_path->attribute()) return false;
+                const auto type = document.resolve_data_path_type(*table->second->data_path);
+                if (!type) return false;
+                const auto resolved = resolve_table_data_members(*metadata_context, *type, *link);
+                if (!resolved) return false;
+                for (std::size_t n = 0; n < link->members.size(); ++n)
+                    link->members[n].name = resolved.value().members.at(n);
+                return true;
+            };
+            const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links) {
+                const auto resolve = [&](std::string_view name, std::optional<model::DataPath>& link) {
+                    if (resolve_table_link(link) || mode == FormReadMode::strict) return false;
+                    report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
+                        "$/References", std::string(name), "available Attribute or Table row field",
+                        std::to_string((link->table() ? link->table().id() : link->attribute().id()).value()),
+                        "Optional InputField link omitted from draft"});
+                    link.reset();
+                    return true;
+                };
+                (void)resolve("ChoiceByOwner", links.choice_by_owner);
+                return resolve("TypeLink", links.type_link);
+            };
+            const auto report_data_path = [&](DecodedControl& item, Diagnostic issue) {
+                const auto kind = item.control.kind();
+                issue.property = std::string(model::metamodel::descriptor_for(kind).public_name) + "/DataPath";
+                if (mode == FormReadMode::draft) {
+                    switch (kind) {
+                        case model::ControlKind::input_field:
+                        case model::ControlKind::choice_field:
+                        case model::ControlKind::label_decoration:
+                        case model::ControlKind::progress_bar:
+                        case model::ControlKind::calendar_field:
+                        case model::ControlKind::track_bar:
+                        case model::ControlKind::radio_button:
+                            issue.message = "Control DataPath omitted from draft: " + issue.message;
+                            report_draft_loss(std::move(issue));
+                            item.control.data_path.reset();
+                            if (item.input_value_type)
+                                item.control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"),
+                                    std::move(*item.input_value_type));
+                            return;
+                        default:
+                            if (omitted_controls.insert(item.control.id.value()).second) {
+                                omitted_order.push_back(item.control.id.value());
+                                issue.message = "Control omitted from draft: " + issue.message;
+                                report_draft_loss(std::move(issue));
+                            }
+                            return;
+                    }
+                }
+                control_errors.push_back(std::move(issue));
+            };
+            for (auto& item : pending_controls) {
+                if (item.pending_standard_row_field) {
+                    auto& path = *item.control.data_path;
+                    const auto table = tables.find(path.table().id().value());
+                    const auto source = table == tables.end() ? std::nullopt :
+                        std::get<model::TablePayload>(table->second->payload).source_extension;
+                    const auto member = table_field_member(*item.pending_standard_row_field, source);
+                    if (member) path.members.front().name = member->name;
+                    else report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
+                        std::to_string(item.control.id.value()), "$/2/3", {}, "standard field of Table source",
+                        std::to_string(*item.pending_standard_row_field), "Table DataPath standard field is unresolved"});
+                } else if (!resolve_table_link(item.control.data_path)) {
+                    report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
+                        std::to_string(item.control.id.value()), "$/2/3", {},
+                        "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
+                }
+            }
+            if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
+            for (std::size_t index = 0; index < omitted_order.size(); ++index) {
+                const auto table = omitted_order[index];
+                tables.erase(table);
+                const auto dependents = dependent_controls.find(table);
+                if (dependents == dependent_controls.end()) continue;
+                for (auto* item : dependents->second) {
+                    if (!item->control.data_path || omitted_controls.contains(item->control.id.value())) continue;
+                    report_data_path(*item, {"OOF1123", DiagnosticSeverity::warning,
+                        std::to_string(item->control.id.value()), "$/2/3", {}, "available source Table",
+                        std::to_string(table), "Table source for DataPath was omitted from the draft"});
+                }
+            }
+            for (auto& item : pending_controls) {
+                if (omitted_controls.contains(item.control.id.value())) continue;
+                if (auto* input = std::get_if<model::InputFieldPayload>(&item.control.payload)) {
+                    if (resolve_links(item.control.id, input->links))
+                        item.control.properties().unset(model::PropertyId::from_name("TypeLinkItem"));
+                }
+                else if (auto* table = std::get_if<model::TablePayload>(&item.control.payload)) {
+                    for (auto& column : table->columns) {
+                        if (column.control) resolve_links(item.control.id, column.control->links);
+                    }
+                }
+            }
+            if (!omitted_controls.empty()) {
+                std::erase_if(pending_controls, [&](const auto& item) {
+                    return omitted_controls.contains(item.control.id.value());
+                });
+                std::unordered_map<std::uint64_t, model::ControlNode*> retained;
+                for (auto& item : pending_controls) retained.emplace(item.control.id.value(), &item.control);
+                const auto retain_children = [&](model::Page& page) {
+                    std::int32_t prior_ordinal = 0;
+                    std::int32_t current_ordinal = 0;
+                    std::erase_if(page.children, [&](const auto& item) {
+                        const auto* control = std::get_if<model::ControlRef>(&item);
+                        if (!control) return false;
+                        ++prior_ordinal;
+                        if (omitted_controls.contains(control->id().value())) return true;
+                        ++current_ordinal;
+                        auto& tab_order = retained.at(control->id().value())->position.tab_order;
+                        const auto value = tab_order.value().value_or(prior_ordinal);
+                        if (value == current_ordinal) tab_order.reset();
+                        else tab_order.set(value);
+                        return false;
+                    });
+                };
+                for (auto& page : root_pages) retain_children(page);
+                for (auto& page : nested_pages) retain_children(page);
+                actual_max_id = form.id.value();
+                for (const auto& attribute : document.collections().attributes)
+                    actual_max_id = std::max(actual_max_id, attribute.id.value());
+                for (auto& item : pending_controls) {
+                    actual_max_id = std::max(actual_max_id, item.control.id.value());
+                    std::erase_if(item.control.position.bindings.anchors, [&](const auto& binding) {
+                        const auto omitted = [&](const auto& target) {
+                            return target && omitted_controls.contains(target->id().value());
+                        };
+                        if (!omitted(binding.target) && (!binding.proportional || !omitted(binding.proportional->target)))
+                            return false;
+                        report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(item.control.id.value()),
+                            "$/Position/Bindings", {}, "available anchor target", {},
+                            "Position anchor omitted with its target control"});
+                        return true;
+                    });
+                }
+            }
+        }
+
         std::unordered_map<std::uint64_t, DecodedControl*> controls;
         for (auto& item : pending_controls) controls.emplace(item.control.id.value(), &item);
         if (mode == FormReadMode::draft) {
@@ -18414,11 +18707,18 @@ Result<model::OrdinaryFormDocument> decode_document(
                                                const auto& find_descriptor) {
                 std::vector<model::PropertyId> omitted;
                 properties.for_each_explicit([&](const model::PropertyEntry& property) {
+                    const auto* descriptor = find_descriptor(property.id);
+                    if (!descriptor) {
+                        report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
+                            "$/Properties", {}, "property declared for this object",
+                            std::to_string(property.id.value()), "Unregistered property omitted from draft"});
+                        omitted.push_back(property.id);
+                        return;
+                    }
                     const auto* ref = std::get_if<model::ControlRef>(&property.value);
                     if (!ref) return;
                     const auto target = controls.find(ref->id().value());
-                    const auto* descriptor = find_descriptor(property.id);
-                    const auto name = descriptor ? descriptor->xml_name : std::string_view{};
+                    const auto name = descriptor->xml_name;
                     if (target != controls.end()) {
                         const auto kind = target->second->control.kind();
                         if ((name != "ReportResult" || kind == model::ControlKind::spreadsheet_document_field) &&
@@ -18560,91 +18860,6 @@ Result<model::OrdinaryFormDocument> decode_document(
                     report_draft_loss(std::move(issue));
                 }
             }
-        }
-
-        if (metadata_context || std::ranges::any_of(pending_controls, [](const auto& item) {
-                return item.pending_standard_row_field.has_value();
-            }) || mode == FormReadMode::draft) {
-            std::unordered_map<std::uint64_t, const model::ControlNode*> tables;
-            for (const auto& item : pending_controls) {
-                if (item.control.kind() == model::ControlKind::table && item.control.data_path)
-                    tables.emplace(item.control.id.value(), &item.control);
-            }
-            const auto resolve_table_link = [&](std::optional<model::DataPath>& link) -> bool {
-                if (!link || !link->table() || link->members.empty()) return true;
-                const auto table = tables.find(link->table().id().value());
-                if (!metadata_context) return mode == FormReadMode::strict || table != tables.end();
-                if (table == tables.end() || !table->second->data_path->attribute()) return false;
-                const auto type = document.resolve_data_path_type(*table->second->data_path);
-                if (!type) return false;
-                const auto resolved = resolve_table_data_members(*metadata_context, *type, *link);
-                if (!resolved) return false;
-                for (std::size_t n = 0; n < link->members.size(); ++n)
-                    link->members[n].name = resolved.value().members.at(n);
-                return true;
-            };
-            const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links) {
-                const auto resolve = [&](std::string_view name, std::optional<model::DataPath>& link) {
-                    if (resolve_table_link(link) || mode == FormReadMode::strict) return false;
-                    report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
-                        "$/References", std::string(name), "available Table row field", std::to_string(link->table().id().value()),
-                        "Optional InputField link omitted from draft"});
-                    link.reset();
-                    return true;
-                };
-                (void)resolve("ChoiceByOwner", links.choice_by_owner);
-                return resolve("TypeLink", links.type_link);
-            };
-            for (auto& item : pending_controls) {
-                const auto report_data_path = [&](Diagnostic issue) {
-                    switch (item.control.kind()) {
-                        case model::ControlKind::input_field:
-                        case model::ControlKind::choice_field:
-                        case model::ControlKind::label_decoration:
-                        case model::ControlKind::progress_bar:
-                        case model::ControlKind::calendar_field:
-                        case model::ControlKind::track_bar:
-                            if (mode == FormReadMode::draft) {
-                                issue.property = "DataPath";
-                                issue.message = "Control DataPath omitted from draft: " + issue.message;
-                                report_draft_loss(std::move(issue));
-                                item.control.data_path.reset();
-                                if (item.input_value_type)
-                                    item.control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"),
-                                        std::move(*item.input_value_type));
-                                return;
-                            }
-                            break;
-                        default: break;
-                    }
-                    control_errors.push_back(std::move(issue));
-                };
-                if (item.pending_standard_row_field) {
-                    auto& path = *item.control.data_path;
-                    const auto table = tables.find(path.table().id().value());
-                    const auto source = table == tables.end() ? std::nullopt :
-                        std::get<model::TablePayload>(table->second->payload).source_extension;
-                    const auto member = table_field_member(*item.pending_standard_row_field, source);
-                    if (member) path.members.front().name = member->name;
-                    else report_data_path({"OOF1123", DiagnosticSeverity::error,
-                        std::to_string(item.control.id.value()), "$/2/3", {}, "standard field of Table source",
-                        std::to_string(*item.pending_standard_row_field), "Table DataPath standard field is unresolved"});
-                } else if (!resolve_table_link(item.control.data_path)) {
-                    report_data_path({"OOF1123", DiagnosticSeverity::error,
-                        std::to_string(item.control.id.value()), "$/2/3", {},
-                        "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
-                }
-                if (auto* input = std::get_if<model::InputFieldPayload>(&item.control.payload)) {
-                    if (resolve_links(item.control.id, input->links))
-                        item.control.properties().unset(model::PropertyId::from_name("TypeLinkItem"));
-                }
-                else if (auto* table = std::get_if<model::TablePayload>(&item.control.payload)) {
-                    for (auto& column : table->columns) {
-                        if (column.control) resolve_links(item.control.id, column.control->links);
-                    }
-                }
-            }
-            if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
         }
 
         std::vector<std::pair<model::ControlRef, std::vector<PendingTableSourceBinding>>> pending_table_bindings;

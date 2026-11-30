@@ -120,7 +120,8 @@ struct ControlGeometry {
 [[nodiscard]] Result<std::vector<model::Page>> decode_page_table(
     const list_stream::ListValue& table,
     std::uint64_t starting_id,
-    std::string_view path = "$/Pages");
+    std::string_view path = "$/Pages",
+    FormReadMode mode = FormReadMode::strict);
 [[nodiscard]] Result<list_stream::ListValue> encode_page_table(
     const std::vector<model::Page>& pages);
 

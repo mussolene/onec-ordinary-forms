@@ -180,12 +180,12 @@ void change_calendar_selection_mode(std::vector<std::pair<DateValue, DateValue>>
     }
 }
 
-bool valid_xs_language(std::string_view language) noexcept {
+bool valid_localized_language_code(std::string_view language) noexcept {
     if (language.empty()) return false;
     std::size_t segment_length = 0;
     bool first_segment = true;
     for (const unsigned char character : language) {
-        if (character == '-') {
+        if (character == '-' || character == '_') {
             if (segment_length == 0 || segment_length > 8) return false;
             segment_length = 0;
             first_segment = false;
@@ -193,7 +193,7 @@ bool valid_xs_language(std::string_view language) noexcept {
             const bool alpha = (character >= 'A' && character <= 'Z') ||
                 (character >= 'a' && character <= 'z');
             const bool digit = character >= '0' && character <= '9';
-            if ((!alpha && !digit) || (first_segment && !alpha) || segment_length == 8) return false;
+            if ((!alpha && !digit) || (first_segment && segment_length == 0 && !alpha) || segment_length == 8) return false;
             ++segment_length;
         }
     }
@@ -205,7 +205,7 @@ bool valid_localized_string(const LocalizedStringValue& value) noexcept {
     try {
         std::set<std::string_view> languages;
         for (const auto& item : value.items) {
-            if ((!item.language.empty() && item.language != "#" && !valid_xs_language(item.language)) ||
+            if ((!item.language.empty() && item.language != "#" && !valid_localized_language_code(item.language)) ||
                 !languages.insert(item.language).second) return false;
         }
     } catch (...) {
@@ -3973,7 +3973,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     InvariantCode::invalid_property,
                     source,
                     {},
-                    "property value does not match its metamodel value kind");
+                    std::string(descriptor->xml_name) + " property value does not match its metamodel value kind");
             }
             if (descriptor != nullptr && descriptor->api_name == "ActionSource" &&
                 descriptor->control_kind == ControlKind::command_bar) {
@@ -4760,27 +4760,27 @@ ValidationReport OrdinaryFormDocument::validate() const {
                             const bool unrelated_qualifiers_default = !entry.type_uuid.has_value() &&
                                 entry.numeric == NumericQualifiers{} && entry.binary == LengthQualifiers{} &&
                                 entry.date == DateQualifiers{};
-                            supported = unrelated_qualifiers_default &&
-                                std::holds_alternative<std::string>(typed.value);
+                            supported = unrelated_qualifiers_default;
                         } else if (entry.term == TypeDomainTerm::numeric) {
                             const bool unrelated_qualifiers_default = !entry.type_uuid.has_value() &&
                                 entry.string == LengthQualifiers{} && entry.binary == LengthQualifiers{} &&
                                 entry.date == DateQualifiers{};
                             supported = unrelated_qualifiers_default &&
-                                (entry.numeric.length == 0 || entry.numeric.precision <= entry.numeric.length) &&
-                                std::holds_alternative<DecimalValue>(typed.value);
+                                (entry.numeric.length == 0 || entry.numeric.precision <= entry.numeric.length);
                         } else if (entry.term == TypeDomainTerm::boolean) {
-                            supported = entry == TypeDomainEntry{.term = TypeDomainTerm::boolean} &&
-                                std::holds_alternative<bool>(typed.value);
+                            supported = entry == TypeDomainEntry{.term = TypeDomainTerm::boolean};
                         } else if (entry.term == TypeDomainTerm::date) {
                             supported = !entry.type_uuid.has_value() && entry.numeric == NumericQualifiers{} &&
                                 entry.string == LengthQualifiers{} && entry.binary == LengthQualifiers{} &&
-                                (entry.date.date || entry.date.time) &&
-                                std::holds_alternative<DateValue>(typed.value);
+                                (entry.date.date || entry.date.time);
                         }
                     }
                     const auto* text = std::get_if<std::string>(&cell.text);
-                    if (!text || !text->empty() || !supported) {
+                    const bool scalar = std::holds_alternative<std::string>(typed.value) ||
+                        std::holds_alternative<DecimalValue>(typed.value) ||
+                        std::holds_alternative<bool>(typed.value) ||
+                        std::holds_alternative<DateValue>(typed.value);
+                    if (!text || !text->empty() || !supported || !scalar) {
                         add_violation(
                             report,
                             InvariantCode::invalid_property,
