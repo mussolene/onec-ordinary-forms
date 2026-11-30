@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "oof/model/metamodel.hpp"
+#include "../model/table_properties.hpp"
 #include "oof/source/schema_generator.hpp"
 #include "oof/source/metadata_xml.hpp"
 #include "oof/storage/value_codec.hpp"
@@ -6579,7 +6580,9 @@ private:
                 else if (table->source_extension && std::ranges::any_of(mm::table_source_property_descriptors(*table->source_extension),
                     [&](const auto& source_property) { return source_property.id == property.id; })) continue;
                 else if (const auto* entry = control.properties().find(property.id);
-                    entry != nullptr && !equals_descriptor_default(property, entry->value))
+                    entry != nullptr && !equals_descriptor_default(property, entry->value) &&
+                    (!model::detail::table_tree_appearance_property(property.id) || entry->value != model::PropertyValue{
+                        model::detail::table_tree_appearance_default(document_, control)}))
                     write_property(property, entry->value, id);
             }
         } else if (const auto* dendrogram = std::get_if<model::DendrogramPayload>(&control.payload)) {

@@ -5,7 +5,25 @@
 #include <span>
 #include <string_view>
 
+#include "oof/model/ordinary_form.hpp"
+
 namespace oof::model::detail {
+
+inline constexpr std::string_view table_tree_cell_appearance = "TreeCellAppearance";
+inline constexpr std::string_view table_tree_row_appearance = "TreeRowAppearance";
+inline constexpr std::string_view table_drag_auto_scroll = "DragAutoScroll";
+
+inline bool table_tree_appearance_property(PropertyId id) {
+    return id == PropertyId::from_name(table_tree_cell_appearance) ||
+        id == PropertyId::from_name(table_tree_row_appearance);
+}
+
+inline bool table_tree_appearance_default(const OrdinaryFormDocument& document, const ControlNode& control) {
+    const auto* tree = control.properties().find(PropertyId::from_name("Tree"));
+    if (tree == nullptr || tree->value != PropertyValue{false} || !control.data_path) return true;
+    const auto type = document.resolve_data_path_type(*control.data_path);
+    return !type || type->entries.size() != 1 || type->entries.front().term != TypeDomainTerm::value_tree;
+}
 
 struct ControlEnumSpec {
     std::string_view property;

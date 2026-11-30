@@ -1143,6 +1143,9 @@ void test_table_boolean_properties() {
         Case{"EnableDrag", false, 0x1000000U, true, 0, 0, 0},
         Case{"ChangeSettingOfColumns", true, 0x2000000U, false, 0, 0, 0},
         Case{"ChangePositionOfColumns", true, 0x4000000U, false, 0, 0, 0},
+        Case{"TreeCellAppearance", true, 0x20U, false, 0, 0, 0},
+        Case{"TreeRowAppearance", true, 0x200U, false, 0, 0, 0},
+        Case{"DragAutoScroll", true, 0x10000U, false, 0, 0, 0},
         Case{"ChangeRowSet", true, 0, false, 22, 0, 1}, Case{"HorizontalLines", true, 0, false, 34, 2, 1},
         Case{"VerticalLines", true, 0, false, 35, 2, 1}, Case{"UseAlternationRowColor", false, 0, false, 38, 2, 1},
     };
@@ -13051,6 +13054,13 @@ void test_value_tree_tables_and_parent_change() {
     };
 
     auto document = make_document(model::TypeDomainTerm::value_tree, true, true);
+    const model::OrdinaryFormDocument::ObjectKey list_mode{model::ObjectCategory::control, model::ObjectId{101}};
+    const auto tree_row = model::PropertyId::from_name("TreeRowAppearance");
+    const auto tree_cell = model::PropertyId::from_name("TreeCellAppearance");
+    expect(document.get_prop_val(list_mode, tree_row).value == model::PropertyValue{false},
+        "ValueTree in list mode defaults to flat row appearance");
+    expect(document.set_prop_val(list_mode, tree_row, true) == model::PropertyMutationStatus::applied,
+        "row appearance can be edited independently of the ValueTree source mode");
     const auto encoded = form_stream::encode_document(document);
     expect(encoded.ok(), encoded ? "ValueTree batch must encode" :
         encoded.diagnostics().front().path + ": " + encoded.diagnostics().front().message);
@@ -13061,6 +13071,9 @@ void test_value_tree_tables_and_parent_change() {
     const auto decoded = form_stream::decode_document(encoded.value(), "TreeTableBatch");
     expect(decoded.ok() && decoded.value().reconstruction_complete(),
         "ValueTree batch must decode with complete reconstruction");
+    expect(decoded.value().get_prop_val(list_mode, tree_row).value == model::PropertyValue{true} &&
+        decoded.value().get_prop_val(list_mode, tree_cell).value == model::PropertyValue{false},
+        "ValueTree row and cell appearance must survive independently");
     for (std::uint64_t i = 0; i < 12; ++i) {
         const auto* table = decoded.value().find_control(model::ObjectId{100 + i});
         expect(table != nullptr && std::get<model::TablePayload>(table->payload).columns.size() == 2,

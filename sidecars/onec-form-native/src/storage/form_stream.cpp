@@ -5762,17 +5762,22 @@ constexpr std::array<TableAppearanceProperty, 9> table_appearance_properties{{
 struct TableBooleanFlag {
     std::string_view name;
     std::uint32_t mask;
-    bool inverted;
-    bool default_value;
+    bool inverted = false;
 };
+constexpr std::uint32_t table_tree_cell_appearance_flag = 0x20U;
+constexpr std::uint32_t table_tree_row_appearance_flag = 0x200U;
+constexpr auto table_tree_appearance_flags = table_tree_cell_appearance_flag | table_tree_row_appearance_flag;
 constexpr std::array table_boolean_flags{
-    TableBooleanFlag{"AutoInsertNewRow", 0x8000U, false, false},
-    TableBooleanFlag{"Footer", 0x2U, false, false},
-    TableBooleanFlag{"Header", 0x1U, false, true},
-    TableBooleanFlag{"EnableStartDrag", 0x4000U, false, false},
-    TableBooleanFlag{"EnableDrag", 0x1000000U, true, false},
-    TableBooleanFlag{"ChangeSettingOfColumns", 0x2000000U, false, true},
-    TableBooleanFlag{"ChangePositionOfColumns", 0x4000000U, false, true},
+    TableBooleanFlag{"AutoInsertNewRow", 0x8000U},
+    TableBooleanFlag{"Footer", 0x2U},
+    TableBooleanFlag{"Header", 0x1U},
+    TableBooleanFlag{"EnableStartDrag", 0x4000U},
+    TableBooleanFlag{"EnableDrag", 0x1000000U, true},
+    TableBooleanFlag{"ChangeSettingOfColumns", 0x2000000U},
+    TableBooleanFlag{"ChangePositionOfColumns", 0x4000000U},
+    TableBooleanFlag{model::detail::table_tree_cell_appearance, table_tree_cell_appearance_flag},
+    TableBooleanFlag{model::detail::table_tree_row_appearance, table_tree_row_appearance_flag},
+    TableBooleanFlag{model::detail::table_drag_auto_scroll, 0x10000U},
 };
 struct TableBooleanSlot {
     std::string_view name;
@@ -6178,7 +6183,7 @@ LV canonical_table_control_info(
     if (base.items.size() != 21)
         throw std::logic_error("canonical Table common base has the wrong arity");
     std::uint32_t flags = 117643809U | (!read_only ? 0x400U : 0U);
-    if (tree_source && !tree_mode) flags &= ~0x220U;
+    if (tree_source && !tree_mode) flags &= ~table_tree_appearance_flags;
     properties.items[1] = raw(std::to_string(flags));
     std::vector<LV> column_records;
     column_records.reserve(columns.size() + 1);
@@ -15075,9 +15080,6 @@ DecodedControl decode_table(
     }
     const auto flags = integer_atom<std::uint32_t>(properties.items[1],
         child_path(child_path(child_path(info_path, 2), 1), 1));
-    if (tree_source && (flags & 0x220U) != (tree_mode ? 0x220U : 0U))
-        fail("OOF1114", child_path(info_path, 3), "Table Tree mode matching its flags", std::to_string(flags),
-            "ValueTree Table mode and flags disagree");
     const bool read_only = (flags & 0x400U) == 0;
     const LV canonical_info = canonical_table_control_info(linked_attribute.required_type(), table.columns, read_only,
         info_path, tree_mode, source_extension, enable_period_setting, &document, model::ObjectId{raw_id}, &control.properties());
@@ -15100,10 +15102,12 @@ DecodedControl decode_table(
     if (!read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
     auto& normalized_table_properties = normalized_info.items[2].items[1];
     auto normalized_flags = flags;
-    constexpr std::uint32_t default_flags = 117643809U;
+    const auto default_flags = integer_atom<std::uint32_t>(canonical_info.items[2].items[1].items[1],
+        child_path(table_properties_path, 1));
     for (const auto& spec : table_boolean_flags) {
         const bool value = ((flags & spec.mask) != 0) != spec.inverted;
-        if (value != spec.default_value) control.properties().set_explicit(model::PropertyId::from_name(spec.name), value);
+        const bool default_value = ((default_flags & spec.mask) != 0) != spec.inverted;
+        if (value != default_value) control.properties().set_explicit(model::PropertyId::from_name(spec.name), value);
         normalized_flags = (normalized_flags & ~spec.mask) | (default_flags & spec.mask);
     }
     for (const auto& spec : table_boolean_slots) {
@@ -16403,7 +16407,9 @@ LV encode_table(
         "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
         "SelectionTextColor", "AlternationRowBackColor", "HeaderFont", "FooterFont",
         "HorizontalScrollBar", "VerticalScrollBar", "RowInputMode", "SelectionMode", "RowSelectionMode", "InitialListView", "InitialTreeView",
-        "HeaderHeight", "FooterHeight", "FixedLeft", "FixedRight", "Output", "Border", "Tree"},
+        "HeaderHeight", "FooterHeight", "FixedLeft", "FixedRight", "Output", "Border", "Tree",
+        model::detail::table_tree_cell_appearance, model::detail::table_tree_row_appearance,
+        model::detail::table_drag_auto_scroll},
         "$/Table", control.kind(), source_properties);
     for (const auto& column : table.columns)
         if (column.source.has_value() != metadata_source)
@@ -16459,7 +16465,8 @@ LV encode_table(
     auto& table_properties = info.items.at(2).items.at(1);
     auto flags = integer_atom<std::uint32_t>(table_properties.items.at(1), "$/Table/Flags");
     for (const auto& spec : table_boolean_flags) {
-        const bool value = explicit_bool(control.properties(), spec.name, spec.default_value);
+        const bool default_value = ((flags & spec.mask) != 0) != spec.inverted;
+        const bool value = explicit_bool(control.properties(), spec.name, default_value);
         const bool bit = value != spec.inverted;
         flags = bit ? flags | spec.mask : flags & ~spec.mask;
     }

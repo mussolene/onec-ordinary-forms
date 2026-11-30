@@ -1051,6 +1051,9 @@
               <Property name="FooterFont" apiName="FooterFont" russianName="ШрифтПодвала" russianType="Шрифт" valueCodec="font"/>
               <Property name="HeaderFont" apiName="HeaderFont" russianName="ШрифтШапки" russianType="Шрифт" valueCodec="font"/>
               <Property name="Tree" apiName="Tree" russianName="Дерево" russianType="Булево" valueCodec="boolean"/>
+              <Property name="TreeCellAppearance" apiName="TreeCellAppearance" russianName="Оформление ячейки дерева" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
+              <Property name="TreeRowAppearance" apiName="TreeRowAppearance" russianName="Оформление строки дерева" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
+              <Property name="DragAutoScroll" apiName="DragAutoScroll" russianName="Прокрутка при перетаскивании" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
             </Properties>
             <Events>

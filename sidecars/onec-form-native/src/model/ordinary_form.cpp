@@ -2249,6 +2249,9 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
         }
         if (control.kind() == ControlKind::table && property == PropertyId::from_name("Columns"))
             return {PropertyReadStatus::computed_value, PropertyValue{TableColumnsRef{ControlRef{control.id}}}};
+        if (control.kind() == ControlKind::table && !control.properties().contains(property) &&
+            detail::table_tree_appearance_property(property))
+            return {PropertyReadStatus::proven_default, PropertyValue{detail::table_tree_appearance_default(*this, control)}};
         if ((control.kind() == ControlKind::input_field || control.kind() == ControlKind::choice_field) &&
             property == PropertyId::from_name("ChoiceList")) {
             auto found = runtime_choice_lists_.find(control.id);

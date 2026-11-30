@@ -2469,13 +2469,25 @@ struct Metamodel::Impl {
         for (auto descriptor : make_control_property_descriptors()) {
             properties[static_cast<std::size_t>(descriptor.control_kind)].push_back(descriptor);
         }
-        properties[static_cast<std::size_t>(ControlKind::table)].push_back(PropertyDescriptor{
+        auto& table_properties = properties[static_cast<std::size_t>(ControlKind::table)];
+        table_properties.push_back(PropertyDescriptor{
             PropertyId::from_name("Tree"), DescriptorOwner::control,
             PropertySurface::control_payload, ControlKind::table, 46,
             "Tree", "Tree", u8"Дерево", u8"Булево",
             ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write,
             VersionMask::platform_8_5, PersistenceClass::persisted_editable,
             StorageCodec::control_info, {DefaultKind::boolean, "true"}});
+        for (const auto& [name, caption, default_value, order] : std::array{
+                 std::tuple{detail::table_tree_cell_appearance, u8"Оформление ячейки дерева", DefaultValue{DefaultKind::none, {}}, 47U},
+                 std::tuple{detail::table_tree_row_appearance, u8"Оформление строки дерева", DefaultValue{DefaultKind::none, {}}, 48U},
+                 std::tuple{detail::table_drag_auto_scroll, u8"Прокрутка при перетаскивании", DefaultValue{DefaultKind::boolean, "true"}, 49U}}) {
+            table_properties.push_back(PropertyDescriptor{
+                PropertyId::from_name(name), DescriptorOwner::control,
+                PropertySurface::control_payload, ControlKind::table, order,
+                name, name, caption, u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+                ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+                StorageCodec::control_info, default_value, {}, {}, {}, true});
+        }
         auto& dendrogram_properties = properties[static_cast<std::size_t>(ControlKind::dendrogram)];
         dendrogram_properties.push_back(PropertyDescriptor{
             PropertyId::from_name("Items"), DescriptorOwner::control,
