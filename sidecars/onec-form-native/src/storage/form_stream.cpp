@@ -5388,6 +5388,8 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         LV info = canonical_input_field_info(
             value_type, enabled, read_only, flags, text,
             layout, &font, &border_color, {}, control.extension, catalog_settings, InputFieldOwner::table_column);
+        if (control.default_string_length)
+            info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
         if (control.links.type_link) {
             if (!document) fail("OOF1123", std::string(path), "document for TypeLink", {}, "Editor link context is missing");
@@ -5590,8 +5592,14 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         auto field = encode_table_column_field(source.field, std::string(path) + "/Source/MetadataField", source_extension);
         LV check_data = list({raw("-1")});
         const bool picture = std::holds_alternative<model::TableStandardPictureColumn>(*column.source);
-        if (source.check_data)
+        if (source.check_data) {
             check_data = encode_table_column_field(*source.check_data, std::string(path) + "/Source/CheckData", source_extension);
+            const auto fields = table_source_fields(source_extension);
+            const auto check = std::ranges::find(fields, source.check_data->name,
+                &model::metamodel::TableSourceFieldDescriptor::name);
+            if (!source.check_data->uuid && check != fields.end() && check->check_data_index)
+                properties.items[7] = raw(std::to_string(*check->check_data_index));
+        }
         auto fields = list({raw("8"), std::move(properties), std::move(field), std::move(check_data), list({raw("-1")})});
         if (source_extension == model::TableSourceExtensionKind::tabular_section) {
             return list({raw(std::string(tabular_section_column_guid)),
@@ -14652,7 +14660,14 @@ model::TableColumn decode_table_column(
             for (auto& event : decode_control_event_collection(editor_info.items[4], child_path(editor_path, 4), editor_kind))
                 column_events.push_back({column.name, std::move(event)});
             editor_info.items[4] = list({raw("0")});
-            if (!embedded_type.entries.empty()) column.control->value_type = std::move(embedded_type);
+            if (!embedded_type.entries.empty()) {
+                column.control->value_type = std::move(embedded_type);
+            } else if (!bool_atom(editor_info.items[9], child_path(editor_path, 9)) &&
+                same_list_value(payload.items[input_field_mode_slot], raw("0"))) {
+                const auto length = integer_atom<std::uint32_t>(payload.items[input_field_length_slot],
+                    child_path(payload_path, input_field_length_slot));
+                if (length != 0U) column.control->default_string_length = length;
+            }
             const bool read_only = bool_atom(editor_info.items[2].items[0].items[13], editor_path);
             if (read_only) column.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
         } else {
@@ -14724,6 +14739,10 @@ model::TableColumn decode_table_column(
     normalized.items[1].items[1].items[1].items[6] = canonical.items[1].items[1].items[1].items[6];
     if (metadata_column)
         normalized.items[1].items[1].items[1].items[5] = canonical.items[1].items[1].items[1].items[5];
+    if (metadata_column && same_list_value(properties.items[7], raw("-1"))) {
+        // A detached source may leave its named CheckData without a resolved field index.
+        normalized.items[1].items[1].items[1].items[7] = canonical.items[1].items[1].items[1].items[7];
+    }
     if (legacy_empty_check_data)
         normalized.items[1].items[1].items[3] = canonical.items[1].items[1].items[3];
     if (has_editor)

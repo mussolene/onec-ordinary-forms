@@ -3446,7 +3446,7 @@ constexpr std::array composition_conditional_appearance_properties{
 };
 
 constexpr std::array report_filter_fields{
-    TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", {}, 0},
     TableSourceFieldDescriptor{"Name", 1, u8"Имя"},
     TableSourceFieldDescriptor{"ComparisonType", 2, u8"ВидСравнения", "b1b064f3-ae38-49bf-8c6d-390c65fd94af"},
     TableSourceFieldDescriptor{"Value", 3, u8"Значение"},

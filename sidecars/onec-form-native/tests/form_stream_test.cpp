@@ -30001,6 +30001,56 @@ void test_default_choice_lists_in_report_editors() {
     }
 }
 
+void test_report_filter_check_data_index() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="ReportCheckData" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Filter"><TypeDomain>
+          <Entry term="object" typeUuid="4652c4ec-1d1d-4af4-b835-e33fcb43af8c"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems><Table id="3" name="Report"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Use"><Source><CheckData name="Use"/></Source><Header/></Column>
+          <Column name="Text"><Source/><Header/><Control type="InputField">
+            <DefaultStringLength>255</DefaultStringLength>
+          </Control></Column>
+        </Columns><ReportFilterTableExtension/></Table></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto stream = encoded.value();
+    auto* table = find_record_with_guid(stream, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(table != nullptr, "report filter fixture must include its Table");
+    auto& columns = table->items[2].items[2].items[1].items[23].items;
+    auto& index = columns[1].items[1].items[1].items[1].items[7];
+    expect(index.atom == "0" && columns[2].items[1].items[1].items[1].items[7].atom == "-1",
+        "only a column with a named CheckData member receives a resolved field index");
+    const auto expected = source::serialize_form_xml(parsed.value());
+    for (const auto state : {"-1", "0"}) {
+        index.atom = state;
+        const auto loaded = form_stream::decode_document(stream, "ReportCheckData");
+        expect(loaded && loaded.value().reconstruction_complete(), "detached and resolved forms have the same named CheckData");
+        expect(source::serialize_form_xml(loaded.value()).value() == expected.value(),
+            "the native field index must be determined by the named CheckData binding");
+    }
+    index.atom = "6";
+    const auto conflicting = form_stream::decode_document(stream, "ReportCheckData");
+    expect(conflicting && !conflicting.value().reconstruction_complete(),
+        "a conflicting resolved index requires additional evidence");
+
+    expect(expected.value().find("<DefaultStringLength>255</DefaultStringLength>") != std::string::npos,
+        "an untyped column editor exposes its stored length in named XML");
+    auto edited_xml = expected.value();
+    edited_xml.replace(edited_xml.find(">255</DefaultStringLength>"), 4, ">31");
+    const auto edited = source::parse_form_xml(edited_xml);
+    expect(edited.ok(), edited ? "" : edited.diagnostics().front().message);
+    const auto rebuilt = form_stream::encode_document(edited.value());
+    expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
+    const auto reopened = form_stream::decode_document(rebuilt.value(), "ReportCheckData");
+    expect(reopened && reopened.value().reconstruction_complete() &&
+        source::serialize_form_xml(reopened.value()).value() == edited_xml,
+        "editing the default string length rebuilds it without declaring a ValueType");
+}
+
 void test_table_current_data_binding_round_trip() {
     const model::UuidValue list_id{"11111111-1111-4111-8111-111111111111"};
     const model::UuidValue owner_id{"22222222-2222-4222-8222-222222222222"};
@@ -30416,6 +30466,7 @@ int main() {
         test_attribute_id_zero_form_bin_round_trip();
         test_platform_member_binding_round_trip();
         test_default_choice_lists_in_report_editors();
+        test_report_filter_check_data_index();
         test_metadata_member_binding_shared_round_trip();
         test_table_current_data_binding_round_trip();
         test_button_then_label_decoration_round_trip();

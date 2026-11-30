@@ -1542,6 +1542,7 @@ struct TableColumnControl {
     std::vector<EventRef> events;
     std::optional<InputFieldExtensionKind> extension;
     InputFieldLinks links{};
+    std::optional<std::uint32_t> default_string_length;
 };
 
 enum class TableSourceExtensionKind : std::uint8_t {

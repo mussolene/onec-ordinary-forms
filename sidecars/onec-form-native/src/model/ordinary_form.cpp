@@ -5088,6 +5088,13 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         }
                     }
                 }
+                if (column.control->default_string_length) {
+                    const auto* mode = column.control->properties.find(PropertyId::from_name("ListChoiceMode"));
+                    if (column.control->kind != ControlKind::input_field ||
+                        (column.control->value_type && !column.control->value_type->entries.empty()) ||
+                        (mode && mode->value == PropertyValue{true}) || *column.control->default_string_length == 0U)
+                        invalid_table("DefaultStringLength requires an untyped InputField in text mode and a positive length");
+                }
                 column.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
                     if (column.control->kind == ControlKind::input_field &&
                         column.control->extension == InputFieldExtensionKind::catalog) {

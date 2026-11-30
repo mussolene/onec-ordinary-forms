@@ -3917,6 +3917,16 @@ private:
                             if (!value_type.entries.empty()) column.control->value_type = std::move(value_type);
                             continue;
                         }
+                        if (property_name == "DefaultStringLength") {
+                            if (column.control->kind != model::ControlKind::input_field ||
+                                !control_properties.insert(property_name).second)
+                                fail("OOF2003", property_node, std::string(owner), property_name,
+                                    "one DefaultStringLength on an InputField editor", "invalid owner or duplicate",
+                                    "Invalid editor DefaultStringLength");
+                            column.control->default_string_length = parse_integer<std::uint32_t>(
+                                node_text(property_node), property_node, property_name, owner);
+                            continue;
+                        }
                         const auto names = mm::table_column_editor_property_names(column.control->kind);
                         if (!control_properties.insert(property_name).second ||
                             std::ranges::find(names, property_name) == names.end()) {
@@ -6752,6 +6762,8 @@ private:
                     if (!column.control->value_type->entries.empty())
                         write_type_domain("ValueType", *column.control->value_type, owner);
                 }
+                if (column.control->default_string_length)
+                    writer_.text("DefaultStringLength", std::to_string(*column.control->default_string_length));
                 if (column.control->links.type_link)
                     write_data_path(*column.control->links.type_link, "TypeLink");
                 if (column.control->extension) {
