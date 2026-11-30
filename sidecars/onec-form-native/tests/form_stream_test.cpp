@@ -653,8 +653,8 @@ void test_legacy_table_property_layouts() {
 
 void test_table_column_generation_prototypes() {
     struct Layout { std::string_view version; std::size_t arity; };
-    constexpr std::array layouts{Layout{"16", 40}, Layout{"17", 43}, Layout{"18", 45},
-        Layout{"19", 46}, Layout{"23", 52}};
+    constexpr std::array layouts{Layout{"15", 40}, Layout{"16", 40}, Layout{"17", 43},
+        Layout{"18", 45}, Layout{"19", 46}, Layout{"23", 52}};
     const auto properties = [](auto& stream) -> auto& {
         auto* record = find_record_with_guid(stream, model::metamodel::descriptor_for(model::ControlKind::table).guid);
         return record->items.at(2).items.at(2).items.at(1).items.at(23).items.at(1).items.at(1).items.at(1).items.at(1);
