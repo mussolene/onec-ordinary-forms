@@ -151,7 +151,9 @@ void test_button_base_state_normalization() {
 
         const auto from_state_one = oof::load_form_bin(alter_button_record("1", false), "Main");
         const auto from_state_two = oof::load_form_bin(alter_button_record("2", false), "Main");
-        expect(from_state_one.ok() && from_state_two.ok(), "observed Button states 1 and 2 must decode");
+        expect(from_state_one.ok() && from_state_one.value().reconstruction_complete() &&
+               from_state_two.ok() && from_state_two.value().reconstruction_complete(),
+            "observed Button states 1 and 2 must decode completely");
         const auto xml_one = source::serialize_form_xml(from_state_one.value());
         const auto xml_two = source::serialize_form_xml(from_state_two.value());
         expect(xml_one.ok() && xml_two.ok(), "both decoded Button models must serialize as XML");
@@ -188,10 +190,10 @@ void test_button_base_state_normalization() {
         for (const std::string_view unsupported_state : {"0", "3"}) {
             const auto partial = oof::load_form_bin(
                 alter_button_record(unsupported_state, false), "Main");
-            expect(partial.ok() && partial.value().reconstruction_complete() &&
+            expect(partial.ok() && !partial.value().reconstruction_complete() &&
                        !partial.diagnostics().empty() && partial.diagnostics().front().code == "OOF1140" &&
                        partial.diagnostics().front().severity == oof::DiagnosticSeverity::warning,
-                "valid unobserved Button base state must normalize after exact named readback");
+                "an unobserved Button state must keep the source model incomplete");
             const auto* partial_control = partial.value().find_control(model::ObjectId{2});
             expect(partial_control != nullptr && partial_control->name == "Run",
                 "known Button identity must survive an unobserved state");
@@ -204,21 +206,23 @@ void test_button_base_state_normalization() {
                     "known Enabled=false must survive an unobserved state");
             }
             const auto partial_xml = source::serialize_form_xml(partial.value());
-            expect(partial_xml.ok(), "normalized Button must serialize to named XML");
+            expect(partial_xml.ok() && partial_xml.value().find("reconstructionComplete=\"false\"") != std::string::npos,
+                "incomplete Button must remain available as diagnostic XML");
             const auto partial_parsed = source::parse_form_xml(partial_xml.value());
-            expect(partial_parsed.ok() && partial_parsed.value().reconstruction_complete(),
-                "normalized Button XML must be independently buildable");
+            expect(partial_parsed.ok() && !partial_parsed.value().reconstruction_complete(),
+                "diagnostic XML must preserve the incomplete state");
             const auto partial_build = oof::save_form_bin(partial_parsed.value());
-            expect(partial_build.ok(), "normalized Button XML must build through the primary writer");
+            expect(!partial_build.ok() && partial_build.diagnostics().front().code == "OOF1140",
+                "round-tripping diagnostic XML must not enable binary reconstruction");
         }
         const auto changed_neighbor = oof::load_form_bin(alter_button_record("2", true), "Main");
-        expect(changed_neighbor.ok() && changed_neighbor.value().reconstruction_complete() &&
+        expect(changed_neighbor.ok() && !changed_neighbor.value().reconstruction_complete() &&
                    !changed_neighbor.diagnostics().empty() && changed_neighbor.diagnostics().front().code == "OOF1140",
-            "valid unknown Button base profile variation must normalize with a diagnostic");
+            "an unknown neighboring field must retain its incompleteness diagnostic");
     }
 }
 
-void test_twelve_button_platform85_normalization() {
+void test_unmapped_source_fields_keep_form_incomplete() {
     model::Form form;
     form.id = model::ObjectId{1};
     form.name = "TwelveButtons";
@@ -249,28 +253,28 @@ void test_twelve_button_platform85_normalization() {
     expect(records.size() == 13, "baseline must contain twelve Button records");
     for (std::size_t index = 1; index < records.size(); ++index)
         records[index].items[2].items[1].items[0].items[17] =
-            oof::storage::list_stream::ListValue::raw_atom("0");
+            oof::storage::list_stream::ListValue::raw_atom(index % 2 == 0 ? "0" : "1");
     const auto changed = oof::storage::list_stream::dump_listout(payload);
     form_file->payload.assign({0xef, 0xbb, 0xbf});
     form_file->payload.insert(form_file->payload.end(), changed.begin(), changed.end());
 
     const auto loaded = oof::load_form_bin(formbin::serialize_container(container), "TwelveButtons");
-    expect(loaded.ok() && loaded.value().reconstruction_complete() &&
+    expect(loaded.ok() && !loaded.value().reconstruction_complete() &&
            loaded.value().collections().controls.size() == 12,
-        "twelve Button source variations must normalize with every control present");
+        "unmapped fields must preserve all decoded controls without marking the graph complete");
+    for (std::size_t index = 1; index < records.size(); ++index) {
+        const auto id = std::to_string(index + 1);
+        expect(std::any_of(loaded.diagnostics().begin(), loaded.diagnostics().end(), [&](const auto& diagnostic) {
+            return diagnostic.code == "OOF1140" && diagnostic.object_id == id;
+        }) == (index % 2 == 0), "each control with an unmapped field must be reported");
+    }
     const auto xml = source::serialize_form_xml(loaded.value());
-    expect(xml.ok(), "normalized twelve Button XML must serialize");
-    auto parsed = source::parse_form_xml(xml.value());
-    expect(parsed.ok(), "normalized twelve Button XML must parse");
-    parsed.value().set_module(loaded.value().module());
-    const auto rebuilt = oof::save_form_bin(parsed.value());
-    expect(rebuilt.ok(), "normalized twelve Button XML must build without source Form.bin");
-    const auto readback = oof::load_form_bin(rebuilt.value(), "TwelveButtons");
-    expect(readback.ok(), "rebuilt twelve Button Form.bin must reload");
-    const auto readback_xml = source::serialize_form_xml(readback.value());
-    expect(readback.value().reconstruction_complete() && readback_xml.ok() &&
-           readback_xml.value() == xml.value() && readback.value().module().text == document.module().text,
-        "twelve Button identities, named properties and module must survive the independent rebuild");
+    expect(xml.ok() && xml.value().find("reconstructionComplete=\"false\"") != std::string::npos &&
+           loaded.value().module().text == document.module().text,
+        "diagnostic output must preserve available named controls and module");
+    const auto rebuilt = oof::save_form_bin(loaded.value());
+    expect(!rebuilt && rebuilt.diagnostics().front().code == "OOF1140",
+        "an incomplete graph must not overwrite its original form stream");
 }
 
 void test_generated_submenu_platform85_round_trip() {
@@ -328,7 +332,7 @@ void test_generated_submenu_platform85_round_trip() {
     root_group.items[6].items[4] = oof::storage::list_stream::parse(
         "{1,1,{\"ru\",\"Действия\"}}");
     root_group.items[6].items[5] = oof::storage::list_stream::ListValue::raw_atom("0");
-    root_group.items[6].items[8] = oof::storage::list_stream::ListValue::raw_atom("99");
+    root_group.items[6].items[8] = oof::storage::list_stream::ListValue::raw_atom("100");
     const auto changed = oof::storage::list_stream::dump_listout(payload);
     form_file->payload.assign({0xef, 0xbb, 0xbf});
     form_file->payload.insert(form_file->payload.end(), changed.begin(), changed.end());
@@ -659,7 +663,7 @@ void test_module_utf8_validation() {
 
 int main() {
     try {
-        test_twelve_button_platform85_normalization();
+        test_unmapped_source_fields_keep_form_incomplete();
         test_generated_submenu_platform85_round_trip();
         test_product_composition_roundtrip();
         test_label_pictures_roundtrip();
