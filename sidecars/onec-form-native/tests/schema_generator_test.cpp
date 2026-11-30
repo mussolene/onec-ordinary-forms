@@ -1329,7 +1329,8 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
 
     xmlNodePtr column_sequence = sequence_for_type(schema, "TableColumnType");
     const auto column_fields = direct_children(column_sequence, "element");
-    expect(column_fields.size() == 8 + oof::model::metamodel::table_column_boolean_descriptors().size() +
+    const auto presentation = oof::model::metamodel::table_column_presentation_descriptors();
+    expect(column_fields.size() == 7 + presentation.size() + oof::model::metamodel::table_column_boolean_descriptors().size() +
         oof::model::metamodel::table_column_enumeration_descriptors().size(),
         "Table Column properties must follow their shared descriptor tables");
     expect_element_shape(column_fields[0], "Header", "LocalizedStringValueType", "1", "1");
@@ -1337,8 +1338,18 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     expect_element_shape(column_fields[2], "Format", "LocalizedStringValueType", "0", "1");
     expect_element_shape(column_fields[3], "Width", "TableColumnWidthType", "0", "1");
     expect_element_shape(column_fields[4], "Position", "xs:unsignedInt", "0", "1");
-    expect_element_shape(column_fields[5], "TextFont", "FontValueType", "0", "1");
-    std::size_t property_cursor = 6;
+    std::size_t property_cursor = 5;
+    for (const auto& property : presentation) {
+        std::string_view type;
+        switch (property.value_codec) {
+            case ValueCodec::font: type = "FontValueType"; break;
+            case ValueCodec::color: type = "ColorValueType"; break;
+            case ValueCodec::localized_string: type = "LocalizedStringValueType"; break;
+            case ValueCodec::picture: type = "PictureReferenceValueType"; break;
+            default: throw std::runtime_error("unexpected Table Column presentation codec");
+        }
+        expect_element_shape(column_fields[property_cursor++], property.name, type, "0", "1");
+    }
     for (const auto& property : oof::model::metamodel::table_column_boolean_descriptors())
         expect_element_shape(column_fields[property_cursor++], property.name, "xs:boolean", "0", "1");
     for (const auto& property : oof::model::metamodel::table_column_enumeration_descriptors())

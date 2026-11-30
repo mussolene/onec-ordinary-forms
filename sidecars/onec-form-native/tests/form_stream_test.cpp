@@ -856,8 +856,7 @@ void test_table_column_layout_codec() {
 
     for (const auto& [slot, value, label] : std::array{
              std::tuple<std::size_t, std::string_view, std::string_view>{45, "-1", "negative authoritative width"},
-             std::tuple<std::size_t, std::string_view, std::string_view>{45, "not-a-number", "nonnumeric authoritative width"},
-             std::tuple<std::size_t, std::string_view, std::string_view>{22, "malformed", "malformed TextFont"}}) {
+             std::tuple<std::size_t, std::string_view, std::string_view>{45, "not-a-number", "nonnumeric authoritative width"}}) {
         auto malformed = captured_table_payload();
         auto* record = find_record_with_guid(malformed,
             model::metamodel::descriptor_for(model::ControlKind::table).guid);
@@ -868,6 +867,73 @@ void test_table_column_layout_codec() {
         expect(!form_stream::decode_document(malformed, "MalformedTableColumnLayout"),
             std::string("native decoder must reject ") + std::string(label));
     }
+
+    auto styled_payload = captured_table_payload();
+    auto* styled_record = find_record_with_guid(styled_payload, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    auto& styled_properties = styled_record->items[2].items[2].items[1].items[23].items[1]
+        .items[1].items[1].items[1].items;
+    styled_properties[2] = list_stream::parse(R"({1,2,{"en","Total"},{"ru","Итого"}})");
+    styled_properties[11] = list_stream::parse(R"({3,1,{0,9e808d29-787b-4825-863a-13c6844ce91d},"",-1,-1,0,0})");
+    styled_properties[18] = list_stream::parse("{3,0,{197121}}");
+    styled_properties[23] = list_stream::parse("{8,3,2,120,1,100}");
+    const auto styled = form_stream::decode_document(styled_payload, "TableColumnPresentation");
+    expect(styled && styled.value().reconstruction_complete(), "typed column presentation must decode completely");
+    if (styled) {
+        const auto xml = source::serialize_form_xml(styled.value());
+        expect(xml && xml.value().find("RowsPictures standardName=\"PictureLib.CancelSearch\"") != std::string::npos &&
+            xml.value().find("HeaderBackColor kind=\"absolute\" red=\"1\" green=\"2\" blue=\"3\"") != std::string::npos &&
+            xml.value().find("HeaderFont kind=\"automatic\" height=\"12\"") != std::string::npos &&
+            xml.value().find("<FooterText>") != std::string::npos && xml.value().find("Итого") != std::string::npos,
+            "the shared column codecs must name localized text, font, color, and a picture independently");
+        if (xml) {
+            const auto imported = source::parse_form_xml(xml.value());
+            expect(imported.ok(), "editable column presentation XML must parse");
+            if (imported) {
+                const auto rebuilt = form_stream::encode_document(imported.value());
+                expect(rebuilt.ok(), "named column presentation must rebuild independently");
+                if (rebuilt) {
+                    const auto roundtrip = form_stream::decode_document(rebuilt.value(), "TableColumnPresentation");
+                    expect(roundtrip && roundtrip.value().reconstruction_complete(),
+                        "the rebuilt table must reopen with all column properties");
+                    if (roundtrip) {
+                        const auto readback = source::serialize_form_xml(roundtrip.value());
+                        expect(readback && readback.value() == xml.value(), "the rebuilt table must preserve the editable column XML");
+                    }
+                }
+            }
+        }
+
+        auto with_asset = styled.value();
+        auto* table = const_cast<model::ControlNode*>(with_asset.find_control(table_id));
+        auto& column = std::get<model::TablePayload>(table->payload).columns.front();
+        const auto asset_id = model::ObjectId{100};
+        const std::string asset_path = "Items/" + table->name + "/Columns/" + column.name + "/FooterPicture.gif";
+        const std::vector<std::uint8_t> gif{'G', 'I', 'F', '8', '9', 'a'};
+        with_asset.add_asset({asset_id, asset_path, model::PictureFormat::gif, gif});
+        column.footer_picture = model::PictureRef{model::PictureAssetRef{asset_id}};
+        const auto native_picture = form_stream::encode_document(with_asset);
+        expect(native_picture.ok(), "a column picture asset must be consumed when the form is built");
+        if (native_picture) {
+            const auto restored = form_stream::decode_document(native_picture.value(), "TableColumnPicture");
+            expect(restored && restored.value().reconstruction_complete(), "the embedded column picture must reopen");
+            if (restored) {
+                const auto& value = restored.value();
+                const auto& picture = std::get<model::TablePayload>(value.find_control(table_id)->payload)
+                    .columns.front().footer_picture;
+                const auto* asset = picture ? value.find_asset(picture->asset.id()) : nullptr;
+                const auto picture_xml = source::serialize_form_xml(value);
+                expect(asset && asset->relative_path == asset_path && asset->bytes == gif && picture_xml &&
+                    picture_xml.value().find(asset_path) != std::string::npos,
+                    "the embedded column picture must have a valid resource path and unchanged bytes");
+            }
+        }
+    }
+    styled_properties[22] = list_stream::ListValue::raw_atom("malformed");
+    const auto draft = form_stream::decode_document(styled_payload, "PartialTableColumnPresentation");
+    expect(draft && !draft.value().reconstruction_complete() &&
+        std::ranges::any_of(draft.diagnostics(), [](const auto& diagnostic) {
+            return diagnostic.code == "OOF1140" && diagnostic.path.ends_with("/23/1/1/1/1/22");
+        }), "an unread optional text font must leave the column in the draft");
 }
 
 void test_table_column_compact_decimal_codec() {

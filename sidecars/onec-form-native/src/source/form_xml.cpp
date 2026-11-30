@@ -1835,7 +1835,8 @@ std::string_view picture_format_name(model::PictureFormat format) {
 constexpr std::string_view picture_path_contract =
     "CaptionPicture.<format> or Items/<ElementName>[/Buttons/<ItemName>]/Picture.<format> or "
     "Items/<ElementName>/CommandSources/<SourceId>/Buttons/<ItemName>/Picture.<format> or "
-    "Items/<ElementName>/ChoiceButtonPicture.<format> or Items/<ElementName>/Document/<PictureName>/Picture.<format>";
+    "Items/<ElementName>/ChoiceButtonPicture.<format> or Items/<ElementName>/Document/<PictureName>/Picture.<format> or "
+    "Items/<Table>/Columns/<Column>/<PictureProperty>.<format>";
 
 bool valid_picture_path(std::string_view path, model::PictureFormat format) {
     if (path.empty() || path.front() == '/' || path.find('\\') != std::string_view::npos) {
@@ -1870,23 +1871,24 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
         if (parsed.ec != std::errc{} || source_id <= 0 || parsed.ptr != source.data() + source.size()) return false;
         first_menu = 4;
     }
-    if (!(parts.size() == 5 && parts[2] == "Document"))
+    const bool column_picture = parts.size() == 5 && parts[2] == "Columns";
+    if (!(parts.size() == 5 && parts[2] == "Document") && !column_picture)
         for (std::size_t index = first_menu; index + 1 < parts.size(); index += 2) {
             if (parts[index] != "Buttons") return false;
         }
-    std::string_view file = parts.back();
-    if (parts.size() == 3 && file.starts_with("ChoiceButtonPicture.")) {
-        file.remove_prefix(std::string_view("ChoiceButton").size());
+    const auto file = parts.back();
+    const auto dot = file.rfind('.');
+    if (dot == std::string_view::npos) return false;
+    const auto name = file.substr(0, dot);
+    if (column_picture) {
+        const auto descriptors = mm::table_column_presentation_descriptors();
+        const auto property = std::ranges::find(descriptors, name, &mm::TableColumnPresentationDescriptor::name);
+        if (property == descriptors.end() || property->value_codec != mm::ValueCodec::picture) return false;
+    } else if (name != "Picture" && !(parts.size() == 3 && name == "ChoiceButtonPicture")) {
+        return false;
     }
-    switch (format) {
-        case model::PictureFormat::gif: return file == "Picture.gif";
-        case model::PictureFormat::png: return file == "Picture.png";
-        case model::PictureFormat::jpeg:
-            return file == "Picture.jpg" || file == "Picture.jpeg";
-        case model::PictureFormat::bmp: return file == "Picture.bmp";
-        case model::PictureFormat::ico: return file == "Picture.ico";
-    }
-    return false;
+    const auto extension = file.substr(dot + 1);
+    return extension == picture_format_name(format) || (format == model::PictureFormat::jpeg && extension == "jpg");
 }
 
 model::ChartTrendline parse_chart_trendline(xmlNodePtr node, model::ObjectId id, std::string_view owner, XmlTypedValueContext& typed_budget) {
@@ -3831,8 +3833,16 @@ private:
                     column.layout_width = model::DecimalValue{std::move(width)};
                 } else if (field_name == "Position") {
                     column.position = parse_integer<std::uint32_t>(node_text(field), field, field_name, owner);
-                } else if (field_name == "TextFont") {
-                    column.text_font = parse_font(field);
+                } else if (const auto property = std::ranges::find(mm::table_column_presentation_descriptors(), field_name,
+                    &mm::TableColumnPresentationDescriptor::name); property != mm::table_column_presentation_descriptors().end()) {
+                    auto value = parse_property_value(field, property->value_codec, owner, typed_budget_);
+                    std::visit([&](auto member) {
+                        using Value = std::remove_cvref_t<decltype(column.*member)>;
+                        if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>)
+                            column.*member = std::get<model::PictureRef>(std::move(value));
+                        else
+                            column.*member = std::get<Value>(std::move(value));
+                    }, property->member);
                 } else if (const auto property = std::ranges::find(mm::table_column_boolean_descriptors(), field_name,
                     &mm::TableColumnBooleanDescriptor::name); property != mm::table_column_boolean_descriptors().end()) {
                     column.*property->member = parse_boolean(node_text(field), field, field_name, owner);
@@ -6751,7 +6761,21 @@ private:
                 writer_.text("Width", width, {{"unit", "form"}});
             }
             if (column.position != 0) writer_.text("Position", std::to_string(column.position));
-            if (column.text_font != model::FontValue{}) write_font("TextFont", column.text_font, owner);
+            for (const auto& property : mm::table_column_presentation_descriptors()) {
+                std::visit([&](auto member) {
+                    const auto& value = column.*member;
+                    using Value = std::remove_cvref_t<decltype(value)>;
+                    if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
+                        if (value) write_picture_reference(property.name, *value, owner);
+                    } else if constexpr (std::is_same_v<Value, model::FontValue>) {
+                        if (value != Value{}) write_font(property.name, value, owner);
+                    } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
+                        if (value != Value{}) write_color(property.name, value, owner);
+                    } else {
+                        if (!value.items.empty()) write_localized(property.name, value, owner);
+                    }
+                }, property.member);
+            }
             for (const auto& property : mm::table_column_boolean_descriptors())
                 if ((column.*property.member) != property.default_value)
                     writer_.text(property.name, (column.*property.member) ? "true" : "false");

@@ -1743,8 +1743,13 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      <xs:element name=\"Format\" type=\"LocalizedStringValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Width\" type=\"TableColumnWidthType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Position\" type=\"xs:unsignedInt\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
-        "      <xs:element name=\"TextFont\" type=\"FontValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         ;
+    for (const auto& property : model::metamodel::table_column_presentation_descriptors()) {
+        output += "      <xs:element";
+        append_attribute(output, "name", property.name);
+        append_attribute(output, "type", xsd_type(property.value_codec));
+        output += " minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+    }
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {
         output += "      <xs:element";
         append_attribute(output, "name", property.name);
@@ -2330,9 +2335,18 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "          <Property name=\"Header\" russianName=\"ТекстШапки\"/>\n"
         "          <Property name=\"HeaderToolTip\" russianName=\"ПодсказкаВШапке\"/>\n"
         "          <Property name=\"Format\" russianName=\"Формат\"/>\n"
-        "          <Property name=\"Width\" russianName=\"Ширина\" russianType=\"Число\" unit=\"form\"/><Property name=\"TextFont\" russianName=\"ШрифтТекста\" russianType=\"Шрифт\"/>\n"
+        "          <Property name=\"Width\" russianName=\"Ширина\" russianType=\"Число\" unit=\"form\"/>\n"
         "          <Property name=\"Position\" russianName=\"Положение\" russianType=\"Число\" valueCodec=\"integer\" designerOnly=\"true\" authoringId=\"15\"/>\n"
         ;
+    for (const auto& property : model::metamodel::table_column_presentation_descriptors()) {
+        output += "          <Property";
+        append_attribute(output, "name", property.name);
+        append_attribute(output, "apiName", property.name);
+        append_attribute(output, "russianName", as_utf8(property.russian_name));
+        append_attribute(output, "russianType", as_utf8(property.platform_type));
+        append_attribute(output, "valueCodec", model::metamodel::value_codec_name(property.value_codec));
+        output += "/>\n";
+    }
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {
         output += "          <Property";
         append_attribute(output, "name", property.name);

@@ -3718,6 +3718,25 @@ std::span<const TableColumnBooleanDescriptor> table_column_boolean_descriptors()
     return descriptors;
 }
 
+std::span<const TableColumnPresentationDescriptor> table_column_presentation_descriptors() noexcept {
+    static constexpr std::array descriptors{
+        TableColumnPresentationDescriptor{"TextFont", u8"ШрифтТекста", &TableColumn::text_font, ValueCodec::font, u8"Шрифт", 22},
+        TableColumnPresentationDescriptor{"HeaderFont", u8"ШрифтШапки", &TableColumn::header_font, ValueCodec::font, u8"Шрифт", 23},
+        TableColumnPresentationDescriptor{"FooterFont", u8"ШрифтПодвала", &TableColumn::footer_font, ValueCodec::font, u8"Шрифт", 24},
+        TableColumnPresentationDescriptor{"FooterText", u8"ТекстПодвала", &TableColumn::footer_text, ValueCodec::localized_string, u8"Строка", 2},
+        TableColumnPresentationDescriptor{"FieldBackColor", u8"ЦветФонаПоля", &TableColumn::field_back_color, ValueCodec::color, u8"Цвет", 16},
+        TableColumnPresentationDescriptor{"FieldTextColor", u8"ЦветТекстаПоля", &TableColumn::field_text_color, ValueCodec::color, u8"Цвет", 17},
+        TableColumnPresentationDescriptor{"HeaderBackColor", u8"ЦветФонаШапки", &TableColumn::header_back_color, ValueCodec::color, u8"Цвет", 18},
+        TableColumnPresentationDescriptor{"HeaderTextColor", u8"ЦветТекстаШапки", &TableColumn::header_text_color, ValueCodec::color, u8"Цвет", 19},
+        TableColumnPresentationDescriptor{"FooterBackColor", u8"ЦветФонаПодвала", &TableColumn::footer_back_color, ValueCodec::color, u8"Цвет", 20},
+        TableColumnPresentationDescriptor{"FooterTextColor", u8"ЦветТекстаПодвала", &TableColumn::footer_text_color, ValueCodec::color, u8"Цвет", 21},
+        TableColumnPresentationDescriptor{"HeaderPicture", u8"КартинкаШапки", &TableColumn::header_picture, ValueCodec::picture, u8"Картинка", 10},
+        TableColumnPresentationDescriptor{"RowsPictures", u8"КартинкиСтрок", &TableColumn::rows_pictures, ValueCodec::picture, u8"Картинка", 11},
+        TableColumnPresentationDescriptor{"FooterPicture", u8"КартинкаПодвала", &TableColumn::footer_picture, ValueCodec::picture, u8"Картинка", 12},
+    };
+    return descriptors;
+}
+
 std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourceExtensionKind kind) noexcept {
     if (const auto* descriptor = find_table_source_extension(kind); descriptor && descriptor->builtin_layout)
         return descriptor->builtin_layout->properties;

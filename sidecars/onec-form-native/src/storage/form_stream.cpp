@@ -720,6 +720,8 @@ LV encode_control_color(const model::ColorValue& value, std::string_view path);
 model::ColorValue decode_control_color(const LV& value, std::string_view path);
 LV encode_control_font(const model::FontValue& value, std::string_view path);
 model::FontValue decode_control_font(const LV& value, std::string_view path);
+LV encode_picture_value(const model::PictureRef& reference, const model::OrdinaryFormDocument* document,
+    std::string_view path);
 LV encode_control_border(const model::BorderValue& value, std::string_view path, std::optional<model::ControlKind> owner);
 model::BorderValue decode_control_border(const LV& value, std::string_view path, std::optional<model::ControlKind> owner);
 
@@ -5707,20 +5709,6 @@ std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_
                 std::to_string(value), "Legacy Table Column enumeration value is unsupported");
         current.items[target_slot] = source.items[legacy_slot];
     }
-    for (const auto slot : {22U, 23U, 24U}) {
-        const auto& font = current.items[slot];
-        if (font.is_list && !font.items.empty() && !font.items[0].is_list &&
-            (font.items[0].atom == "6" || font.items[0].atom == "7"))
-            current.items[slot] = encode_control_font(decode_control_font(font, child_path(path, slot)), child_path(path, slot));
-    }
-    for (const auto slot : {10U, 11U, 12U}) {
-        if (is_empty_picture_descriptor(current.items[slot])) current.items[slot] = canonical_button_picture();
-    }
-    for (const auto slot : {16U, 17U, 18U, 19U, 20U, 21U}) {
-        const auto& color = current.items[slot];
-        if (color.is_list && !color.items.empty() && !color.items[0].is_list && color.items[0].atom == "3")
-            current.items[slot] = encode_control_color(decode_control_color(color, child_path(path, slot)), child_path(path, slot));
-    }
     if (version == "23" && same_list_value(current, source)) return std::nullopt;
     return current;
 }
@@ -5802,7 +5790,23 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         }
         properties.items[table_column_property_slot(45, has_editor)] = properties.items[4];
     }
-    properties.items[22] = encode_control_font(column.text_font, std::string(path) + "/TextFont");
+    for (const auto& property : model::metamodel::table_column_presentation_descriptors()) {
+        auto& stored = properties.items[property.storage_slot];
+        const auto property_path = std::string(path) + "/" + std::string(property.name);
+        std::visit([&](auto member) {
+            const auto& value = column.*member;
+            using Value = std::remove_cvref_t<decltype(value)>;
+            if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
+                if (value) stored = encode_picture_value(*value, document, property_path);
+            } else if constexpr (std::is_same_v<Value, model::FontValue>) {
+                stored = encode_control_font(value, property_path);
+            } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
+                stored = encode_control_color(value, property_path);
+            } else {
+                stored = encoded_localized(value);
+            }
+        }, property.member);
+    }
     properties.items[30] = string_value(column.name);
     const bool editor_has_value_type = has_editor && column.control->kind == model::ControlKind::input_field;
     const auto& value_type = editor_has_value_type ? column.control->value_type : column.value_type;
@@ -6739,6 +6743,17 @@ LV encode_choice_list(const model::ChoiceFieldList& value, std::string_view path
             raw("-1"), raw(std::to_string(last_id))}), list({raw("0"), raw("0")})});
 }
 
+LV encode_picture_value(const model::PictureRef& reference, const model::OrdinaryFormDocument* document,
+    std::string_view path) {
+    if (reference.standard_name || reference.common_picture) return encode_picture_reference(reference, path);
+    if (!reference.asset.id())
+        fail("OOF1122", std::string(path), "positive asset ID", "0", "Picture asset reference is empty");
+    const auto* asset = document ? document->find_asset(reference.asset.id()) : nullptr;
+    if (asset == nullptr)
+        fail("OOF1123", std::string(path), "existing PictureAsset", "missing", "Picture asset reference is dangling");
+    return encode_button_picture(*asset, path);
+}
+
 LV encode_named_control_picture(
     const model::OrdinaryFormDocument& document,
     const model::ControlNode& control,
@@ -6749,13 +6764,7 @@ LV encode_named_control_picture(
     const auto* reference = std::get_if<model::PictureRef>(&entry->value);
     if (reference == nullptr)
         fail("OOF1122", std::string(path), "PictureRef", "different value type", "Control picture has the wrong value type");
-    if (reference->standard_name || reference->common_picture) return encode_picture_reference(*reference, path);
-    if (reference->asset.id().value() == 0)
-        fail("OOF1122", std::string(path), "positive asset ID", "0", "Picture asset reference is empty");
-    const auto* asset = document.find_asset(reference->asset.id());
-    if (asset == nullptr)
-        fail("OOF1123", std::string(path), "existing PictureAsset", "missing", "Picture asset reference is dangling");
-    return encode_button_picture(*asset, path);
+    return encode_picture_value(*reference, &document, path);
 }
 
 constexpr std::string_view menu_owner_guid = "31946946-0a9b-40a2-95cf-82f200778341";
@@ -7874,6 +7883,12 @@ struct DecodedTableColumnEvent {
     DecodedControlEvent event;
 };
 
+struct DecodedTableColumnPicture {
+    std::size_t column_ordinal;
+    model::metamodel::TableColumnPictureMember member;
+    model::PictureAsset asset;
+};
+
 struct DecodedControl {
     model::ControlNode control;
     std::optional<DecodedControlEvent> click_handler;
@@ -7891,6 +7906,7 @@ struct DecodedControl {
     std::vector<PendingTableSourceBinding> table_source_bindings{};
     std::vector<model::PictureAsset> format_assets{};
     std::optional<std::int64_t> pending_standard_row_field{};
+    std::vector<DecodedTableColumnPicture> column_pictures{};
 };
 
 struct DecodedChartInfo {
@@ -14655,7 +14671,8 @@ DecodedControl decode_input_field(
 model::TableColumn decode_table_column(
     const LV& value, std::string_view path, std::uint64_t table_id,
     Diagnostics& warnings, bool& reconstruction_complete, bool tree_source, std::size_t ordinal,
-    std::vector<DecodedTableColumnEvent>& column_events, const model::OrdinaryFormDocument& document,
+    std::vector<DecodedTableColumnEvent>& column_events, std::vector<DecodedTableColumnPicture>& column_pictures,
+    const model::OrdinaryFormDocument& document,
     std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt) {
     require_arity(value, 2, path);
     const bool tabular_column = source_extension == model::TableSourceExtensionKind::tabular_section;
@@ -14707,7 +14724,6 @@ model::TableColumn decode_table_column(
             if (width != "210") column.layout_width = model::DecimalValue{std::move(width)};
         }
     }
-    column.text_font = decode_control_font(properties.items[22], child_path(properties_path, 22));
     column.name = string_atom(properties.items[30], child_path(properties_path, 30));
     const auto source_fields = table_source_fields(source_extension);
     const bool legacy_empty_check_data = metadata_column &&
@@ -14944,6 +14960,37 @@ model::TableColumn decode_table_column(
     LV normalized = value;
     normalized.items[1].items[1].items[1] = properties;
     const LV canonical = canonical_table_column_record(column, path, tree_source, ordinal, &document, model::ObjectId{table_id}, source_extension);
+    auto& normalized_properties = normalized.items[1].items[1].items[1].items;
+    const auto& canonical_properties = canonical.items[1].items[1].items[1].items;
+    for (const auto& property : model::metamodel::table_column_presentation_descriptors()) {
+        const auto slot = property.storage_slot;
+        const auto property_path = child_path(properties_path, slot);
+        try {
+            std::visit([&](auto member) {
+                auto& target = column.*member;
+                using Value = std::remove_cvref_t<decltype(target)>;
+                if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
+                    auto decoded = decode_button_picture(properties.items[slot], property_path);
+                    if (!decoded) return;
+                    if (decoded->reference) target = std::move(decoded->reference);
+                    else column_pictures.push_back({ordinal, member, model::PictureAsset{
+                        {}, "Columns/" + column.name + "/" + std::string(property.name) + "." +
+                            std::string(picture_format_extension(decoded->format)),
+                        decoded->format, std::move(decoded->bytes), decoded->transparent,
+                        decoded->transparent_x, decoded->transparent_y, std::move(decoded->uuid)}});
+                } else if constexpr (std::is_same_v<Value, model::FontValue>) {
+                    target = decode_control_font(properties.items[slot], property_path);
+                } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
+                    target = decode_control_color(properties.items[slot], property_path);
+                } else {
+                    target = read_column_text(slot, property.name);
+                }
+            }, property.member);
+            normalized_properties[slot] = canonical_properties[slot];
+        } catch (const DecodeFailure&) {
+            // The residual comparison reports an unread property without dropping the column.
+        }
+    }
     for (const auto& property : model::metamodel::table_column_enumeration_descriptors()) {
         if (!property.legacy_projection) continue;
         const auto slot = table_column_property_slot(property.legacy_projection->storage_slot, has_editor);
@@ -14951,7 +14998,7 @@ model::TableColumn decode_table_column(
         if (legacy <= property.legacy_projection->maximum_value)
             normalized.items[1].items[1].items[1].items[slot] = canonical.items[1].items[1].items[1].items[slot];
     }
-    for (const auto slot : {4U, 22U, 32U, 45U}) {
+    for (const auto slot : {4U, 32U, 45U}) {
         const auto physical_slot = table_column_property_slot(slot, has_editor);
         normalized.items[1].items[1].items[1].items[physical_slot] = canonical.items[1].items[1].items[1].items[physical_slot];
     }
@@ -15111,13 +15158,15 @@ DecodedControl decode_table(
     table.source_extension = source_extension;
     if (!enable_period_setting) control.properties().set_explicit(model::PropertyId::from_name("EnablePeriodSetting"), false);
     std::vector<DecodedTableColumnEvent> column_events;
+    std::vector<DecodedTableColumnPicture> column_pictures;
     table.columns.reserve(stored_columns.items.size() - 1);
     const auto* source_type = (tabular_section_source || register_list_source) && metadata_context
         ? metadata_context->lookup_type(*bound_type.entries.front().type_uuid) : nullptr;
     for (std::size_t index = 1; index < stored_columns.items.size(); ++index) {
         auto column = decode_table_column(
             stored_columns.items[index], child_path(columns_path, index), raw_id,
-            warnings, reconstruction_complete, tree_source, index - 1, column_events, document, source_extension);
+            warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
+            document, source_extension);
         if (source_type && column.source) {
             std::visit([&](model::TableMetadataColumnField& bindings) {
                 for (auto* member : {&bindings.field, bindings.check_data ? &*bindings.check_data : nullptr}) {
@@ -15221,6 +15270,7 @@ DecodedControl decode_table(
     DecodedControl decoded{std::move(control), std::nullopt, std::nullopt, {},
         std::move(named_events)};
     decoded.column_events = std::move(column_events);
+    decoded.column_pictures = std::move(column_pictures);
     decoded.table_source_bindings = std::move(source_bindings);
     return decoded;
 }
@@ -18366,6 +18416,17 @@ Result<model::OrdinaryFormDocument> decode_document(
                     model::PictureRef{model::PictureAssetRef{asset_id}});
                 decoded_picture_assets.push_back(std::move(picture.asset));
             }
+            for (auto& picture : decoded_control.column_pictures) {
+                auto& owner = decoded_control.control;
+                if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
+                    fail("OOF1120", "$/Table/Columns", "allocatable picture ID", "overflow", "Column picture ID overflows");
+                const model::ObjectId asset_id{event_id_base + ++synthetic_event_offset};
+                picture.asset.id = asset_id;
+                picture.asset.relative_path = "Items/" + owner.name + "/" + picture.asset.relative_path;
+                auto& column = std::get<model::TablePayload>(owner.payload).columns.at(picture.column_ordinal);
+                column.*picture.member = model::PictureRef{model::PictureAssetRef{asset_id}};
+                decoded_picture_assets.push_back(std::move(picture.asset));
+            }
             if (!decoded_control.format_assets.empty()) {
                 std::unordered_map<std::uint64_t, model::ObjectId> asset_ids;
                 for (auto& asset : decoded_control.format_assets) {
@@ -18534,6 +18595,16 @@ Result<list_stream::ListValue> encode_document(
                 referenced_picture_ids.insert(picture->asset.id().value());
         }
         for (const auto& control : document.collections().controls) {
+            if (const auto* table = std::get_if<model::TablePayload>(&control.payload)) {
+                for (const auto& column : table->columns) {
+                    for (const auto& property : model::metamodel::table_column_presentation_descriptors()) {
+                        const auto member = std::get_if<model::metamodel::TableColumnPictureMember>(&property.member);
+                        if (member == nullptr) continue;
+                        const auto& picture = column.*(*member);
+                        if (picture && picture->asset.id()) referenced_picture_ids.insert(picture->asset.id().value());
+                    }
+                }
+            }
             for (const auto property_name : {std::string_view("Picture"), std::string_view("ChoiceButtonPicture")}) {
                 const auto* picture = control.properties().find(model::PropertyId::from_name(property_name));
                 if (picture == nullptr) continue;

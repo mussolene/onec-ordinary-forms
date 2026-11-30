@@ -5072,6 +5072,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
             for (const auto& column : table->columns) {
                 if (column.show_totals_in_footer && !tabular_section_source)
                     invalid_table("ShowTotalsInFooter requires a TabularSection Table source");
+                for (const auto& property : metamodel::table_column_presentation_descriptors()) {
+                    const auto member = std::get_if<metamodel::TableColumnPictureMember>(&property.member);
+                    if (member && column.*(*member)) require_picture(control.id, *(column.*(*member)));
+                }
                 if (column.layout_width) {
                     try {
                         const auto width = storage::value_codec::canonical_decimal(column.layout_width->canonical);
@@ -5756,6 +5760,14 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
     };
     for (const auto& control : collections_.controls) {
         if (has_picture(control.properties()) || has_picture(control.extension_properties)) return;
+        if (const auto* table = std::get_if<TablePayload>(&control.payload)) {
+            for (const auto& column : table->columns) {
+                for (const auto& property : metamodel::table_column_presentation_descriptors()) {
+                    const auto member = std::get_if<metamodel::TableColumnPictureMember>(&property.member);
+                    if (member && column.*(*member) && matches(*(column.*(*member)))) return;
+                }
+            }
+        }
         if (const auto* field = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
             const auto* spreadsheet = &field->document;
             if (has_picture(spreadsheet->default_format.properties) || has_picture(spreadsheet->default_column_format.properties)) return;

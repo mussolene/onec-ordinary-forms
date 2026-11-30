@@ -1589,6 +1589,18 @@ struct TableColumn {
     std::optional<DecimalValue> layout_width;
     std::uint32_t position = 0;
     FontValue text_font;
+    FontValue header_font;
+    FontValue footer_font;
+    LocalizedStringValue footer_text;
+    ColorValue field_back_color;
+    ColorValue field_text_color;
+    ColorValue header_back_color;
+    ColorValue header_text_color;
+    ColorValue footer_back_color;
+    ColorValue footer_text_color;
+    std::optional<PictureRef> header_picture;
+    std::optional<PictureRef> rows_pictures;
+    std::optional<PictureRef> footer_picture;
     EnumerationValue horizontal_align_in_column{"HorizontalAlign", "Auto"};
     EnumerationValue header_horizontal_align{"HorizontalAlign", "Left"};
     EnumerationValue footer_horizontal_align{"HorizontalAlign", "Left"};

@@ -814,6 +814,17 @@ struct TableColumnBooleanDescriptor {
     std::optional<std::uint32_t> authoring_id{};
 };
 
+using TableColumnPictureMember = std::optional<PictureRef> TableColumn::*;
+struct TableColumnPresentationDescriptor {
+    std::string_view name;
+    std::u8string_view russian_name;
+    std::variant<LocalizedStringValue TableColumn::*, FontValue TableColumn::*,
+        ColorValue TableColumn::*, TableColumnPictureMember> member;
+    ValueCodec value_codec;
+    std::u8string_view platform_type;
+    std::size_t storage_slot;
+};
+
 enum class ChartSeriesStorage : std::uint8_t { row, style, companion, computed };
 enum class ChartSeriesFixed : std::uint8_t { none, text, value, color, marker };
 struct ChartSeriesPropertyDescriptor {
@@ -1128,6 +1139,7 @@ inline constexpr std::array<std::string_view, 12> table_column_choice_field_prop
 }
 
 [[nodiscard]] std::span<const TableColumnBooleanDescriptor> table_column_boolean_descriptors() noexcept;
+[[nodiscard]] std::span<const TableColumnPresentationDescriptor> table_column_presentation_descriptors() noexcept;
 [[nodiscard]] std::span<const TableColumnEnumerationDescriptor> table_column_enumeration_descriptors() noexcept;
 [[nodiscard]] std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept;
 [[nodiscard]] const TableSourceExtensionDescriptor* find_table_source_extension(TableSourceExtensionKind kind) noexcept;
