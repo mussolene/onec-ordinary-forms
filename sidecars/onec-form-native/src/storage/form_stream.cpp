@@ -269,6 +269,31 @@ std::vector<MetadataMemberKey> encode_binding_members(
     return keys;
 }
 
+std::span<const model::metamodel::TableSourceFieldDescriptor> table_source_fields(
+    std::optional<model::TableSourceExtensionKind> source) {
+    const auto* descriptor = source ? model::metamodel::find_table_source_extension(*source) : nullptr;
+    return descriptor ? descriptor->standard_fields : std::span<const model::metamodel::TableSourceFieldDescriptor>{};
+}
+
+std::optional<MetadataMemberKey> table_field_key(const model::DataPathMember& member,
+    std::optional<model::TableSourceExtensionKind> source) {
+    if (member.uuid) return *member.uuid;
+    const auto fields = table_source_fields(source);
+    const auto known = std::ranges::find(fields, member.name, &model::metamodel::TableSourceFieldDescriptor::name);
+    if (known == fields.end()) return std::nullopt;
+    return known->storage_identity;
+}
+
+std::optional<model::DataPathMember> table_field_member(const MetadataMemberKey& key,
+    std::optional<model::TableSourceExtensionKind> source) {
+    if (const auto* uuid = std::get_if<model::UuidValue>(&key)) return model::DataPathMember{"", *uuid};
+    const auto fields = table_source_fields(source);
+    const auto known = std::ranges::find(fields, std::get<std::int64_t>(key),
+        &model::metamodel::TableSourceFieldDescriptor::storage_identity);
+    if (known == fields.end()) return std::nullopt;
+    return model::DataPathMember{std::string(known->name)};
+}
+
 Result<MetadataPath> resolve_table_data_members(const MetadataContext& context,
     const model::TypeDomainPatternValue& type, const model::DataPath& path) {
     std::vector<MetadataMemberKey> keys;
@@ -283,7 +308,8 @@ std::optional<ResolvedBinding> resolve_binding(
     if (const auto table_ref = path.table()) {
         const auto* table = document.find_control(table_ref.id());
         if (!table || table->kind() != model::ControlKind::table) return std::nullopt;
-        if (const auto& context = document.metadata_context()) {
+        if (const auto& context = document.metadata_context(); context &&
+            std::ranges::all_of(path.members, [](const auto& member) { return member.uuid.has_value(); })) {
             const auto type = table->data_path && table->data_path->attribute()
                 ? document.resolve_data_path_type(*table->data_path) : std::nullopt;
             if (!type) fail("OOF1123", "$/DataPath", "Table with a concrete row source type", table->name,
@@ -2592,10 +2618,15 @@ StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
     if (!table || table.id().value() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
         fail("OOF1122", std::string(path), "positive Table control ID representable in int64", {}, "Table data path is invalid");
     StoredDataPath encoded{form_controls_path_root, {static_cast<std::int64_t>(table.id().value()), table_current_data_member}};
+    const auto* control = document.find_control(table.id());
+    const auto* table_payload = control ? std::get_if<model::TablePayload>(&control->payload) : nullptr;
+    const auto source = table_payload ? table_payload->source_extension : std::nullopt;
     for (const auto& member : value.members) {
-        if (!member.uuid)
-            fail("OOF1122", std::string(path), "metadata field UUID", member.name, "Table data path member is unsupported");
-        encoded.members.emplace_back(*member.uuid);
+        auto key = table_field_key(member, source);
+        if (!key)
+            fail("OOF1122", std::string(path), "metadata field UUID or standard field of Table source",
+                member.name, "Table data path member is unsupported");
+        encoded.members.push_back(std::move(*key));
     }
     return encoded;
 }
@@ -5382,26 +5413,18 @@ std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_
     return current;
 }
 
-std::span<const model::metamodel::TableSourceFieldDescriptor> table_column_standard_fields(
-    std::optional<model::TableSourceExtensionKind> source) {
-    if (!source) return {};
-    const auto* found = model::metamodel::find_table_source_extension(*source);
-    return found ? found->standard_fields : std::span<const model::metamodel::TableSourceFieldDescriptor>{};
-}
-
 constexpr std::string_view tabular_section_column_guid = "c2cf1953-2796-4fe2-b78c-ff84140b124e";
 
 LV encode_table_column_field(const model::DataPathMember& member, std::string_view path,
     std::optional<model::TableSourceExtensionKind> source) {
     if (member == model::DataPathMember{}) return list({raw("-1")});
-    if (member.uuid)
-        return encoded_composite_id(model::CompositeIdValue{0, *member.uuid, false}, path);
-    const auto fields = table_column_standard_fields(source);
-    const auto known = std::ranges::find(fields, member.name, &model::metamodel::TableSourceFieldDescriptor::name);
-    if (known == fields.end())
+    const auto key = table_field_key(member, source);
+    if (!key)
         fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
             member.name, "Metadata Table column has no supported named field identity");
-    return list({raw(std::to_string(known->storage_identity))});
+    if (const auto* uuid = std::get_if<model::UuidValue>(&*key))
+        return encoded_composite_id(model::CompositeIdValue{0, *uuid, false}, path);
+    return list({raw(std::to_string(std::get<std::int64_t>(*key)))});
 }
 
 model::DataPathMember decode_table_column_field(const LV& value, std::string_view path,
@@ -5409,12 +5432,10 @@ model::DataPathMember decode_table_column_field(const LV& value, std::string_vie
     const auto field = composite_id(value, path);
     if (value.items.size() == 1) {
         if (field.object_id == -1) return {};
-        const auto fields = table_column_standard_fields(source);
-        const auto known = std::ranges::find(fields, field.object_id, &model::metamodel::TableSourceFieldDescriptor::storage_identity);
-        if (known != fields.end()) return model::DataPathMember{std::string(known->name)};
+        if (const auto member = table_field_member(field.object_id, source)) return *member;
     } else if (value.items.size() == 2 && field.object_id == 0 && !field.is_null &&
         field.uuid.canonical != null_uuid) {
-        return model::DataPathMember{"", field.uuid};
+        return *table_field_member(field.uuid, source);
     }
     fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
         describe(value), "Metadata Table column field identity is unsupported");
@@ -7534,6 +7555,7 @@ struct DecodedControl {
     std::string menu_root_key{};
     std::vector<PendingTableSourceBinding> table_source_bindings{};
     std::vector<model::PictureAsset> format_assets{};
+    std::optional<std::int64_t> pending_standard_row_field{};
 };
 
 struct DecodedChartInfo {
@@ -14121,7 +14143,7 @@ model::TableColumn decode_table_column(
     }
     column.text_font = decode_control_font(properties.items[22], child_path(properties_path, 22));
     column.name = string_atom(properties.items[30], child_path(properties_path, 30));
-    const auto source_fields = table_column_standard_fields(source_extension);
+    const auto source_fields = table_source_fields(source_extension);
     const bool legacy_empty_check_data = metadata_column &&
         same_list_value(info.items[3], list({raw("0")})) &&
         std::ranges::find(source_fields, 0, &model::metamodel::TableSourceFieldDescriptor::storage_identity) ==
@@ -17367,6 +17389,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                         "DataPath link for each required linked control", std::to_string(candidate_id),
                         "Linked control has no attribute link");
                     std::optional<ResolvedBinding> binding;
+                    std::optional<std::int64_t> standard_row_field;
                     const ResolvedBinding* linked_attribute = nullptr;
                     if (link_it != links_by_control.end()) {
                         if (!consumed_link_ids.insert(candidate_key).second) fail("OOF1122", "$/2/3",
@@ -17380,7 +17403,15 @@ Result<model::OrdinaryFormDocument> decode_document(
                         std::optional<model::TypeDomainPatternValue> resolved_type;
                         bool platform_path = false;
                         if (link.attribute_id.object_id == form_controls_path_root) {
-                            auto path = decode_table_data_path(link.member_keys, "$/2/3");
+                            std::span<const MetadataMemberKey> keys(link.member_keys);
+                            if (keys.size() == 3) {
+                                if (const auto* key = std::get_if<std::int64_t>(&keys.back())) {
+                                    standard_row_field = *key;
+                                    keys = keys.first(2);
+                                }
+                            }
+                            auto path = decode_table_data_path(keys, "$/2/3");
+                            if (standard_row_field) path.members.emplace_back();
                             if (path.members.empty())
                                 fail("OOF1122", "$/2/3", "field of Table current data", "no member",
                                     "Control DataPath must name a field of the current row");
@@ -17454,6 +17485,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                         child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
                     }
                     if (binding) child.control.data_path = binding->data_path;
+                    child.pending_standard_row_field = standard_row_field;
                 } else if (guid == model::metamodel::descriptor_for(model::ControlKind::gantt_chart).guid) {
                     child = decode_gantt_chart(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
                 } else if (guid == panel_descriptor.guid) {
@@ -17639,17 +17671,19 @@ Result<model::OrdinaryFormDocument> decode_document(
             }
         }
 
-        if (metadata_context) {
-            std::unordered_map<std::uint64_t, const model::DataPath*> table_paths;
+        if (metadata_context || std::ranges::any_of(pending_controls, [](const auto& item) {
+                return item.pending_standard_row_field.has_value();
+            })) {
+            std::unordered_map<std::uint64_t, const model::ControlNode*> tables;
             for (const auto& item : pending_controls) {
                 if (item.control.kind() == model::ControlKind::table && item.control.data_path)
-                    table_paths.emplace(item.control.id.value(), &*item.control.data_path);
+                    tables.emplace(item.control.id.value(), &item.control);
             }
             const auto resolve_table_link = [&](std::optional<model::DataPath>& link) -> bool {
-                if (!link || !link->table() || link->members.empty()) return true;
-                const auto table = table_paths.find(link->table().id().value());
-                if (table == table_paths.end() || !table->second->attribute()) return false;
-                const auto type = document.resolve_data_path_type(*table->second);
+                if (!metadata_context || !link || !link->table() || link->members.empty()) return true;
+                const auto table = tables.find(link->table().id().value());
+                if (table == tables.end() || !table->second->data_path->attribute()) return false;
+                const auto type = document.resolve_data_path_type(*table->second->data_path);
                 if (!type) return false;
                 const auto resolved = resolve_table_data_members(*metadata_context, *type, *link);
                 if (!resolved) return false;
@@ -17662,7 +17696,17 @@ Result<model::OrdinaryFormDocument> decode_document(
                 resolve_table_link(links.choice_by_owner);
             };
             for (auto& item : pending_controls) {
-                if (!resolve_table_link(item.control.data_path)) {
+                if (item.pending_standard_row_field) {
+                    auto& path = *item.control.data_path;
+                    const auto table = tables.find(path.table().id().value());
+                    const auto source = table == tables.end() ? std::nullopt :
+                        std::get<model::TablePayload>(table->second->payload).source_extension;
+                    const auto member = table_field_member(*item.pending_standard_row_field, source);
+                    if (member) path.members.front().name = member->name;
+                    else control_errors.push_back({"OOF1123", DiagnosticSeverity::error,
+                        std::to_string(item.control.id.value()), "$/2/3", {}, "standard field of Table source",
+                        std::to_string(*item.pending_standard_row_field), "Table DataPath standard field is unresolved"});
+                } else if (!resolve_table_link(item.control.data_path)) {
                     control_errors.push_back({"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});

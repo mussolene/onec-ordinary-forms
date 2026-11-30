@@ -4706,12 +4706,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
         validate_position(control.id, control.position);
         if (control.data_path.has_value()) {
             validate_data_path_target(control.id, *control.data_path);
-            if (control.data_path->table() &&
-                (control.data_path->members.empty() || std::ranges::any_of(control.data_path->members, [](const auto& member) {
-                    return !member.uuid;
-                }))) {
-                add_violation(report, InvariantCode::invalid_property, control.id, {},
-                    "Table DataPath requires fields with metadata UUIDs");
+            if (control.data_path->table()) {
+                const auto& members = control.data_path->members;
+                const bool standard_field = members.size() == 1 && !members.front().name.empty();
+                if (!standard_field && (members.empty() || std::ranges::any_of(members, [](const auto& member) {
+                        return !member.uuid;
+                    })))
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "Table DataPath requires a standard field or a path of metadata UUIDs");
             }
             if (control.data_path->members.size() > MetadataContext::max_path_depth)
                 add_violation(report, InvariantCode::invalid_property, control.id, {}, "DataPath exceeds the supported depth");

@@ -29650,7 +29650,7 @@ void test_table_current_data_binding_round_trip() {
         {{owner_id, "First", first, text, {}}, {owner_id, "Second", second, text, {}}});
     expect(metadata.ok(), "synthetic Table row owner must be available");
     const auto context = std::make_shared<oof::MetadataContext>(metadata.take_value());
-    const auto make_xml = [&](std::string_view name, const model::UuidValue& uuid) {
+    const auto make_xml = [](std::string_view name, const std::optional<model::UuidValue>& uuid) {
         return std::string(R"XML(
 <Form id="1" name="CurrentRow" ordinaryFormVersion="2.1">
   <MainAttribute attributeId="0"/>
@@ -29662,8 +29662,9 @@ void test_table_current_data_binding_round_trip() {
   </Attributes>
   <ChildItems>
     <InputField id="4" name="RowField">
-      <DataPath tableId="3"><Member name=")XML") + std::string(name) + "\" uuid=\"" + uuid.canonical + R"XML(">
-        <TypeDomain><Entry term="string" length="25"/></TypeDomain>
+      <DataPath tableId="3"><Member name=")XML") + std::string(name) + "\"" +
+            (uuid ? " uuid=\"" + uuid->canonical + "\"" : "") + R"XML(>
+        <TypeDomain><Entry term="string" length=")XML" + (uuid ? "25" : "9") + R"XML("/></TypeDomain>
       </Member></DataPath>
       <Position/>
     </InputField>
@@ -29680,22 +29681,26 @@ void test_table_current_data_binding_round_trip() {
   </ChildItems>
 </Form>)XML";
     };
-    for (const auto& [name, uuid] : std::array{std::pair{"First", first}, std::pair{"Second", second}}) {
-        const auto parsed = source::parse_form_xml(make_xml(name, uuid));
+    const std::array<std::pair<std::string_view, oof::MetadataMemberKey>, 3> fields{{
+        {"First", first}, {"Second", second}, {"Code", std::int64_t{-2}},
+    }};
+    for (const auto& [name, field] : fields) {
+        const auto* uuid = std::get_if<model::UuidValue>(&field);
+        const auto parsed = source::parse_form_xml(make_xml(name, uuid ? std::optional{*uuid} : std::nullopt));
         expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
         const auto stream = form_stream::encode_document(parsed.value());
         expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
         const auto attrs = form_stream::decode_attributes(stream.value().items[2]);
         const auto link = std::ranges::find(attrs.value().links, 4, &form_stream::AttributeLink::control_id);
         expect(link != attrs.value().links.end() && link->attribute_id.object_id == -2 &&
-            link->member_keys == std::vector<oof::MetadataMemberKey>{std::int64_t{3}, std::int64_t{0}, uuid},
+            link->member_keys == std::vector<oof::MetadataMemberKey>{std::int64_t{3}, std::int64_t{0}, field},
             "XML field edit must change the native CurrentData field identity without a configuration or original BIN");
-        const auto loaded = form_stream::decode_document(stream.value(), "CurrentRow", context);
+        const auto loaded = form_stream::decode_document(stream.value(), "CurrentRow", uuid ? context : nullptr);
         expect(loaded.ok() && loaded.value().reconstruction_complete(),
             loaded ? "DataPath must preserve the whole form" : loaded.diagnostics().front().message);
         const auto value = loaded.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{4}},
             model::PropertyId::from_name("Data"));
-        expect(value.value == model::PropertyValue{std::string("Controls.RowsTable.CurrentData.") + name},
+        expect(value.value == model::PropertyValue{std::string("Controls.RowsTable.CurrentData.").append(name)},
             "Data must display the named Table row path even when the Table follows the InputField");
         const auto xml = source::serialize_form_xml(loaded.value());
         expect(xml.ok() && xml.value().find("<DataPath tableId=\"3\">") != std::string::npos,
@@ -29704,6 +29709,9 @@ void test_table_current_data_binding_round_trip() {
     const auto inconsistent = source::parse_form_xml(make_xml("First", second), context);
     expect(inconsistent.ok() && !form_stream::encode_document(inconsistent.value()),
         "when metadata is available the field name and UUID must match");
+    const auto unknown = source::parse_form_xml(make_xml("UnknownStandardField", std::nullopt));
+    expect(unknown.ok() && !form_stream::encode_document(unknown.value()),
+        "standard field names must belong to the target Table source");
 }
 
 void test_metadata_member_binding_shared_round_trip() {
