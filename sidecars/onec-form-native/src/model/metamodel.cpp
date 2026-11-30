@@ -209,6 +209,11 @@ constexpr std::array table_layouts{
     StorageRecordLayout{"18", 34}, StorageRecordLayout{"19", 34},
     StorageRecordLayout{"23", 39},
 };
+constexpr std::array list_box_layouts{
+    StorageRecordLayout{"10", 23}, StorageRecordLayout{"11", 23}, StorageRecordLayout{"12", 24},
+    StorageRecordLayout{"14", 27}, StorageRecordLayout{"15", 27}, StorageRecordLayout{"18", 33},
+    StorageRecordLayout{"19", 33}, StorageRecordLayout{"23", 38},
+};
 constexpr std::array spreadsheet_field_layouts{
     StorageRecordLayout{"14", 29}, StorageRecordLayout{"16", 30}, StorageRecordLayout{"18", 33},
 };
@@ -229,6 +234,7 @@ constexpr std::array<std::span<const StorageRecordLayout>, control_kind_count> p
     layouts[static_cast<std::size_t>(ControlKind::usual_group)] = usual_group_layouts;
     layouts[static_cast<std::size_t>(ControlKind::gantt_chart)] = gantt_chart_layouts;
     layouts[static_cast<std::size_t>(ControlKind::table)] = table_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::list_box)] = list_box_layouts;
     layouts[static_cast<std::size_t>(ControlKind::spreadsheet_document_field)] = spreadsheet_field_layouts;
     layouts[static_cast<std::size_t>(ControlKind::label_decoration)] = label_layouts;
     return layouts;

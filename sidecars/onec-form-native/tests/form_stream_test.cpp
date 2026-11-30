@@ -17334,6 +17334,45 @@ void test_list_box_captured_runtime_record_roundtrip() {
     expect(reencoded_record != reencoded_records.end() &&
                list_stream::dump_compact(*reencoded_record) == list_stream::dump_compact(captured_control),
         "ListBox writer must reproduce the independently captured runtime control record exactly");
+
+    const auto& generations = model::metamodel::descriptor_for(model::ControlKind::list_box).property_generations;
+    for (const auto& layout : generations.first(generations.size() - 1)) {
+        for (const bool read_only : {true, false}) {
+            auto legacy = stream.value();
+            auto& grid = legacy.items[1].items[2].items[2].items[5].items[2].items[1].items[1].items;
+            grid.resize(layout.arity);
+            grid[0] = list_stream::ListValue::raw_atom(std::string(layout.version));
+            const auto code = (layout.version == "10" ? 80416 : 100743712) + (read_only ? 0 : 1024);
+            grid[1] = list_stream::ListValue::raw_atom(std::to_string(code));
+            const auto migrated = form_stream::decode_document(legacy, "CapturedListBox");
+            expect(migrated && migrated.value().reconstruction_complete(),
+                "all confirmed ListBox grid generations must load with their owner defaults");
+            const auto result = migrated.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{201}},
+                model::PropertyId::from_name("ReadOnly"));
+            expect(result.value == model::PropertyValue{read_only}, "ReadOnly must be independent of the ListBox generation");
+            const auto named = source::serialize_form_xml(migrated.value());
+            expect(named.ok(), named ? "" : named.diagnostics().front().message);
+            const auto rebuilt = source::parse_form_xml(named.value());
+            expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
+            const auto modern = form_stream::encode_document(rebuilt.value());
+            expect(modern.ok(), modern ? "" : modern.diagnostics().front().message);
+            const auto& migrated_grid = modern.value().items[1].items[2].items[2].items[5].items[2].items[1].items[1].items;
+            expect(migrated_grid.size() == 38 && migrated_grid[0].atom == "23" &&
+                migrated_grid[1].atom == (read_only ? "100743712" : "100744736"),
+                "named legacy values must build a current ListBox record");
+        }
+    }
+
+    auto legacy_with_other_settings = stream.value();
+    auto& grid = legacy_with_other_settings.items[1].items[2].items[2].items[5].items[2].items[1].items[1].items;
+    grid.resize(24);
+    grid[0] = list_stream::ListValue::raw_atom("12");
+    grid[20] = list_stream::ListValue::raw_atom("1");
+    const auto draft = form_stream::decode_document(legacy_with_other_settings, "CapturedListBox", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete() && draft.value().find_control(model::ObjectId{201}) &&
+        std::ranges::any_of(draft.diagnostics(), [](const auto& d) {
+            return d.code == "OOF1140" && d.property == "ListBox" && d.path.ends_with("/20");
+        }), "other settings must remain visible in the report without discarding the ListBox");
 }
 
 void test_calendar_field_captured_begin_period_record_decode() {

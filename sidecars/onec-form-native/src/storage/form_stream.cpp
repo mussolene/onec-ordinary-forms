@@ -12108,7 +12108,17 @@ LV canonical_list_box_properties(bool enabled, model::PropertyValue tool_tip,
     return properties;
 }
 
-// Fixed ListBox slots are retained only for the observed public flags below.
+constexpr std::uint32_t list_box_read_only_word = 100743712;
+constexpr std::uint32_t list_box_editable_bit = 0x400U;
+
+LV canonical_list_box_grid_properties() {
+    return parse_constant(
+        "{23,100743712,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},"
+        "{4,0,{12741203},0},{4,3,{-15},3},{4,3,{-13},3},2,2,0,0,0,1,0,1,1,"
+        "{8,2,0,{-20},1,100},{8,2,0,{-20},1,100},0,0,1,0,0,0,0,0,0,0,"
+        "100,1,2,2,2,0,0,2}");
+}
+
 LV canonical_list_box_info(
     bool enabled,
     bool show_picture,
@@ -12116,12 +12126,8 @@ LV canonical_list_box_info(
     bool read_only,
     model::PropertyValue tool_tip,
     const model::ColorValue& border_color) {
-    auto property_flags = parse_constant(
-        "{23,100743712,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},"
-        "{4,0,{12741203},0},{4,3,{-15},3},{4,3,{-13},3},2,2,0,0,0,1,0,1,1,"
-        "{8,2,0,{-20},1,100},{8,2,0,{-20},1,100},0,0,1,0,0,0,0,0,0,0,"
-        "100,1,2,2,2,0,0,2}");
-    property_flags.items[1] = raw(read_only ? "100743712" : "100744736");
+    auto property_flags = canonical_list_box_grid_properties();
+    if (!read_only) property_flags.items[1] = raw(std::to_string(list_box_read_only_word | list_box_editable_bit));
     return list({
         raw("1"),
         list({
@@ -12418,19 +12424,31 @@ DecodedControl decode_list_box(
         base, base_path, CommonControlBaseCapabilities{false, true, model::ControlKind::list_box,
             model::ControlKind::list_box, model::ControlKind::list_box});
     const auto flags_path = child_path(properties_path, 1);
-    require_list(properties.items[1], flags_path);
-    require_arity(properties.items[1], 38, flags_path);
-    const auto read_only_code = integer_atom<std::uint32_t>(properties.items[1].items[1], child_path(flags_path, 1));
-    if (read_only_code != 100743712 && read_only_code != 100744736)
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, child_path(flags_path, 1), "ListBox");
-    const std::optional<bool> read_only = read_only_code == 100743712 ? std::optional<bool>{true} :
-        read_only_code == 100744736 ? std::optional<bool>{false} : std::nullopt;
+    const auto& stored_grid = properties.items[1];
+    const auto generation = read_control_property_generation(stored_grid, 0, descriptor, flags_path);
+    auto flags = integer_atom<std::uint32_t>(stored_grid.items[1], child_path(flags_path, 1));
+    auto normalized_info = info;
+    auto& grid = normalized_info.items[1].items[1];
+    if (generation != descriptor.property_generations.back().version) {
+        grid = canonical_list_box_grid_properties();
+        std::copy(stored_grid.items.begin() + 1, stored_grid.items.end(), grid.items.begin() + 1);
+        // The native Load of generation 10 enables these two grid flags.
+        if (generation == "10") flags |= 0x06000000U;
+        // Table and ListBox store these grid colors and fonts at the same offsets.
+        for (const auto& spec : table_appearance_properties) {
+            auto& field = grid.items[spec.slot];
+            const auto field_path = child_path(flags_path, spec.slot);
+            field = spec.font ? encode_control_font(decode_control_font(field, field_path), field_path)
+                              : encode_control_color(decode_control_color(field, field_path), field_path);
+        }
+    }
+    const bool read_only = (flags & list_box_editable_bit) == 0;
+    grid.items[1] = raw(std::to_string(flags & ~list_box_editable_bit));
     require_raw_constant(properties.items[2], "6", child_path(properties_path, 2));
     require_raw_constant(properties.items[3], "0", child_path(properties_path, 3));
     const bool show_picture = bool_atom(properties.items[4], child_path(properties_path, 4));
     const bool show_check_box = bool_atom(properties.items[5], child_path(properties_path, 5));
     auto named_events = decode_control_event_collection(info.items[2], child_path(info_path, 2), model::ControlKind::list_box);
-    auto normalized_info = info;
     normalized_info.items[1].items[0] = base;
     normalized_info.items[2] = list({raw("0")});
     normalize_control_base_appearance(normalized_info.items[1].items[0], model::ControlKind::list_box,
@@ -12438,7 +12456,6 @@ DecodedControl decode_list_box(
     normalize_named_control_border(normalized_info.items[1].items[0], model::ControlKind::list_box,
         child_path(child_path(info_path, 1), 0));
     write_common_control_base_scalars(normalized_info.items[1].items[0], model::ControlKind::list_box);
-    normalized_info.items[1].items[1].items[1] = raw("100743712");
     normalized_info.items[1].items[4] = raw("0");
     normalized_info.items[1].items[5] = raw("0");
     report_unrepresented_fields(normalized_info,
@@ -12461,7 +12478,7 @@ DecodedControl decode_list_box(
     apply_common_control_base(control.properties(), common);
     if (show_picture) control.properties().set_explicit(model::PropertyId::from_name("ShowPicture"), true);
     if (show_check_box) control.properties().set_explicit(model::PropertyId::from_name("ShowCheckBox"), true);
-    if (read_only == false) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
+    if (!read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
     control.position = std::move(decoded_geometry);
     return {std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
 }
