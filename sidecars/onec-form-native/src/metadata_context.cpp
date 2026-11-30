@@ -7,8 +7,33 @@
 #include <unordered_set>
 #include <utility>
 
+#include "oof/model/metamodel.hpp"
+
 namespace oof {
 namespace {
+
+constexpr std::int64_t list_filter_key = -60001;
+
+constexpr std::array list_filter_properties{
+    model::metamodel::TableSourceFieldDescriptor{"Value", -2},
+    model::metamodel::TableSourceFieldDescriptor{"Use", -3},
+    model::metamodel::TableSourceFieldDescriptor{"ValueFrom", -4},
+    model::metamodel::TableSourceFieldDescriptor{"ValueTo", -5},
+    model::metamodel::TableSourceFieldDescriptor{"ComparisonType", -6},
+};
+
+const model::metamodel::TableSourceFieldDescriptor* find_catalog_filter_field(
+    std::string_view name, const MetadataMemberKey* key) {
+    using model::metamodel::TableSourceFieldDescriptor;
+    static constexpr TableSourceFieldDescriptor owner{"Owner", -5};
+    const auto matches = [&](const TableSourceFieldDescriptor& field) {
+        return key ? *key == MetadataMemberKey{field.storage_identity} : name == field.name;
+    };
+    const auto& fields = model::metamodel::catalog_list_fields;
+    const auto field = std::ranges::find_if(fields, matches);
+    if (field != fields.end()) return &*field;
+    return matches(owner) ? &owner : nullptr;
+}
 
 Diagnostic error(std::string path, std::string expected, std::string actual, std::string message) {
     return {"OOF3001", DiagnosticSeverity::error, {}, std::move(path), {},
@@ -276,6 +301,42 @@ Result<MetadataPath> MetadataContext::resolve(
         if (!owner)
             return path_failure("$/Path/" + std::to_string(index), "registered TypeId for current owner",
                 current_type.canonical, "Metadata path owner type is not present in this context");
+        // Designer's data selector exposes Filter.<field>.<property> for generated lists.
+        if (owner->category == "List" && count - index == 3 &&
+            (by_name ? names[index] == "Filter" : keys[index] == MetadataMemberKey{list_filter_key})) {
+            const auto field_index = index + 1;
+            const auto property_index = index + 2;
+            const auto* field = by_name ? context.lookup_member(owner->owner_id, names[field_index])
+                                        : context.lookup_member(owner->owner_id, keys[field_index]);
+            const auto* standard_field = !field && owner->name.starts_with("CatalogList.")
+                ? find_catalog_filter_field(by_name ? names[field_index] : std::string_view{},
+                    by_name ? nullptr : &keys[field_index])
+                : nullptr;
+            if (!field && !standard_field)
+                return path_failure("$/Path/" + std::to_string(field_index), "filter field of the current list",
+                    by_name ? names[field_index] : key_description(keys[field_index]),
+                    "List filter field does not resolve in the current owner context");
+            const auto property = std::ranges::find_if(list_filter_properties, [&](const auto& descriptor) {
+                return by_name ? names[property_index] == descriptor.name
+                               : keys[property_index] == MetadataMemberKey{descriptor.storage_identity};
+            });
+            if (property == list_filter_properties.end())
+                return path_failure("$/Path/" + std::to_string(property_index), "named list filter property",
+                    by_name ? names[property_index] : key_description(keys[property_index]),
+                    "List filter property is unknown");
+            if (by_name) {
+                result.keys.push_back(list_filter_key);
+                result.keys.push_back(field ? field->key : MetadataMemberKey{standard_field->storage_identity});
+                result.keys.push_back(property->storage_identity);
+            } else {
+                result.members.emplace_back("Filter");
+                result.members.emplace_back(field ? std::string_view{field->name} : standard_field->name);
+                result.members.emplace_back(property->name);
+            }
+            if (property->name == "Use")
+                result.leaf_type = model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}};
+            return Result<MetadataPath>::success(std::move(result));
+        }
         const MetadataMemberDescriptor* member = by_name
             ? context.lookup_member(owner->owner_id, names[index]) : context.lookup_member(owner->owner_id, keys[index]);
         const std::string path = "$/Path/" + std::to_string(index);

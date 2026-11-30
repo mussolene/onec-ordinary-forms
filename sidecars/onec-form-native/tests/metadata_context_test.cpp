@@ -91,6 +91,48 @@ bool test_context_lookup_and_path() {
     return expect(empty.ok() && empty.value().leaf_type == object_type(root_id.canonical), "empty path did not preserve its root type");
 }
 
+bool test_list_filter_paths() {
+    constexpr std::string_view list_id = "11111111-1111-4111-8111-111111111111";
+    constexpr std::string_view journal_id = "22222222-2222-4222-8222-222222222222";
+    const UuidValue custom_field{"33333333-3333-4333-8333-333333333333"};
+    const UuidValue journal_field{"44444444-4444-4444-8444-444444444444"};
+    const std::array xml{
+        metadata_document("Catalog", "Root", "99999999-9999-4999-8999-999999999999",
+            "CatalogList.Root", list_id, "<ChildObjects>" +
+                attribute_xml("Custom", custom_field.canonical, "<v8:Type>xs:string</v8:Type>") +
+                "</ChildObjects>", "List"),
+        metadata_document("DocumentJournal", "Journal", "88888888-8888-4888-8888-888888888888",
+            "DocumentJournalList.Journal", journal_id, "<ChildObjects><Column uuid=\"" + journal_field.canonical +
+                "\"><Properties><Name>Product</Name></Properties></Column></ChildObjects>", "List"),
+    };
+    const auto context = oof::source::parse_metadata_context(xml);
+    if (!expect(context.ok(), "list metadata and journal columns must load")) return false;
+    const auto root = object_type(std::string(list_id));
+    constexpr std::array properties{"Value", "Use", "ValueFrom", "ValueTo", "ComparisonType"};
+    for (std::size_t index = 0; index < properties.size(); ++index) {
+        const std::array<std::string, 3> names{"Filter", "Custom", properties[index]};
+        const std::array<MetadataMemberKey, 3> keys{std::int64_t{-60001}, custom_field,
+            -2 - static_cast<std::int64_t>(index)};
+        const auto by_name = context.value().resolve_names(root, names);
+        const auto by_key = context.value().resolve_keys(root, keys);
+        if (!expect(by_name.ok() && by_key.ok() && by_name.value() == by_key.value() &&
+                by_name.value().keys == std::vector<MetadataMemberKey>(keys.begin(), keys.end()),
+                "filter item property must have a reversible name and storage identity")) return false;
+        const auto& type = by_key.value().leaf_type;
+        if (!expect(index == 1 ? type && type->entries.front().term == TypeDomainTerm::boolean : !type,
+                "filter property must use the boolean or the control's stored domain")) return false;
+    }
+    const std::array<MetadataMemberKey, 3> standard{std::int64_t{-60001}, std::int64_t{-3}, std::int64_t{-2}};
+    const auto description = context.value().resolve_keys(root, standard);
+    if (!expect(description.ok() && description.value().members == std::vector<std::string>{"Filter", "Description", "Value"},
+            "native catalog Description filter key must resolve")) return false;
+    const std::array<MetadataMemberKey, 3> journal{std::int64_t{-60001}, journal_field, std::int64_t{-3}};
+    const auto column = context.value().resolve_keys(object_type(std::string(journal_id)), journal);
+    return expect(column.ok() && column.value().members == std::vector<std::string>{"Filter", "Product", "Use"},
+            "journal column must resolve through its own list") &&
+        expect(!context.value().resolve_keys(root, journal), "filter column from another owner must be rejected");
+}
+
 bool test_platform_binding_owners() {
     const auto composer = object_type("cab0d12b-3c88-4993-8edc-8c3827cadc7d");
     const auto report_builder = object_type("0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059");
@@ -463,7 +505,8 @@ bool test_configuration_type_schema_rejections() {
 
 int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
-        test_context_lookup_and_path() && test_platform_binding_owners() && test_xml_cross_document_and_shared_owner() &&
+        test_context_lookup_and_path() && test_list_filter_paths() && test_platform_binding_owners() &&
+        test_xml_cross_document_and_shared_owner() &&
         test_tabular_section_path_and_field_owner() &&
         test_generated_type_categories_use_nominal_identity() &&
         test_characteristic_type_set_alias() &&
