@@ -413,6 +413,8 @@ struct TableSourceExtensionDescriptor {
 };
 inline constexpr std::array document_list_fields{
     TableSourceFieldDescriptor{"Number", -2}, TableSourceFieldDescriptor{"Date", -3},
+    TableSourceFieldDescriptor{"Posted", -7, u8"Проведен"},
+    TableSourceFieldDescriptor{"DocumentKind", -60002, u8"ВидДокумента"},
 };
 inline constexpr std::array catalog_list_fields{
     TableSourceFieldDescriptor{"Code", -2}, TableSourceFieldDescriptor{"Description", -3},

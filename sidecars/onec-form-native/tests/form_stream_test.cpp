@@ -1367,6 +1367,32 @@ void test_catalog_table_source_metadata_context() {
     }
 }
 
+void test_document_list_standard_fields() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="DocumentListFields" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+          <Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems><Table id="3" name="Rows"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Kind" id="0"><Source><MetadataField name="DocumentKind"/><CheckData name="Posted"/></Source><Header/></Column>
+        </Columns><DocumentListTableExtension/></Table></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "parse DocumentList fields" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "write DocumentList fields" : encoded.diagnostics().front().message);
+    const auto* table = find_record_with_guid(encoded.value(),
+        model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(table != nullptr, "fixture must include its Table");
+    const auto& columns = table->items.at(2).items.at(2).items.at(1).items.at(23);
+    const auto& info = columns.items.at(1).items.at(1).items.at(1).items;
+    expect(list_stream::dump_compact(info.at(2)) == "{-60002}" &&
+        list_stream::dump_compact(info.at(3)) == "{-7}", "source fields retain independent platform bindings");
+    const auto restored = form_stream::decode_document(encoded.value(), "DocumentListFields");
+    expect(restored && restored.value().reconstruction_complete(), "DocumentList fields must round-trip");
+    expect(source::serialize_form_xml(restored.value()).value() == source::serialize_form_xml(parsed.value()).value(),
+        "the named source and check field are stable across an autonomous round trip");
+}
+
 void test_table_enumeration_properties() {
     auto seed = form_stream::decode_document(captured_table_payload(), "TableEnums");
     expect(seed.ok(), "Table enum fixture must decode");
@@ -31759,6 +31785,7 @@ int main() {
         test_table_named_common_properties();
         test_table_boolean_properties();
         test_catalog_table_source_metadata_context();
+        test_document_list_standard_fields();
         test_table_enumeration_properties();
         test_table_appearance_properties();
         test_table_header_footer_heights();
