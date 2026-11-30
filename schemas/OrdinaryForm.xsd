@@ -3450,6 +3450,10 @@
       <xs:element name="ShowHeaders" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ShowGroups" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BlackAndWhiteView" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Protection" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="SavePosition" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="SaveFixedPosition" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Output" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="SpreadsheetDocumentFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

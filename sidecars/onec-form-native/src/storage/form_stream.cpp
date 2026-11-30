@@ -12866,6 +12866,11 @@ struct SpreadsheetSections {
     std::size_t masks_end = 0;
 };
 
+constexpr std::array spreadsheet_authoring_flags{
+    std::tuple{"SavePosition", 12U, false},
+    std::tuple{"SaveFixedPosition", 13U, true},
+    std::tuple{"Protection", 19U, false},
+};
 
 LV normalize_spreadsheet_view(LV view, std::string_view path) {
     const auto version = integer_atom<unsigned>(at(view, 0, path), path);
@@ -13164,8 +13169,11 @@ LV canonical_spreadsheet_field_info(const model::SpreadsheetDocumentFieldPayload
     view_info.items[1] = raw("0");
     view_info.items[2] = raw("0");
     view_info.items[23] = raw("1");
+    const auto& row_sets = payload.document.row_column_set_refs;
+    const auto first_row_set = std::ranges::find(row_sets, 1, &model::SpreadsheetDocumentRowColumnSetRef::row);
     view_info.items.insert(view_info.items.begin() + 24,
-        list({raw("3"), raw("0"), raw("0"), raw("0"), raw("0"), raw("00000000-0000-0000-0000-000000000000")}));
+        list({raw("3"), raw("0"), raw("0"), raw("0"), raw("0"),
+            raw(first_row_set == row_sets.end() ? std::string(null_uuid) : first_row_set->column_set_uuid.canonical)}));
     return info;
 }
 
@@ -13657,6 +13665,11 @@ DecodedControl decode_spreadsheet_document_field(
         std::pair{"Enabled", 8U}, std::pair{"HorizontalScrollBar", 15U},
         std::pair{"VerticalScrollBar", 16U}, std::pair{"EnableStartDrag", 25U}, std::pair{"EnableDrag", 26U}};
     model::PropertySet sheet_properties;
+    const auto& output = info.items.at(28);
+    for (const auto& [stored, member] : {std::pair{"1", "Enable"}, std::pair{"2", "Disable"}}) {
+        if (same_list_value(output, raw(stored)))
+            sheet_properties.set_explicit(model::PropertyId::from_name("Output"), model::EnumerationValue{"Output", member});
+    }
     const bool read_only = bool_atom(info.items.at(20), child_path(info_path, 20));
     if (read_only) sheet_properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
     const bool show_grid = bool_atom(info.items.at(21), child_path(info_path, 21));
@@ -13699,6 +13712,25 @@ DecodedControl decode_spreadsheet_document_field(
     LV normalized_info = info;
     normalized_info.items[11] = std::move(document.normalized);
     normalized_info.items[14] = view_info;
+    if (sheet_properties.find(model::PropertyId::from_name("Output")))
+        normalized_info.items[28] = expected_info.items[28];
+    for (const auto& [name, slot, default_value] : spreadsheet_authoring_flags) {
+        if (same_list_value(info.items[slot], raw(default_value ? "0" : "1"))) {
+            sheet_properties.set_explicit(model::PropertyId::from_name(name), !default_value);
+            normalized_info.items[slot] = expected_info.items[slot];
+        }
+    }
+    if (!fresh_add_default) {
+        auto& selected = normalized_info.items[14].items[24];
+        const auto& initial = expected_info.items[14].items[24];
+        // An unbound initial selection acquires its column set when Designer opens the view.
+        if (selected.items.size() == initial.items.size() &&
+            std::equal(selected.items.begin(), selected.items.begin() + 5,
+                initial.items.begin(), same_list_value) &&
+            same_list_value(selected.items[5], raw(std::string(null_uuid)))) {
+            selected.items[5] = initial.items[5];
+        }
+    }
     // Load applies the design ReadOnly after both Sheet and the earlier runtime copy.
     // The final value is represented once by the control property.
     (void)bool_atom(info.items.at(18), child_path(info_path, 18));
@@ -13775,10 +13807,17 @@ LV encode_spreadsheet_document_field(
         fail("OOF1122", "$", "SpreadsheetDocumentField without binding or children",
             control.name, "Control uses an unsupported storage concept");
     }
-    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "Border", "ShowSelection", "VerticalScrollBar", "HorizontalScrollBar", "EnableStartDrag", "EnableDrag", "ReadOnly", "ShowGrid", "ShowHeaders", "ShowGroups", "BlackAndWhiteView"}, "$/SpreadsheetDocumentField");
+    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "Border", "ShowSelection",
+        "VerticalScrollBar", "HorizontalScrollBar", "EnableStartDrag", "EnableDrag", "ReadOnly", "ShowGrid",
+        "ShowHeaders", "ShowGroups", "BlackAndWhiteView", "Output", "Protection", "SavePosition",
+        "SaveFixedPosition"}, "$/SpreadsheetDocumentField");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::spreadsheet_document_field);
     SpreadsheetSections sections;
     auto info = canonical_spreadsheet_field_info(std::get<model::SpreadsheetDocumentFieldPayload>(control.payload), false, document.assets(), &sections);
+    for (const auto& [name, slot, default_value] : spreadsheet_authoring_flags)
+        info.items[slot] = raw(explicit_bool(control.properties(), name, default_value) ? "1" : "0");
+    info.items[28] = raw(std::to_string(explicit_enum_storage_value(control.properties(),
+        "SpreadsheetDocumentField", "Output", "Output", 0, {{"Auto", 0}, {"Enable", 1}, {"Disable", 2}})));
     const auto read_only = raw(explicit_bool(control.properties(), "ReadOnly", false) ? "1" : "0");
     info.items[18] = read_only;
     info.items[20] = read_only;

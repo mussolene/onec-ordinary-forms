@@ -19061,6 +19061,13 @@ void test_spreadsheet_document_field_serialization_versions() {
     using Version = model::SpreadsheetDocumentFieldSerializationVersion;
     constexpr std::array versions{Version::v14, Version::v16, Version::v18};
     constexpr std::array booleans{"Enabled", "HorizontalScrollBar", "VerticalScrollBar", "EnableStartDrag", "EnableDrag"};
+    constexpr std::array output_modes{"Auto", "Enable", "Disable"};
+    constexpr std::array view_properties{
+        std::tuple{"Protection", 19U, false},
+        std::tuple{"SavePosition", 12U, false},
+        std::tuple{"SaveFixedPosition", 13U, true},
+    };
+    const model::UuidValue column_set{"1fbfaf2a-c51f-46e6-83dc-73cb8182857c"};
     model::Form form; form.id = model::ObjectId{1}; form.name = "SheetGenerations";
     for (std::uint64_t index = 0; index < 12; ++index)
         form.children.push_back(model::ControlRef{model::ObjectId{10 + index}});
@@ -19071,6 +19078,18 @@ void test_spreadsheet_document_field_serialization_versions() {
         payload.serialization_version = versions[index % versions.size()];
         const auto variant = index / versions.size();
         if (variant % 2) payload.document.cells.push_back({1, 1, "Текст", std::nullopt});
+        if (variant >= 2) {
+            payload.document.height = 2;
+            payload.document.column_sets.push_back({column_set, 1, {}, {}});
+            payload.document.row_column_set_refs.push_back({1, column_set});
+        }
+        if (variant % output_modes.size() != 0)
+            field.properties().set_explicit(model::PropertyId::from_name("Output"),
+                model::EnumerationValue{"Output", output_modes[variant % output_modes.size()]});
+        for (const auto& [name, slot, default_value] : view_properties) {
+            if (variant % 2 != 0)
+                field.properties().set_explicit(model::PropertyId::from_name(name), !default_value);
+        }
         for (std::size_t bit = 0; bit < booleans.size(); ++bit)
             if ((variant + bit) % 3 == 1)
                 field.properties().set_explicit(model::PropertyId::from_name(booleans[bit]), false);
@@ -19089,6 +19108,17 @@ void test_spreadsheet_document_field_serialization_versions() {
         const auto arity = version == Version::v14 ? 29U : version == Version::v16 ? 30U : 33U;
         expect(info.items.size() == arity && info.items[0].atom == std::to_string(static_cast<unsigned>(version)),
             "Оболочка должна сохранять точную пару версии и размера без современного хвоста");
+        const auto variant = index / versions.size();
+        expect(info.items[28].atom == std::to_string(variant % output_modes.size()),
+            "Вывод сохраняется в документе каждого поколения");
+        for (const auto& [name, slot, default_value] : view_properties) {
+            const bool value = variant % 2 == 0 ? default_value : !default_value;
+            expect(info.items[slot].atom == (value ? "1" : "0"),
+                "Свойства сохранения вида и защиты принадлежат конкретному полю");
+        }
+        expect(info.items[14].items[24].items[5].atom == (variant >= 2 ? column_set.canonical :
+            "00000000-0000-0000-0000-000000000000"),
+            "Начальная область использует набор колонок первой строки");
     }
     const auto decoded = form_stream::decode_document(encoded.value(), "SheetGenerations");
     expect(decoded.ok() && decoded.value().reconstruction_complete(), "Все поколения должны давать полную именованную модель");
@@ -19110,6 +19140,22 @@ void test_spreadsheet_document_field_serialization_versions() {
         const auto enabled = fresh.value().get_prop_val(owner, model::PropertyId::from_name("Enabled"));
         expect(enabled.value.has_value() && fresh.value().set_prop_val(owner, model::PropertyId::from_name("Enabled"), !std::get<bool>(*enabled.value)) ==
             model::PropertyMutationStatus::applied, "Изменение представимого свойства должно применяться");
+        const auto output_id = model::PropertyId::from_name("Output");
+        const auto variant = index / versions.size();
+        const auto output = fresh.value().get_prop_val(owner, output_id);
+        expect(output.value == model::PropertyValue{model::EnumerationValue{"Output", output_modes[variant % output_modes.size()]}},
+            "Output должен читаться через объектный интерфейс");
+        expect(fresh.value().set_prop_val(owner, output_id, model::EnumerationValue{
+            "Output", output_modes[(variant + 1) % output_modes.size()]}) == model::PropertyMutationStatus::applied,
+            "Output должен редактироваться через объектный интерфейс");
+        for (const auto& [name, slot, default_value] : view_properties) {
+            const auto property_id = model::PropertyId::from_name(name);
+            const bool value = variant % 2 == 0 ? default_value : !default_value;
+            expect(fresh.value().get_prop_val(owner, property_id).value == model::PropertyValue{value},
+                "Именованное свойство должно читаться через объектный интерфейс");
+            expect(fresh.value().set_prop_val(owner, property_id, !value) == model::PropertyMutationStatus::applied,
+                "Именованное свойство должно редактироваться через объектный интерфейс");
+        }
     }
     const auto edited_xml = source::serialize_form_xml(fresh.value());
     expect(edited_xml.ok(), "Измененные свойства должны сохраняться в XML");
@@ -19121,8 +19167,22 @@ void test_spreadsheet_document_field_serialization_versions() {
         const auto& before = records.items[index + 1].items[2];
         const auto& after = edited_stream.value().items[1].items[2].items[2].items[index + 1].items[2];
         expect(after.items.size() == before.items.size() && after.items[0].atom == before.items[0].atom &&
-            after.items[8].atom != before.items[8].atom, "Правка Enabled должна сохранять поколение и менять значение");
+            after.items[8].atom != before.items[8].atom && after.items[28].atom != before.items[28].atom,
+            "Правки Enabled и Output должны сохранять поколение и менять значения");
+        for (const auto& [name, slot, default_value] : view_properties)
+            expect(after.items[slot].atom != before.items[slot].atom,
+                "Правки защиты и сохранения вида должны записываться автономно");
     }
+    auto unbound = encoded.value();
+    auto& area = unbound.items[1].items[2].items[2].items[7].items[2].items[14].items[24].items[5];
+    area = list_stream::ListValue::raw_atom("00000000-0000-0000-0000-000000000000");
+    const auto inherited = form_stream::decode_document(unbound, "UnboundInitialArea");
+    expect(inherited.ok() && inherited.value().reconstruction_complete(),
+        "Поле наследует набор колонок первой строки для начальной области");
+    area = list_stream::ListValue::raw_atom("d658c323-2d33-4d46-83ef-43eb13362b1e");
+    const auto unrelated = form_stream::decode_document(unbound, "UnknownInitialArea");
+    expect(unrelated.ok() && !unrelated.value().reconstruction_complete(),
+        "Область с другим набором колонок нельзя объявлять унаследованной");
     for (const auto version : {"0", "15", "17", "19", "14.5"}) {
         auto invalid = encoded.value();
         invalid.items[1].items[2].items[2].items[1].items[2].items[0] = list_stream::ListValue::raw_atom(version);
@@ -19269,7 +19329,7 @@ void test_spreadsheet_document_field_named_properties_and_events() {
     collection.items.at(2).items.at(0) = collection.items.at(1).items.at(0);
     expect(!form_stream::decode_document(duplicate, "DuplicateEvent"), "duplicate event must fail");
     expect(!form_stream::encode_document(make_document(true, true)), "foreign event owner must fail");
-    auto neighbor = encoded.value(); info_of(neighbor).items.at(19) = list_stream::ListValue::raw_atom("1");
+    auto neighbor = encoded.value(); info_of(neighbor).items.at(19) = list_stream::ListValue::raw_atom("2");
     const auto partial = form_stream::decode_document(neighbor, "UnknownNeighbor");
     expect(partial.ok() && !partial.value().reconstruction_complete(), "unknown neighbor must remain incomplete");
 }

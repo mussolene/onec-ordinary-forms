@@ -1083,6 +1083,10 @@
               <Property name="ShowHeaders" apiName="ShowHeaders" russianName="ОтображатьЗаголовки" russianType="Булево" valueCodec="boolean"/>
               <Property name="ShowGroups" apiName="ShowGroups" russianName="ОтображатьГруппировки" russianType="Булево" valueCodec="boolean"/>
               <Property name="BlackAndWhiteView" apiName="BlackAndWhiteView" russianName="ЧерноБелыйПросмотр" russianType="Булево" valueCodec="boolean"/>
+              <Property name="Protection" apiName="Protection" russianName="Защита" russianType="Булево" authoringId="20" authoringDefault="false" valueCodec="boolean"/>
+              <Property name="SavePosition" apiName="SavePosition" russianName="Сохранять позицию" russianType="Булево" designerOnly="true" authoringId="22" authoringDefault="false" valueCodec="boolean"/>
+              <Property name="SaveFixedPosition" apiName="SaveFixedPosition" russianName="Сохранять позицию фиксации" russianType="Булево" designerOnly="true" authoringId="25" authoringDefault="true" valueCodec="boolean"/>
+              <Property name="Output" apiName="Output" russianName="Вывод" russianType="ИспользованиеВывода" authoringId="31" authoringDefault="Auto" valueCodec="enumeration"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>

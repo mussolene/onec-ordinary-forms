@@ -973,6 +973,20 @@ void apply_proven_storage_overrides(
             VersionMask::platform_8_5, PersistenceClass::persisted_editable,
             StorageCodec::control_info, {DefaultKind::boolean, default_value}});
     }
+    for (const auto& [name, russian, default_value, authoring_id, designer_only] : std::array{
+        std::tuple{"Protection", u8"Защита", "false", 20U, false},
+        std::tuple{"SavePosition", u8"Сохранять позицию", "false", 22U, true},
+        std::tuple{"SaveFixedPosition", u8"Сохранять позицию фиксации", "true", 25U, true}}) {
+        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::spreadsheet_document_field,
+            spreadsheet_properties.size(), name, name, russian, u8"Булево",
+            ValueKind::boolean, ValueCodec::boolean, designer_only ? ApiAccess::unknown : ApiAccess::read_write,
+            VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_info, {DefaultKind::boolean, default_value}};
+        property.authoring_id = authoring_id;
+        property.designer_only = designer_only;
+        spreadsheet_properties.push_back(property);
+    }
     for (const auto name : {"Enabled", "VerticalScrollBar", "HorizontalScrollBar", "EnableStartDrag", "EnableDrag"}) {
         classify_property(spreadsheet_properties, name, StorageCodec::control_info, DefaultKind::boolean, "true");
     }
@@ -1371,6 +1385,15 @@ void apply_proven_storage_overrides(
         StorageCodec::control_info,
         DefaultKind::enumeration,
         "Auto");
+    auto sheet_output = *std::ranges::find(html_document_field, "Output", &PropertyDescriptor::api_name);
+    static constexpr std::string_view output_modes[]{"Auto", "Enable", "Disable"};
+    sheet_output.control_kind = ControlKind::spreadsheet_document_field;
+    sheet_output.order = spreadsheet_properties.size();
+    sheet_output.value_codec = ValueCodec::enumeration;
+    sheet_output.enumeration_type = "Output";
+    sheet_output.enumeration_members = output_modes;
+    sheet_output.authoring_id = 31;
+    spreadsheet_properties.push_back(sheet_output);
 
     for (const auto kind : {ControlKind::geographical_schema_field, ControlKind::graphical_schema_field}) {
         auto& control_properties = properties[static_cast<std::size_t>(kind)];
