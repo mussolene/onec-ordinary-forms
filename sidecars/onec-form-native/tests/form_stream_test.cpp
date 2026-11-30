@@ -4141,6 +4141,17 @@ void test_multiple_top_level_buttons_round_trip() {
     const auto rebuilt_draft = form_stream::encode_document(available);
     expect(rebuilt_draft.ok(), "The retained named projection must rebuild with reassigned ordinals");
 
+    auto invalid_extension = wrong_sibling_index;
+    invalid_extension.items[3] = list_stream::parse("{12345678-1234-4321-8765-123456789abc,0}");
+    const auto independent = form_stream::decode_document(invalid_extension, "Main", {}, oof::FormReadMode::draft);
+    expect(independent.ok() && !independent.value().reconstruction_complete() &&
+               independent.value().collections().controls.size() == 2 &&
+               independent.value().form().events.size() == 1 &&
+               std::ranges::any_of(independent.diagnostics(), [](const auto& issue) {
+                   return issue.property == "Extension" && issue.severity == oof::DiagnosticSeverity::warning;
+               }),
+        "a failed Form extension must leave readable siblings and Form events available");
+
     auto damaged_header = encoded.value();
     damaged_header.items[0] = list_stream::ListValue::raw_atom("0");
     damaged_header.items[2] = list_stream::ListValue::raw_atom("0");
@@ -11976,8 +11987,8 @@ void test_radio_button_basic_observed_record_and_rejections() {
     data_path_document.add_attribute(model::Attribute{model::ObjectId{200}, "Pattern", string_type});
     auto* radio_with_data = const_cast<model::ControlNode*>(data_path_document.find_control(model::ObjectId{103}));
     radio_with_data->data_path = model::DataPath{model::AttributeRef{model::ObjectId{200}}, {}};
-    expect_failure(form_stream::encode_document(data_path_document), "OOF1122", "$/Form/ChildItems/3",
-        "RadioButton DataPath must be explicitly rejected outside the proven profile");
+    expect_failure(form_stream::encode_document(data_path_document), "OOF1122", "$/RadioButton/DataPath",
+        "RadioButton DataPath requires its matching ValueType");
 
     auto numeric_group = make_document();
     auto* numeric_head = const_cast<model::ControlNode*>(numeric_group.find_control(model::ObjectId{103}));
@@ -12804,8 +12815,9 @@ void test_radio_button_group_order_inherited_decimal_selection_and_boundaries() 
     model::ControlNode standalone{model::ObjectId{50}, "UnboundNumeric", model::RadioButtonPayload{}};
     standalone.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), signed_fractional_type);
     unbound_standalone.add_control(std::move(standalone));
-    expect_failure(form_stream::encode_document(unbound_standalone), "OOF1122", "$/Form/ChildItems/0",
-        "unbound standalone RadioButton must still reject a numeric ValueType");
+    const auto standalone_stream = form_stream::encode_document(unbound_standalone);
+    expect(standalone_stream.ok() && form_stream::decode_document(standalone_stream.value(), "UnboundStandalone").ok(),
+        "an unbound standalone RadioButton may persist its local numeric ValueType");
 
     model::OrdinaryFormDocument unbound_head(make_form({
         model::ControlRef{model::ObjectId{60}}, model::ControlRef{model::ObjectId{61}}}));
@@ -12819,16 +12831,16 @@ void test_radio_button_group_order_inherited_decimal_selection_and_boundaries() 
     unbound_numeric_member.properties().set_explicit(model::PropertyId::from_name("SelectionValue"),
         model::DecimalValue{"0"});
     unbound_head.add_control(std::move(unbound_numeric_member));
-    expect_failure(form_stream::encode_document(unbound_head), "OOF1122", "$/Form/ChildItems",
-        "unbound numeric group head must remain rejected");
+    const auto unbound_stream = form_stream::encode_document(unbound_head);
+    expect(unbound_stream.ok() && form_stream::decode_document(unbound_stream.value(), "UnboundHead").ok(),
+        "an unbound group preserves its local ValueType and SelectionValues");
 
     auto unbound_numeric_head_stream = ordered_encoded.value();
     auto& unbound_head_record = unbound_numeric_head_stream.items[1].items[2].items[2].items[1];
     unbound_head_record.items[2].items[1] = list_stream::parse(value_codec::encode_type_domain(signed_fractional_type));
     unbound_head_record.items[4].items[5] = list_stream::ListValue::raw_atom("1");
-    expect_failure(form_stream::decode_document(unbound_numeric_head_stream, "UnboundNumericHead"),
-        "OOF1122", "$/Form/ChildItems/2",
-        "decoder must still reject an unlinked numeric TypeDomain on a group head");
+    expect(form_stream::decode_document(unbound_numeric_head_stream, "UnboundNumericHead").ok(),
+        "decoder retains an unlinked numeric TypeDomain on a group head");
 
     auto mismatched_member_type = ordered;
     model::TypeDomainEntry wrong_member_entry;
@@ -12837,15 +12849,23 @@ void test_radio_button_group_order_inherited_decimal_selection_and_boundaries() 
     const model::TypeDomainPatternValue wrong_member_type{{wrong_member_entry}};
     const_cast<model::ControlNode*>(mismatched_member_type.find_control(model::ObjectId{17}))
         ->extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), wrong_member_type);
-    expect_failure(form_stream::encode_document(mismatched_member_type), "OOF1122", "$/Form/ChildItems/2",
-        "group member with different numeric TypeDomain qualifiers must fail closed");
+    const auto own_type_encoded = form_stream::encode_document(mismatched_member_type);
+    expect(own_type_encoded.ok(), "a group member can store independent numeric qualifiers");
+    const auto own_type_read = form_stream::decode_document(own_type_encoded.value(), "RadioGroupOwnType");
+    expect(own_type_read.ok() && own_type_read.value().reconstruction_complete(),
+        "an independent member type must round-trip through the complete graph");
+    const auto* own_type_member = own_type_read.value().find_control(model::ObjectId{17});
+    const auto* own_type = own_type_member ?
+        own_type_member->extension_properties.find(model::PropertyId::from_name("ValueType")) : nullptr;
+    expect(own_type && std::get<model::TypeDomainPatternValue>(own_type->value) == wrong_member_type,
+        "member ValueType must retain its stored type when SelectionValue fits the group");
 
     auto reordered = ordered;
     auto reordered_form = reordered.form();
     std::swap(reordered_form.children[0], reordered_form.children[1]);
     reordered.set_form(std::move(reordered_form));
-    expect_failure(form_stream::encode_document(reordered), "OOF1122", "$/Form/ChildItems/0",
-        "moving the selected member before its head in the effective tab order must reject its unbound nonzero value");
+    expect(form_stream::encode_document(reordered).ok(),
+        "moving a member before the head must preserve its stored unbound selection");
 
     const_cast<model::ControlNode*>(reordered.find_control(model::ObjectId{901}))->position.tab_order.set(
         std::optional<std::int32_t>{1});
@@ -12922,8 +12942,9 @@ void test_radio_button_group_order_inherited_decimal_selection_and_boundaries() 
     add_member(split_by_page, 17, "InnerPageMember", "-12.34");
     split_by_page.add_page(std::move(split_page));
     split_by_page.add_control(std::move(boundary_panel));
-    expect(!form_stream::encode_document(split_by_page),
-        "a RadioButton group must not cross from the form into a nested Panel page");
+    const auto split_stream = form_stream::encode_document(split_by_page);
+    expect(split_stream.ok() && form_stream::decode_document(split_stream.value(), "IndependentPageRadios").ok(),
+        "a nested page preserves its standalone radio independently of the outer group");
 }
 
 void test_text_document_field_persisted_profile_and_rejections() {

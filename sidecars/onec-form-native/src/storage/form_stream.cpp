@@ -4026,7 +4026,8 @@ DecodedOwnerPages decode_owner_pages(
     std::uint64_t owner_id,
     Diagnostics& warnings,
     bool& reconstruction_complete,
-    std::string_view path) {
+    std::string_view path,
+    FormReadMode mode) {
     require_arity(envelope, 3, path);
     require_exact(envelope.items[0], raw("1"), child_path(path, 0), "Owner page envelope marker is unsupported");
     if (!panel) require_exact(envelope.items[2], list({raw("0")}), child_path(path, 2),
@@ -4187,9 +4188,17 @@ DecodedOwnerPages decode_owner_pages(
         read_common_control_base(canonical_base, source_base_path, [&] {
             return expected.items[1].items[0];
         }, {warnings, owner_id, "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
-        for (const auto slot : {1U, 5U, 11U, 12U})
-            require_exact(canonical_base.items[slot], expected.items[1].items[0].items[slot],
-                child_path(source_base_path, slot), "Legacy root common-base field is unsupported");
+        for (const auto slot : {1U, 5U, 11U, 12U}) {
+            auto& stored = canonical_base.items[slot];
+            const auto& canonical = expected.items[1].items[0].items[slot];
+            const auto field_path = child_path(source_base_path, slot);
+            if (mode == FormReadMode::strict)
+                require_exact(stored, canonical, field_path, "Legacy root common-base field is unsupported");
+            else if (!same_list_value(stored, canonical)) {
+                report_unrepresented_fields(stored, canonical, field_path, "Form", owner_id, warnings, reconstruction_complete);
+                stored = canonical;
+            }
+        }
         for (const auto slot : {2U, 3U, 6U, 7U, 8U, 9U, 10U}) {
             const auto color_path = child_path(source_base_path, slot);
             canonical_base.items[slot] = encode_control_color(
@@ -7967,6 +7976,7 @@ struct DecodedControl {
     std::vector<model::PictureAsset> format_assets{};
     std::optional<std::int64_t> pending_standard_row_field{};
     std::vector<DecodedTableColumnPicture> column_pictures{};
+    std::optional<model::TypeDomainPatternValue> input_value_type{};
 };
 
 struct DecodedChartInfo {
@@ -9076,8 +9086,29 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
             button_back_color, font, shortcut, common.transparent),
         properties_path, "Button", raw_id, warnings, reconstruction_complete);
 
-    const auto click_handler = decode_button_event(
-        info.items[2], child_path(info_path, 2));
+    std::optional<DecodedControlEvent> click_handler;
+    const auto click_path = child_path(info_path, 2);
+    try {
+        click_handler = decode_button_event(info.items[2], click_path);
+        if (mode == FormReadMode::draft && click_handler && click_handler->standard_action) {
+            const auto& action = *click_handler->standard_action;
+            if (action.command != model::StandardMenuCommand::close ||
+                action.context != model::StandardMenuActionContext::form ||
+                action.source != model::StandardMenuActionSource::all_sources)
+                fail("OOF1123", click_path, "supported standard Button.Click action", {},
+                    "standard Button.Click requires Close with Form context and AllSources source");
+        }
+    } catch (const DecodeFailure& error) {
+        if (mode == FormReadMode::strict) throw;
+        auto issue = error.diagnostic();
+        issue.severity = DiagnosticSeverity::warning;
+        issue.object_id = std::to_string(raw_id);
+        issue.property = "Click";
+        issue.message = "Button event omitted from draft: " + issue.message;
+        warnings.push_back(std::move(issue));
+        reconstruction_complete = false;
+        click_handler.reset();
+    }
 
     const auto geometry_path = child_path(path, 3);
     auto decoded_geometry = decode_geometry(record.items[3], geometry_path, context);
@@ -9572,70 +9603,33 @@ void validate_radio_group(
     const auto first_entry = group.front()->extension_properties.find(model::PropertyId::from_name("FirstInGroup"));
     const bool starts_group = first_entry != nullptr && std::holds_alternative<bool>(first_entry->value) &&
         std::get<bool>(first_entry->value);
-    if (!starts_group) {
-        bool unsupported_extension = false;
-        group.front()->extension_properties.for_each_explicit([&](const model::PropertyEntry& entry) {
-            if (entry.id == model::PropertyId::from_name("FirstInGroup")) {
-                const auto* value = std::get_if<bool>(&entry.value);
-                if (value == nullptr || *value) unsupported_extension = true;
-            } else if (entry.id == model::PropertyId::from_name("ValueType")) {
-                const auto* value = std::get_if<model::TypeDomainPatternValue>(&entry.value);
-                if (value == nullptr || !value->entries.empty()) unsupported_extension = true;
-            } else if (entry.id == model::PropertyId::from_name("ModifiesData") ||
-                       entry.id == model::PropertyId::from_name("SkipOnInput")) {
-                if (!std::holds_alternative<bool>(entry.value)) unsupported_extension = true;
-            } else if (entry.id == model::PropertyId::from_name("AutoContextMenu") ||
-                       entry.id == model::PropertyId::from_name("ContextMenu")) {
-                // Validated by the common context menu serializer.
-            } else {
-                unsupported_extension = true;
-            }
-        });
-        if (group.size() != 1 || group.front()->data_path || unsupported_extension ||
-            group.front()->properties().find(model::PropertyId::from_name("SelectionValue"))) {
-            fail("OOF1122", std::string(path), "unbound standalone RadioButton or supported group member",
-                group.front()->name, "RadioButton storage state is outside the observed standalone profile");
-        }
-        return;
-    }
+    if (!starts_group || !group.front()->data_path) return;
     const auto& head = *group[0];
     const auto* head_type_entry = head.extension_properties.find(model::PropertyId::from_name("ValueType"));
     const auto* head_selection_entry = head.properties().find(model::PropertyId::from_name("SelectionValue"));
     const model::TypeDomainPatternValue* head_type = head_type_entry == nullptr ? nullptr :
         std::get_if<model::TypeDomainPatternValue>(&head_type_entry->value);
     const auto* head_selection = head_selection_entry ? &head_selection_entry->value : nullptr;
-    const bool has_effective_type = head.data_path && head_type && !head_type->entries.empty();
-    const bool is_numeric = has_effective_type && is_single_numeric_type_domain(*head_type);
+    if (!head_type || head_type->entries.empty() || !head_selection)
+        fail("OOF1122", std::string(path), "head with bound ValueType and SelectionValue",
+            head.name, "RadioButton group head is missing its binding or selection value");
+    const auto attribute = resolve_binding(document, *head.data_path);
+    if (!attribute || attribute->required_type() != *head_type)
+        fail("OOF1122", std::string(path), "head Attribute matching ValueType",
+            head.name, "RadioButton group head ValueType and binding disagree");
+
+    // A member can store its own type and DataPath. A numeric selection on an
+    // unbound member is constrained by the effective type of the group.
+    const bool is_numeric = is_single_numeric_type_domain(*head_type);
     for (std::size_t index = 1; index < group.size(); ++index) {
         const auto& member = *group[index];
-        const auto* member_type_entry = member.extension_properties.find(model::PropertyId::from_name("ValueType"));
-        const auto* member_selection_entry = member.properties().find(model::PropertyId::from_name("SelectionValue"));
-        const auto* member_type = member_type_entry
-            ? std::get_if<model::TypeDomainPatternValue>(&member_type_entry->value) : nullptr;
-        const auto* numeric = member_selection_entry
-            ? std::get_if<model::DecimalValue>(&member_selection_entry->value) : nullptr;
-        const bool value_fits_effective_type = member_selection_entry && (has_effective_type
-            ? !numeric || !is_numeric || decimal_fits_numeric_qualifiers(numeric->canonical, head_type->entries.front().numeric)
-            : numeric && value_codec::canonical_decimal(numeric->canonical) == "0");
-        const bool member_type_is_supported = !member_type || member_type->entries.empty() ||
-            (has_effective_type && *member_type == *head_type);
-        if (member.data_path || !member_type_is_supported || !value_fits_effective_type)
-            fail("OOF1122", std::string(path), "group member with its inherited ValueType and a typed SelectionValue",
+        if (member.data_path) continue;
+        const auto* selection = member.properties().find(model::PropertyId::from_name("SelectionValue"));
+        const auto* numeric = selection ? std::get_if<model::DecimalValue>(&selection->value) : nullptr;
+        if (!selection || (numeric && is_numeric &&
+            !decimal_fits_numeric_qualifiers(numeric->canonical, head_type->entries.front().numeric)))
+            fail("OOF1122", std::string(path), "group member with a SelectionValue fitting the effective type",
                 member.name, "RadioButton group member differs from its owning group");
-    }
-    if (head.data_path) {
-        if (!has_effective_type || !head_selection)
-            fail("OOF1122", std::string(path), "head with bound ValueType and SelectionValue",
-                head.name, "RadioButton group head is missing its binding or selection value");
-        const auto attribute = resolve_binding(document, *head.data_path);
-        if (!attribute || attribute->required_type() != *head_type)
-            fail("OOF1122", std::string(path), "head Attribute matching ValueType",
-                head.name, "RadioButton group head ValueType and binding disagree");
-        return;
-    }
-    if ((head_type != nullptr && !head_type->entries.empty()) || head_selection != nullptr) {
-        fail("OOF1122", std::string(path), "unbound group head with Pattern ValueType and Undefined SelectionValue",
-            head.name, "Unbound RadioButton group head differs from the observed profile");
     }
 }
 
@@ -14729,6 +14723,7 @@ DecodedControl decode_input_field(
     DecodedControl decoded{std::move(control), std::nullopt,
         std::nullopt, {}, std::move(named_events)};
     decoded.picture_property_assets = std::move(decoded_picture_assets);
+    if (linked_attribute && linked_attribute->data_path.table()) decoded.input_value_type = control_type;
     return decoded;
 }
 
@@ -17160,8 +17155,10 @@ Result<StorageLayout> probe_layout(
 
 Result<AttributesRecord> decode_attributes(
     const list_stream::ListValue& record,
-    std::string_view path) {
-    return capture_decode_failure<AttributesRecord>([&record, path] {
+    std::string_view path,
+    FormReadMode mode) {
+    Diagnostics warnings;
+    auto decoded = capture_decode_failure<AttributesRecord>([&record, path, mode, &warnings] {
         require_arity(record, 4, path);
         AttributesRecord result;
         const auto main_attribute = composite_id(at(record, 0, path), child_path(path, 0));
@@ -17306,12 +17303,19 @@ Result<AttributesRecord> decode_attributes(
             if (static_cast<std::uint32_t>(stored_usage_counts[index]) != expected) {
                 const auto& row = table.items[index + 1];
                 const auto count_path = child_path(child_path(child_path(path, 2), index + 1), row.items.size() == 5 ? 2 : 3);
-                fail("OOF1114", count_path, std::to_string(expected), std::to_string(stored_usage_counts[index]),
-                    "Attribute usage count has ownership not represented by its named bindings");
+                constexpr std::string_view message = "Attribute usage count has ownership not represented by its named bindings";
+                if (mode == FormReadMode::strict)
+                    fail("OOF1114", count_path, std::to_string(expected), std::to_string(stored_usage_counts[index]),
+                        std::string(message));
+                warnings.push_back({"OOF1114", DiagnosticSeverity::warning, std::to_string(attribute.id.object_id),
+                    count_path, "Attributes", std::to_string(expected), std::to_string(stored_usage_counts[index]),
+                    std::string(message)});
             }
         }
         return result;
     });
+    if (!decoded) return decoded;
+    return Result<AttributesRecord>::success(decoded.take_value(), std::move(warnings));
 }
 
 Result<std::vector<model::Page>> decode_page_table(
@@ -17619,116 +17623,140 @@ Result<model::OrdinaryFormDocument> decode_document(
         model::PropertySet form_extension_properties;
         std::vector<model::SavedValueBinding> saved_values;
         std::vector<DecodedControlEvent> extension_named_events;
-        const auto& extension = payload.items[3];
-        require_list(extension, "$/3");
-        if (extension.items.empty())
-            fail("OOF1114", "$/3", "declared Form extension or absent extension", "empty",
-                "Form extension record is incomplete");
-        const auto extension_guid = uuid_atom(extension.items[0], "$/3/0").canonical;
-        const auto extension_descriptor = std::ranges::find(model::metamodel::form_extensions,
-            extension_guid, &model::metamodel::FormExtensionDescriptor::guid);
-        if (extension_guid == null_uuid) {
-            require_exact(extension, parse_constant("{00000000-0000-0000-0000-000000000000,0}"),
-                "$/3", "Absent Form extension must not contain settings");
-        } else if (extension_descriptor != model::metamodel::form_extensions.end() &&
-                   extension_descriptor->storage == model::metamodel::FormExtensionStorageKind::empty) {
-            require_exact(extension, list({raw(std::string(extension_descriptor->guid)), raw("0")}), "$/3",
-                "Form extension without settings must contain only its declared identity");
-            form_extension = extension_descriptor->kind;
-        } else if (extension_guid == model::metamodel::data_processor_form_extension.guid ||
-            extension_guid == model::metamodel::report_form_extension.guid) {
-            const bool report = extension_guid == model::metamodel::report_form_extension.guid;
-            const auto& descriptor = report ? model::metamodel::report_form_extension
-                : model::metamodel::data_processor_form_extension;
-            require_arity(extension, 3, "$/3");
-            require_raw_constant(extension.items[1], "1", "$/3/1");
-            const auto& settings = extension.items[2];
-            require_list(settings, "$/3/2");
-            if (settings.items.empty()) fail("OOF1102", "$/3/2", "form settings", "empty", "Form settings are missing");
-            const auto version = integer_atom<std::uint32_t>(settings.items[0], "$/3/2/0");
-            if (version != 2 && !(report && version == 1))
-                fail("OOF1114", "$/3/2/0", "supported Report/DataProcessor settings", std::to_string(version), "Form settings version is unsupported");
-            require_arity(settings, report && version == 2 ? 6 : 5, "$/3/2");
-            const bool save = bool_atom(settings.items[1], "$/3/2/1");
-            saved_values = decode_saved_value_bindings(settings.items[2], "$/3/2/2");
-            extension_named_events = decode_form_events(settings.items[3], "$/3/2/3", descriptor.kind);
-            const bool restore = bool_atom(settings.items[4], "$/3/2/4");
-            if (save) form_extension_properties.set_explicit(model::PropertyId::from_name("SaveValues"), true);
-            if (!restore) form_extension_properties.set_explicit(model::PropertyId::from_name("RestoreValuesOnOpen"), false);
-            if (report && version == 2) {
-                const auto result = integer_atom<std::uint32_t>(settings.items[5], "$/3/2/5");
-                if (result != std::numeric_limits<std::uint32_t>::max())
-                    form_extension_properties.set_explicit(model::PropertyId::from_name("ReportResult"),
-                        model::ControlRef{model::ObjectId{result}});
-            }
-            form_extension = descriptor.kind;
-        } else if (extension_descriptor != model::metamodel::form_extensions.end()) {
-            const auto& descriptor = *extension_descriptor;
-            using StorageKind = model::metamodel::FormExtensionStorageKind;
-            const bool document_extension = descriptor.kind == model::FormExtensionKind::document;
-            const bool hierarchical = descriptor.storage == StorageKind::hierarchical_item;
-            const bool numbered = descriptor.storage == StorageKind::events_and_autonumeration;
-            require_arity(extension, 3, "$/3");
-            require_raw_constant(extension.items[0], descriptor.guid, "$/3/0");
-            require_raw_constant(extension.items[1], "1", "$/3/1");
-            const auto& settings = extension.items[2];
-            require_list(settings, "$/3/2");
-            if (settings.items.empty())
-                fail("OOF1102", "$/3/2", "versioned form settings", "empty", "Form settings are missing");
-            const auto version = integer_atom<std::uint32_t>(settings.items[0], "$/3/2/0");
-            if (document_extension) {
-                if (version > 4)
-                    fail("OOF1114", "$/3/2/0", "DocumentFormExtension version 0 through 4", std::to_string(version),
-                        "DocumentFormExtension settings version is unsupported");
-                require_arity(settings, static_cast<std::size_t>(version) + 2, "$/3/2");
-            } else if (hierarchical) {
-                require_arity(settings, 4, "$/3/2");
-                require_raw_constant(settings.items[0], "2", "$/3/2/0");
+        const auto read_extension = [&] {
+            const auto& extension = payload.items[3];
+            require_list(extension, "$/3");
+            if (extension.items.empty())
+                fail("OOF1114", "$/3", "declared Form extension or absent extension", "empty",
+                    "Form extension record is incomplete");
+            const auto extension_guid = uuid_atom(extension.items[0], "$/3/0").canonical;
+            const auto extension_descriptor = std::ranges::find(model::metamodel::form_extensions,
+                extension_guid, &model::metamodel::FormExtensionDescriptor::guid);
+            if (extension_guid == null_uuid) {
+                require_exact(extension, parse_constant("{00000000-0000-0000-0000-000000000000,0}"),
+                    "$/3", "Absent Form extension must not contain settings");
+            } else if (extension_descriptor != model::metamodel::form_extensions.end() &&
+                       extension_descriptor->storage == model::metamodel::FormExtensionStorageKind::empty) {
+                require_exact(extension, list({raw(std::string(extension_descriptor->guid)), raw("0")}), "$/3",
+                    "Form extension without settings must contain only its declared identity");
+                form_extension = extension_descriptor->kind;
+            } else if (extension_guid == model::metamodel::data_processor_form_extension.guid ||
+                extension_guid == model::metamodel::report_form_extension.guid) {
+                const bool report = extension_guid == model::metamodel::report_form_extension.guid;
+                const auto& descriptor = report ? model::metamodel::report_form_extension
+                    : model::metamodel::data_processor_form_extension;
+                require_arity(extension, 3, "$/3");
+                require_raw_constant(extension.items[1], "1", "$/3/1");
+                const auto& settings = extension.items[2];
+                require_list(settings, "$/3/2");
+                if (settings.items.empty()) fail("OOF1102", "$/3/2", "form settings", "empty", "Form settings are missing");
+                const auto version = integer_atom<std::uint32_t>(settings.items[0], "$/3/2/0");
+                if (version != 2 && !(report && version == 1))
+                    fail("OOF1114", "$/3/2/0", "supported Report/DataProcessor settings", std::to_string(version), "Form settings version is unsupported");
+                require_arity(settings, report && version == 2 ? 6 : 5, "$/3/2");
+                const bool save = bool_atom(settings.items[1], "$/3/2/1");
+                saved_values = decode_saved_value_bindings(settings.items[2], "$/3/2/2");
+                extension_named_events = decode_form_events(settings.items[3], "$/3/2/3", descriptor.kind);
+                const bool restore = bool_atom(settings.items[4], "$/3/2/4");
+                if (save) form_extension_properties.set_explicit(model::PropertyId::from_name("SaveValues"), true);
+                if (!restore) form_extension_properties.set_explicit(model::PropertyId::from_name("RestoreValuesOnOpen"), false);
+                if (report && version == 2) {
+                    const auto result = integer_atom<std::uint32_t>(settings.items[5], "$/3/2/5");
+                    if (result != std::numeric_limits<std::uint32_t>::max())
+                        form_extension_properties.set_explicit(model::PropertyId::from_name("ReportResult"),
+                            model::ControlRef{model::ObjectId{result}});
+                }
+                form_extension = descriptor.kind;
+            } else if (extension_descriptor != model::metamodel::form_extensions.end()) {
+                const auto& descriptor = *extension_descriptor;
+                using StorageKind = model::metamodel::FormExtensionStorageKind;
+                const bool document_extension = descriptor.kind == model::FormExtensionKind::document;
+                const bool hierarchical = descriptor.storage == StorageKind::hierarchical_item;
+                const bool numbered = descriptor.storage == StorageKind::events_and_autonumeration;
+                require_arity(extension, 3, "$/3");
+                require_raw_constant(extension.items[0], descriptor.guid, "$/3/0");
+                require_raw_constant(extension.items[1], "1", "$/3/1");
+                const auto& settings = extension.items[2];
+                require_list(settings, "$/3/2");
+                if (settings.items.empty())
+                    fail("OOF1102", "$/3/2", "versioned form settings", "empty", "Form settings are missing");
+                const auto version = integer_atom<std::uint32_t>(settings.items[0], "$/3/2/0");
+                if (document_extension) {
+                    if (version > 4)
+                        fail("OOF1114", "$/3/2/0", "DocumentFormExtension version 0 through 4", std::to_string(version),
+                            "DocumentFormExtension settings version is unsupported");
+                    require_arity(settings, static_cast<std::size_t>(version) + 2, "$/3/2");
+                } else if (hierarchical) {
+                    require_arity(settings, 4, "$/3/2");
+                    require_raw_constant(settings.items[0], "2", "$/3/2/0");
+                } else {
+                    require_arity(settings, numbered ? 3 : 2, "$/3/2");
+                    require_raw_constant(settings.items[0], "1", "$/3/2/0");
+                }
+                const auto read_ordinal = [](const LV& value, const model::metamodel::PropertyDescriptor& property,
+                    std::string_view property_path) {
+                    const auto ordinal = integer_atom<std::size_t>(value, property_path);
+                    if (ordinal >= property.enumeration_members.size())
+                        fail("OOF1114", std::string(property_path), "declared " + std::string(property.enumeration_type) + " ordinal",
+                            std::to_string(ordinal), "Form extension enumeration ordinal is unsupported");
+                    return ordinal;
+                };
+                const auto read_enumeration = [&](std::size_t index, std::string_view name) {
+                    const auto property_path = child_path("$/3/2", index);
+                    const auto* property = model::metamodel::find_form_extension_property(descriptor.kind, name);
+                    if (!property)
+                        fail("OOF1114", property_path, "form extension property descriptor", std::string(name),
+                            "Form extension property descriptor is unavailable");
+                    const auto ordinal = read_ordinal(settings.items[index], *property, property_path);
+                    if (ordinal != form_extension_ordinal(descriptor.kind, {}, name, property_path))
+                        form_extension_properties.set_explicit(property->id,
+                            model::EnumerationValue{std::string(property->enumeration_type),
+                                std::string(property->enumeration_members[ordinal])});
+                };
+                if (document_extension) {
+                    extension_named_events = decode_form_events(settings.items[1], "$/3/2/1", descriptor.kind);
+                    if (version >= 1 && !bool_atom(settings.items[2], "$/3/2/2"))
+                        form_extension_properties.set_explicit(model::PropertyId::from_name("RepostOnWrite"), false);
+                    if (version >= 2) read_enumeration(3, "UsePostingMode");
+                    if (version >= 3) read_enumeration(4, "AutoTime");
+                    if (version >= 4) read_enumeration(5, "Autonumeration");
+                } else if (hierarchical) {
+                    read_enumeration(1, "UseForFoldersAndItems");
+                    extension_named_events = decode_form_events(settings.items[2], "$/3/2/2", descriptor.kind);
+                    read_enumeration(3, "Autonumeration");
+                } else {
+                    extension_named_events = decode_form_events(settings.items[1], "$/3/2/1", descriptor.kind);
+                    if (numbered) read_enumeration(2, "Autonumeration");
+                }
+                form_extension = descriptor.kind;
             } else {
-                require_arity(settings, numbered ? 3 : 2, "$/3/2");
-                require_raw_constant(settings.items[0], "1", "$/3/2/0");
+                fail("OOF1106", "$/3/0", "registered ordinary-form extension GUID",
+                    extension_guid, "Ordinary-form extension GUID is unsupported");
             }
-            const auto read_ordinal = [](const LV& value, const model::metamodel::PropertyDescriptor& property,
-                std::string_view property_path) {
-                const auto ordinal = integer_atom<std::size_t>(value, property_path);
-                if (ordinal >= property.enumeration_members.size())
-                    fail("OOF1114", std::string(property_path), "declared " + std::string(property.enumeration_type) + " ordinal",
-                        std::to_string(ordinal), "Form extension enumeration ordinal is unsupported");
-                return ordinal;
-            };
-            const auto read_enumeration = [&](std::size_t index, std::string_view name) {
-                const auto property_path = child_path("$/3/2", index);
-                const auto* property = model::metamodel::find_form_extension_property(descriptor.kind, name);
-                if (!property)
-                    fail("OOF1114", property_path, "form extension property descriptor", std::string(name),
-                        "Form extension property descriptor is unavailable");
-                const auto ordinal = read_ordinal(settings.items[index], *property, property_path);
-                if (ordinal != form_extension_ordinal(descriptor.kind, {}, name, property_path))
-                    form_extension_properties.set_explicit(property->id,
-                        model::EnumerationValue{std::string(property->enumeration_type),
-                            std::string(property->enumeration_members[ordinal])});
-            };
-            if (document_extension) {
-                extension_named_events = decode_form_events(settings.items[1], "$/3/2/1", descriptor.kind);
-                if (version >= 1 && !bool_atom(settings.items[2], "$/3/2/2"))
-                    form_extension_properties.set_explicit(model::PropertyId::from_name("RepostOnWrite"), false);
-                if (version >= 2) read_enumeration(3, "UsePostingMode");
-                if (version >= 3) read_enumeration(4, "AutoTime");
-                if (version >= 4) read_enumeration(5, "Autonumeration");
-            } else if (hierarchical) {
-                read_enumeration(1, "UseForFoldersAndItems");
-                extension_named_events = decode_form_events(settings.items[2], "$/3/2/2", descriptor.kind);
-                read_enumeration(3, "Autonumeration");
-            } else {
-                extension_named_events = decode_form_events(settings.items[1], "$/3/2/1", descriptor.kind);
-                if (numbered) read_enumeration(2, "Autonumeration");
-            }
-            form_extension = descriptor.kind;
-        } else {
-            fail("OOF1106", "$/3/0", "registered ordinary-form extension GUID",
-                extension_guid, "Ordinary-form extension GUID is unsupported");
+        };
+        try {
+            read_extension();
+        } catch (const DecodeFailure& error) {
+            auto issue = error.diagnostic();
+            issue.property = "Extension";
+            issue.message = "Form extension omitted from draft: " + issue.message;
+            if (mode == FormReadMode::strict) throw;
+            report_draft_loss(std::move(issue));
+            form_extension.reset();
+            form_extension_properties.clear();
+            saved_values.clear();
+            extension_named_events.clear();
         }
-        auto form_named_events = decode_form_events(payload.items[4], "$/4");
+        std::vector<DecodedControlEvent> form_named_events;
+        try {
+            form_named_events = decode_form_events(payload.items[4], "$/4");
+        } catch (const DecodeFailure& error) {
+            if (mode == FormReadMode::strict) throw;
+            auto issue = error.diagnostic();
+            issue.property = "Events";
+            issue.message = "Form events omitted from draft: " + issue.message;
+            report_draft_loss(std::move(issue));
+        }
         for (auto& event : extension_named_events) form_named_events.push_back(std::move(event));
         const bool auto_title = bool_atom(payload.items[5], "$/5");
         const auto window_state = integer_atom<std::int32_t>(payload.items[6], "$/6");
@@ -17843,10 +17871,11 @@ Result<model::OrdinaryFormDocument> decode_document(
         require_raw_constant(root_panel.items[0], root_panel_guid, "$/1/2/0");
         const auto& root_panel_envelope = root_panel.items[1];
         require_arity(root_panel_envelope, 3, "$/1/2/1");
-        const auto attributes_result = decode_attributes(payload.items[2]);
+        const auto attributes_result = decode_attributes(payload.items[2], "$/2", mode);
         if (!attributes_result) {
             throw DecodeFailure(attributes_result.diagnostics().front());
         }
+        for (const auto& issue : attributes_result.diagnostics()) report_draft_loss(issue);
         const auto& attributes = attributes_result.value();
 
         std::uint64_t declared_id_bound = 1;
@@ -17881,7 +17910,7 @@ Result<model::OrdinaryFormDocument> decode_document(
         // Synthetic pages are allocated after every declared identity, independently of that history.
         std::uint64_t next_page_id = declared_id_bound + 1;
         auto root_owner = decode_owner_pages(root_panel_envelope, layout.value(), next_page_id, std::nullopt, false,
-            1, warnings, reconstruction_complete, "$/1/2/1");
+            1, warnings, reconstruction_complete, "$/1/2/1", mode);
         auto root_pages = std::move(root_owner.pages);
         const model::LocalizedStringValue canonical_page_title{{{"ru", "Страница1"}}};
         bool implicit_default_page = root_pages.size() == 1 && root_pages[0].level_lines.empty() && root_pages[0].name == "Страница1" &&
@@ -17982,6 +18011,24 @@ Result<model::OrdinaryFormDocument> decode_document(
             }
             document.add_attribute(std::move(attribute));
             actual_max_id = std::max(actual_max_id, object_id);
+        }
+        if (mode == FormReadMode::draft && form.extension) {
+            try {
+                validate_form_extension_context(document, "$/2/0");
+            } catch (const DecodeFailure& error) {
+                auto issue = error.diagnostic();
+                issue.property = "Extension";
+                issue.message = "Form extension omitted from draft: " + issue.message;
+                report_draft_loss(std::move(issue));
+                form.extension.reset();
+                form.extension_properties.clear();
+                form.saved_values.clear();
+                std::erase_if(form_named_events, [](const auto& event) {
+                    const auto* descriptor = model::metamodel::find_form_event(event.name);
+                    return descriptor && !model::metamodel::form_event_uses_table(*descriptor, std::nullopt);
+                });
+                document.set_form(form);
+            }
         }
 
         std::unordered_map<std::int64_t, const AttributeRecord*> attributes_by_id;
@@ -18267,7 +18314,7 @@ Result<model::OrdinaryFormDocument> decode_document(
 
                     const model::ControlRef panel_ref{model::ObjectId{raw_id}};
                     auto panel_owner = decode_owner_pages(at(record, 2, record_path), layout.value(), next_page_id, panel_ref, true,
-                        raw_id, warnings, reconstruction_complete, child_path(record_path, 2));
+                        raw_id, warnings, reconstruction_complete, child_path(record_path, 2), mode);
                     auto named_events = decode_control_event_collection(record.items[2].items[2],
                         child_path(child_path(record_path, 2), 2), model::ControlKind::panel);
                     model::ControlNode panel{panel_ref.id(), name, model::PanelPayload{}};
@@ -18359,6 +18406,44 @@ Result<model::OrdinaryFormDocument> decode_document(
         };
         decode_child_table(root_panel.items[2], root_pages, GeometryOwner{FormGeometryOwner{}}, root_owner.default_controls, "$/1/2/2");
         if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
+
+        std::unordered_map<std::uint64_t, DecodedControl*> controls;
+        for (auto& item : pending_controls) controls.emplace(item.control.id.value(), &item);
+        if (mode == FormReadMode::draft) {
+            const auto retain_properties = [&](model::ObjectId owner, model::PropertySet& properties,
+                                               const auto& find_descriptor) {
+                std::vector<model::PropertyId> omitted;
+                properties.for_each_explicit([&](const model::PropertyEntry& property) {
+                    const auto* ref = std::get_if<model::ControlRef>(&property.value);
+                    if (!ref) return;
+                    const auto target = controls.find(ref->id().value());
+                    const auto* descriptor = find_descriptor(property.id);
+                    const auto name = descriptor ? descriptor->xml_name : std::string_view{};
+                    if (target != controls.end()) {
+                        const auto kind = target->second->control.kind();
+                        if ((name != "ReportResult" || kind == model::ControlKind::spreadsheet_document_field) &&
+                            (name != "ActionSource" || kind == model::ControlKind::table ||
+                                kind == model::ControlKind::html_document_field)) return;
+                    }
+                    report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
+                        "$/References", std::string(name), "available control of the required kind",
+                        std::to_string(ref->id().value()), "Control reference omitted from draft"});
+                    omitted.push_back(property.id);
+                });
+                for (const auto id : omitted) properties.unset(id);
+            };
+            retain_properties(form.id, form.properties, [](auto id) {
+                return model::metamodel::find_form_property(id);
+            });
+            if (form.extension) retain_properties(form.id, form.extension_properties, [&](auto id) {
+                return model::metamodel::find_form_extension_property(*form.extension, id);
+            });
+            for (auto& item : pending_controls) {
+                const auto find_descriptor = [&](auto id) { return model::metamodel::find_property(item.control, id); };
+                retain_properties(item.control.id, item.control.properties(), find_descriptor);
+                retain_properties(item.control.id, item.control.extension_properties, find_descriptor);
+            }
+        }
         if (consumed_link_ids.size() != links_by_control.size()) {
             report_draft_loss({"OOF1122", DiagnosticSeverity::error, {}, "$/2/3", "DataPath",
                 "one matching link per decoded DataPath control", std::to_string(links_by_control.size() - consumed_link_ids.size()),
@@ -18429,8 +18514,6 @@ Result<model::OrdinaryFormDocument> decode_document(
             const auto count = integer_atom<std::size_t>(table.items[0], "$/11/0");
             if (count > (table.items.size() - 1) / 5 || table.items.size() != 1 + count * 5)
                 fail("OOF1102", "$/11", "exact context menu table size", "invalid", "Context menu table size is invalid");
-            std::unordered_map<std::uint64_t, DecodedControl*> controls;
-            for (auto& item : pending_controls) controls.emplace(item.control.id.value(), &item);
             std::unordered_set<std::uint64_t> seen;
             const auto reserved_control_id = std::max(stored_max_id, declared_id_bound);
             for (std::size_t i = 0; i < count; ++i) {
@@ -18481,15 +18564,16 @@ Result<model::OrdinaryFormDocument> decode_document(
 
         if (metadata_context || std::ranges::any_of(pending_controls, [](const auto& item) {
                 return item.pending_standard_row_field.has_value();
-            })) {
+            }) || mode == FormReadMode::draft) {
             std::unordered_map<std::uint64_t, const model::ControlNode*> tables;
             for (const auto& item : pending_controls) {
                 if (item.control.kind() == model::ControlKind::table && item.control.data_path)
                     tables.emplace(item.control.id.value(), &item.control);
             }
             const auto resolve_table_link = [&](std::optional<model::DataPath>& link) -> bool {
-                if (!metadata_context || !link || !link->table() || link->members.empty()) return true;
+                if (!link || !link->table() || link->members.empty()) return true;
                 const auto table = tables.find(link->table().id().value());
+                if (!metadata_context) return mode == FormReadMode::strict || table != tables.end();
                 if (table == tables.end() || !table->second->data_path->attribute()) return false;
                 const auto type = document.resolve_data_path_type(*table->second->data_path);
                 if (!type) return false;
@@ -18499,11 +18583,42 @@ Result<model::OrdinaryFormDocument> decode_document(
                     link->members[n].name = resolved.value().members.at(n);
                 return true;
             };
-            const auto resolve_links = [&](model::InputFieldLinks& links) {
-                resolve_table_link(links.type_link);
-                resolve_table_link(links.choice_by_owner);
+            const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links) {
+                const auto resolve = [&](std::string_view name, std::optional<model::DataPath>& link) {
+                    if (resolve_table_link(link) || mode == FormReadMode::strict) return false;
+                    report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
+                        "$/References", std::string(name), "available Table row field", std::to_string(link->table().id().value()),
+                        "Optional InputField link omitted from draft"});
+                    link.reset();
+                    return true;
+                };
+                (void)resolve("ChoiceByOwner", links.choice_by_owner);
+                return resolve("TypeLink", links.type_link);
             };
             for (auto& item : pending_controls) {
+                const auto report_data_path = [&](Diagnostic issue) {
+                    switch (item.control.kind()) {
+                        case model::ControlKind::input_field:
+                        case model::ControlKind::choice_field:
+                        case model::ControlKind::label_decoration:
+                        case model::ControlKind::progress_bar:
+                        case model::ControlKind::calendar_field:
+                        case model::ControlKind::track_bar:
+                            if (mode == FormReadMode::draft) {
+                                issue.property = "DataPath";
+                                issue.message = "Control DataPath omitted from draft: " + issue.message;
+                                report_draft_loss(std::move(issue));
+                                item.control.data_path.reset();
+                                if (item.input_value_type)
+                                    item.control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"),
+                                        std::move(*item.input_value_type));
+                                return;
+                            }
+                            break;
+                        default: break;
+                    }
+                    control_errors.push_back(std::move(issue));
+                };
                 if (item.pending_standard_row_field) {
                     auto& path = *item.control.data_path;
                     const auto table = tables.find(path.table().id().value());
@@ -18511,19 +18626,21 @@ Result<model::OrdinaryFormDocument> decode_document(
                         std::get<model::TablePayload>(table->second->payload).source_extension;
                     const auto member = table_field_member(*item.pending_standard_row_field, source);
                     if (member) path.members.front().name = member->name;
-                    else control_errors.push_back({"OOF1123", DiagnosticSeverity::error,
+                    else report_data_path({"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {}, "standard field of Table source",
                         std::to_string(*item.pending_standard_row_field), "Table DataPath standard field is unresolved"});
                 } else if (!resolve_table_link(item.control.data_path)) {
-                    control_errors.push_back({"OOF1123", DiagnosticSeverity::error,
+                    report_data_path({"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
                 }
-                if (auto* input = std::get_if<model::InputFieldPayload>(&item.control.payload))
-                    resolve_links(input->links);
+                if (auto* input = std::get_if<model::InputFieldPayload>(&item.control.payload)) {
+                    if (resolve_links(item.control.id, input->links))
+                        item.control.properties().unset(model::PropertyId::from_name("TypeLinkItem"));
+                }
                 else if (auto* table = std::get_if<model::TablePayload>(&item.control.payload)) {
                     for (auto& column : table->columns) {
-                        if (column.control) resolve_links(column.control->links);
+                        if (column.control) resolve_links(item.control.id, column.control->links);
                     }
                 }
             }
@@ -18661,10 +18778,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (auto& standard = entry.standard_action; standard && standard->context == model::StandardMenuActionContext::command_bar) {
                         const auto target = menu_group_key(command_bar_root_marker, standard->command_bar.id().value());
                         const auto found = command_bar_contexts.find(target);
-                        if (found == command_bar_contexts.end() || found->second.size() != 1)
-                            fail("OOF1123", "$/Buttons/StandardAction", "unique CommandBar collection context",
-                                "missing or ambiguous", "Standard command context cannot be resolved");
-                        standard->command_bar = model::ControlRef{found->second.front()};
+                        if (found == command_bar_contexts.end() || found->second.size() != 1) {
+                            report_draft_loss({"OOF1123", DiagnosticSeverity::error,
+                                std::to_string(decoded_control.control.id.value()), "$/Buttons/StandardAction", entry.name,
+                                "unique CommandBar collection context", "missing or ambiguous",
+                                "Standard command context cannot be resolved"});
+                            standard.reset();
+                        } else standard->command_bar = model::ControlRef{found->second.front()};
                     } else if (standard && standard->context == model::StandardMenuActionContext::default_context &&
                         standard->source == model::StandardMenuActionSource::control) {
                         const auto id = standard->source_control.id().value();
@@ -18672,6 +18792,15 @@ Result<model::OrdinaryFormDocument> decode_document(
                             standard->source = model::StandardMenuActionSource::missing_control;
                             standard->source_control = {};
                         }
+                    }
+                    if (mode == FormReadMode::draft && entry.standard_action &&
+                        entry.standard_action->source == model::StandardMenuActionSource::control &&
+                        !controls.contains(entry.standard_action->source_control.id().value())) {
+                        report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(decoded_control.control.id.value()),
+                            "$/Buttons/StandardAction", entry.name, "available source control",
+                            std::to_string(entry.standard_action->source_control.id().value()),
+                            "Standard menu action with an unavailable source omitted from draft"});
+                        entry.standard_action.reset();
                     }
                     self(self, entry.buttons);
                 }
@@ -18689,8 +18818,24 @@ Result<model::OrdinaryFormDocument> decode_document(
         for (const auto& [owner, bindings] : pending_table_bindings) {
             auto* control = const_cast<model::ControlNode*>(document.find_control(owner.id()));
             auto& table = std::get<model::TablePayload>(control->payload);
-            for (const auto& binding : bindings)
-                table.source_bindings.push_back(resolve_table_source_binding(binding, document, "$/Table/Bindings"));
+            for (const auto& binding : bindings) {
+                try {
+                    auto resolved = resolve_table_source_binding(binding, document, "$/Table/Bindings");
+                    if (const auto* path = std::get_if<model::DataPath>(&resolved.source);
+                        mode == FormReadMode::draft && path && !path->members.empty() &&
+                        std::any_of(path->members.begin(), path->members.end() - 1, [](const auto& member) { return !member.uuid; }))
+                        fail("OOF1123", "$/Table/Bindings", "path ending at the standard member", {},
+                            "Table source DataPath cannot continue through a standard member");
+                    table.source_bindings.push_back(std::move(resolved));
+                } catch (const DecodeFailure& error) {
+                    if (mode == FormReadMode::strict) throw;
+                    auto issue = error.diagnostic();
+                    issue.object_id = std::to_string(owner.id().value());
+                    issue.property = "SourceBindings";
+                    issue.message = "Table source binding omitted from draft: " + issue.message;
+                    report_draft_loss(std::move(issue));
+                }
+            }
         }
 
         validate_radio_groups(document);

@@ -111,7 +111,8 @@ struct ControlGeometry {
 
 [[nodiscard]] Result<AttributesRecord> decode_attributes(
     const list_stream::ListValue& record,
-    std::string_view path = "$/2");
+    std::string_view path = "$/2",
+    FormReadMode mode = FormReadMode::strict);
 [[nodiscard]] Result<list_stream::ListValue> encode_attributes(
     const AttributesRecord& record);
 
