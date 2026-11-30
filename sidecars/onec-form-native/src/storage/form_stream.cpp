@@ -2816,6 +2816,7 @@ using InputFieldFlagValues = std::array<bool, input_field_flag_mappings.size()>;
 enum class InputFieldPairMode { payload_only, require_matching_pair, scalar_definition };
 constexpr std::string_view input_field_scalar_context_guid = "9a7643d2-19e9-45e2-8893-280bc9195a97";
 constexpr std::string_view input_field_system_enum_context_guid = "11af0e19-bbd1-4216-989e-434c4556afc6";
+constexpr std::string_view input_field_type_description_context_guid = "8252d191-c351-4f4e-9ea1-1d43a7dc5f5c";
 
 const LV& default_input_field_system_enum_context() {
     static const auto context = parse_constant(
@@ -2888,6 +2889,13 @@ constexpr std::string_view value_list_editor_type_guid = "83a29520-06e8-4348-989
 
 bool input_type_has_term(const model::TypeDomainPatternValue& type, model::TypeDomainTerm term) {
     return std::ranges::find(type.entries, term, &model::TypeDomainEntry::term) != type.entries.end();
+}
+
+bool input_type_has_type_description(const model::TypeDomainPatternValue& type) {
+    return std::ranges::any_of(type.entries, [](const auto& entry) {
+        return entry.term == model::TypeDomainTerm::object && entry.type_uuid &&
+            entry.type_uuid->canonical == model::metamodel::type_description_value_guid;
+    });
 }
 
 LV value_list_input_field_context(std::string_view path) {
@@ -3199,7 +3207,8 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
             entry.numeric.length == 0 && same_list_value(length, raw("0")))
             length = canonical.items[input_field_length_slot];
     }
-    if (owner == InputFieldOwner::form && input_type_has_term(type, model::TypeDomainTerm::value_list)) {
+    if ((owner == InputFieldOwner::form && input_type_has_term(type, model::TypeDomainTerm::value_list)) ||
+        model::input_field_has_default_system_enum(type)) {
         auto& length = payload.items[input_field_length_slot];
         const auto stored_length = integer_atom<unsigned>(length, child_path(payload_path, input_field_length_slot));
         // The active String editor may cache the declared length in a composite field.
@@ -3238,10 +3247,13 @@ LV canonical_input_field_info(
     const bool list_choice_mode = flags[static_cast<std::size_t>(list_mode_flag - input_field_flag_mappings.begin())];
     const bool generic_reference = model::input_field_reference_type_compatible(type);
     const bool plain_reference = model::input_field_reference_type_compatible(type, std::nullopt, false);
-    const bool value_list_context = owner == InputFieldOwner::form &&
+    const bool system_enum_context = !extension && !list_choice_mode && owner != InputFieldOwner::spreadsheet_cell &&
+        model::input_field_has_default_system_enum(type);
+    const bool value_list_context = (owner == InputFieldOwner::form || system_enum_context) &&
         input_type_has_term(type, model::TypeDomainTerm::value_list);
     if (((extension || value_list_context) && list_choice_mode) ||
-        (owner == InputFieldOwner::form && generic_reference && !plain_reference && !extension && !list_choice_mode))
+        (owner == InputFieldOwner::form && generic_reference && !plain_reference && !extension &&
+         !list_choice_mode && !system_enum_context))
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
             "Reference extension is inapplicable in list-choice mode");
     const bool data_composition_field = extension == model::InputFieldExtensionKind::data_composition_field;
@@ -3263,11 +3275,24 @@ LV canonical_input_field_info(
         fail("OOF1122", "$/InputField/ValueType", "ValueType compatible with the reference extension", "incompatible type",
             "Reference InputField extension requires a compatible nominal type");
     if (data_composition_field) contexts.push_back(input_field_reference_pair(*extension));
-    if ((!extension && !plain_reference && (!value_list_context || type.entries.size() > 1)) || composite_reference ||
-        (data_composition_field && type.entries.size() > 1))
-        contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
-    if (extension && !data_composition_field) contexts.push_back(input_field_reference_pair(*extension, catalog_settings));
-    if (value_list_context) contexts.push_back(value_list_input_field_context("$/InputField/ValueType"));
+    if (system_enum_context) {
+        contexts.push_back(default_input_field_system_enum_context());
+        if (input_type_has_type_description(type))
+            contexts.push_back(input_field_reference_pair(model::InputFieldExtensionKind::type_description));
+        if (value_list_context) contexts.push_back(value_list_input_field_context("$/InputField/ValueType"));
+        if (std::ranges::any_of(type.entries, [](const auto& entry) {
+                return entry.term == model::TypeDomainTerm::string || entry.term == model::TypeDomainTerm::boolean ||
+                    entry.term == model::TypeDomainTerm::numeric || entry.term == model::TypeDomainTerm::date;
+            })) {
+            contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
+        }
+    } else {
+        if ((!extension && !plain_reference && (!value_list_context || type.entries.size() > 1)) || composite_reference ||
+            (data_composition_field && type.entries.size() > 1))
+            contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
+        if (extension && !data_composition_field) contexts.push_back(input_field_reference_pair(*extension, catalog_settings));
+        if (value_list_context) contexts.push_back(value_list_input_field_context("$/InputField/ValueType"));
+    }
     contexts[0] = raw(std::to_string(contexts.size() - 1));
     value.items[3] = list(std::move(contexts));
     encode_common_control_base(value.items[2].items[0].items[0],
@@ -3300,6 +3325,20 @@ LV canonical_input_field_info(
         value.items[3] = list({raw("1"), list_choice});
     }
     return value;
+}
+
+void normalize_input_field_system_enum_contexts(LV& contexts, const LV& generated) {
+    auto normalized = generated;
+    for (std::size_t index = 1; index < contexts.items.size(); ++index) {
+        const auto& source = contexts.items[index];
+        const auto& guid = source.items[0].atom;
+        const auto target = std::find_if(normalized.items.begin() + 1, normalized.items.end(), [&](const auto& pair) {
+            return pair.items[0].atom == guid;
+        });
+        if (target == normalized.items.end()) return;
+        if (guid != input_field_system_enum_context_guid) *target = source;
+    }
+    contexts = std::move(normalized);
 }
 
 
@@ -5489,11 +5528,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             if (!document) fail("OOF1123", std::string(path), "document for TypeLink", {}, "Editor link context is missing");
             info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*control.links.type_link, *document, path)});
         }
-        if (default_system_enum) {
-            auto& contexts = info.items[3].items;
-            contexts.insert(contexts.begin() + 1, default_input_field_system_enum_context());
-            contexts[0] = raw(std::to_string(contexts.size() - 1));
-        } else if (!list_choice) {
+        if (!default_system_enum && !list_choice) {
             if (value_type.entries.size() == 1 &&
                 value_type.entries.front().term == model::TypeDomainTerm::value_list) {
                 info.items[3] = list({raw("1"), value_list_input_field_context(std::string(path) + "/ValueType")});
@@ -14225,6 +14260,7 @@ DecodedControl decode_input_field(
     require_raw_constant(info.items[0], "9", child_path(info_path, 0));
     const auto control_type = type_domain(info.items[1], child_path(info_path, 1));
     const bool list_choice_mode = bool_atom(info.items[9], child_path(info_path, 9));
+    const bool default_system_enum = !list_choice_mode && model::input_field_has_default_system_enum(control_type);
     const bool value_list_type = input_type_has_term(control_type, model::TypeDomainTerm::value_list);
     std::optional<model::InputFieldExtensionKind> input_extension;
     CatalogInputFieldSettings catalog_settings;
@@ -14233,6 +14269,8 @@ DecodedControl decode_input_field(
     bool scalar_pair_present = false;
     bool list_pair_present = false;
     bool value_list_pair_present = false;
+    bool system_enum_pair_present = false;
+    bool default_type_description_present = false;
     read_input_field_contexts(pairs, child_path(info_path, 3),
         [&](const LV& pair, const std::string& guid, const std::string& pair_path) {
             if (guid == input_field_scalar_context_guid) {
@@ -14252,6 +14290,18 @@ DecodedControl decode_input_field(
                 value_list_pair_present = true;
                 require_exact(pair, value_list_input_field_context(pair_path), pair_path,
                     "InputField ValueList editor type restriction is unsupported");
+            } else if (default_system_enum && guid == input_field_system_enum_context_guid) {
+                if (system_enum_pair_present || !is_default_input_field_system_enum_context(pair))
+                    fail("OOF1122", pair_path, "one generated system enum context", describe(pair),
+                        "InputField system enum context is duplicated or has independent settings");
+                system_enum_pair_present = true;
+            } else if (default_system_enum && guid == input_field_type_description_context_guid &&
+                input_type_has_type_description(control_type)) {
+                if (default_type_description_present)
+                    fail("OOF1122", pair_path, "one TypeDescription context", "duplicate", "InputField TypeDescription context is duplicated");
+                default_type_description_present = true;
+                require_exact(pair, input_field_reference_pair(model::InputFieldExtensionKind::type_description), pair_path,
+                    "InputField TypeDescription context has independent settings");
             } else {
                 const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, guid,
                     &model::metamodel::InputFieldExtensionDescriptor::guid);
@@ -14272,7 +14322,7 @@ DecodedControl decode_input_field(
     }
     const bool reference_type = model::input_field_reference_type_compatible(control_type, input_extension);
     const bool plain_reference = model::input_field_reference_type_compatible(control_type, std::nullopt, false);
-    const bool supported_type = is_scalar_input_field_type_domain(control_type, true) ||
+    const bool supported_type = default_system_enum || is_scalar_input_field_type_domain(control_type, true) ||
         ((input_extension || list_choice_mode) ? reference_type : plain_reference);
     if (linked_attribute != nullptr && control_type != linked_attribute->required_type()) {
         fail(
@@ -14282,7 +14332,7 @@ DecodedControl decode_input_field(
             describe(info.items[1]),
             "InputField type must match its linked attribute");
     }
-    if ((input_extension && !reference_type) || value_list_type != value_list_pair_present || !supported_type)
+    if ((input_extension && !reference_type) || (!default_system_enum && value_list_type != value_list_pair_present) || !supported_type)
         fail("OOF1122", child_path(info_path, 1), "supported InputField type for the active editor",
             describe(info.items[1]), "InputField editor cannot represent its ValueType");
     const auto& control_info = info.items[2];
@@ -14301,8 +14351,10 @@ DecodedControl decode_input_field(
         fail("OOF1122", child_path(payload_path, 21), "Mask on a single-string InputField without ListChoiceMode", {},
             "InputField Mask is unavailable for this editor");
     if (!list_choice_mode && !input_extension && scalar_pair_present) {
-        const auto& paired_mask = at(at(at(info.items[3], 1, child_path(info_path, 3)), 1,
-            child_path(child_path(info_path, 3), 1)), 4, child_path(child_path(child_path(info_path, 3), 1), 1));
+        const auto scalar = std::find_if(info.items[3].items.begin() + 1, info.items[3].items.end(), [](const LV& pair) {
+            return pair.items[0].atom == input_field_scalar_context_guid;
+        });
+        const auto& paired_mask = at(scalar->items[1], 4, child_path(info_path, 3));
         if (string_atom(paired_mask, info_path) != mask)
             fail("OOF1114", info_path, "matching InputField Mask copies", {}, "InputField Mask copies differ");
     }
@@ -14389,23 +14441,31 @@ DecodedControl decode_input_field(
                 fail("OOF1114", info_path, "matching InputField bound copies", {}, "InputField bound copies differ");
         }
     }
-    std::vector<LV> expected_contexts{raw("0")};
-    if ((!input_extension && !plain_reference && !list_choice_mode && (!value_list_type || control_type.entries.size() > 1)) ||
-        (input_extension && composite_reference)) {
-        auto scalar_pair = canonical_input_field_scalar_pair(input_field_flags, mask);
-        if (is_supported_input_numeric_type_domain(control_type) && !list_choice_mode) {
-            scalar_pair.items[1].items[1] = payload.items[19];
-            scalar_pair.items[1].items[2] = payload.items[20];
+    if (default_system_enum && !input_extension) {
+        const auto generated = canonical_input_field_info(control_type, enabled, read_only, input_field_flags,
+            text_values, layout_values).items[3];
+        normalize_input_field_system_enum_contexts(info.items[3], generated);
+        require_exact(info.items[3], generated, child_path(info_path, 3),
+            "InputField contexts must match their named type and flags");
+    } else {
+        std::vector<LV> expected_contexts{raw("0")};
+        if ((!input_extension && !plain_reference && !list_choice_mode && (!value_list_type || control_type.entries.size() > 1)) ||
+            (input_extension && composite_reference)) {
+            auto scalar_pair = canonical_input_field_scalar_pair(input_field_flags, mask);
+            if (is_supported_input_numeric_type_domain(control_type) && !list_choice_mode) {
+                scalar_pair.items[1].items[1] = payload.items[19];
+                scalar_pair.items[1].items[2] = payload.items[20];
+            }
+            expected_contexts.push_back(std::move(scalar_pair));
         }
-        expected_contexts.push_back(std::move(scalar_pair));
+        if (input_extension) expected_contexts.push_back(input_field_reference_pair(*input_extension, catalog_settings));
+        if (value_list_type) expected_contexts.push_back(value_list_input_field_context(child_path(info_path, 3)));
+        if (list_choice_mode)
+            expected_contexts.push_back(parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"));
+        expected_contexts[0] = raw(std::to_string(expected_contexts.size() - 1));
+        require_exact(info.items[3], list(std::move(expected_contexts)), child_path(info_path, 3),
+            "InputField contexts must exactly match their named type, flags, mask, and active mode");
     }
-    if (input_extension) expected_contexts.push_back(input_field_reference_pair(*input_extension, catalog_settings));
-    if (value_list_type) expected_contexts.push_back(value_list_input_field_context(child_path(info_path, 3)));
-    if (list_choice_mode)
-        expected_contexts.push_back(parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"));
-    expected_contexts[0] = raw(std::to_string(expected_contexts.size() - 1));
-    require_exact(info.items[3], list(std::move(expected_contexts)), child_path(info_path, 3),
-        "InputField contexts must exactly match their named type, flags, mask, and active mode");
     if (list_choice_mode) input_extension.reset();
     LV normalized_info = info;
     normalized_info.items[2].items[0].items[0] = base_info;
@@ -14577,7 +14637,6 @@ model::TableColumn decode_table_column(
     column.text_font = decode_control_font(properties.items[22], child_path(properties_path, 22));
     column.name = string_atom(properties.items[30], child_path(properties_path, 30));
     const auto source_fields = table_source_fields(source_extension);
-    std::string_view default_choice_editor_type;
     const bool legacy_empty_check_data = metadata_column &&
         same_list_value(info.items[3], list({raw("0")})) &&
         std::ranges::find(source_fields, 0, &model::metamodel::TableSourceFieldDescriptor::storage_identity) ==
@@ -14587,9 +14646,6 @@ model::TableColumn decode_table_column(
         const auto field_path = child_path(info_path, 2);
         model::TableMetadataColumnField source{
             decode_table_column_field(info.items[2], field_path, source_extension)};
-        const auto field = std::ranges::find(source_fields, source.field.name,
-            &model::metamodel::TableSourceFieldDescriptor::name);
-        if (!picture && field != source_fields.end()) default_choice_editor_type = field->default_choice_editor_type;
         if (!legacy_empty_check_data) {
             auto check_data = decode_table_column_field(info.items[3], child_path(info_path, 3), source_extension);
             if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
@@ -14677,20 +14733,13 @@ model::TableColumn decode_table_column(
             }
             const auto paired_path = child_path(editor_path, 3);
             require_list(editor_info.items[3], paired_path);
-            if (!default_choice_editor_type.empty() &&
-                model::input_field_reference_type_compatible(embedded_type, std::nullopt, false) &&
-                embedded_type.entries.front().type_uuid->canonical == default_choice_editor_type &&
-                !bool_atom(editor_info.items[9], child_path(editor_path, 9))) {
-                const auto& contexts = editor_info.items[3].items;
-                if (contexts.size() == 2 && same_list_value(contexts[0], raw("1")) &&
-                    is_default_input_field_system_enum_context(contexts[1]))
-                    editor_info.items[3] = list({raw("0")});
-            }
             const bool list_choice = bool_atom(editor_info.items[9], child_path(editor_path, 9));
             default_system_enum = !list_choice && model::input_field_has_default_system_enum(embedded_type);
             bool default_system_enum_present = false;
-            const bool value_list = embedded_type.entries.size() == 1 &&
-                embedded_type.entries.front().term == model::TypeDomainTerm::value_list;
+            bool default_type_description_present = false;
+            bool value_list_present = false;
+            const bool value_list = input_type_has_term(embedded_type, model::TypeDomainTerm::value_list) &&
+                (default_system_enum || embedded_type.entries.size() == 1);
             input_field_pair_absent = editor_info.items[3].items.size() == 1;
             read_input_field_contexts(editor_info.items[3], paired_path,
                 [&](const LV& pair, const std::string& guid, const std::string& pair_path) {
@@ -14700,8 +14749,11 @@ model::TableColumn decode_table_column(
                             pair_path, "Table Column list-choice context is unsupported");
                         return;
                     }
-                    if (value_list) {
-                        require_arity(editor_info.items[3], 2, paired_path);
+                    if (value_list && guid == value_list_editor_type_guid) {
+                        if (value_list_present)
+                            fail("OOF1122", pair_path, "one ValueList context", "duplicate", "Table Column ValueList context is duplicated");
+                        value_list_present = true;
+                        if (!default_system_enum) require_arity(editor_info.items[3], 2, paired_path);
                         require_exact(pair, value_list_input_field_context(pair_path), pair_path,
                             "Table Column ValueList editor type restriction is unsupported");
                         return;
@@ -14715,6 +14767,16 @@ model::TableColumn decode_table_column(
                             fail("OOF1122", pair_path, "generated default system enum context", describe(pair),
                                 "Table Column system enum context has independent settings");
                         default_system_enum_present = true;
+                        return;
+                    }
+                    if (default_system_enum && guid == input_field_type_description_context_guid &&
+                        input_type_has_type_description(embedded_type)) {
+                        if (default_type_description_present)
+                            fail("OOF1122", pair_path, "one TypeDescription context", "duplicate",
+                                "Table Column TypeDescription context is duplicated");
+                        default_type_description_present = true;
+                        require_exact(pair, input_field_reference_pair(model::InputFieldExtensionKind::type_description), pair_path,
+                            "Table Column TypeDescription context has independent settings");
                         return;
                     }
                     const auto extension = std::ranges::find(model::metamodel::input_field_extensions, guid,
@@ -14804,18 +14866,8 @@ model::TableColumn decode_table_column(
         }
         const LV canonical_editor = canonical_table_column_editor_info(*column.control, &document,
             {model::ControlRef{model::ObjectId{table_id}}, column.name});
-        if (default_system_enum && !column.control->extension &&
-            (!input_field_scalar_pair || canonical_editor.items[3].items.size() == 3)) {
-            // Designer creates the stock empty enumeration list and any scalar context from the ValueType.
-            LV expected_contexts = canonical_editor.items[3];
-            if (input_field_scalar_pair) {
-                const auto scalar = std::ranges::find_if(editor_info.items[3].items, [](const LV& pair) {
-                    return pair.is_list && pair.items[0].atom == input_field_scalar_context_guid;
-                });
-                expected_contexts.items[2] = *scalar;
-            }
-            editor_info.items[3] = std::move(expected_contexts);
-        }
+        if (default_system_enum && !column.control->extension)
+            normalize_input_field_system_enum_contexts(editor_info.items[3], canonical_editor.items[3]);
         if (packet.items.size() == 3) {
             const auto link = table_column_editor_link_record(canonical_editor, editor_kind);
             if (!link || !same_list_value(packet.items[2], *link))
@@ -16241,7 +16293,8 @@ LV encode_input_field(
     const bool reference_type = model::input_field_reference_type_compatible(*effective_type, input_extension);
     const bool plain_reference = model::input_field_reference_type_compatible(*effective_type, std::nullopt, false);
     if ((input_extension && (list_choice_mode || !reference_type)) ||
-        (!is_scalar_input_field_type_domain(*effective_type, true) &&
+        ((!model::input_field_has_default_system_enum(*effective_type) || list_choice_mode) &&
+        !is_scalar_input_field_type_domain(*effective_type, true) &&
         !((input_extension || list_choice_mode) ? reference_type : plain_reference))) {
         fail("OOF1122", attribute.has_value() ? "$/InputField/DataPath" : "$/InputField/ValueType",
             "supported scalar or concrete nominal reference TypeDomainPattern", {},

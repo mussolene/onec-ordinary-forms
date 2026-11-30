@@ -3458,9 +3458,9 @@ constexpr std::array composition_conditional_appearance_properties{
 };
 
 constexpr std::array report_filter_fields{
-    TableSourceFieldDescriptor{"Use", 0, u8"Использование", {}, 0},
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", 0},
     TableSourceFieldDescriptor{"Name", 1, u8"Имя"},
-    TableSourceFieldDescriptor{"ComparisonType", 2, u8"ВидСравнения", "b1b064f3-ae38-49bf-8c6d-390c65fd94af"},
+    TableSourceFieldDescriptor{"ComparisonType", 2, u8"ВидСравнения"},
     TableSourceFieldDescriptor{"Value", 3, u8"Значение"},
     TableSourceFieldDescriptor{"ValueFrom", 4, u8"ЗначениеС"},
     TableSourceFieldDescriptor{"ValueTo", 5, u8"ЗначениеПо"},
@@ -3472,7 +3472,7 @@ constexpr std::array report_available_fields_fields{
 
 constexpr std::array report_order_fields{
     TableSourceFieldDescriptor{"Name", 0, u8"Имя"},
-    TableSourceFieldDescriptor{"SortDirection", 1, u8"НаправлениеСортировки", "8acd280e-c29c-4543-8be7-7f78cad52c06"},
+    TableSourceFieldDescriptor{"SortDirection", 1, u8"НаправлениеСортировки"},
 };
 
 constexpr std::array report_selected_fields_fields{
@@ -3575,7 +3575,7 @@ constexpr std::array composition_available_fields_fields{
 constexpr std::array composition_selection_fields{
     TableSourceFieldDescriptor{"Use", 0, u8"Использование"},
     TableSourceFieldDescriptor{"Title", 1, u8"Заголовок"},
-    TableSourceFieldDescriptor{"Placement", 2, u8"Расположение", "a090004e-b706-453f-aa10-090a77b53757"},
+    TableSourceFieldDescriptor{"Placement", 2, u8"Расположение"},
     TableSourceFieldDescriptor{"Field", 3, u8"Поле"},
 };
 

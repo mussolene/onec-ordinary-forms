@@ -1397,15 +1397,19 @@ bool input_field_reference_type_compatible(
 }
 
 bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept {
-    if (type.entries.empty() || type.entries.size() > 2) return false;
-    const auto object = std::ranges::find(type.entries, TypeDomainTerm::object, &TypeDomainEntry::term);
-    if (object == type.entries.end() || !object->type_uuid) return false;
-    if (type.entries.size() == 1)
-        return object->type_uuid->canonical == metamodel::data_composition_group_type_guid;
-    return object->type_uuid->canonical == metamodel::data_composition_order_type_guid &&
-        std::ranges::any_of(type.entries, [](const auto& entry) {
-            return entry.term == TypeDomainTerm::string && entry.string.length == 0;
-        });
+    // Types whose ordinary editor activates EnumSysController in Designer 8.5.
+    static constexpr std::string_view system_enumerations[]{
+        "27d7d459-265e-4fac-9685-d86b957f211f", "43f9c095-40e8-441a-8fad-20a45798c71b",
+        "52616226-8ccf-4d1d-a3da-827eeb4f9cf9", "5a49abd5-936d-4f46-8499-9cb204efe378",
+        "741ae838-6e42-4ac0-b6a4-17e5604b0669", "872f7198-7083-4e3e-b57e-a2a9802c769e",
+        "8acd280e-c29c-4543-8be7-7f78cad52c06", "90d4887a-f541-490b-b51b-c8a00bb332de",
+        "a090004e-b706-453f-aa10-090a77b53757", "af4a19b5-da3d-406f-be0c-81143e400452",
+        "b1668747-cd01-442e-84b7-15a47d05c599", "b1b064f3-ae38-49bf-8c6d-390c65fd94af",
+    };
+    return std::ranges::any_of(type.entries, [&](const TypeDomainEntry& entry) {
+        return entry.term == TypeDomainTerm::object && entry.type_uuid &&
+            std::ranges::binary_search(system_enumerations, entry.type_uuid->canonical);
+    });
 }
 
 bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,

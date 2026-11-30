@@ -361,14 +361,11 @@ struct InputFieldExtensionDescriptor {
 };
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
-inline constexpr std::string_view data_composition_group_type_guid = "b1668747-cd01-442e-84b7-15a47d05c599";
-inline constexpr std::string_view data_composition_order_type_guid = "af4a19b5-da3d-406f-be0c-81143e400452";
 inline constexpr std::string_view data_composition_appearance_fields_value_guid = "95a67d64-f655-4481-be98-d71154609507";
 struct TableSourceFieldDescriptor {
     std::string_view name;
     std::int64_t storage_identity;
     std::u8string_view russian_name{};
-    std::string_view default_choice_editor_type{};
     std::optional<std::uint32_t> check_data_index{};
 };
 struct PropertyDescriptor;
