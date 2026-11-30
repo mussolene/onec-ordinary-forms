@@ -1320,7 +1320,7 @@ void test_table_boolean_properties() {
 }
 
 void test_catalog_table_source_metadata_context() {
-    const auto parsed = source::parse_form_xml(R"XML(<Form id="1" name="Catalog" ordinaryFormVersion="2.1"><Attributes><Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns><Column name="Code"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column></Columns><CatalogListTableExtension/></Table></ChildItems></Form>)XML");
+    const auto parsed = source::parse_form_xml(R"XML(<Form id="1" name="Catalog" ordinaryFormVersion="2.1"><Attributes><Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns><Column name="Code"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType><Control type="InputField"><ValueType><Entry term="boolean"/></ValueType></Control></Column></Columns><CatalogListTableExtension/></Table></ChildItems></Form>)XML");
     expect(parsed.ok(), "CatalogList source context fixture parses");
     const auto encoded = form_stream::encode_document(parsed.value());
     expect(encoded.ok(), "CatalogList source context fixture encodes without a baseline");
@@ -1331,7 +1331,23 @@ void test_catalog_table_source_metadata_context() {
         const auto context = std::make_shared<const oof::MetadataContext>(metadata.take_value());
         const auto decoded = form_stream::decode_document(encoded.value(), "Catalog", context);
         expect(decoded.ok() == matching, "Catalog source must match a supplied generated type family");
-        if (matching) expect(decoded.value().reconstruction_complete(), "matching Catalog source type is complete");
+        if (matching) {
+            expect(decoded.value().reconstruction_complete(), "matching Catalog source type is complete");
+            const auto& column = std::get<model::TablePayload>(
+                decoded.value().find_control(model::ObjectId{3})->payload).columns.front();
+            expect(column.value_type && column.control && column.control->value_type &&
+                column.value_type->entries.front().term == model::TypeDomainTerm::string &&
+                column.control->value_type->entries.front().term == model::TypeDomainTerm::boolean,
+                "a metadata column and its editor retain their own domains");
+            const auto xml = source::serialize_form_xml(decoded.value());
+            expect(xml.ok(), "separate column and editor types must serialize together");
+            const auto source = source::parse_form_xml(xml.value());
+            expect(source.ok(), "separate column and editor types must parse together");
+            const auto rebuilt = form_stream::encode_document(source.value());
+            expect(rebuilt && list_stream::dump_compact(rebuilt.value()) ==
+                list_stream::dump_compact(encoded.value()),
+                "both types and the editor controller must survive an autonomous rebuild");
+        }
     }
 }
 
@@ -2558,11 +2574,11 @@ void test_table_input_field_value_type_round_trip() {
     replace_table_column_editor_info(stale_editor_type, 1, stale_editor);
     const auto restored_type = form_stream::decode_document(stale_editor_type, "TypedTableColumns");
     expect(restored_type && restored_type.value().reconstruction_complete(),
-        "Table Column must apply its declared ValueType to the embedded editor");
+        "a ValueTable column applies its type to the embedded editor");
     auto rebuilt_type = form_stream::encode_document(restored_type.value());
     expect(rebuilt_type && list_stream::dump_compact(table_column_editor_info(rebuilt_type.value(), 1)) ==
         list_stream::dump_compact(table_column_editor_info(encoded.value(), 1)),
-        "Rebuilding must restore the generated scalar context and keep independent editor properties");
+        "rebuilding a collection editor restores the derived scalar context");
 
     auto editor_length_stream = encoded.value();
     auto numeric_editor = table_column_editor_info(editor_length_stream, 1);

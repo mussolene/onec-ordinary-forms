@@ -3522,12 +3522,31 @@ void test_table_columns_without_editors_xml() {
         expect(native_xml.ok() && native_xml.value().find("<Control") == std::string::npos,
             "native Column without an editor must not acquire a phantom XML Control");
     }
-    for (const auto type : {std::string_view{"<ValueType/>"},
-             std::string_view{R"XML(<ValueType><Entry term="boolean"/></ValueType>)XML"}}) {
-        expect(!source::parse_form_xml(xml(std::string(type) + "<Control type=\"InputField\"/>")).ok() &&
-            !source::parse_form_xml(xml(std::string("<Control type=\"InputField\"/>") + std::string(type))).ok(),
-            "Column ValueType must reject an InputField editor, including an empty stored type and either order");
+    const std::string boolean_type = R"XML(<ValueType><Entry term="boolean"/></ValueType>)XML";
+    const std::string input_with_boolean = "<Control type=\"InputField\">" + boolean_type + "</Control>";
+    const std::string input_without_type = "<Control type=\"InputField\"/>";
+    const auto metadata_xml = [](std::string_view fields) {
+        return std::string(R"XML(<Form id="1" name="NoEditors" ordinaryFormVersion="2.1"><Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="2"/><Position/><Columns><Column name="Code" id="0"><Source><MetadataField name="Code"/></Source><Header/>)XML") +
+            std::string(fields) + "</Column></Columns><CatalogListTableExtension/></Table></ChildItems></Form>";
+    };
+    for (const auto& value : {"<ValueType/>" + input_with_boolean, boolean_type + input_without_type}) {
+        expect(!source::parse_form_xml(xml(value)).ok(), "a collection column shares its type with the editor");
+        const auto parsed = source::parse_form_xml(metadata_xml(value));
+        expect(parsed.ok(), "a metadata column and its editor may hold empty and nonempty types");
+        const auto serialized = source::serialize_form_xml(parsed.value());
+        const auto stream = oof::storage::form_stream::encode_document(parsed.value());
+        expect(serialized.ok() && stream.ok(), "different types must serialize to XML and storage");
+        const auto native = oof::storage::form_stream::decode_document(stream.value(), "NoEditors");
+        expect(native.ok() && native.value().reconstruction_complete(), "both types must reload without loss");
+        const auto readback = source::serialize_form_xml(native.value());
+        expect(readback.ok() && readback.value() == serialized.value(), "empty and nonempty types must round-trip");
     }
+    const auto equal_types = source::parse_form_xml(xml(boolean_type + input_with_boolean));
+    expect(equal_types.ok(), "explicit equal types must parse");
+    const auto canonical = source::serialize_form_xml(equal_types.value());
+    expect(canonical.ok() && canonical.value().find("<ValueType>") != std::string::npos &&
+        canonical.value().find("<ValueType>") == canonical.value().rfind("<ValueType>"),
+        "equal types should share one XML declaration");
     for (const auto* editor : {"CheckBox", "ChoiceField"}) {
         const auto typed = source::parse_form_xml(xml(
             std::string("<ValueType><Entry term=\"string\" length=\"10\" variable=\"true\"/></ValueType><Control type=\"") +
@@ -3551,8 +3570,9 @@ void test_table_columns_without_editors_xml() {
     expect(!column.value_type, "empty Column ValueType must parse as an absent default");
     column.value_type.emplace();
     column.control.emplace();
-    expect(!source::serialize_form_xml(ambiguous.value()).ok(),
-        "writer must reject a Column with both Control and even an empty ValueType");
+    const auto identical_empty = source::serialize_form_xml(ambiguous.value());
+    expect(identical_empty.ok() && identical_empty.value().find("<ValueType") == std::string::npos,
+        "matching empty column and editor types use the implicit default");
     expect(!source::parse_form_xml(xml("<Control/>")).ok(),
         "a present Column Control must retain its required type attribute");
 }

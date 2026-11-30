@@ -5837,7 +5837,18 @@ std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_
     return current;
 }
 
-constexpr std::string_view tabular_section_column_guid = "c2cf1953-2796-4fe2-b78c-ff84140b124e";
+struct TableColumnRecordDescriptor {
+    std::string_view guid;
+    RecordLayout body;
+    bool has_metadata_fields;
+};
+
+constexpr TableColumnRecordDescriptor collection_column_record{
+    "737535a4-21e6-4971-8513-3e3173a9fedd", {"8", 6}, false};
+constexpr TableColumnRecordDescriptor list_column_record{
+    "48a6ebc3-fcc8-4f8f-b399-459fb32aa46b", {"4", 3}, true};
+constexpr TableColumnRecordDescriptor tabular_column_record{
+    "c2cf1953-2796-4fe2-b78c-ff84140b124e", {"1", 4}, true};
 
 LV encode_table_column_field(const model::DataPathMember& member, std::string_view path,
     std::optional<model::TableSourceExtensionKind> source) {
@@ -5934,9 +5945,10 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
     }
     properties.items[30] = string_value(column.name);
     const bool editor_has_value_type = has_editor && column.control->kind == model::ControlKind::input_field;
-    const auto& value_type = editor_has_value_type ? column.control->value_type : column.value_type;
+    const bool shared_type = !column.value_type && editor_has_value_type;
+    const auto& value_type = shared_type ? column.control->value_type : column.value_type;
     properties.items[35] = encoded_type_domain(value_type.value_or(model::TypeDomainPatternValue{}),
-        std::string(path) + (editor_has_value_type ? "/Control/ValueType" : "/ValueType"));
+        std::string(path) + (shared_type ? "/Control/ValueType" : "/ValueType"));
     if (has_editor) {
         properties.items[38] = raw(std::string(model::metamodel::descriptor_for(column.control->kind).guid));
         properties.items[39] = encode_table_column_editor_packet(
@@ -5959,15 +5971,17 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         }
         auto fields = list({raw("8"), std::move(properties), std::move(field), std::move(check_data), list({raw("-1")})});
         if (source_extension == model::TableSourceExtensionKind::tabular_section) {
-            return list({raw(std::string(tabular_section_column_guid)),
-                list({raw("1"), std::move(fields), raw(picture ? "1" : "0"), raw(column.show_totals_in_footer ? "1" : "0")})});
+            return list({raw(std::string(tabular_column_record.guid)),
+                list({raw(std::string(tabular_column_record.body.version)), std::move(fields),
+                    raw(picture ? "1" : "0"), raw(column.show_totals_in_footer ? "1" : "0")})});
         }
-        return list({raw("48a6ebc3-fcc8-4f8f-b399-459fb32aa46b"),
-            list({raw("4"), std::move(fields), raw(picture ? "1" : "0")})});
+        return list({raw(std::string(list_column_record.guid)),
+            list({raw(std::string(list_column_record.body.version)), std::move(fields), raw(picture ? "1" : "0")})});
     }
     return list({
-        raw("737535a4-21e6-4971-8513-3e3173a9fedd"),
-        list({raw("8"), list({raw("8"), std::move(properties), list({raw("-1")}), list({raw("-1")}), list({raw("-1")})}),
+        raw(std::string(collection_column_record.guid)),
+        list({raw(std::string(collection_column_record.body.version)),
+            list({raw("8"), std::move(properties), list({raw("-1")}), list({raw("-1")}), list({raw("-1")})}),
             string_value(column.data_path), string_value(column.check_data), string_value(""), raw("0")})});
 }
 
@@ -14838,14 +14852,15 @@ model::TableColumn decode_table_column(
     std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt) {
     require_arity(value, 2, path);
     const bool tabular_column = source_extension == model::TableSourceExtensionKind::tabular_section;
-    const bool list_column = !value.items[0].is_list && value.items[0].atom == "48a6ebc3-fcc8-4f8f-b399-459fb32aa46b";
-    const bool metadata_column = tabular_column || list_column;
-    require_raw_constant(value.items[0], tabular_column ? tabular_section_column_guid :
-        list_column ? "48a6ebc3-fcc8-4f8f-b399-459fb32aa46b" : "737535a4-21e6-4971-8513-3e3173a9fedd", child_path(path, 0));
+    const auto& layout = tabular_column ? tabular_column_record :
+        !value.items[0].is_list && value.items[0].atom == list_column_record.guid ?
+            list_column_record : collection_column_record;
+    const bool metadata_column = layout.has_metadata_fields;
+    require_raw_constant(value.items[0], layout.guid, child_path(path, 0));
     const auto body_path = child_path(path, 1);
     const auto& body = value.items[1];
-    require_arity(body, tabular_column ? 4 : list_column ? 3 : 6, body_path);
-    require_raw_constant(body.items[0], tabular_column ? "1" : list_column ? "4" : "8", child_path(body_path, 0));
+    require_arity(body, layout.body.arity, body_path);
+    require_raw_constant(body.items[0], layout.body.version, child_path(body_path, 0));
     const auto info_path = child_path(body_path, 1);
     const auto& info = body.items[1];
     require_arity(info, 5, info_path);
@@ -14963,6 +14978,7 @@ model::TableColumn decode_table_column(
         bool input_field_scalar_pair = false;
         bool only_generated_scalar_context = false;
         bool default_system_enum = false;
+        model::TypeDomainPatternValue editor_type;
         if (editor_kind == model::ControlKind::check_box) read_check_box_info(editor_info, editor_path);
         if (editor_kind == model::ControlKind::input_field) {
             require_arity(editor_info, 10, editor_path);
@@ -14985,18 +15001,20 @@ model::TableColumn decode_table_column(
                 column.control->properties.set_explicit(model::PropertyId::from_name("Format"), format);
             payload.items[34] = encoded_localized(format);
             const auto type_path = child_path(editor_path, 1);
-            // Designer rewrites the embedded TypeDomain from the enclosing column.
-            static_cast<void>(type_domain(editor_info.items[1], type_path));
-            editor_info.items[1] = encoded_type_domain(column_type, type_path);
+            auto stored_type = type_domain(editor_info.items[1], type_path);
+            // ValueTable and ValueTree seed the editor from the enclosing column on load.
+            editor_type = metadata_column ? std::move(stored_type) : column_type;
+            editor_info.items[1] = encoded_type_domain(editor_type, type_path);
+            if (column_type != editor_type) column.value_type = column_type;
             const auto paired_path = child_path(editor_path, 3);
             require_list(editor_info.items[3], paired_path);
             const bool list_choice = bool_atom(editor_info.items[9], child_path(editor_path, 9));
-            default_system_enum = !list_choice && model::input_field_has_default_system_enum(column_type);
+            default_system_enum = !list_choice && model::input_field_has_default_system_enum(editor_type);
             bool default_system_enum_present = false;
             bool default_type_description_present = false;
             bool value_list_present = false;
-            const bool value_list = input_type_has_term(column_type, model::TypeDomainTerm::value_list) &&
-                (default_system_enum || column_type.entries.size() == 1);
+            const bool value_list = input_type_has_term(editor_type, model::TypeDomainTerm::value_list) &&
+                (default_system_enum || editor_type.entries.size() == 1);
             CatalogInputFieldSettings catalog_settings;
             read_input_field_contexts(editor_info.items[3], paired_path,
                 [&](LV& pair, const std::string& guid, const std::string& pair_path) {
@@ -15028,7 +15046,7 @@ model::TableColumn decode_table_column(
                         return;
                     }
                     if (default_system_enum && guid == input_field_type_description_context_guid &&
-                        input_type_has_type_description(column_type)) {
+                        input_type_has_type_description(editor_type)) {
                         if (default_type_description_present)
                             fail("OOF1122", pair_path, "one TypeDescription context", "duplicate",
                                 "Table Column TypeDescription context is duplicated");
@@ -15042,16 +15060,16 @@ model::TableColumn decode_table_column(
                 });
             apply_catalog_input_field_settings(column.control->properties, catalog_settings);
             if (!column.control->extensions.empty() &&
-                !model::input_field_reference_type_compatible(column_type, column.control->extensions, false))
+                !model::input_field_reference_type_compatible(editor_type, column.control->extensions, false))
                 fail("OOF1122", paired_path, "nominal ValueType compatible with the reference editors", "incompatible type",
                     "Table Column reference extensions require their named types");
-            if (input_field_scalar_pair && !column_type.entries.empty() &&
-                !default_system_enum && !is_scalar_input_field_type_domain(column_type) &&
-                (column.control->extensions.empty() || !input_type_has_scalar_term(column_type)))
+            if (input_field_scalar_pair && !editor_type.entries.empty() &&
+                !default_system_enum && !is_scalar_input_field_type_domain(editor_type) &&
+                (column.control->extensions.empty() || !input_type_has_scalar_term(editor_type)))
                 fail("OOF1122", paired_path, "scalar context compatible with the named ValueType",
                     describe(editor_info.items[3]), "Table Column InputField paired metadata does not match its named ValueType");
             const bool composite_reference = !column.control->extensions.empty() &&
-                input_field_has_composite_reference(column_type, column.control->extensions);
+                input_field_has_composite_reference(editor_type, column.control->extensions);
             const auto flags = decode_input_field_flags(editor_info, editor_path,
                 composite_reference && input_field_scalar_pair ? InputFieldPairMode::scalar_definition :
                     input_field_scalar_pair ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only);
@@ -15059,7 +15077,7 @@ model::TableColumn decode_table_column(
                 only_generated_scalar_context =
                     same_list_value(editor_info.items[3].items[1], canonical_input_field_scalar_pair(flags, {}));
             if (composite_reference)
-                normalize_input_field_composite_cache(editor_info, column_type, flags, editor_path, list_choice);
+                normalize_input_field_composite_cache(editor_info, editor_type, flags, editor_path, list_choice);
             for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
                 const auto& mapping = input_field_flag_mappings[index];
                 if (std::ranges::find(model::metamodel::table_column_input_boolean_properties, mapping.name) !=
@@ -15070,7 +15088,7 @@ model::TableColumn decode_table_column(
             for (auto& event : decode_control_event_collection(editor_info.items[4], child_path(editor_path, 4), editor_kind))
                 column_events.push_back({column.name, std::move(event)});
             editor_info.items[4] = list({raw("0")});
-            if (!column_type.entries.empty()) column.control->value_type = column_type;
+            if (!editor_type.entries.empty()) column.control->value_type = editor_type;
             const bool read_only = bool_atom(editor_info.items[2].items[0].items[13], editor_path);
             if (read_only) column.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
         } else {
@@ -15130,7 +15148,7 @@ model::TableColumn decode_table_column(
             if ((expected_scalar && same_list_value(contexts, list({raw("0")}))) ||
                 (only_generated_scalar_context && same_list_value(expected_contexts, list({raw("0")}))))
                 contexts = expected_contexts;
-            normalize_input_field_runtime_state(editor_info, canonical_editor, column_type, editor_path,
+            normalize_input_field_runtime_state(editor_info, canonical_editor, editor_type, editor_path,
                 InputFieldOwner::table_column);
             auto& generated_length = canonical_editor.items[2].items[0].items[input_field_length_slot];
             auto& actual_length = editor_info.items[2].items[0].items[input_field_length_slot];

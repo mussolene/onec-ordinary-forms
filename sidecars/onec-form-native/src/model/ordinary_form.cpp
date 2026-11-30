@@ -5159,14 +5159,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 }
                 if (column.value_type) {
-                    if (column.control && column.control->kind == ControlKind::input_field) {
-                        invalid_table("Table Column ValueType belongs to the InputField editor");
-                    } else {
-                        try {
-                            (void)storage::value_codec::encode_type_domain(*column.value_type);
-                        } catch (const std::exception&) {
-                            invalid_table("Table Column ValueType is not supported by the typed codec");
-                        }
+                    if (!column.source && column.control && column.control->kind == ControlKind::input_field) {
+                        const auto& editor_type = column.control->value_type;
+                        if (editor_type ? *column.value_type != *editor_type : !column.value_type->entries.empty())
+                            invalid_table("Collection column and InputField share one ValueType");
+                    }
+                    try {
+                        (void)storage::value_codec::encode_type_domain(*column.value_type);
+                    } catch (const std::exception&) {
+                        invalid_table("Table Column ValueType is not supported by the typed codec");
                     }
                 }
                 if (!column.control) continue;

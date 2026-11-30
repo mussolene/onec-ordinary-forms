@@ -4112,10 +4112,10 @@ void test_table_column_optional_control() {
     column.value_type = TypeDomainPatternValue{{text}};
     column.control.emplace();
     expect(make_document(column).validate().has(InvariantCode::invalid_property),
-        "present editor rejects a separate column-owned ValueType even when editor ValueType is omitted");
-    column.control->value_type = column.value_type;
+        "a collection column cannot declare a type that differs from its InputField");
+    column.control->value_type = TypeDomainPatternValue{{TypeDomainEntry{.term = TypeDomainTerm::boolean}}};
     expect(make_document(column).validate().has(InvariantCode::invalid_property),
-        "matching editor and column ValueType owners remain ambiguous and are rejected");
+        "a different nonempty editor type also conflicts with the column type");
     column.value_type.reset();
     expect(make_document(column).validate().ok(), "present editor keeps its own authoritative ValueType");
     column.control->kind = ControlKind::check_box;

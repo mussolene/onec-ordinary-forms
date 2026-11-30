@@ -3998,12 +3998,12 @@ private:
                     (column.*property.member).member = member;
                 }
             }
-            if (column.value_type && column.control && column.control->kind == model::ControlKind::input_field) {
-                fail("OOF2003", column_node, std::string(owner), "ValueType",
-                    "ValueType on the InputField editor", "Column ValueType present",
-                    "Table Column stored type cannot have two owners");
+            if (column.value_type) {
+                const auto* editor_type = column.control && column.control->kind == model::ControlKind::input_field &&
+                    column.control->value_type ? &*column.control->value_type : nullptr;
+                if (editor_type ? *column.value_type == *editor_type : column.value_type->entries.empty())
+                    column.value_type.reset();
             }
-            if (column.value_type && column.value_type->entries.empty()) column.value_type.reset();
             if (column.source.has_value() == data_path_seen || !header_seen) {
                 fail("OOF2003", column_node, std::string(owner), "Column fields",
                     "DataPath or Source, and Header", "inconsistent", "Table Column fields are inconsistent");
@@ -6720,11 +6720,6 @@ private:
     void write_table_columns(const std::vector<model::TableColumn>& columns, std::string_view owner) {
         writer_.open("Columns");
         for (const auto& column : columns) {
-            if (column.value_type && column.control && column.control->kind == model::ControlKind::input_field) {
-                serialization_fail(std::string(owner), "Column/ValueType",
-                    "ValueType on the InputField editor", "Column ValueType present",
-                    "Table Column stored type cannot have two owners");
-            }
             std::string_view control_type;
             if (column.control) {
                 switch (column.control->kind) {
@@ -6824,8 +6819,12 @@ private:
             for (const auto& property : mm::table_column_enumeration_descriptors())
                 if ((column.*property.member).member != property.default_member_for(standard_picture))
                     write_enumeration(property.name, column.*property.member);
-            if (column.value_type && !column.value_type->entries.empty())
-                write_type_domain("ValueType", *column.value_type, owner);
+            if (column.value_type) {
+                const auto* editor_type = column.control && column.control->kind == model::ControlKind::input_field &&
+                    column.control->value_type ? &*column.control->value_type : nullptr;
+                if (editor_type ? *column.value_type != *editor_type : !column.value_type->entries.empty())
+                    write_type_domain("ValueType", *column.value_type, owner);
+            }
             if (column.control) {
                 writer_.open("Control", {{"type", std::string(control_type)}});
                 if (column.control->value_type.has_value()) {

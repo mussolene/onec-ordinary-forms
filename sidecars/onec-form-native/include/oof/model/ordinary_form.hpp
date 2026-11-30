@@ -1596,7 +1596,8 @@ struct TableColumn {
     LocalizedStringValue header_tool_tip;
     LocalizedStringValue format;
     std::optional<TableColumnControl> control = TableColumnControl{};
-    // Собственный тип колонки хранится здесь только при отсутствии редактора.
+    // Отдельный тип колонки метаданных или колонки без собственного типа редактора.
+    // У колонки коллекции с InputField тип общий. Отсутствие значения использует тип редактора.
     std::optional<TypeDomainPatternValue> value_type;
     // Ширина сохраняемого макета в единицах формы; API Width использует символы.
     std::optional<DecimalValue> layout_width;
