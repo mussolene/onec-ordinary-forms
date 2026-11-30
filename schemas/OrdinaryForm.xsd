@@ -2559,7 +2559,10 @@
   <xs:complexType name="TableColumnType">
     <xs:sequence>
       <xs:choice>
-        <xs:element name="DataPath" type="xs:string"/>
+        <xs:sequence>
+          <xs:element name="DataPath" type="xs:string"/>
+          <xs:element name="CheckData" type="xs:string" minOccurs="0"/>
+        </xs:sequence>
         <xs:element name="Source"><xs:complexType><xs:sequence>
           <xs:element name="StandardPicture" minOccurs="0"><xs:complexType/></xs:element>
           <xs:element name="MetadataField" type="TableColumnMetadataFieldType" minOccurs="0"/>

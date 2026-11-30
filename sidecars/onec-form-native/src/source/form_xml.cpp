@@ -3796,6 +3796,8 @@ private:
                 if (field_name == "DataPath") {
                     column.data_path = node_text(field);
                     data_path_seen = true;
+                } else if (field_name == "CheckData") {
+                    column.check_data = node_text(field);
                 } else if (field_name == "Source") {
                     require_typed_container(field, owner);
                     model::TableMetadataColumnField source;
@@ -6771,7 +6773,10 @@ private:
                     if (bindings.check_data) write_field("CheckData", *bindings.check_data);
                 }, *column.source);
                 writer_.close("Source");
-            } else writer_.text("DataPath", column.data_path);
+            } else {
+                writer_.text("DataPath", column.data_path);
+                if (!column.check_data.empty()) writer_.text("CheckData", column.check_data);
+            }
             write_localized("Header", column.header, owner);
             if (!column.header_tool_tip.items.empty())
                 write_localized("HeaderToolTip", column.header_tool_tip, owner);

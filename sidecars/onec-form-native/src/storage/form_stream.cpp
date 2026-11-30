@@ -3214,7 +3214,8 @@ constexpr std::size_t editor_interface_variant_slot = 43;
 // WinControl refreshes these cached values from the window before activating
 // the editor. FldDropList writes the effective variant independently of the
 // old value in its record. FldEdit's known inactive profile mirrors the base.
-void normalize_editor_window_context(LV& payload, const LV& canonical, model::ControlKind kind) {
+void normalize_editor_window_context(LV& payload, const LV& canonical, model::ControlKind kind,
+    bool detached_column = false) {
     auto& base = payload.items[0];
     const auto& default_base = canonical.items[0];
     const auto [variant, os, theme, scale] = common_base_state_slots;
@@ -3231,7 +3232,7 @@ void normalize_editor_window_context(LV& payload, const LV& canonical, model::Co
         ? ((classic_variant || base_zero(variant)) && base_zero(os)) ||
             (base_matches(variant) && base_matches(os))
         : (classic_variant || base_matches(variant)) && (base_zero(os) || base_matches(os));
-    const bool known_mirror = kind == model::ControlKind::choice_field
+    const bool known_mirror = kind == model::ControlKind::choice_field || detached_column
         ? same_list_value(mirror, raw("0")) || same_list_value(mirror, raw("1")) ||
             same_list_value(mirror, default_mirror)
         : same_list_value(mirror, base.items[variant]);
@@ -3285,8 +3286,9 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
     const auto payload_path = child_path(child_path(path, 2), 0);
     static_cast<void>(bool_atom(payload.items[12], child_path(payload_path, 12)));
     payload.items[12] = canonical.items[12];
-    if (owner == InputFieldOwner::form)
-        normalize_editor_window_context(payload, canonical, model::ControlKind::input_field);
+    if (owner != InputFieldOwner::spreadsheet_cell)
+        normalize_editor_window_context(payload, canonical, model::ControlKind::input_field,
+            owner == InputFieldOwner::table_column);
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         const auto term = entry.term;
@@ -5967,7 +5969,7 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
     return list({
         raw("737535a4-21e6-4971-8513-3e3173a9fedd"),
         list({raw("8"), list({raw("8"), std::move(properties), list({raw("-1")}), list({raw("-1")}), list({raw("-1")})}),
-            string_value(column.data_path), string_value(""), string_value(""), raw("0")})});
+            string_value(column.data_path), string_value(column.check_data), string_value(""), raw("0")})});
 }
 
 struct TableAppearanceProperty {
@@ -14882,7 +14884,10 @@ model::TableColumn decode_table_column(
         if (picture) column.source = model::TableStandardPictureColumn{std::move(source)};
         else column.source = std::move(source);
         (void)integer_atom<std::uint32_t>(properties.items[5], child_path(properties_path, 5));
-    } else column.data_path = string_atom(body.items[2], child_path(body_path, 2));
+    } else {
+        column.data_path = string_atom(body.items[2], child_path(body_path, 2));
+        column.check_data = string_atom(body.items[3], child_path(body_path, 3));
+    }
     // Владелец пересоздает индекс колонки при загрузке формы; DataPath хранится отдельно.
     (void)integer_atom<std::int32_t>(properties.items[6], child_path(properties_path, 6));
     const auto read_column_text = [&](std::size_t slot, std::string_view name) {
@@ -15041,12 +15046,6 @@ model::TableColumn decode_table_column(
             for (auto& event : decode_control_event_collection(editor_info.items[4], child_path(editor_path, 4), editor_kind))
                 column_events.push_back({column.name, std::move(event)});
             editor_info.items[4] = list({raw("0")});
-            if (!list_choice && model::input_field_default_string_length_applies(column_type, column.control->extensions) &&
-                same_list_value(payload.items[input_field_mode_slot], raw("0"))) {
-                const auto length = integer_atom<std::uint32_t>(payload.items[input_field_length_slot],
-                    child_path(payload_path, input_field_length_slot));
-                if (length != 0U) column.control->default_string_length = length;
-            }
             if (!column_type.entries.empty()) column.control->value_type = column_type;
             const bool read_only = bool_atom(editor_info.items[2].items[0].items[13], editor_path);
             if (read_only) column.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
@@ -15085,7 +15084,7 @@ model::TableColumn decode_table_column(
                 properties.items[2] = encoded_localized_text(caption, caption_path);
             }
         }
-        const LV canonical_editor = canonical_table_column_editor_info(*column.control, &document,
+        LV canonical_editor = canonical_table_column_editor_info(*column.control, &document,
             {model::ControlRef{model::ObjectId{table_id}}, column.name});
         if (default_system_enum && column.control->extensions.empty())
             normalize_input_field_system_enum_contexts(editor_info.items[3], canonical_editor.items[3]);
@@ -15096,6 +15095,9 @@ model::TableColumn decode_table_column(
                     "Table Column outer link disagrees with its InputField link");
         }
         if (editor_kind == model::ControlKind::input_field) {
+            const auto& payload = editor_info.items[2].items[0];
+            const bool text_length = same_list_value(payload.items[input_field_mode_slot], raw("0")) &&
+                same_list_value(editor_info.items[9], raw("0"));
             auto& contexts = editor_info.items[3];
             const auto& expected_contexts = canonical_editor.items[3];
             // The optional scalar controller mirrors the named field flags.
@@ -15106,6 +15108,16 @@ model::TableColumn decode_table_column(
                 contexts = expected_contexts;
             normalize_input_field_runtime_state(editor_info, canonical_editor, column_type, editor_path,
                 InputFieldOwner::table_column);
+            auto& generated_length = canonical_editor.items[2].items[0].items[input_field_length_slot];
+            auto& actual_length = editor_info.items[2].items[0].items[input_field_length_slot];
+            if (text_length && !same_list_value(actual_length, generated_length)) {
+                const auto length_path = child_path(child_path(child_path(editor_path, 2), 0), input_field_length_slot);
+                const auto length = integer_atom<std::uint32_t>(actual_length, length_path);
+                actual_length = raw(std::to_string(length));
+                if (!same_list_value(actual_length, generated_length))
+                    column.control->default_string_length = length;
+                generated_length = actual_length;
+            }
         }
         if (editor_kind == model::ControlKind::choice_field)
             normalize_editor_window_context(editor_info.items[1], canonical_editor.items[1], editor_kind);
@@ -15162,6 +15174,11 @@ model::TableColumn decode_table_column(
     if (metadata_column && same_list_value(properties.items[7], raw("-1"))) {
         // A detached source may leave its named CheckData without a resolved field index.
         normalized.items[1].items[1].items[1].items[7] = canonical.items[1].items[1].items[1].items[7];
+    }
+    if (!metadata_column && !column.check_data.empty() &&
+        integer_atom<std::int32_t>(properties.items[7], child_path(properties_path, 7)) >= -1) {
+        // The collection resolves CheckData by name when its source is attached.
+        normalized_properties[7] = canonical_properties[7];
     }
     if (legacy_empty_check_data)
         normalized.items[1].items[1].items[3] = canonical.items[1].items[1].items[3];

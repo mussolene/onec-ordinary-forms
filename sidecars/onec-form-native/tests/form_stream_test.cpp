@@ -1904,20 +1904,28 @@ void test_table_column_name_and_data_path_runtime_slots() {
     // Независимые чтения свойств платформой дают Name=Code и Data=Choice для этих позиций.
     column_properties.items[30] = list_stream::ListValue::string_atom("Code");
     column_body.items[2] = list_stream::ListValue::string_atom("Choice");
+    column_body.items[3] = list_stream::ListValue::string_atom("Flag");
+    column_properties.items[7] = list_stream::ListValue::raw_atom("3");
     auto decoded = form_stream::decode_document(literal, "LiteralTableColumnSlots");
-    expect(decoded.ok(), "getter-derived literal Name/Data slots must decode independently of the writer");
+    expect(decoded && decoded.value().reconstruction_complete(),
+        "Named column bindings must decode with a resolved CheckData index");
     auto table = std::find_if(decoded.value().collections().controls.begin(),
         decoded.value().collections().controls.end(), [](const auto& control) {
             return control.kind() == model::ControlKind::table;
         });
     expect(table != decoded.value().collections().controls.end(), "literal model must retain its Table");
     auto& named_column = std::get<model::TablePayload>(const_cast<model::ControlNode&>(*table).payload).columns.front();
-    expect(named_column.name == "Code" && named_column.data_path == "Choice",
-        "Column Name must decode from property slot 30 and DataPath from outer body slot 2");
+    expect(named_column.name == "Code" && named_column.data_path == "Choice" && named_column.check_data == "Flag",
+        "The column name, DataPath and CheckData must decode independently");
 
     named_column.name = "Choice";
     named_column.data_path = "Code";
-    auto encoded = form_stream::encode_document(decoded.value());
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml && xml.value().find("<CheckData>Flag</CheckData>") != std::string::npos,
+        "Collection CheckData must be an editable field name in XML");
+    const auto parsed = source::parse_form_xml(xml.value());
+    expect(parsed.ok(), "The named collection column must parse from XML");
+    auto encoded = form_stream::encode_document(parsed.value());
     expect(encoded.ok(), "independent named Column alias must serialize");
     table_record = find_record_with_guid(
         encoded.value(), model::metamodel::descriptor_for(model::ControlKind::table).guid);
@@ -1931,6 +1939,8 @@ void test_table_column_name_and_data_path_runtime_slots() {
     expect(!encoded_data_path.is_list && encoded_data_path.atom_kind == list_stream::ListValue::AtomKind::string &&
                encoded_data_path.atom == "Code",
         "writer must put the source DataPath in outer body slot 2 without replacing the alias");
+    expect(encoded_body.items[3].atom == "Flag" && encoded_body.items[1].items[1].items[7].atom == "-1",
+        "The writer must rebuild CheckData from the field name with a detached index");
 }
 
 void test_table_column_choice_and_check_box_profiles() {
@@ -2513,6 +2523,26 @@ void test_table_input_field_value_type_round_trip() {
     expect(rebuilt_type && list_stream::dump_compact(table_column_editor_info(rebuilt_type.value(), 1)) ==
         list_stream::dump_compact(table_column_editor_info(encoded.value(), 1)),
         "Rebuilding must restore the generated scalar context and keep independent editor properties");
+
+    auto editor_length_stream = encoded.value();
+    auto numeric_editor = table_column_editor_info(editor_length_stream, 1);
+    numeric_editor.items[2].items[0].items[14].atom = "0";
+    numeric_editor.items[2].items[0].items[43].atom = "1";
+    replace_table_column_editor_info(editor_length_stream, 1, numeric_editor);
+    const auto loaded_length = form_stream::decode_document(editor_length_stream, "TypedTableColumns");
+    expect(loaded_length && loaded_length.value().reconstruction_complete(),
+        "A detached numeric column editor preserves its text-mode length independently of ValueType");
+    const auto length_xml = source::serialize_form_xml(loaded_length.value());
+    expect(length_xml && length_xml.value().find("<DefaultStringLength>0</DefaultStringLength>") != std::string::npos,
+        "An explicit zero editor length must appear in named XML when it differs from the type");
+    const auto parsed_length = source::parse_form_xml(length_xml.value());
+    expect(parsed_length.ok(), "Named XML must accept a zero text-mode length on a numeric column editor");
+    auto rebuilt_length = form_stream::encode_document(parsed_length.value());
+    expect(rebuilt_length.ok(), "A numeric column editor with an independent length must rebuild");
+    const auto saved_length = table_column_editor_info(rebuilt_length.value(), 1);
+    expect(saved_length.items[2].items[0].items[14].atom == "0" &&
+        saved_length.items[2].items[0].items[43].atom == "2",
+        "Rebuilding must preserve the editor length and regenerate the detached window mirror");
 
     auto corrupt_marker = encoded.value();
     auto* table_record = find_record_with_guid(corrupt_marker,

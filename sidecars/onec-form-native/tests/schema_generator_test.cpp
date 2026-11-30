@@ -1360,8 +1360,13 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     const auto choices = direct_children(column_sequence, "choice");
     expect(choices.size() == 1, "Column must have one choice between direct and metadata sources");
     const auto source_fields = direct_children(choices.front(), "element");
-    expect(source_fields.size() == 2 && attribute(source_fields[0], "name") == "DataPath" &&
-        attribute(source_fields[1], "name") == "Source", "Column source must be a data path or named metadata source");
+    const auto collection_sources = direct_children(choices.front(), "sequence");
+    expect(source_fields.size() == 1 && attribute(source_fields.front(), "name") == "Source" &&
+        collection_sources.size() == 1, "Column must have separate collection and metadata source branches");
+    const auto collection_fields = direct_children(collection_sources.front(), "element");
+    expect(collection_fields.size() == 2, "Collection sources must expose DataPath and CheckData");
+    expect_element_shape(collection_fields[0], "DataPath", "xs:string", "", "");
+    expect_element_shape(collection_fields[1], "CheckData", "xs:string", "0", "");
     const auto xml = [](std::string_view owner) {
         return std::string(R"XML(<Form id="1" name="Column" ordinaryFormVersion="2.1"><ChildItems><Table id="2" name="Rows"><Position/><Columns><Column name="Code"><DataPath>Code</DataPath><Header><Item language="en">Code</Item></Header><Width unit="form">140</Width><TextFont kind="automatic"/><Visible>false</Visible>)XML") +
             std::string(owner) + "</Column></Columns></Table></ChildItems></Form>";

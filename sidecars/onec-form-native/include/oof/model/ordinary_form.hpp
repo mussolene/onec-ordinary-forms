@@ -1210,8 +1210,6 @@ using InputFieldExtensions = std::vector<InputFieldExtension>;
     bool allow_string_context = true
 ) noexcept;
 [[nodiscard]] bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept;
-[[nodiscard]] bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,
-    const InputFieldExtensions& extensions) noexcept;
 
 struct InputFieldPayload final : TypedControlPayload<ControlKind::input_field> {
     InputFieldExtensions extensions;
@@ -1590,6 +1588,7 @@ using TableColumnSource = std::variant<TableMetadataColumnField, TableStandardPi
 struct TableColumn {
     std::string name;
     std::string data_path;
+    std::string check_data;
     std::optional<TableColumnSource> source;
     LocalizedStringValue header;
     LocalizedStringValue header_tool_tip;

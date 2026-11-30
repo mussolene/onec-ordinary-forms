@@ -1450,15 +1450,6 @@ bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noe
     });
 }
 
-bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,
-    const InputFieldExtensions& extensions) noexcept {
-    return type.entries.empty() || ((has_input_field_extension(extensions, InputFieldExtensionKind::data_composition_field) ||
-        input_field_has_default_system_enum(type)) &&
-        std::ranges::any_of(type.entries, [](const TypeDomainEntry& entry) {
-            return entry.term == TypeDomainTerm::string && entry.string.length == 0;
-        }));
-}
-
 InvariantError::InvariantError(ValidationReport report)
     : std::logic_error(
           "ordinary-form document violates " +
@@ -5133,7 +5124,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
                 if (metadata_source && !column.source) invalid_table("Metadata Table columns require a named source");
                 if (!metadata_source && column.source) invalid_table("Table column source requires its named metadata source extension");
-                if (column.source && !column.data_path.empty()) invalid_table("Table column DataPath must be empty when a named source is present");
+                if (column.source && (!column.data_path.empty() || !column.check_data.empty()))
+                    invalid_table("Table Column collection paths must be empty when a metadata source is present");
                 if (column.source) {
                     std::visit([&](const TableMetadataColumnField& source) {
                         const auto valid_field = [&](const DataPathMember& member) {
@@ -5215,10 +5207,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (column.control->default_string_length) {
                     const auto* mode = column.control->properties.find(PropertyId::from_name("ListChoiceMode"));
                     if (column.control->kind != ControlKind::input_field ||
-                        (column.control->value_type && !input_field_default_string_length_applies(
-                            *column.control->value_type, column.control->extensions)) ||
-                        (mode && mode->value == PropertyValue{true}) || *column.control->default_string_length == 0U)
-                        invalid_table("DefaultStringLength requires a compatible text editor and a positive length");
+                        (mode && mode->value == PropertyValue{true}))
+                        invalid_table("DefaultStringLength requires an InputField editor outside list-choice mode");
                 }
                 if (column.control->properties.contains(PropertyId::from_name("ValueListItemType")) &&
                     (!column.control->value_type ||
