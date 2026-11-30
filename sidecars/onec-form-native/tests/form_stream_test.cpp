@@ -19202,7 +19202,7 @@ void test_spreadsheet_format_owners_and_assets() {
         set(sheet.default_format, "Width", model::DecimalValue{"144"});
         set(sheet.default_column_format, "Protection", false);
         sheet.height = 20; sheet.width = 30;
-        sheet.rows = {{1, {}}, {4, {}}};
+        sheet.rows = {{1, {}}, {4, {}}, {5, {}}, {7, {}}};
         sheet.columns = {{1, {}}, {3, {}}};
         set(sheet.rows[0].format, "Height", model::DecimalValue{"96"});
         set(sheet.rows[0].format, "Picture", model::PictureRef{model::PictureAssetRef{model::ObjectId{500}}});
@@ -19212,7 +19212,8 @@ void test_spreadsheet_format_owners_and_assets() {
         model::PropertyValue text = i % 3 == 0 ? model::PropertyValue{std::string{"Plain"}} :
             i % 3 == 1 ? model::PropertyValue{model::LocalizedStringValue{{{"", "No language"}}}} :
             model::PropertyValue{model::LocalizedStringValue{{{"#", "Default"}, {"ru", "Текст"}, {"en", "Text"}}}};
-        sheet.cells = {{1, 1, text, std::nullopt}, {1, 2, text, std::nullopt}};
+        sheet.cells = {{1, 1, text, std::nullopt}, {1, 2, text, std::nullopt},
+            {5, 1, text, std::nullopt}, {6, 1, text, std::nullopt}};
         set(sheet.cells[1].format, "Picture", model::PictureRef{});
         set(sheet.cells[1].format, "Protection", true);
         document.add_control(std::move(control));
@@ -19249,8 +19250,11 @@ void test_spreadsheet_format_owners_and_assets() {
     expect(decoded.value().assets().size() == 12, "each sheet picture registry must have a distinct owned asset");
     for (unsigned i = 0; i < 12; ++i) {
         const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(decoded.value().find_control(model::ObjectId{i + 2})->payload).document;
-        expect(sheet.height == 20 && sheet.width == 30 && sheet.rows.size() == 2 && sheet.columns.size() == 2,
+        expect(sheet.height == 20 && sheet.width == 30 && sheet.rows.size() == 4 && sheet.columns.size() == 2,
             "extents and format-only rows and columns must survive");
+        expect(sheet.rows[2].index == 5 && sheet.rows[2].format.properties.empty() &&
+               sheet.rows[3].index == 7 && sheet.rows[3].format.properties.empty(),
+            "explicit empty row formats are retained with and without cells, separately from unformatted row 6");
         const auto& picture = std::get<model::PictureRef>(sheet.rows[0].format.properties.find(model::PropertyId::from_name("Picture"))->value);
         expect(picture.asset.id().value() != 0 && std::ranges::any_of(decoded.value().assets(), [&](const auto& asset) {
             return asset.id == picture.asset.id() && asset.bytes == bytes &&

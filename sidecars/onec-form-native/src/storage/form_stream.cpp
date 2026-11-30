@@ -12809,7 +12809,11 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     for (auto& [row, cells] : rows) {
         std::sort(cells.begin(), cells.end(), [](const auto* l, const auto* r) { return l->column < r->column; });
         row_items.push_back(raw(std::to_string(row)));
-        row_items.push_back(raw(std::to_string(row_formats.contains(row) ? format_reference(*row_formats.at(row)) : 0)));
+        const auto row_format = row_formats.find(row);
+        // A row with cells needs a format reference to distinguish an explicit
+        // empty format from a row that only exists to store its cells.
+        const auto row_reference = row_format == row_formats.end() ? 0 : format_reference(*row_format->second, !cells.empty());
+        row_items.push_back(raw(std::to_string(row_reference)));
         row_items.push_back(raw(std::to_string(cells.size())));
         for (const auto* cell : cells) {
             row_items.push_back(raw(std::to_string(cell->column - 1)));
