@@ -4614,8 +4614,9 @@ class DocumentSerializer {
 public:
     DocumentSerializer(
         const model::OrdinaryFormDocument& document,
-        const mm::Metamodel& metamodel
-    ) : document_(document), metamodel_(metamodel) {}
+        const mm::Metamodel& metamodel,
+        FormXmlMetadataNames metadata_names
+    ) : document_(document), metamodel_(metamodel), metadata_names_(metadata_names) {}
 
     std::string serialize() {
         const model::Form& form = document_.form();
@@ -4882,7 +4883,8 @@ private:
                     trim_ascii(entry.type_name->value).empty())
                     serialization_fail(std::string(object_id), std::string(name), "named concrete type UUID",
                         "invalid type name", "Type name requires a concrete object, reference, list, or type UUID");
-                attributes.emplace_back("typeName", entry.type_name->value);
+                if (metadata_names_ == FormXmlMetadataNames::include)
+                    attributes.emplace_back("typeName", entry.type_name->value);
             }
             writer_.empty("Entry", attributes);
         }
@@ -5691,7 +5693,8 @@ private:
             }
             XmlAttributes member_attributes;
             if (member.uuid) member_attributes.emplace_back("uuid", canonical_uuid(member.uuid->canonical));
-            if (!member.name.empty()) member_attributes.emplace_back("name", member.name);
+            if (!member.name.empty() && (!member.uuid || metadata_names_ == FormXmlMetadataNames::include))
+                member_attributes.emplace_back("name", member.name);
             if (member.type) {
                 writer_.open("Member", member_attributes);
                 write_type_domain("TypeDomain", *member.type, {});
@@ -6774,7 +6777,8 @@ private:
                 std::visit([&](const model::TableMetadataColumnField& bindings) {
                     const auto write_field = [&](std::string_view tag, const model::DataPathMember& member) {
                         XmlAttributes attributes;
-                        if (!member.name.empty()) attributes.emplace_back("name", member.name);
+                        if (!member.name.empty() && (!member.uuid || metadata_names_ == FormXmlMetadataNames::include))
+                            attributes.emplace_back("name", member.name);
                         if (member.uuid) attributes.emplace_back("uuid", canonical_uuid(member.uuid->canonical));
                         writer_.empty(tag, attributes);
                     };
@@ -6890,6 +6894,7 @@ private:
 
     const model::OrdinaryFormDocument& document_;
     const mm::Metamodel& metamodel_;
+    const FormXmlMetadataNames metadata_names_;
     CanonicalXmlWriter writer_;
 };
 
@@ -6957,18 +6962,19 @@ Result<model::OrdinaryFormDocument> parse_form_xml(
 }
 
 Result<std::string> serialize_form_xml(const model::OrdinaryFormDocument& document,
-    const ConfigurationTypeSchema* types) {
+    const ConfigurationTypeSchema* types, FormXmlMetadataNames metadata_names) {
     const model::ValidationReport report = document.validate();
     if (!report.ok()) {
         return Result<std::string>::failure(invariant_diagnostics(report));
     }
     try {
-        DocumentSerializer serializer(document, mm::Metamodel::instance());
+        DocumentSerializer serializer(document, mm::Metamodel::instance(), metadata_names);
         std::string xml = serializer.serialize();
         Diagnostics diagnostics;
         try {
             XmlDoc validated = parse_and_validate_xml(xml, types != nullptr);
-            if (types != nullptr && apply_configuration_type_names(validated.get(), *types, diagnostics)) {
+            if (types != nullptr && metadata_names == FormXmlMetadataNames::include &&
+                apply_configuration_type_names(validated.get(), *types, diagnostics)) {
                 xmlChar* raw = nullptr;
                 int size = 0;
                 xmlDocDumpFormatMemoryEnc(validated.get(), &raw, &size, "UTF-8", 1);

@@ -810,4 +810,31 @@ run_cli(0 "read draft tree binary" dump "${tree_case}/draft-rebuilt/CommonForms/
   "${tree_case}/draft-rebuilt-check/Form.xml")
 require_file_equals("${tree_case}/draft-rebuilt-check/Form.xml" "${final_xml_text}" "draft tree named model")
 
+set(draft_with_labels "${test_root}/draft-with-labels")
+file(MAKE_DIRECTORY "${draft_with_labels}/Form")
+file(WRITE "${draft_with_labels}/Form.xml" [=[
+<Form id="1" name="Form" ordinaryFormVersion="2.1" reconstructionComplete="false">
+  <Attributes><Attribute id="2" name="Records"><TypeDomain>
+    <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111" typeName="InformationRegisterRecordSet.Probe"/>
+  </TypeDomain></Attribute></Attributes>
+  <ChildItems><Table id="3" name="Records"><DataPath attributeId="2"/><Position/><Columns>
+    <Column name="Measure" id="0"><Source>
+      <MetadataField name="Measure" uuid="22222222-2222-4222-8222-222222222222"/>
+    </Source><Header/></Column>
+    <Column name="Period" id="1"><Source><MetadataField name="Period"/></Source><Header/></Column>
+  </Columns><InformationRegisterRecordSetTableExtension/></Table></ChildItems>
+</Form>
+]=])
+file(WRITE "${draft_with_labels}/Form/Module.bsl" "${module_text}")
+run_cli(0 "draft build compares metadata identities without an index" build "${draft_with_labels}/Form.xml"
+  "${draft_with_labels}/Form.bin" --draft --json)
+require_contains("${CLI_STDOUT}" "OOF1140" "draft build retains the incomplete source warning")
+run_cli(0 "read index-free draft binary" dump "${draft_with_labels}/Form.bin"
+  "${draft_with_labels}/Restored.xml")
+file(READ "${draft_with_labels}/Restored.xml" draft_identity_xml)
+require_contains("${draft_identity_xml}" "typeUuid=\"11111111-1111-4111-8111-111111111111\"" "draft source type identity")
+require_contains("${draft_identity_xml}" "<MetadataField uuid=\"22222222-2222-4222-8222-222222222222\"/>" "draft field identity")
+require_contains("${draft_identity_xml}" "<MetadataField name=\"Period\"/>" "draft standard field name")
+require_file_equals("${draft_with_labels}/Restored/Module.bsl" "${module_text}" "index-free draft module")
+
 message(STATUS "CLI integration: PASS")
