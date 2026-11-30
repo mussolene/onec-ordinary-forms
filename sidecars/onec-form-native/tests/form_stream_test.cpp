@@ -2501,17 +2501,21 @@ void test_table_input_field_value_type_round_trip() {
         list_stream::dump_compact(malformed_value_list_editor.items[3]),
         "ValueList column item type must rebuild the typed context from XML");
 
-    auto mismatch = encoded.value();
-    auto* table_record = find_record_with_guid(mismatch,
-        model::metamodel::descriptor_for(model::ControlKind::table).guid);
-    expect(table_record != nullptr, "typed stream must contain its Table record");
-    auto& records = table_record->items[2].items[2].items[1].items[23].items;
-    records[1].items[1].items[1].items[1].items[35] = records[2].items[1].items[1].items[1].items[35];
-    expect(!form_stream::decode_document(mismatch, "MismatchedTypedColumn").ok(),
-        "outer and embedded Table Column ValueType disagreement must remain a hard failure");
+    auto stale_editor_type = encoded.value();
+    auto stale_editor = table_column_editor_info(stale_editor_type, 1);
+    stale_editor.items[1] = list_stream::parse(R"LS({"Pattern",{"B"}})LS");
+    stale_editor.items[3] = list_stream::parse("{0}");
+    replace_table_column_editor_info(stale_editor_type, 1, stale_editor);
+    const auto restored_type = form_stream::decode_document(stale_editor_type, "TypedTableColumns");
+    expect(restored_type && restored_type.value().reconstruction_complete(),
+        "Table Column must apply its declared ValueType to the embedded editor");
+    auto rebuilt_type = form_stream::encode_document(restored_type.value());
+    expect(rebuilt_type && list_stream::dump_compact(table_column_editor_info(rebuilt_type.value(), 1)) ==
+        list_stream::dump_compact(table_column_editor_info(encoded.value(), 1)),
+        "Rebuilding must restore the generated scalar context and keep independent editor properties");
 
     auto corrupt_marker = encoded.value();
-    table_record = find_record_with_guid(corrupt_marker,
+    auto* table_record = find_record_with_guid(corrupt_marker,
         model::metamodel::descriptor_for(model::ControlKind::table).guid);
     auto& marker_columns = table_record->items[2].items[2].items[1].items[23].items;
     marker_columns[1].items[1].items[1].items[1].items[0] = list_stream::ListValue::raw_atom("22");
@@ -2531,20 +2535,21 @@ void test_table_input_field_value_type_round_trip() {
     table_record = find_record_with_guid(damaged_draft.value(),
         model::metamodel::descriptor_for(model::ControlKind::table).guid);
     auto& draft_columns = table_record->items[2].items[2].items[1].items[23].items;
-    draft_columns[1].items[1].items[1].items[1].items[35] = draft_columns[2].items[1].items[1].items[1].items[35];
+    draft_columns[1].items[1].items[1].items[1].items[38] =
+        list_stream::ListValue::raw_atom("00000000-0000-4000-8000-000000000000");
     draft_columns[2].items[1].items[1].items[1].items[0] = list_stream::ListValue::raw_atom("22");
     const auto draft = form_stream::decode_document(damaged_draft.value(), "TypedTableColumns", {}, oof::FormReadMode::draft);
     expect(draft.ok() && !draft.value().reconstruction_complete() && draft.value().validate().ok(),
         "draft must retain a valid incomplete form when two columns fail");
-    bool type_diagnostic = false;
+    bool editor_diagnostic = false;
     bool version_diagnostic = false;
     for (const auto& diagnostic : draft.diagnostics()) {
         if (diagnostic.severity != oof::DiagnosticSeverity::warning ||
             diagnostic.property != "TableColumn" || diagnostic.object_id != "3") continue;
-        type_diagnostic |= diagnostic.code == "OOF1122";
+        editor_diagnostic |= diagnostic.code == "OOF1122";
         version_diagnostic |= diagnostic.code == "OOF1106";
     }
-    expect(type_diagnostic && version_diagnostic, "draft must report each omitted column and its owner");
+    expect(editor_diagnostic && version_diagnostic, "draft must report each omitted column and its owner");
     const auto* draft_table = draft.value().find_control(model::ObjectId{3});
     expect(draft_table != nullptr, "draft must retain the owner Table");
     const auto& retained = std::get<model::TablePayload>(draft_table->payload).columns;
@@ -2624,26 +2629,20 @@ void test_captured_table_packet_rejections_and_alternate_deflate() {
     expect(baseline_xml.ok(), "captured Table must have named XML");
     if (!baseline_xml) return;
     auto segmented_packet = packet;
-    for (int segment_count = 2; segment_count <= 5; ++segment_count) {
+    for (int segment_count = 2; segment_count <= 64; ++segment_count) {
         segmented_packet.insert(segmented_packet.end(), packet.begin(), packet.begin() + 18);
         segmented_packet.insert(segmented_packet.end(), empty_segment.begin(), empty_segment.end());
+        if (segment_count > 6 && segment_count != 64) continue;
         auto segmented_table = captured_table_payload();
         set_captured_packet(segmented_table, segmented_packet);
         const auto decoded = form_stream::decode_document(segmented_table, "CapturedTable");
         expect(decoded.ok() && decoded.value().reconstruction_complete(),
-            "one to five editor segments with empty auxiliary envelopes must decode completely");
+            "bounded editor packets with empty auxiliary envelopes must decode completely");
         if (!decoded) continue;
         const auto xml = source::serialize_form_xml(decoded.value());
         expect(xml.ok() && xml.value() == baseline_xml.value(),
             "empty auxiliary editor segments must preserve the complete named Table model");
     }
-    segmented_packet.insert(segmented_packet.end(), packet.begin(), packet.begin() + 18);
-    segmented_packet.insert(segmented_packet.end(), empty_segment.begin(), empty_segment.end());
-    auto too_many_segments = captured_table_payload();
-    set_captured_packet(too_many_segments, segmented_packet);
-    expect_captured_table_rejected(std::move(too_many_segments),
-        "a sixth editor segment must remain outside the bounded packet format");
-
     auto nonempty_envelope = empty_envelope;
     nonempty_envelope[0] = 4;
     nonempty_envelope.push_back('0');

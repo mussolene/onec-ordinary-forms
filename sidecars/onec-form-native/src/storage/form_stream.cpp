@@ -5229,14 +5229,13 @@ std::vector<std::uint8_t> decode_table_column_editor_packet(
     }
     std::vector<std::uint8_t> editor;
     std::size_t offset = 0;
-    std::size_t segment_count = 0;
     std::size_t remaining_inflated = max_column_editor_packet_size;
     constexpr std::array<std::uint8_t, 3> utf8_bom{0xef, 0xbb, 0xbf};
     while (offset < packet.size()) {
-        if (segment_count == 5 || packet.size() - offset <= table_column_editor_header.size() ||
+        if (packet.size() - offset <= table_column_editor_header.size() ||
             !std::equal(table_column_editor_header.begin(), table_column_editor_header.end(),
                 packet.begin() + static_cast<std::ptrdiff_t>(offset))) {
-            fail("OOF1114", std::string(path), "one or five version 2.1 editor segments", {},
+            fail("OOF1114", std::string(path), "complete version 2.1 editor segment", {},
                 "Table Column editor packet has trailing bytes or a truncated envelope");
         }
         offset += table_column_editor_header.size();
@@ -5286,12 +5285,11 @@ std::vector<std::uint8_t> decode_table_column_editor_packet(
             fail("OOF1114", std::string(path), "matching uncompressed size and UTF-8 BOM", {},
                 "Table Column editor packet envelope is invalid");
         }
-        if (segment_count == 0) editor = std::move(inflated);
+        if (editor.empty()) editor = std::move(inflated);
         else if (declared_size != utf8_bom.size()) {
             fail("OOF1114", std::string(path), "empty auxiliary editor segments", {},
                 "Table Column editor packet has unrepresented auxiliary data");
         }
-        ++segment_count;
     }
     return editor;
 }
@@ -14934,6 +14932,7 @@ model::TableColumn decode_table_column(
         column.control->kind = editor_kind;
         const auto editor_path = child_path(properties_path, 39);
         bool input_field_scalar_pair = false;
+        bool only_generated_scalar_context = false;
         bool default_system_enum = false;
         if (editor_kind == model::ControlKind::check_box) read_check_box_info(editor_info, editor_path);
         if (editor_kind == model::ControlKind::input_field) {
@@ -14956,20 +14955,19 @@ model::TableColumn decode_table_column(
             if (!format.empty())
                 column.control->properties.set_explicit(model::PropertyId::from_name("Format"), format);
             payload.items[34] = encoded_localized(format);
-            auto embedded_type = type_domain(editor_info.items[1], child_path(editor_path, 1));
-            if (embedded_type != column_type) {
-                fail("OOF1122", child_path(editor_path, 1), "ValueType matching Table Column ValueType",
-                    describe(editor_info.items[1]), "Embedded editor and Table Column ValueType disagree");
-            }
+            const auto type_path = child_path(editor_path, 1);
+            // Designer rewrites the embedded TypeDomain from the enclosing column.
+            static_cast<void>(type_domain(editor_info.items[1], type_path));
+            editor_info.items[1] = encoded_type_domain(column_type, type_path);
             const auto paired_path = child_path(editor_path, 3);
             require_list(editor_info.items[3], paired_path);
             const bool list_choice = bool_atom(editor_info.items[9], child_path(editor_path, 9));
-            default_system_enum = !list_choice && model::input_field_has_default_system_enum(embedded_type);
+            default_system_enum = !list_choice && model::input_field_has_default_system_enum(column_type);
             bool default_system_enum_present = false;
             bool default_type_description_present = false;
             bool value_list_present = false;
-            const bool value_list = input_type_has_term(embedded_type, model::TypeDomainTerm::value_list) &&
-                (default_system_enum || embedded_type.entries.size() == 1);
+            const bool value_list = input_type_has_term(column_type, model::TypeDomainTerm::value_list) &&
+                (default_system_enum || column_type.entries.size() == 1);
             CatalogInputFieldSettings catalog_settings;
             read_input_field_contexts(editor_info.items[3], paired_path,
                 [&](LV& pair, const std::string& guid, const std::string& pair_path) {
@@ -15001,7 +14999,7 @@ model::TableColumn decode_table_column(
                         return;
                     }
                     if (default_system_enum && guid == input_field_type_description_context_guid &&
-                        input_type_has_type_description(embedded_type)) {
+                        input_type_has_type_description(column_type)) {
                         if (default_type_description_present)
                             fail("OOF1122", pair_path, "one TypeDescription context", "duplicate",
                                 "Table Column TypeDescription context is duplicated");
@@ -15015,20 +15013,24 @@ model::TableColumn decode_table_column(
                 });
             apply_catalog_input_field_settings(column.control->properties, catalog_settings);
             if (!column.control->extensions.empty() &&
-                !model::input_field_reference_type_compatible(embedded_type, column.control->extensions, false))
+                !model::input_field_reference_type_compatible(column_type, column.control->extensions, false))
                 fail("OOF1122", paired_path, "nominal ValueType compatible with the reference editors", "incompatible type",
                     "Table Column reference extensions require their named types");
-            if (input_field_scalar_pair && !default_system_enum && !is_scalar_input_field_type_domain(embedded_type) &&
-                (column.control->extensions.empty() || !input_type_has_scalar_term(embedded_type)))
+            if (input_field_scalar_pair && !column_type.entries.empty() &&
+                !default_system_enum && !is_scalar_input_field_type_domain(column_type) &&
+                (column.control->extensions.empty() || !input_type_has_scalar_term(column_type)))
                 fail("OOF1122", paired_path, "scalar context compatible with the named ValueType",
                     describe(editor_info.items[3]), "Table Column InputField paired metadata does not match its named ValueType");
             const bool composite_reference = !column.control->extensions.empty() &&
-                input_field_has_composite_reference(embedded_type, column.control->extensions);
+                input_field_has_composite_reference(column_type, column.control->extensions);
             const auto flags = decode_input_field_flags(editor_info, editor_path,
                 composite_reference && input_field_scalar_pair ? InputFieldPairMode::scalar_definition :
                     input_field_scalar_pair ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only);
+            if (input_field_scalar_pair && editor_info.items[3].items.size() == 2)
+                only_generated_scalar_context =
+                    same_list_value(editor_info.items[3].items[1], canonical_input_field_scalar_pair(flags, {}));
             if (composite_reference)
-                normalize_input_field_composite_cache(editor_info, embedded_type, flags, editor_path, list_choice);
+                normalize_input_field_composite_cache(editor_info, column_type, flags, editor_path, list_choice);
             for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
                 const auto& mapping = input_field_flag_mappings[index];
                 if (std::ranges::find(model::metamodel::table_column_input_boolean_properties, mapping.name) !=
@@ -15039,13 +15041,13 @@ model::TableColumn decode_table_column(
             for (auto& event : decode_control_event_collection(editor_info.items[4], child_path(editor_path, 4), editor_kind))
                 column_events.push_back({column.name, std::move(event)});
             editor_info.items[4] = list({raw("0")});
-            if (!list_choice && model::input_field_default_string_length_applies(embedded_type, column.control->extensions) &&
+            if (!list_choice && model::input_field_default_string_length_applies(column_type, column.control->extensions) &&
                 same_list_value(payload.items[input_field_mode_slot], raw("0"))) {
                 const auto length = integer_atom<std::uint32_t>(payload.items[input_field_length_slot],
                     child_path(payload_path, input_field_length_slot));
                 if (length != 0U) column.control->default_string_length = length;
             }
-            if (!embedded_type.entries.empty()) column.control->value_type = std::move(embedded_type);
+            if (!column_type.entries.empty()) column.control->value_type = column_type;
             const bool read_only = bool_atom(editor_info.items[2].items[0].items[13], editor_path);
             if (read_only) column.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
         } else {
@@ -15093,9 +15095,18 @@ model::TableColumn decode_table_column(
                 fail("OOF1122", child_path(editor_path, 2), "matching editor link", {},
                     "Table Column outer link disagrees with its InputField link");
         }
-        if (editor_kind == model::ControlKind::input_field)
+        if (editor_kind == model::ControlKind::input_field) {
+            auto& contexts = editor_info.items[3];
+            const auto& expected_contexts = canonical_editor.items[3];
+            // The optional scalar controller mirrors the named field flags.
+            const bool expected_scalar = expected_contexts.items.size() == 2 &&
+                expected_contexts.items[1].items[0].atom == input_field_scalar_context_guid;
+            if ((expected_scalar && same_list_value(contexts, list({raw("0")}))) ||
+                (only_generated_scalar_context && same_list_value(expected_contexts, list({raw("0")}))))
+                contexts = expected_contexts;
             normalize_input_field_runtime_state(editor_info, canonical_editor, column_type, editor_path,
                 InputFieldOwner::table_column);
+        }
         if (editor_kind == model::ControlKind::choice_field)
             normalize_editor_window_context(editor_info.items[1], canonical_editor.items[1], editor_kind);
         report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
@@ -15357,11 +15368,22 @@ DecodedControl decode_table(
         auto column = read.take_value();
         if (source_type && column.source) {
             std::visit([&](model::TableMetadataColumnField& bindings) {
-                for (auto* member : {&bindings.field, bindings.check_data ? &*bindings.check_data : nullptr}) {
-                    if (!member || !member->uuid) continue;
-                    if (const auto* named = metadata_context->lookup_member(source_type->owner_id, MetadataMemberKey{*member->uuid}))
-                        member->name = named->name;
-                }
+                const auto resolve = [&](model::DataPathMember& member, std::string_view property) {
+                    if (!member.uuid) return true;
+                    if (const auto* named = metadata_context->lookup_member(source_type->owner_id, MetadataMemberKey{*member.uuid})) {
+                        member.name = named->name;
+                        return true;
+                    }
+                    if (!tabular_section_source || mode != FormReadMode::draft) return true;
+                    reconstruction_complete = false;
+                    warnings.push_back({"OOF1123", DiagnosticSeverity::warning, std::to_string(raw_id),
+                        column_path, std::string(property), "available TabularSection field", {},
+                        "Column source field omitted from draft because it does not resolve in the owner"});
+                    return false;
+                };
+                if (!resolve(bindings.field, "TableColumn/Source/MetadataField")) bindings.field = {};
+                if (bindings.check_data && !resolve(*bindings.check_data, "TableColumn/Source/CheckData"))
+                    bindings.check_data.reset();
             }, *column.source);
         }
         table.columns.push_back(std::move(column));
