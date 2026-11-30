@@ -2464,23 +2464,44 @@ LV canonical_check_box_info(bool enabled, model::PropertyValue caption, model::P
     });
 }
 
+void read_toggle_payload(LV& payload, std::string_view path, model::ControlKind kind) {
+    require_list(payload, path);
+    const bool check_box = kind == model::ControlKind::check_box;
+    struct LegacyLayout {
+        std::string_view wrapper_generation;
+        std::size_t radio_arity;
+        RecordLayout properties;
+    };
+    constexpr std::array layouts{
+        LegacyLayout{"1", 2, {"4", 6}},
+        LegacyLayout{"2", 4, {"5", 7}},
+    };
+    for (const auto& layout : layouts) {
+        const auto arity = layout.radio_arity + (check_box ? 2 : 0);
+        if (payload.items.size() != arity ||
+            raw_atom(payload.items[1], child_path(path, 1)) != layout.wrapper_generation) continue;
+        const auto prototype = check_box
+            ? canonical_check_box_info(true, std::string{}, std::string{}).items[1]
+            : canonical_radio_button_info({}, std::nullopt, true, std::string{}, std::string{}).items[2];
+        auto& properties = payload.items[0];
+        const auto properties_path = child_path(path, 0);
+        require_arity(properties, layout.properties.arity, properties_path);
+        require_raw_constant(properties.items[1], layout.properties.version, child_path(properties_path, 1));
+        properties.items[1] = prototype.items[0].items[1];
+        properties.items.insert(properties.items.end(),
+            prototype.items[0].items.begin() + static_cast<std::ptrdiff_t>(layout.properties.arity),
+            prototype.items[0].items.end());
+        payload.items[1] = prototype.items[1];
+        payload.items.insert(payload.items.end(),
+            prototype.items.begin() + static_cast<std::ptrdiff_t>(arity), prototype.items.end());
+        return;
+    }
+}
+
 void read_check_box_info(LV& info, std::string_view path) {
     require_arity(info, 3, path);
     require_raw_constant(info.items[0], "1", child_path(path, 0));
-    auto& payload = info.items[1];
-    const auto payload_path = child_path(path, 1);
-    require_list(payload, payload_path);
-    if (payload.items.size() == 4 && raw_atom(payload.items[1], child_path(payload_path, 1)) == "1") {
-        const auto prototype = canonical_check_box_info(true, std::string{}, std::string{}).items[1];
-        auto& properties = payload.items[0];
-        const auto properties_path = child_path(payload_path, 0);
-        require_arity(properties, 6, properties_path);
-        require_raw_constant(properties.items[1], "4", child_path(properties_path, 1));
-        properties.items[1] = prototype.items[0].items[1];
-        properties.items.insert(properties.items.end(), prototype.items[0].items.begin() + 6, prototype.items[0].items.end());
-        payload.items[1] = prototype.items[1];
-        payload.items.insert(payload.items.end(), prototype.items.begin() + 4, prototype.items.end());
-    }
+    read_toggle_payload(info.items[1], child_path(path, 1), model::ControlKind::check_box);
 }
 
 // The remaining fixed CalendarField values come from one controlled synthetic Add sample.
@@ -8981,7 +9002,7 @@ DecodedControl decode_radio_button(
             "RadioButton ID is invalid");
     }
 
-    const auto& info = record.items[2];
+    auto info = record.items[2];
     const auto info_path = child_path(path, 2);
     require_arity(info, 6, info_path);
     require_raw_constant(info.items[0], "4", child_path(info_path, 0));
@@ -8990,8 +9011,9 @@ DecodedControl decode_radio_button(
         fail("OOF1122", child_path(info_path, 1), "ValueType matching linked Attribute", describe(info.items[1]),
             "RadioButton ValueType differs from its linked Attribute type");
     }
-    const auto& control_info = info.items[2];
+    auto& control_info = info.items[2];
     const auto control_info_path = child_path(info_path, 2);
+    read_toggle_payload(control_info, control_info_path, model::ControlKind::radio_button);
     require_arity(control_info, 6, control_info_path);
     const auto& properties = control_info.items[0];
     const auto properties_path = child_path(control_info_path, 0);

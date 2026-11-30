@@ -4708,16 +4708,6 @@ void test_check_box_tooltip_round_trip_and_validation() {
     expect(list_stream::dump_compact(default_encoded.value()) ==
                list_stream::dump_compact(explicit_empty_encoded.value()),
         "explicit empty CheckBox ToolTip must normalize to the default storage");
-    auto legacy = default_encoded.value();
-    auto* legacy_record = find_record_with_guid(legacy, model::metamodel::descriptor_for(model::ControlKind::check_box).guid);
-    auto& legacy_payload = legacy_record->items[2].items[1];
-    legacy_payload.items.resize(4);
-    legacy_payload.items[1] = list_stream::ListValue::raw_atom("1");
-    legacy_payload.items[0].items.resize(6);
-    legacy_payload.items[0].items[1] = list_stream::ListValue::raw_atom("4");
-    const auto legacy_decoded = form_stream::decode_document(legacy, "LegacyCheckBox");
-    expect(legacy_decoded.ok() && legacy_decoded.value().reconstruction_complete(),
-        "legacy CheckBox1/4 and property generation4/6 must migrate to current named defaults");
     const auto default_decoded = form_stream::decode_document(explicit_empty_encoded.value(), "CheckBoxToolTip");
     expect(default_decoded.ok(), "explicit empty CheckBox ToolTip must decode");
     const auto* default_check_box = default_decoded.value().find_control(model::ObjectId{2});
@@ -13436,6 +13426,26 @@ void test_check_box_radio_button_track_bar_named_on_change_events() {
     model::ControlNode radio{model::ObjectId{3}, "Radio", model::RadioButtonPayload{}};
     model::ControlNode track{model::ObjectId{4}, "Track", model::TrackBarPayload{}};
     model::ControlNode calendar{model::ObjectId{5}, "Calendar", model::CalendarFieldPayload{}};
+    check.properties().set_explicit(model::PropertyId::from_name("ThreeState"), true);
+    for (auto* control : {&check, &radio}) {
+        control->position.top.set(20);
+        control->position.left.set(30);
+        control->position.height.set(28);
+        control->position.width.set(200);
+        control->position.visible.set(false);
+        control->properties().set_explicit(model::PropertyId::from_name("Caption"), control->name + " caption");
+        control->properties().set_explicit(model::PropertyId::from_name("Enabled"), false);
+        control->properties().set_explicit(model::PropertyId::from_name("ToolTip"), "Reference tooltip");
+        control->properties().set_explicit(model::PropertyId::from_name("Transparent"), true);
+        control->properties().set_explicit(model::PropertyId::from_name("TextColor"),
+            model::ColorValue{model::ColorKind::absolute, 35, 47, 59, 255, {}});
+        control->properties().set_explicit(model::PropertyId::from_name("TitleLocation"),
+            model::EnumerationValue{"TitleLocation", "TitleLeft"});
+        control->properties().set_explicit(model::PropertyId::from_name("HorizontalAlign"),
+            model::EnumerationValue{"HorizontalAlign", "Right"});
+        control->properties().set_explicit(model::PropertyId::from_name("VerticalAlign"),
+            model::EnumerationValue{"VerticalAlign", "Bottom"});
+    }
     const std::array<model::ControlNode*, 4> controls{&check, &radio, &track, &calendar};
     for (std::size_t index = 0; index < controls.size(); ++index) {
         const model::ObjectId event_id{200 + index};
@@ -13464,6 +13474,30 @@ void test_check_box_radio_button_track_bar_named_on_change_events() {
                     expect(rebuilt.ok() && list_stream::dump_compact(encoded_mixed.value()) ==
                             list_stream::dump_compact(rebuilt.value()),
                         "CheckBox, RadioButton, TrackBar and CalendarField events must survive XML round-trip");
+                }
+                for (const auto generation : {1U, 2U}) {
+                    auto legacy = encoded_mixed.value();
+                    for (const auto kind : {model::ControlKind::check_box, model::ControlKind::radio_button}) {
+                        auto* record = find_record_with_guid(legacy, model::metamodel::descriptor_for(kind).guid);
+                        const bool is_check_box = kind == model::ControlKind::check_box;
+                        auto& payload = record->items[2].items[is_check_box ? 1 : 2];
+                        payload.items.resize(generation * 2 + (is_check_box ? 2 : 0));
+                        payload.items[1] = list_stream::ListValue::raw_atom(std::to_string(generation));
+                        auto& properties = payload.items[0];
+                        properties.items.resize(generation + 5);
+                        properties.items[1] = list_stream::ListValue::raw_atom(std::to_string(generation + 3));
+                    }
+                    const auto migrated = form_stream::decode_document(legacy, "MixedNamedControlEvents");
+                    expect(migrated.ok() && migrated.value().reconstruction_complete(),
+                        "Both legacy layouts must decode complete toggle controls and their neighbors");
+                    if (!migrated) continue;
+                    const auto migrated_xml = source::serialize_form_xml(migrated.value());
+                    expect(migrated_xml.ok() && migrated_xml.value() == xml.value(),
+                        "Legacy controls must preserve position, binding, properties and handler in the same complete XML");
+                    const auto rebuilt = form_stream::encode_document(migrated.value());
+                    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) ==
+                            list_stream::dump_compact(encoded_mixed.value()),
+                        "Legacy complete controls must rebuild the same modern records");
                 }
             }
         }
