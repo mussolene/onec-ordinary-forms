@@ -5045,6 +5045,27 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     expect(!form_stream::decode_document(unsupported_legacy, "ChoiceFieldVersion30"),
         "unobserved ChoiceField version 30 tail value must reject");
 
+    const auto uuid_binding = source::parse_form_xml(R"XML(<Form id="1" name="ChoiceMember" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="3" name="Owner"><TypeDomain><Entry term="object"
+            typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes>
+        <ChildItems><ChoiceField id="2" name="Choice"><DataPath attributeId="3">
+            <Member uuid="22222222-2222-2222-2222-222222222222"/>
+        </DataPath><Position/></ChoiceField></ChildItems>
+    </Form>)XML");
+    expect(uuid_binding.ok(), "ChoiceField can name a member by UUID without a local copy of its type");
+    const auto current_binding = form_stream::encode_document(uuid_binding.value());
+    expect(current_binding.ok(), "ChoiceField must serialize a member identity independently of its type");
+    auto legacy_binding = current_binding.value();
+    auto& legacy_properties = legacy_binding.items[1].items[2].items[2].items[1].items[2].items[1];
+    legacy_properties.items[1].atom = "30";
+    legacy_properties.items.resize(44);
+    const auto named_binding = form_stream::decode_document(legacy_binding, "ChoiceMember");
+    expect(named_binding.ok() && named_binding.value().reconstruction_complete(),
+        "Historical ChoiceField must load the same stable binding without a supplied leaf type");
+    const auto rebuilt_binding = form_stream::encode_document(named_binding.value());
+    expect(rebuilt_binding.ok() && list_stream::dump_compact(rebuilt_binding.value()) ==
+        list_stream::dump_compact(current_binding.value()), "Legacy and current editors must keep the same binding");
+
     const auto native_choices = list_stream::parse(R"OOF({9,{2,
 {0,"Value",{"Pattern"},"Значение",0},
 {1,"Presentation",{"Pattern",{"#",87024738-fc2a-4436-ada1-df79d395c424}},"Представление",17}},
@@ -5107,6 +5128,18 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     expect(unbound_reencoded.ok() && unbound_reencoded.value().items[2].items[3].items.size() == 1 &&
                unbound_reencoded.value().items[2].items[3].items[0].atom == "0",
         "independent unbound ChoiceField must re-encode without an invented DataPath");
+    auto legacy_unbound = unbound_encoded.value();
+    auto& legacy_unbound_properties = legacy_unbound.items[1].items[2].items[2].items[1].items[2].items[1];
+    legacy_unbound_properties.items[1].atom = "30";
+    legacy_unbound_properties.items.resize(45);
+    legacy_unbound_properties.items[44].atom = "2";
+    const auto old_unbound = form_stream::decode_document(legacy_unbound, "ChoiceFieldProfile");
+    expect(old_unbound.ok() && old_unbound.value().reconstruction_complete() &&
+        !old_unbound.value().find_control(model::ObjectId{2})->data_path,
+        "A native unbound ChoiceField version 30 must stay unbound");
+    const auto old_unbound_saved = form_stream::encode_document(old_unbound.value());
+    expect(old_unbound_saved.ok() && list_stream::dump_compact(old_unbound_saved.value()) ==
+        list_stream::dump_compact(unbound_encoded.value()), "Legacy inactive tail must not affect an unbound ChoiceField");
 
     const std::string tool_tip = "Выберите Ω <вариант> & \"значение\"\nВторая строка";
     const auto encoded = form_stream::encode_document(make_document(tool_tip, false));
@@ -28645,6 +28678,24 @@ void test_catalog_item_form_extension_named_round_trip_and_guards() {
 }
 
 void test_input_field_reference_extensions_round_trip_and_guards() {
+    const auto plain_reference = source::parse_form_xml(R"XML(<Form id="1" name="Reference" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="3" name="Reference"><TypeDomain><Entry term="object"
+            typeUuid="22222222-2222-2222-2222-222222222222"/></TypeDomain></Attribute></Attributes>
+        <ChildItems><InputField id="2" name="Reference"><DataPath attributeId="3"/><Position/><ChoiceButton>true</ChoiceButton>
+        </InputField></ChildItems>
+    </Form>)XML");
+    expect(plain_reference.ok(), "A nominal reference can be bound without a specialized editor");
+    const auto plain_stream = form_stream::encode_document(plain_reference.value());
+    expect(plain_stream.ok(), "A nominal reference can use the native empty set of editor contexts");
+    expect(list_stream::dump_compact(plain_stream.value().items[1].items[2].items[2].items[1].items[2].items[3]) == "{0}",
+        "The generic reference must not instantiate a specialized or scalar editor");
+    const auto reopened = form_stream::decode_document(plain_stream.value(), "Reference");
+    expect(reopened.ok() && reopened.value().reconstruction_complete(),
+        "A reference without an editor specialization must read back completely");
+    const auto reopened_xml = source::serialize_form_xml(reopened.value());
+    expect(reopened_xml.ok() && reopened_xml.value() == source::serialize_form_xml(plain_reference.value()).value(),
+        "Reference identity and editor properties must match the named model");
+
     for (const auto& extension : model::metamodel::input_field_extensions) {
         if (extension.column_only) continue;
         list_stream::ListValue native_reference_pair;

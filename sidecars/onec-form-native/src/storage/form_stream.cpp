@@ -3090,10 +3090,11 @@ LV canonical_input_field_info(
     const auto list_mode_flag = std::ranges::find(input_field_flag_mappings, "ListChoiceMode", &InputFieldFlagMapping::name);
     const bool list_choice_mode = flags[static_cast<std::size_t>(list_mode_flag - input_field_flag_mappings.begin())];
     const bool generic_reference = model::input_field_reference_type_compatible(type);
+    const bool plain_reference = model::input_field_reference_type_compatible(type, std::nullopt, false);
     const bool value_list_context = owner == InputFieldOwner::form &&
         input_type_has_term(type, model::TypeDomainTerm::value_list);
     if (((extension || value_list_context) && list_choice_mode) ||
-        (owner == InputFieldOwner::form && generic_reference && !extension && !list_choice_mode))
+        (owner == InputFieldOwner::form && generic_reference && !plain_reference && !extension && !list_choice_mode))
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
             "Reference extension is inapplicable in list-choice mode");
     const bool composite_reference = generic_reference &&
@@ -3110,7 +3111,7 @@ LV canonical_input_field_info(
     }
     value.items[1] = encoded_type_domain(type, "$/InputField/TypeDomain");
     std::vector<LV> contexts{raw("0")};
-    if ((!extension && (!value_list_context || type.entries.size() > 1)) || composite_reference)
+    if ((!extension && !plain_reference && (!value_list_context || type.entries.size() > 1)) || composite_reference)
         contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
     if (extension) {
         if (!model::input_field_reference_type_compatible(type, extension))
@@ -11989,7 +11990,6 @@ DecodedControl decode_check_box(
 DecodedControl decode_choice_field(
     const LV& record,
     std::string_view path,
-    const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     Diagnostics& warnings,
     bool& reconstruction_complete) {
@@ -12014,10 +12014,7 @@ DecodedControl decode_choice_field(
         info_properties.items.erase(info_properties.items.begin() + 26);
         info_properties.items[25] = raw("0");
     }
-    const auto version = read_editor_properties(info_properties, model::ControlKind::choice_field, info_properties_path);
-    if (version == "30" && (linked_attribute == nullptr || !linked_attribute->type))
-        fail("OOF1122", info_properties_path, "bound ChoiceField with a resolved TypeDomain", {},
-            "ChoiceField version 30 requires a resolved attribute type");
+    read_editor_properties(info_properties, model::ControlKind::choice_field, info_properties_path);
     auto base_properties = info_properties.items[0];
     const auto base_path = child_path(info_properties_path, 0);
     read_common_control_base(base_properties, base_path, [&] {
@@ -14117,10 +14114,10 @@ DecodedControl decode_input_field(
             [&](const LV& left, const LV& right) { return rank(left) < rank(right); });
     }
     const bool reference_type = model::input_field_reference_type_compatible(control_type, input_extension);
+    const bool plain_reference = model::input_field_reference_type_compatible(control_type, std::nullopt, false);
     const bool supported_type = is_scalar_input_field_type_domain(control_type, true) ||
-        ((input_extension || list_choice_mode) && reference_type);
-    if ((input_extension && !reference_type) || value_list_type != value_list_pair_present ||
-        !supported_type || (linked_attribute != nullptr && control_type != linked_attribute->required_type())) {
+        ((input_extension || list_choice_mode) ? reference_type : plain_reference);
+    if (linked_attribute != nullptr && control_type != linked_attribute->required_type()) {
         fail(
             "OOF1122",
             child_path(info_path, 1),
@@ -14128,6 +14125,9 @@ DecodedControl decode_input_field(
             describe(info.items[1]),
             "InputField type must match its linked attribute");
     }
+    if ((input_extension && !reference_type) || value_list_type != value_list_pair_present || !supported_type)
+        fail("OOF1122", child_path(info_path, 1), "supported InputField type for the active editor",
+            describe(info.items[1]), "InputField editor cannot represent its ValueType");
     const auto& control_info = info.items[2];
     const auto control_info_path = child_path(info_path, 2);
     require_arity(control_info, 1, control_info_path);
@@ -14230,7 +14230,7 @@ DecodedControl decode_input_field(
         }
     }
     std::vector<LV> expected_contexts{raw("0")};
-    if ((!input_extension && !list_choice_mode && (!value_list_type || control_type.entries.size() > 1)) ||
+    if ((!input_extension && !plain_reference && !list_choice_mode && (!value_list_type || control_type.entries.size() > 1)) ||
         (input_extension && composite_reference)) {
         auto scalar_pair = canonical_input_field_scalar_pair(input_field_flags, mask);
         if (is_supported_input_numeric_type_domain(control_type) && !list_choice_mode) {
@@ -16048,9 +16048,10 @@ LV encode_input_field(
         catalog_settings.owner_link = encode_input_field_link(*links.choice_by_owner, document, "$/InputField/ChoiceByOwner");
     const bool list_choice_mode = explicit_bool(control.properties(), "ListChoiceMode", false);
     const bool reference_type = model::input_field_reference_type_compatible(*effective_type, input_extension);
+    const bool plain_reference = model::input_field_reference_type_compatible(*effective_type, std::nullopt, false);
     if ((input_extension && (list_choice_mode || !reference_type)) ||
         (!is_scalar_input_field_type_domain(*effective_type, true) &&
-        !((input_extension || list_choice_mode) && reference_type))) {
+        !((input_extension || list_choice_mode) ? reference_type : plain_reference))) {
         fail("OOF1122", attribute.has_value() ? "$/InputField/DataPath" : "$/InputField/ValueType",
             "supported scalar or concrete nominal reference TypeDomainPattern", {},
             "InputField type is outside the supported profile");
@@ -17755,7 +17756,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     } else if (track_bar_guid) {
                         child = decode_track_bar(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (choice_field_guid) {
-                        child = decode_choice_field(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                        child = decode_choice_field(record, record_path, context, warnings, reconstruction_complete);
                     } else if (radio_button_guid) {
                         child = decode_radio_button(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == input_descriptor.guid) {
