@@ -1833,7 +1833,7 @@ std::string_view picture_format_name(model::PictureFormat format) {
 }
 
 constexpr std::string_view picture_path_contract =
-    "CaptionPicture.<format> or Items/<ElementName>[/Buttons/<ItemName>]/Picture.<format> or "
+    "CaptionPicture.<format> or Items/<ElementName>[/Buttons/<ItemName>[/Occurrences/<Number>]]/Picture.<format> or "
     "Items/<ElementName>/CommandSources/<SourceId>/Buttons/<ItemName>/Picture.<format> or "
     "Items/<ElementName>/ChoiceButtonPicture.<format> or Items/<ElementName>/Document/<PictureName>/Picture.<format> or "
     "Items/<Table>/Columns/<Column>/<PictureProperty>.<format>";
@@ -1875,6 +1875,13 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
     if (!(parts.size() == 5 && parts[2] == "Document") && !column_picture)
         for (std::size_t index = first_menu; index + 1 < parts.size(); index += 2) {
             if (parts[index] != "Buttons") return false;
+            if (index + 2 < parts.size() - 1 && parts[index + 2] == "Occurrences") {
+                const auto number = parts[index + 3];
+                std::uint32_t occurrence = 0;
+                const auto parsed = std::from_chars(number.data(), number.data() + number.size(), occurrence);
+                if (parsed.ec != std::errc{} || occurrence < 2 || parsed.ptr != number.data() + number.size()) return false;
+                index += 2;
+            }
         }
     const auto file = parts.back();
     const auto dot = file.rfind('.');
@@ -4268,8 +4275,6 @@ private:
         }
         std::vector<model::CommandBarButton> result;
         std::set<std::string> names;
-        std::map<std::string, model::CommandBarButtonKind> first_named;
-        std::set<std::string> duplicate_names;
         bool has_automatic = false;
         for (xmlNodePtr child : element_children(node)) {
             if (node_name(child) == "AutomaticButtons") {
@@ -4289,9 +4294,12 @@ private:
                             fail("OOF2003", automatic_child, std::string(owner), name, "exactly one BeforeButton or AfterLastButton", "invalid choice", "Invalid AutomaticButtons Placement choice");
                         const auto choice = choices.front();
                         model::AutomaticButtonsPlacement placement;
-                        if (node_name(choice) == "BeforeButton") placement.before_button = required_attribute(choice, "name", owner);
+                        const bool before = node_name(choice) == "BeforeButton";
+                        if (before) placement.before_button = required_attribute(choice, "name", owner);
+                        else if (const auto count = optional_attribute(choice, "additionalButtons"))
+                            placement.additional_buttons = parse_integer<std::uint32_t>(*count, choice, "additionalButtons", owner);
                         for (xmlAttrPtr attr = choice->properties; attr != nullptr; attr = attr->next)
-                            if (node_name(choice) != "BeforeButton" || std::string_view(reinterpret_cast<const char*>(attr->name)) != "name")
+                            if (std::string_view(reinterpret_cast<const char*>(attr->name)) != (before ? "name" : "additionalButtons"))
                                 fail("OOF2003", choice, std::string(owner), "Placement", "declared placement attributes", "unknown attribute", "Unknown placement attribute");
                         if (!element_children(choice).empty() || !node_text(choice).empty())
                             fail("OOF2003", choice, std::string(owner), "Placement", "empty placement target", "content", "Placement target cannot contain content");
@@ -4310,11 +4318,6 @@ private:
             }
             auto item = parse_command_bar_button(child, owner);
             if (item.name.empty()) fail("OOF2003", child, std::string(owner), item.name, "non-empty item name", item.name, "Empty button menu item name");
-            const auto [first, inserted] = first_named.try_emplace(item.name, item.type);
-            if (!inserted && (first->second != model::CommandBarButtonKind::separator ||
-                item.type != model::CommandBarButtonKind::action || !duplicate_names.insert(item.name).second))
-                fail("OOF2003", child, std::string(owner), item.name, "unique name or Separator followed by one Action",
-                    item.name, "Unsupported duplicate button menu item name");
             names.insert(item.name);
             result.push_back(std::move(item));
         }
@@ -5820,6 +5823,8 @@ private:
             if (state.placement) {
                 writer_.open("Placement");
                 if (state.placement->before_button) writer_.empty("BeforeButton", {{"name", *state.placement->before_button}});
+                else if (state.placement->additional_buttons)
+                    writer_.empty("AfterLastButton", {{"additionalButtons", std::to_string(state.placement->additional_buttons)}});
                 else writer_.empty("AfterLastButton");
                 writer_.close("Placement");
             }

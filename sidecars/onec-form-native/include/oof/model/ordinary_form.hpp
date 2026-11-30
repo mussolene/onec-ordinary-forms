@@ -647,6 +647,7 @@ struct CommandBarAction {
 
 struct AutomaticButtonsPlacement {
     std::optional<std::string> before_button;
+    std::uint32_t additional_buttons = 0;
     friend bool operator==(const AutomaticButtonsPlacement&, const AutomaticButtonsPlacement&) = default;
 };
 

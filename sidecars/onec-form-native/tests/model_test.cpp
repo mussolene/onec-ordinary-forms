@@ -2372,8 +2372,8 @@ void test_context_menu_reference_model() {
         "ContextMenu must reject a non-submenu button");
     buttons.front().buttons.front().type = CommandBarButtonKind::submenu;
     buttons.push_back(buttons.front());
-    expect(document.validate().has(InvariantCode::dangling_reference),
-        "ambiguous context menu path must not resolve");
+    expect(document.validate().ok(),
+        "a repeated sibling name must resolve to the first submenu");
 }
 
 void test_command_bar_action_source_model() {

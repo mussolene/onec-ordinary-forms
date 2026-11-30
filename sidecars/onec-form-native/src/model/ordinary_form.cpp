@@ -636,13 +636,8 @@ bool submenu_reference_resolves(const OrdinaryFormDocument& document, const Comm
     }
     for (const auto& name : reference.path) {
         if (name.empty()) return false;
-        const CommandBarButton* match = nullptr;
-        for (const auto& item : *items) {
-            if (item.name != name) continue;
-            if (match != nullptr) return false;
-            match = &item;
-        }
-        if (match == nullptr || match->type != CommandBarButtonKind::submenu) return false;
+        const auto match = std::ranges::find(*items, name, &CommandBarButton::name);
+        if (match == items->end() || match->type != CommandBarButtonKind::submenu) return false;
         items = &match->buttons;
         if (match->command_source) {
             const auto source = std::ranges::find(bar->command_sources, *match->command_source, &CommandSource::id);
@@ -3904,7 +3899,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 } else if constexpr (std::is_same_v<Value, CommandBarButtonRef>) {
                     if (!submenu_reference_resolves(*this, typed_value)) {
                         add_violation(report, InvariantCode::dangling_reference, source,
-                            typed_value.owner.id(), "context menu button path does not resolve uniquely");
+                            typed_value.owner.id(), "context menu button path does not resolve");
                     }
                 } else if constexpr (std::is_same_v<Value, FormRef>) {
                     if (typed_value.id() != form_.id) {
@@ -4298,12 +4293,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (state.placement && state.placement->before_button &&
                     (state.placement->before_button->empty() || !names.contains(*state.placement->before_button)))
                     invalid_state("AutomaticButtons BeforeButton must name a sibling button");
+                if (state.placement && state.placement->additional_buttons != 0 &&
+                    (state.placement->before_button || items.size() + state.placement->additional_buttons >
+                        static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())))
+                    invalid_state("AutomaticButtons additionalButtons requires AfterLastButton and a valid placement");
                 std::set<std::string> included;
                 for (const auto& name : state.included_buttons)
                     if (name.empty() || !names.contains(name) || !included.insert(name).second)
                         invalid_state("AutomaticButtons ButtonRef names must be non-empty, unique sibling references");
-                std::map<std::string, CommandBarButtonKind> first_named;
-                std::set<std::string> duplicate_names;
                 for (const auto& item : items) {
                     const auto invalid = [&](std::string reason) {
                         add_violation(report, InvariantCode::invalid_property, control.id, {}, std::move(reason));
@@ -4332,12 +4329,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (item.command_control_kind != CommandControlKind::from_source &&
                         item.command_control_kind != CommandControlKind::button) invalid("unknown command control kind");
                     if (item.name.empty()) invalid("button menu item names must be non-empty");
-                    else {
-                        const auto [first, inserted] = first_named.try_emplace(item.name, item.type);
-                        if (!inserted && (first->second != CommandBarButtonKind::separator ||
-                            item.type != CommandBarButtonKind::action || !duplicate_names.insert(item.name).second))
-                            invalid("duplicate button menu name requires a Separator followed by one Action");
-                    }
                     if (item.action && item.standard_action) invalid("Action menu item cannot combine Action and StandardAction");
                     if (item.action && item.action->handler.empty()) invalid("Action menu item requires a handler");
                     if (item.type != CommandBarButtonKind::action && (item.action || item.standard_action)) invalid("only Action menu items may have an Action or StandardAction value");

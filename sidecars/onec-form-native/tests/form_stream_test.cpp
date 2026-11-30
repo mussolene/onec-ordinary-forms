@@ -6404,6 +6404,8 @@ void test_menu_collection_state_round_trip_and_invalid_membership() {
             if (index != 0 && index % 3 == 0) state->placement = model::AutomaticButtonsPlacement{"Second"};
             else if (index % 3 == 1) state->placement.emplace();
         } else state->placement.emplace();
+        if (index == 1 || index >= 10)
+            state->placement = model::AutomaticButtonsPlacement{std::nullopt, 2};
         document.add_control(std::move(control));
     }
     const auto encoded = form_stream::encode_document(document);
@@ -6416,6 +6418,8 @@ void test_menu_collection_state_round_trip_and_invalid_membership() {
         "all twelve root and nested menu states and suppression counts survive storage");
     expect(after_xml.value().find("<Picture/>") != std::string::npos,
         "explicit empty menu Picture must remain distinct from an inherited picture");
+    expect(after_xml.value().find("<AfterLastButton additionalButtons=\"2\"/>") != std::string::npos,
+        "automatic insertion must retain the number of additional manual buttons");
     const auto xml_only = source::parse_form_xml(after_xml.value());
     expect(xml_only.ok(), "automatic menu XML is standalone");
     const auto rebuilt = form_stream::encode_document(xml_only.value());
@@ -6471,19 +6475,40 @@ void test_menu_first_match_duplicate_names() {
     for (std::uint64_t index = 0; index < 12; ++index)
         form.children.emplace_back(model::ControlRef{model::ObjectId{index + 2}});
     model::OrdinaryFormDocument document(std::move(form));
+    constexpr std::array<std::string_view, 9> combinations{
+        "20", "22", "02", "222", "00", "10", "022", "12", "11",
+    };
     for (std::uint64_t index = 0; index < 12; ++index) {
         model::ControlNode control{model::ObjectId{index + 2}, "Menu" + std::to_string(index), model::CommandBarPayload{}};
         auto& payload = std::get<model::CommandBarPayload>(control.payload);
-        model::CommandBarButton separator;
-        separator.name = "Same";
-        separator.type = model::CommandBarButtonKind::separator;
-        model::CommandBarButton action;
-        action.name = "Same";
-        action.action = model::CommandBarAction{"ExecuteDuplicate", "", {}, {}, {}};
-        model::CommandBarButton middle;
-        middle.name = "Between";
-        middle.action = model::CommandBarAction{"ExecuteMiddle", "", {}, {}, {}};
-        payload.buttons = {separator, middle, action};
+        for (const char kind : combinations[index % combinations.size()]) {
+            model::CommandBarButton item;
+            item.name = "Same";
+            const auto ordinal = payload.buttons.size() + 1;
+            if (kind == '0')
+                item.action = model::CommandBarAction{"Execute" + std::to_string(ordinal), "", {}, {}, {}};
+            else if (kind == '2')
+                item.type = model::CommandBarButtonKind::separator;
+            else {
+                item.type = model::CommandBarButtonKind::submenu;
+                model::CommandBarButton child;
+                child.name = "Child" + std::to_string(ordinal);
+                item.buttons.push_back(std::move(child));
+            }
+            if (index == 4) {
+                const model::ObjectId id{100 + ordinal};
+                const auto directory = ordinal == 1 ? "Same" : "Same/Occurrences/2";
+                document.add_asset({id, "Items/Menu4/Buttons/" + std::string(directory) + "/Picture.gif",
+                    model::PictureFormat::gif, {'G', 'I', 'F', '8', '9', 'a', static_cast<std::uint8_t>(ordinal)}});
+                item.picture = model::PictureRef{model::PictureAssetRef{id}};
+            }
+            payload.buttons.push_back(std::move(item));
+        }
+        if (index == 0) {
+            model::CommandBarButton middle;
+            middle.name = "Between";
+            payload.buttons.insert(payload.buttons.begin() + 1, std::move(middle));
+        }
         payload.buttons_state.placement = model::AutomaticButtonsPlacement{"Same"};
         document.add_control(std::move(control));
     }
@@ -6491,13 +6516,25 @@ void test_menu_first_match_duplicate_names() {
     expect(encoded.ok(), encoded ? "twelve duplicate-name menus encode" : encoded.diagnostics().front().message);
     const auto decoded = form_stream::decode_document(encoded.value(), "DuplicateMenus");
     expect(decoded.ok() && decoded.value().reconstruction_complete(),
-        "twelve non-adjacent Separator and Action pairs decode as a complete named model");
+        "all combinations of same-name siblings decode as complete named objects");
+    const auto& twin_actions = std::get<model::CommandBarPayload>(
+        decoded.value().find_control(model::ObjectId{6})->payload).buttons;
+    expect(twin_actions[0].action->handler == "Execute1" && twin_actions[1].action->handler == "Execute2",
+        "same-name actions must keep their own handlers");
+    const auto* first_picture = decoded.value().find_asset(twin_actions[0].picture->asset.id());
+    const auto* second_picture = decoded.value().find_asset(twin_actions[1].picture->asset.id());
+    expect(first_picture && second_picture && first_picture->relative_path != second_picture->relative_path &&
+        first_picture->bytes.back() == 1 && second_picture->bytes.back() == 2,
+        "same-name actions must export both embedded pictures without sharing a file");
     const auto xml = source::serialize_form_xml(decoded.value());
     expect(xml.ok(), "duplicate-name menus serialize to named XML");
-    const auto parsed = source::parse_form_xml(xml.value());
+    auto parsed = source::parse_form_xml(xml.value());
     expect(parsed.ok(), "duplicate-name menus parse from standalone XML");
+    for (const auto& asset : decoded.value().assets())
+        parsed.value().set_asset_bytes(asset.id, asset.bytes);
     const auto rebuilt = form_stream::encode_document(parsed.value());
-    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+    expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
+    expect(list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "twelve first-match menus rebuild exactly without a baseline");
 
     const auto menu_at = [](auto& root) -> auto& {
@@ -7142,14 +7179,21 @@ void test_command_bar_owner_pair_and_strict_profile() {
     const auto nonempty_rebuilt = form_stream::encode_document(nonempty_decoded.value());
     expect(nonempty_rebuilt.ok() && list_stream::dump_compact(nonempty_rebuilt.value()) ==
         list_stream::dump_compact(nonempty_zero_footer), "named placement before the first button must rebuild exactly");
-    auto invalid_footer = nonempty_zero_footer;
-    invalid_footer.items[1].items[2].items[2].items[1].items[2].items[1].items[7].items.back().items.back().items[0] =
-        list_stream::ListValue::raw_atom("7");
-    const auto incomplete = form_stream::decode_document(invalid_footer, "InvalidCommandBarFooter");
+    auto reserved_footer = nonempty_zero_footer;
+    auto& placement = reserved_footer.items[1].items[2].items[2].items[1].items[2].items[1].items[7].items.back().items.back().items[0];
+    placement = list_stream::ListValue::raw_atom("7");
+    const auto reserved = form_stream::decode_document(reserved_footer, "ReservedCommandBarPlacement");
+    expect(reserved.ok() && reserved.value().reconstruction_complete(),
+        "a position after the current buttons must preserve its reserved manual additions");
+    const auto reserved_xml = source::serialize_form_xml(reserved.value());
+    expect(reserved_xml && reserved_xml.value().find("<AfterLastButton additionalButtons=\"6\"/>") != std::string::npos,
+        "one saved button and six additional buttons must reconstruct the planned insertion point");
+    placement = list_stream::ListValue::raw_atom("-2");
+    const auto incomplete = form_stream::decode_document(reserved_footer, "InvalidCommandBarFooter");
     expect(incomplete.ok() && !incomplete.value().reconstruction_complete() &&
         std::ranges::any_of(incomplete.diagnostics(), [](const auto& item) {
             return item.property == "AutomaticButtonsPlacement" && item.severity == oof::DiagnosticSeverity::warning;
-        }), "an out-of-range placement must warn without discarding its command bar");
+        }), "an unsupported negative placement must warn without discarding its command bar");
 }
 
 void test_command_bar_five_named_properties_and_invalid_variants() {
@@ -25508,9 +25552,19 @@ void test_context_menu_named_reference_roundtrip() {
         target->extension_properties.set_explicit(context_id, invalid);
         expect(!form_stream::encode_document(document.value()), "invalid context menu reference must be rejected");
     }
-    target->extension_properties.set_explicit(context_id, nested_ref);
     menu.push_back(menu.front());
-    expect(!form_stream::encode_document(document.value()), "duplicate button names must be rejected");
+    auto later_only = inner;
+    later_only.name = "LaterOnly";
+    menu.back().buttons.push_back(std::move(later_only));
+    target->extension_properties.set_explicit(context_id, model::CommandBarButtonRef{bar_ref, {"Parent", "LaterOnly"}});
+    expect(!form_stream::encode_document(document.value()),
+        "a child of a later same-name submenu must not be found through the first sibling");
+    target->extension_properties.set_explicit(context_id, nested_ref);
+    const auto repeated_name = form_stream::encode_document(document.value());
+    expect(repeated_name.ok(), repeated_name ? "" : repeated_name.diagnostics().front().message);
+    const auto repeated_readback = form_stream::decode_document(repeated_name.value());
+    expect(repeated_readback.ok() && repeated_readback.value().reconstruction_complete(),
+        "the first-match ContextMenu must survive with a repeated sibling name");
 
     auto bad = encoded.value();
     auto& rows = bad.items[11];

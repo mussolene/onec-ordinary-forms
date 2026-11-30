@@ -4144,7 +4144,7 @@ void test_button_menu_model_roundtrip_and_rejections() {
     expect(!source::parse_form_xml(R"XML(<Form id="1" name="Menu" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Buttons><CommandBarButton name="x" type="Action"><Action>RunHandler</Action></CommandBarButton></Buttons></Button></ChildItems></Form>)XML").ok(), "legacy text-only Action must be rejected");
     expect(!source::parse_form_xml(R"XML(<Form id="1" name="Menu" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Buttons><CommandBarButton name="x" type="Action"><Action handler="RunHandler" name=""><Text/><ToolTip/></Action></CommandBarButton></Buttons></Button></ChildItems></Form>)XML").ok(), "Action requires all localized metadata fields");
     expect(!source::parse_form_xml(R"XML(<Form id="1" name="Menu" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Buttons><CommandBarButton name="x" type="Action"><Action handler="RunHandler" name="">unexpected<Text/><ToolTip/><Description/></Action></CommandBarButton></Buttons></Button></ChildItems></Form>)XML").ok(), "Action mixed text content must be rejected by schema validation");
-    expect(!source::parse_form_xml(R"XML(<Form id="1" name="Menu" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Buttons><CommandBarButton name="x" type="Action"><Action handler="One" name=""><Text/><ToolTip/><Description/></Action></CommandBarButton><CommandBarButton name="x" type="Action"><Action handler="Two" name=""><Text/><ToolTip/><Description/></Action></CommandBarButton></Buttons></Button></ChildItems></Form>)XML").ok(), "duplicate names in a collection must be rejected");
+    expect(source::parse_form_xml(R"XML(<Form id="1" name="Menu" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Buttons><CommandBarButton name="x" type="Action"><Action handler="One" name=""><Text/><ToolTip/><Description/></Action></CommandBarButton><CommandBarButton name="x" type="Action"><Action handler="Two" name=""><Text/><ToolTip/><Description/></Action></CommandBarButton></Buttons></Button></ChildItems></Form>)XML").ok(), "same-name actions must parse as separate button objects");
     expect(!source::parse_form_xml(R"XML(<Form id="1" name="Menu" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Buttons><CommandBarButton name="x" type="Submenu"><Action handler="Bad" name=""><Text/><ToolTip/><Description/></Action></CommandBarButton></Buttons></Button></ChildItems></Form>)XML").ok(), "non-Action handler must be rejected");
     expect(!source::parse_form_xml(R"XML(<Form id="1" name="Menu" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Buttons><CommandBarButton name="x" type="Action"><Action handler="Run" name=""><Text/><ToolTip/><Description/></Action><Order>DontOrder</Order></CommandBarButton></Buttons></Button></ChildItems></Form>)XML").ok(), "Order must be rejected on Action even when it is the default");
     expect(!source::parse_form_xml(R"XML(<Form id="1" name="Menu" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Buttons><CommandBarButton name="x" type="Separator"><Order>Ascending</Order></CommandBarButton></Buttons></Button></ChildItems></Form>)XML").ok(), "Order must be rejected on Separator");
@@ -4818,6 +4818,7 @@ void test_automatic_buttons_xml_contract() {
     const std::vector<std::string> variants{
         "<Buttons autoFill=\"true\"/>",
         "<Buttons><AutomaticButtons><Placement><AfterLastButton/></Placement></AutomaticButtons></Buttons>",
+        "<Buttons><AutomaticButtons><Placement><AfterLastButton additionalButtons=\"2\"/></Placement></AutomaticButtons></Buttons>",
         "<Buttons autoFill=\"true\"><AutomaticButtons><Placement><AfterLastButton/></Placement></AutomaticButtons></Buttons>",
         "<Buttons>" + items + "</Buttons>",
         "<Buttons><AutomaticButtons><ButtonRef name=\"Manual\"/></AutomaticButtons>" + items + "</Buttons>",
@@ -4869,6 +4870,8 @@ void test_automatic_buttons_xml_contract() {
         "<Buttons><AutomaticButtons><ButtonRef name=\"Manual\"/><ButtonRef name=\"Manual\"/></AutomaticButtons>" + items + "</Buttons>",
         "<Buttons><AutomaticButtons><ButtonRef name=\"\"/></AutomaticButtons>" + items + "</Buttons>",
         "<Buttons><AutomaticButtons><Placement><BeforeButton name=\"Missing\"/></Placement></AutomaticButtons>" + items + "</Buttons>",
+        "<Buttons><AutomaticButtons><Placement><AfterLastButton additionalButtons=\"2147483648\"/></Placement></AutomaticButtons></Buttons>",
+        "<Buttons><AutomaticButtons><Placement><BeforeButton name=\"Manual\" additionalButtons=\"1\"/></Placement></AutomaticButtons>" + items + "</Buttons>",
         "<Buttons><AutomaticButtons><Placement><AfterLastButton/><AfterLastButton/></Placement></AutomaticButtons></Buttons>",
         "<Buttons><AutomaticButtons><ButtonRef name=\"Manual\"/><Placement><AfterLastButton/></Placement></AutomaticButtons>" + items + "</Buttons>",
         "<Buttons>" + items + "<AutomaticButtons/></Buttons>",
