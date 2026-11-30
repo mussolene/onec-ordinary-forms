@@ -1354,7 +1354,7 @@ bool ValidationReport::has(InvariantCode code) const noexcept {
 
 bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
-    std::optional<InputFieldExtensionKind> extension,
+    const InputFieldExtensions& extensions,
     bool allow_string_context
 ) noexcept {
     const auto is_nominal = [](const TypeDomainEntry& entry) {
@@ -1362,39 +1362,75 @@ bool input_field_reference_type_compatible(
             canonical_nonzero_uuid(entry.type_uuid->canonical);
     };
     if (type.entries.empty()) return false;
-    if (extension == InputFieldExtensionKind::type_description ||
-        extension == InputFieldExtensionKind::data_composition_appearance_fields) {
-        const auto& entry = type.entries.front();
-        const auto guid = extension == InputFieldExtensionKind::type_description ? metamodel::type_description_value_guid :
-            metamodel::data_composition_appearance_fields_value_guid;
-        return type.entries.size() == 1 && entry.term == TypeDomainTerm::object && entry.type_uuid &&
-            entry.type_uuid->canonical == guid;
-    }
-    if (extension == InputFieldExtensionKind::data_composition_field) {
-        const auto is_field = [](const TypeDomainEntry& entry) {
-            return entry.term == TypeDomainTerm::object && entry.type_uuid &&
-                entry.type_uuid->canonical == metamodel::data_composition_field_value_guid;
-        };
-        return std::ranges::count_if(type.entries, is_field) == 1 &&
-            std::ranges::all_of(type.entries, [&](const TypeDomainEntry& entry) {
-                return is_field(entry) || entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||
-                    entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
-            });
+    if (extensions.size() == 1) {
+        const auto extension = extensions.front();
+        if (extension == InputFieldExtensionKind::type_description ||
+            extension == InputFieldExtensionKind::data_composition_appearance_fields) {
+            const auto guid = extension == InputFieldExtensionKind::type_description
+                ? metamodel::type_description_value_guid : metamodel::data_composition_appearance_fields_value_guid;
+            return type.entries.size() == 1 && is_nominal(type.entries.front()) &&
+                type.entries.front().type_uuid->canonical == guid;
+        }
+        if (extension == InputFieldExtensionKind::data_composition_field) {
+            const auto is_field = [&](const TypeDomainEntry& entry) {
+                return is_nominal(entry) && entry.type_uuid->canonical == metamodel::data_composition_field_value_guid;
+            };
+            return std::ranges::count_if(type.entries, is_field) == 1 &&
+                std::ranges::all_of(type.entries, [&](const TypeDomainEntry& entry) {
+                    return is_field(entry) || entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||
+                        entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
+                });
+        }
     }
     auto editor_entries = type.entries | std::views::filter([allow_string_context](const auto& entry) {
         return !allow_string_context || entry.term != TypeDomainTerm::value_list;
     });
-    if (editor_entries.empty()) return false;
-    if (extension == InputFieldExtensionKind::document) {
-        return std::ranges::all_of(editor_entries, [&](const auto& entry) {
-            return is_nominal(entry) && (!entry.type_name || entry.type_name->value.starts_with("DocumentRef."));
+    if (extensions.empty()) {
+        if (std::ranges::distance(editor_entries) > (allow_string_context ? 2 : 1)) return false;
+        const auto object = std::ranges::find_if(editor_entries, is_nominal);
+        return object != editor_entries.end() && std::ranges::all_of(editor_entries, [&](const auto& entry) {
+            return &entry == &*object || entry.term == TypeDomainTerm::string;
         });
     }
-    if (std::ranges::distance(editor_entries) > (allow_string_context ? 2 : 1)) return false;
-    const auto object = std::ranges::find_if(editor_entries, is_nominal);
-    return object != editor_entries.end() && std::ranges::all_of(editor_entries, [&](const auto& entry) {
-        return &entry == &*object || entry.term == TypeDomainTerm::string;
-    });
+
+    // FldEdit creates one reference controller per family of types, even when the
+    // type description contains several references to that family.
+    constexpr std::array families{
+        std::pair{InputFieldExtensionKind::catalog, std::string_view{"CatalogRef."}},
+        std::pair{InputFieldExtensionKind::chart_of_accounts, std::string_view{"ChartOfAccountsRef."}},
+        std::pair{InputFieldExtensionKind::chart_of_characteristic_types, std::string_view{"ChartOfCharacteristicTypesRef."}},
+        std::pair{InputFieldExtensionKind::enumeration, std::string_view{"EnumRef."}},
+        std::pair{InputFieldExtensionKind::document, std::string_view{"DocumentRef."}},
+    };
+    std::array<bool, families.size()> declared{};
+    for (const auto kind : extensions) {
+        const auto family = std::ranges::find(families, kind, &decltype(families)::value_type::first);
+        if (family == families.end() || declared[family - families.begin()]) return false;
+        declared[family - families.begin()] = true;
+    }
+    std::array<bool, families.size()> matched{};
+    std::size_t unnamed_references = 0;
+    for (const auto& entry : editor_entries) {
+        if (is_nominal(entry)) {
+            if (!entry.type_name) {
+                ++unnamed_references;
+                continue;
+            }
+            const auto family = std::ranges::find_if(families, [&](const auto& value) {
+                return entry.type_name->value.starts_with(value.second);
+            });
+            if (family == families.end() || !declared[family - families.begin()]) return false;
+            matched[family - families.begin()] = true;
+        } else if ((extensions.size() == 1 && extensions.front() == InputFieldExtensionKind::document) ||
+            (entry.term != TypeDomainTerm::string && entry.term != TypeDomainTerm::boolean &&
+             entry.term != TypeDomainTerm::numeric && entry.term != TypeDomainTerm::date)) {
+            return false;
+        }
+    }
+    std::size_t unmatched_families = 0;
+    for (std::size_t index = 0; index < families.size(); ++index)
+        if (declared[index] && !matched[index]) ++unmatched_families;
+    return unnamed_references >= unmatched_families;
 }
 
 bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept {
@@ -1414,8 +1450,8 @@ bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noe
 }
 
 bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,
-    std::optional<InputFieldExtensionKind> extension) noexcept {
-    return type.entries.empty() || ((extension == InputFieldExtensionKind::data_composition_field ||
+    const InputFieldExtensions& extensions) noexcept {
+    return type.entries.empty() || ((has_input_field_extension(extensions, InputFieldExtensionKind::data_composition_field) ||
         input_field_has_default_system_enum(type)) &&
         std::ranges::any_of(type.entries, [](const TypeDomainEntry& entry) {
             return entry.term == TypeDomainTerm::string && entry.string.length == 0;
@@ -4443,10 +4479,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
         const auto& descriptor = metamodel::descriptor_for(control.kind());
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
-            if (input->extension) {
-                const auto extension = std::ranges::find(metamodel::input_field_extensions, *input->extension,
-                    &metamodel::InputFieldExtensionDescriptor::kind);
-                if (extension == std::end(metamodel::input_field_extensions) || extension->column_only)
+            if (!input->extensions.empty()) {
+                if (std::ranges::any_of(input->extensions, [](const auto kind) {
+                        const auto extension = std::ranges::find(metamodel::input_field_extensions, kind,
+                            &metamodel::InputFieldExtensionDescriptor::kind);
+                        return extension == std::end(metamodel::input_field_extensions) || extension->column_only;
+                    }))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField extension is unavailable outside a Table column");
                 const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
@@ -4454,7 +4492,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField reference extension is inapplicable in active list-choice mode");
                 const auto type = effective_input_type(*this, control);
-                if (!type || !input_field_reference_type_compatible(*type, input->extension))
+                if (!type || !input_field_reference_type_compatible(*type, input->extensions))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField ValueType must be compatible with its reference extension");
             }
@@ -4468,7 +4506,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     "InputField TypeLinkItem requires a named TypeLink source");
             }
             if (input->links.choice_by_owner) {
-                if (input->extension != InputFieldExtensionKind::catalog)
+                if (!has_input_field_extension(input->extensions, InputFieldExtensionKind::catalog))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "ChoiceByOwner requires a CatalogInputFieldExtension");
                 validate_input_field_link(control.id, *input->links.choice_by_owner, false);
@@ -5103,20 +5141,17 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 const auto& links = column.control->links;
                 if (links.type_link || links.choice_by_owner) {
                     if (column.control->kind != ControlKind::input_field ||
-                        (links.choice_by_owner && column.control->extension != InputFieldExtensionKind::catalog))
+                        (links.choice_by_owner && !has_input_field_extension(column.control->extensions, InputFieldExtensionKind::catalog)))
                         invalid_table("Table Column link is incompatible with its editor");
                     if (links.type_link && links.choice_by_owner)
                         invalid_table("Table Column cannot store both TypeLink and ChoiceByOwner");
                     if (links.type_link) validate_input_field_link(control.id, *links.type_link, true);
                     if (links.choice_by_owner) validate_input_field_link(control.id, *links.choice_by_owner, false);
                 }
-                if (column.control->extension) {
-                    const auto extension = std::ranges::find(metamodel::input_field_extensions,
-                        *column.control->extension, &metamodel::InputFieldExtensionDescriptor::kind);
+                if (!column.control->extensions.empty()) {
                     const auto& type = column.control->value_type;
                     if (column.control->kind != ControlKind::input_field ||
-                        extension == std::end(metamodel::input_field_extensions) || !type ||
-                        !input_field_reference_type_compatible(*type, column.control->extension, false))
+                        !type || !input_field_reference_type_compatible(*type, column.control->extensions, false))
                         invalid_table("Table Column reference extension requires a compatible nominal ValueType");
                 }
                 if (column.control->kind != ControlKind::input_field && !column.control->events.empty())
@@ -5143,13 +5178,13 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     const auto* mode = column.control->properties.find(PropertyId::from_name("ListChoiceMode"));
                     if (column.control->kind != ControlKind::input_field ||
                         (column.control->value_type && !input_field_default_string_length_applies(
-                            *column.control->value_type, column.control->extension)) ||
+                            *column.control->value_type, column.control->extensions)) ||
                         (mode && mode->value == PropertyValue{true}) || *column.control->default_string_length == 0U)
                         invalid_table("DefaultStringLength requires a compatible text editor and a positive length");
                 }
                 column.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
                     if (column.control->kind == ControlKind::input_field &&
-                        column.control->extension == InputFieldExtensionKind::catalog) {
+                        has_input_field_extension(column.control->extensions, InputFieldExtensionKind::catalog)) {
                         const auto catalog_properties = metamodel::catalog_input_field_property_descriptors();
                         const auto catalog_property = std::ranges::find(catalog_properties, entry.id,
                             &metamodel::PropertyDescriptor::id);

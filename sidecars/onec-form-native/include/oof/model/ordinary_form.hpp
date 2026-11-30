@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <compare>
 #include <cstddef>
@@ -1186,17 +1187,22 @@ enum class InputFieldExtensionKind : std::uint8_t {
     data_composition_field,
     data_composition_appearance_fields,
 };
+using InputFieldExtensions = std::vector<InputFieldExtensionKind>;
+[[nodiscard]] inline bool has_input_field_extension(
+    const InputFieldExtensions& extensions, InputFieldExtensionKind kind) noexcept {
+    return std::ranges::find(extensions, kind) != extensions.end();
+}
 [[nodiscard]] bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
-    std::optional<InputFieldExtensionKind> extension = std::nullopt,
+    const InputFieldExtensions& extensions = {},
     bool allow_string_context = true
 ) noexcept;
 [[nodiscard]] bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] bool input_field_default_string_length_applies(const TypeDomainPatternValue& type,
-    std::optional<InputFieldExtensionKind> extension) noexcept;
+    const InputFieldExtensions& extensions) noexcept;
 
 struct InputFieldPayload final : TypedControlPayload<ControlKind::input_field> {
-    std::optional<InputFieldExtensionKind> extension;
+    InputFieldExtensions extensions;
     InputFieldLinks links{};
 };
 struct UsualGroupPayload final : TypedControlPayload<ControlKind::usual_group> {};
@@ -1546,7 +1552,7 @@ struct TableColumnControl {
     std::optional<TypeDomainPatternValue> value_type;
     PropertySet properties;
     std::vector<EventRef> events;
-    std::optional<InputFieldExtensionKind> extension;
+    InputFieldExtensions extensions;
     InputFieldLinks links{};
     std::optional<std::uint32_t> default_string_length;
 };

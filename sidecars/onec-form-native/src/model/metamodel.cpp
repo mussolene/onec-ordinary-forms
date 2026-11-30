@@ -3872,7 +3872,7 @@ std::span<const EventDescriptor> table_source_event_descriptors(TableSourceExten
 
 const PropertyDescriptor* find_property(const ControlNode& control, std::string_view name) noexcept {
     if (const auto* input = std::get_if<InputFieldPayload>(&control.payload);
-        input && input->extension == InputFieldExtensionKind::catalog) {
+        input && has_input_field_extension(input->extensions, InputFieldExtensionKind::catalog)) {
         const auto descriptors = catalog_input_field_property_descriptors();
         const auto found = std::ranges::find(descriptors, name, &PropertyDescriptor::api_name);
         if (found != descriptors.end()) return &*found;
@@ -3889,7 +3889,7 @@ const PropertyDescriptor* find_property(const ControlNode& control, std::string_
 
 const PropertyDescriptor* find_property(const ControlNode& control, PropertyId id) noexcept {
     if (const auto* input = std::get_if<InputFieldPayload>(&control.payload);
-        input && input->extension == InputFieldExtensionKind::catalog) {
+        input && has_input_field_extension(input->extensions, InputFieldExtensionKind::catalog)) {
         const auto descriptors = catalog_input_field_property_descriptors();
         const auto found = std::ranges::find(descriptors, id, &PropertyDescriptor::id);
         if (found != descriptors.end()) return &*found;

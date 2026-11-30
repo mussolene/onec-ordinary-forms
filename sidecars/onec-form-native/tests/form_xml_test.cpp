@@ -4492,7 +4492,7 @@ void test_input_field_reference_extension_xml_contract() {
             continue;
         }
         const auto parsed = source::parse_form_xml(begin + "<" + std::string(extension.xml_name) + "/>" + end);
-        expect(parsed.ok() && std::get<model::InputFieldPayload>(parsed.value().find_control(model::ObjectId{2})->payload).extension == extension.kind,
+        expect(parsed.ok() && std::get<model::InputFieldPayload>(parsed.value().find_control(model::ObjectId{2})->payload).extensions == model::InputFieldExtensions{extension.kind},
             "Each reference InputField family must have a named model identity");
     }
     const auto configured = source::parse_form_xml(begin +

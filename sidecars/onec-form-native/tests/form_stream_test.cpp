@@ -2096,7 +2096,7 @@ void test_table_input_field_value_type_round_trip() {
     const std::array terms{model::TypeDomainTerm::string, model::TypeDomainTerm::numeric,
         model::TypeDomainTerm::date, model::TypeDomainTerm::boolean, model::TypeDomainTerm::value_list};
     std::array<model::TypeDomainPatternValue, 15> expected_types;
-    std::array<std::optional<model::InputFieldExtensionKind>, 15> expected_extensions;
+    std::array<model::InputFieldExtensions, 15> expected_extensions;
     model::FontValue editor_font;
     editor_font.kind = model::FontKind::absolute;
     editor_font.face_name = "Arial";
@@ -2136,11 +2136,11 @@ void test_table_input_field_value_type_round_trip() {
         if (index >= 10 && index <= 12) {
             constexpr std::array extensions{model::InputFieldExtensionKind::catalog,
                 model::InputFieldExtensionKind::chart_of_accounts, model::InputFieldExtensionKind::chart_of_characteristic_types};
-            column.control->extension = extensions[index - 10];
+            column.control->extensions = {extensions[index - 10]};
         }
 
         expected_types[index] = *column.control->value_type;
-        expected_extensions[index] = column.control->extension;
+        expected_extensions[index] = column.control->extensions;
         std::size_t property_index = 0;
         for (const auto name : model::metamodel::table_column_input_boolean_properties) {
             const auto* descriptor = model::metamodel::find_property(model::ControlKind::input_field, name);
@@ -2172,7 +2172,7 @@ void test_table_input_field_value_type_round_trip() {
     auto wrong_extension = parsed.value();
     auto& wrong_extension_columns = std::get<model::TablePayload>(const_cast<model::ControlNode*>(
         wrong_extension.find_control(model::ObjectId{3}))->payload).columns;
-    wrong_extension_columns[0].control->extension = model::InputFieldExtensionKind::catalog;
+    wrong_extension_columns[0].control->extensions = {model::InputFieldExtensionKind::catalog};
     expect(!wrong_extension.validate().ok(), "a reference editor extension must reject a scalar type");
     auto encoded = form_stream::encode_document(parsed.value());
     expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().path + ": " +
@@ -2193,7 +2193,7 @@ void test_table_input_field_value_type_round_trip() {
         constexpr std::array modes{"Directly", "Enter", "EnterOnInput", "Auto"};
         expect(decoded_columns[index].edit_mode == model::EnumerationValue{"ColumnEditMode", modes[index % modes.size()]},
             "four edit modes must independently survive in fifteen named columns");
-        expect(decoded_columns[index].control->extension == expected_extensions[index],
+        expect(decoded_columns[index].control->extensions == expected_extensions[index],
             "all three existing reference extensions must survive column XML and stream serialization");
         const auto& editor_events = decoded_columns[index].control->events;
         const auto* editor_event = editor_events.size() == 1 ? decoded.value().find_event(editor_events.front().id()) : nullptr;
@@ -28887,8 +28887,8 @@ void test_input_field_reference_extensions_round_trip_and_guards() {
             expect(decoded.ok() && decoded.value().reconstruction_complete(),
                 decoded ? "Reference extension must decode completely" : decoded.diagnostics().front().message);
             const auto* field = decoded.value().find_control(model::ObjectId{2});
-            expect(field && std::get<model::InputFieldPayload>(field->payload).extension ==
-                (variant == 3 ? std::optional<model::InputFieldExtensionKind>{} : std::optional{extension.kind}),
+            expect(field && std::get<model::InputFieldPayload>(field->payload).extensions ==
+                (variant == 3 ? model::InputFieldExtensions{} : model::InputFieldExtensions{extension.kind}),
                 "Decoded InputField must expose only its active reference family or generic list choice");
             const auto named = source::serialize_form_xml(decoded.value());
             expect(named.ok() && (named.value().find(extension.xml_name) != std::string::npos) == (variant != 3) &&
@@ -29068,6 +29068,55 @@ void test_catalog_input_field_named_settings_batch() {
         "Nested Catalog InputField context state must remain rejected");
 }
 
+void test_shared_input_field_reference_controllers_round_trip() {
+    constexpr std::string_view source_xml = R"XML(
+<Form id="1" name="CompositeEditors" ordinaryFormVersion="2.1">
+  <Attributes>
+    <Attribute id="3" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute>
+  </Attributes>
+  <ChildItems>
+    <InputField id="2" name="Editor">
+      <ChartOfAccountsInputFieldExtension/>
+      <CatalogInputFieldExtension><QuickChoice>true</QuickChoice></CatalogInputFieldExtension>
+      <ValueType>
+        <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+        <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+        <Entry term="boolean"/>
+      </ValueType>
+      <Position/>
+    </InputField>
+    <Table id="4" name="Grid">
+      <DataPath attributeId="3"/><Position/>
+      <Columns>
+        <Column name="Editor"><DataPath>Editor</DataPath>
+          <Header><Item language="en">Editor</Item></Header>
+          <Control type="InputField">
+            <ValueType>
+              <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+              <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+              <Entry term="boolean"/>
+            </ValueType>
+            <ChartOfAccountsInputFieldExtension/>
+            <CatalogInputFieldExtension><QuickChoice>true</QuickChoice></CatalogInputFieldExtension>
+          </Control>
+        </Column>
+      </Columns>
+    </Table>
+  </ChildItems>
+</Form>)XML";
+    const auto authored = source::parse_form_xml(source_xml);
+    expect(authored.ok(), "both InputField owners must parse multiple named reference controllers");
+    const auto bin = oof::save_form_bin(authored.value());
+    expect(bin.ok(), bin ? "both InputField owners build a form" : bin.diagnostics().front().message);
+    const auto decoded = oof::load_form_bin(bin.value(), "CompositeEditors");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(),
+        "both InputField owners must restore the full controller collection from storage");
+    const auto before = source::serialize_form_xml(authored.value());
+    const auto after = source::serialize_form_xml(decoded.value());
+    expect(before.ok() && after.ok() && before.value() == after.value(),
+        "controller ordering, shared scalar type, and catalog settings must survive autonomous reconstruction");
+}
+
 void test_input_field_composite_reference_domains_round_trip_and_guards() {
     constexpr std::array string_entries{
         R"XML(<Entry term="string"/>)XML", R"XML(<Entry term="string" length="25"/>)XML",
@@ -29161,7 +29210,7 @@ void test_input_field_composite_reference_domains_round_trip_and_guards() {
                     list_info.items[3].items[0] = list_stream::ListValue::raw_atom("3");
                     const auto list_decoded = form_stream::decode_document(runtime_list, "Composite");
                     expect(list_decoded.ok() && list_decoded.value().reconstruction_complete() &&
-                        !std::get<model::InputFieldPayload>(list_decoded.value().find_control(model::ObjectId{2})->payload).extension,
+                        std::get<model::InputFieldPayload>(list_decoded.value().find_control(model::ObjectId{2})->payload).extensions.empty(),
                         "Exact default scalar, reference and list contexts must map to the active generic list-choice model");
                     const auto list_encoded = form_stream::encode_document(list_decoded.value());
                     expect(list_encoded.ok() && list_stream::dump_compact(list_encoded.value().items[1].items[2].items[2].items[1].items[2].items[3]) ==
@@ -30549,6 +30598,7 @@ int main() {
         test_input_field_reference_extensions_round_trip_and_guards();
         test_catalog_input_field_named_settings_batch();
         test_document_input_context_for_fields_and_columns();
+        test_shared_input_field_reference_controllers_round_trip();
         test_input_field_composite_reference_domains_round_trip_and_guards();
         test_input_field_value_list_contexts();
         test_embedded_chart_dynamic_back_color();

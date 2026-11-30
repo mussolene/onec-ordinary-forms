@@ -1700,7 +1700,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      <xs:element name=\"DefaultStringLength\" type=\"xs:unsignedInt\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         ;
-    output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"1\">\n";
+    output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">\n";
     for (const auto& extension : model::metamodel::input_field_extensions) {
         if (extension.kind == model::InputFieldExtensionKind::catalog)
             output += "        <xs:element name=\"" + std::string(extension.xml_name) +
@@ -1858,7 +1858,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         if (control.kind == model::ControlKind::input_field)
             output += "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         if (control.kind == model::ControlKind::input_field) {
-            output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"1\">\n";
+            output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">\n";
             for (const auto& extension : model::metamodel::input_field_extensions) {
                 if (extension.column_only) continue;
                 output += "        <xs:element";

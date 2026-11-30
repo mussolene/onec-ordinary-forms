@@ -842,10 +842,10 @@ void test_document_package_types(
     const auto input_choices = direct_children(sequence_for_type(schema, "InputFieldType"), "choice");
     const auto standalone_count = std::ranges::count_if(oof::model::metamodel::input_field_extensions,
         [](const auto& extension) { return !extension.column_only; });
-    expect(input_choices.size() == 1 &&
+    expect(input_choices.size() == 1 && attribute(input_choices[0], "maxOccurs") == "unbounded" &&
                direct_children(input_choices[0], "element").size() ==
                    static_cast<std::size_t>(standalone_count),
-        "standalone InputField must expose its registered mutually exclusive extensions");
+        "standalone InputField must expose its registered reference controller collection");
     const auto catalog_input_properties = direct_children(
         sequence_for_type(schema, "CatalogInputFieldExtensionType"), "element");
     expect(catalog_input_properties.size() == 3,
@@ -1315,7 +1315,8 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         expect_element_shape(elements[index], expected[index].first, expected[index].second, "0", "1");
     }
     const auto extension_choices = direct_children(direct_child(type, "sequence"), "choice");
-    expect(extension_choices.size() == 1, "column editor must have one optional extension choice");
+    expect(extension_choices.size() == 1 && attribute(extension_choices.front(), "maxOccurs") == "unbounded",
+        "column editor must expose its reference controller collection");
     const auto extensions = direct_children(extension_choices.front(), "element");
     expect(extensions.size() == std::size(oof::model::metamodel::input_field_extensions),
         "column editor extension schema must reuse the shared descriptor registry");
