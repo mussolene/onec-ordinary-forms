@@ -1208,7 +1208,8 @@ using InputFieldExtensions = std::vector<InputFieldExtension>;
 [[nodiscard]] bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
     const InputFieldExtensions& extensions = {},
-    bool allow_string_context = true
+    bool allow_string_context = true,
+    const ::oof::MetadataContext* metadata = nullptr
 ) noexcept;
 [[nodiscard]] bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept;
 

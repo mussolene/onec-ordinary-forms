@@ -29816,6 +29816,46 @@ void test_shared_input_field_reference_controllers_round_trip() {
     const auto after = source::serialize_form_xml(decoded.value());
     expect(before.ok() && after.ok() && before.value() == after.value(),
         "controller ordering, the scalar type, and independent QuickChoice settings must survive autonomous reconstruction");
+
+    const model::UuidValue alias_id{"44444444-4444-4444-8444-444444444444"};
+    const auto* field = authored.value().find_control(model::ObjectId{2});
+    auto expansion = *authored.value().input_field_editor_type(*field);
+    expansion.entries.pop_back();
+    const auto& ids = expansion.entries;
+    auto metadata = oof::MetadataContext::create({
+        {*ids[0].type_uuid, *ids[0].type_uuid, "ChartOfAccountsRef.Accounts", "Ref"},
+        {*ids[1].type_uuid, *ids[1].type_uuid, "CatalogRef.Items", "Ref"},
+        {*ids[2].type_uuid, *ids[2].type_uuid, "ChartOfCalculationTypesRef.Kinds", "Ref"},
+        {alias_id, alias_id, "Characteristic.EditorChoices", "Characteristic", expansion}}, {});
+    expect(metadata.ok(), metadata ? "" : metadata.diagnostics().front().message);
+    const auto context = std::make_shared<oof::MetadataContext>(metadata.take_value());
+    const std::string alias_entry = "<Entry term=\"object\" typeUuid=\"" + alias_id.canonical +
+        "\" typeName=\"Characteristic.EditorChoices\"/>";
+    auto alias_xml = before.value();
+    for (auto begin = alias_xml.find("<ValueType>"); begin != std::string::npos;
+         begin = alias_xml.find("<ValueType>", begin + alias_entry.size())) {
+        const auto start = begin + std::string_view{"<ValueType>"}.size();
+        alias_xml.replace(start, alias_xml.find("</ValueType>", start) - start, alias_entry);
+    }
+
+    const auto aliased = source::parse_form_xml(alias_xml);
+    expect(aliased.ok(), aliased ? "" : aliased.diagnostics().front().message);
+    const auto rebuilt_bin = oof::save_form_bin(aliased.value());
+    expect(rebuilt_bin.ok(), rebuilt_bin ? "" : rebuilt_bin.diagnostics().front().message);
+    const auto loaded = oof::load_form_bin(rebuilt_bin.value(), "CompositeEditors", context);
+    expect(loaded && loaded.value().reconstruction_complete(), "one indexed type set must support all three controllers");
+    const auto named = source::serialize_form_xml(loaded.value());
+    const auto standalone_named = source::serialize_form_xml(aliased.value());
+    expect(named && standalone_named && named.value() == standalone_named.value(),
+        "both owners must preserve the nominal UUID and name, controller order and QuickChoice");
+
+    auto mismatched = alias_xml;
+    const auto nominal = mismatched.find(alias_entry);
+    mismatched.replace(nominal, alias_entry.size(),
+        "<Entry term=\"object\" typeUuid=\"" + ids[1].type_uuid->canonical + "\"/>");
+    const auto direct = source::parse_form_xml(mismatched, context);
+    expect(!direct || !oof::save_form_bin(direct.value()),
+        "an indexed direct metadata reference cannot stand for a set of three controller families");
 }
 
 void test_input_field_composite_reference_domains_round_trip_and_guards() {

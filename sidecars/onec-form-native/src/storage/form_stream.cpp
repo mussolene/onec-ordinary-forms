@@ -2941,8 +2941,8 @@ bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& valu
 }
 
 bool is_supported_form_input_field_domain(const model::TypeDomainPatternValue& type,
-    const model::InputFieldExtensions& extensions, bool list_choice_mode) {
-    if (!extensions.empty()) return model::input_field_reference_type_compatible(type, extensions);
+    const model::InputFieldExtensions& extensions, bool list_choice_mode, const MetadataContext* metadata) {
+    if (!extensions.empty()) return model::input_field_reference_type_compatible(type, extensions, true, metadata);
     return type.entries.empty() ||
         (!list_choice_mode && model::input_field_has_default_system_enum(type)) ||
         is_scalar_input_field_type_domain(type, true) ||
@@ -14729,7 +14729,8 @@ DecodedControl decode_input_field(
     }
     const bool plain_reference = model::input_field_reference_type_compatible(control_type, {}, false);
     if ((!default_system_enum && value_list_type != value_list_pair_present) ||
-        !is_supported_form_input_field_domain(control_type, input_extensions, list_choice_mode))
+        !is_supported_form_input_field_domain(control_type, input_extensions, list_choice_mode,
+            document.metadata_context().get()))
         fail("OOF1122", child_path(info_path, 1), "supported InputField type for the active editor",
             describe(info.items[1]), "InputField editor cannot represent its ValueType");
     const auto& control_info = info.items[2];
@@ -15165,7 +15166,8 @@ model::TableColumn decode_table_column(
                 });
             apply_catalog_input_field_settings(column.control->properties, catalog_settings);
             if (!column.control->extensions.empty() &&
-                !model::input_field_reference_type_compatible(editor_type, column.control->extensions, false))
+                !model::input_field_reference_type_compatible(editor_type, column.control->extensions, false,
+                    document.metadata_context().get()))
                 fail("OOF1122", paired_path, "nominal ValueType compatible with the reference editors", "incompatible type",
                     "Table Column reference extensions require their named types");
             if (input_field_scalar_pair && !editor_type.entries.empty() &&
@@ -16784,7 +16786,8 @@ LV encode_input_field(
         catalog_settings.owner_link = encode_input_field_link(*links.choice_by_owner, document, "$/InputField/ChoiceByOwner");
     const bool list_choice_mode = explicit_bool(control.properties(), "ListChoiceMode", false);
     if ((!input_extensions.empty() && list_choice_mode) ||
-        !is_supported_form_input_field_domain(*effective_type, input_extensions, list_choice_mode)) {
+        !is_supported_form_input_field_domain(*effective_type, input_extensions, list_choice_mode,
+            document.metadata_context().get())) {
         fail("OOF1122", attribute.has_value() ? "$/InputField/DataPath" : "$/InputField/ValueType",
             "supported editor TypeDomainPattern", {},
             "InputField type is outside the supported profile");

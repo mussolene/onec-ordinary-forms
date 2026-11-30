@@ -4682,8 +4682,12 @@ void test_input_field_reference_extension_xml_contract() {
     expect(!source::parse_form_xml(begin + "<CatalogInputFieldExtension/>" +
         R"XML(<ValueType><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/></ValueType><Position/><ListChoiceMode>true</ListChoiceMode></InputField></ChildItems></Form>)XML"),
         "XML must reject an authored reference family that is inactive under list-choice mode");
-    for (const auto invalid : {"<CatalogInputFieldExtension/><ChartOfAccountsInputFieldExtension/>",
-        "<CatalogInputFieldExtension/><CatalogInputFieldExtension/>",
+    auto direct_reference = end;
+    direct_reference.insert(direct_reference.find("/>"), " typeName=\"CatalogRef.Items\"");
+    expect(!source::parse_form_xml(begin +
+        "<CatalogInputFieldExtension/><ChartOfAccountsInputFieldExtension/>" + direct_reference),
+        "a concrete direct reference must reject controllers of other families");
+    for (const auto invalid : {"<CatalogInputFieldExtension/><CatalogInputFieldExtension/>",
         "<CatalogInputFieldExtension setting=\"0\"/>",
         "<CatalogInputFieldExtension><QuickChoice>true</QuickChoice><QuickChoice>false</QuickChoice></CatalogInputFieldExtension>",
         "<CatalogInputFieldExtension><Unknown>true</Unknown></CatalogInputFieldExtension>",

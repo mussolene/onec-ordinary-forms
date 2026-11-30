@@ -300,7 +300,9 @@ bool test_characteristic_type_set_alias() {
     const std::string chart = "<MetaDataObject xmlns=\"" + std::string(md) + "\" xmlns:xr=\"" + std::string(xr) +
         "\" xmlns:v8=\"" + std::string(core) + "\"><ChartOfCharacteristicTypes uuid=\""
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1\"><InternalInfo><xr:GeneratedType name=\"ChartOfCharacteristicTypesRef.Kinds\" category=\"Ref\">"
-        "<xr:TypeId>22222222-2222-4222-8222-222222222222</xr:TypeId></xr:GeneratedType></InternalInfo>"
+        "<xr:TypeId>22222222-2222-4222-8222-222222222222</xr:TypeId></xr:GeneratedType>"
+        "<xr:GeneratedType name=\"Characteristic.TypeLinkKinds\" category=\"Characteristic\">"
+        "<xr:TypeId>44444444-4444-4444-8444-444444444444</xr:TypeId></xr:GeneratedType></InternalInfo>"
         "<Properties><Name>TypeLinkKinds</Name><Type><v8:Type xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">xs:string</v8:Type>"
         "<v8:StringQualifiers><v8:Length>10</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type></Properties>"
         "<ChildObjects/></ChartOfCharacteristicTypes></MetaDataObject>";
@@ -313,9 +315,11 @@ bool test_characteristic_type_set_alias() {
     if (!expect(context.ok(), "Characteristic.TypeLinkKinds metadata alias did not load")) return false;
     const std::array name{std::string{"Kind"}};
     auto path = context.value().resolve_names(object_type("11111111-1111-4111-8111-111111111111"), name);
+    const auto* alias = context.value().lookup_type(UuidValue{"44444444-4444-4444-8444-444444444444"});
     return expect(path.ok() && path.value().leaf_type && path.value().leaf_type->entries.size() == 1 &&
         path.value().leaf_type->entries.front().term == TypeDomainTerm::string &&
-        path.value().leaf_type->entries.front().string == oof::model::LengthQualifiers{10, true},
+        path.value().leaf_type->entries.front().string == oof::model::LengthQualifiers{10, true} &&
+        alias && alias->type_set == path.value().leaf_type,
         "Characteristic.TypeLinkKinds did not resolve through ChartOfCharacteristicTypes.Properties/Type");
 }
 

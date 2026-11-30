@@ -23,8 +23,6 @@ constexpr std::string_view cfg_uri = "http://v8.1c.ru/8.1/data/enterprise/curren
 constexpr std::string_view xs_uri = "http://www.w3.org/2001/XMLSchema";
 constexpr std::size_t max_xml_nodes = 1000000;
 constexpr std::size_t max_xml_depth = 128;
-constexpr std::size_t max_type_set_depth = 32;
-constexpr std::size_t max_domain_type_entries = 4096;
 constexpr std::size_t max_expanded_type_entries = 100000;
 
 struct XmlDocDeleter { void operator()(xmlDoc* value) const noexcept { if (value) xmlFreeDoc(value); } };
@@ -218,7 +216,8 @@ struct TypeParser {
     void append_entries(model::TypeDomainPatternValue& domain,
         const model::TypeDomainPatternValue& addition, std::string_view path) {
         const std::size_t count = addition.entries.size();
-        if (count > max_domain_type_entries - std::min(domain.entries.size(), max_domain_type_entries))
+        constexpr auto limit = MetadataContext::max_type_domain_entries;
+        if (count > limit - std::min(domain.entries.size(), limit))
             fail(std::string(path), "type domain within configured entry limit", std::to_string(domain.entries.size() + count),
                 "Metadata type domain exceeds its per-domain entry limit");
         charge(count, path);
@@ -226,7 +225,7 @@ struct TypeParser {
     }
 
     void append_entry(model::TypeDomainPatternValue& domain, model::TypeDomainEntry entry, std::string_view path) {
-        if (domain.entries.size() >= max_domain_type_entries)
+        if (domain.entries.size() >= MetadataContext::max_type_domain_entries)
             fail(std::string(path), "type domain within configured entry limit", std::to_string(domain.entries.size() + 1),
                 "Metadata type domain exceeds its per-domain entry limit");
         charge(1, path);
@@ -238,7 +237,7 @@ struct TypeParser {
         if (found == type_sets.end()) return nullptr;
         if (const auto cached = memo.find(name); cached != memo.end())
             return cached->second ? &*cached->second : nullptr;
-        if (depth > max_type_set_depth || std::ranges::find(stack, name) != stack.end())
+        if (depth > MetadataContext::max_type_set_depth || std::ranges::find(stack, name) != stack.end())
             fail(found->second.path, "acyclic bounded type-set references", name, "Metadata type-set reference cycle detected");
         stack.push_back(name);
         auto result = parse_type_node(found->second.type_node, found->second.path, depth + 1);
@@ -629,6 +628,12 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 ? std::pair{pending.known_type, std::optional<model::QualifiedName>{}}
                 : type_parser.parse_type_node(pending.type_node, pending.path);
             members.push_back({pending.owner_id, pending.name, pending.key, std::move(parsed.first), std::move(parsed.second)});
+        }
+        for (auto& type : types) {
+            if (const auto* expansion = type_parser.parse_type_set(type.name, 0)) {
+                type_parser.charge(expansion->entries.size(), "$/GeneratedType");
+                type.type_set = *expansion;
+            }
         }
         auto context = MetadataContext::create(std::move(types), std::move(members));
         return context;

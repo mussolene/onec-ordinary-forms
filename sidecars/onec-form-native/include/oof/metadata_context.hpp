@@ -21,6 +21,7 @@ struct MetadataTypeDescriptor {
     model::UuidValue owner_id;
     std::string name;
     std::string category{};
+    std::optional<model::TypeDomainPatternValue> type_set{};
 
     friend bool operator==(const MetadataTypeDescriptor&, const MetadataTypeDescriptor&) = default;
 };
@@ -52,6 +53,8 @@ public:
     static constexpr std::size_t max_types = 100000;
     static constexpr std::size_t max_members = 1000000;
     static constexpr std::size_t max_path_depth = 128;
+    static constexpr std::size_t max_type_set_depth = 32;
+    static constexpr std::size_t max_type_domain_entries = 4096;
 
     [[nodiscard]] static Result<MetadataContext> create(
         std::vector<MetadataTypeDescriptor> types,

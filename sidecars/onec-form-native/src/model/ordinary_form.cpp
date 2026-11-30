@@ -1352,7 +1352,8 @@ bool ValidationReport::has(InvariantCode code) const noexcept {
 bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
     const InputFieldExtensions& extensions,
-    bool allow_string_context
+    bool allow_string_context,
+    const ::oof::MetadataContext* metadata
 ) noexcept {
     const auto is_nominal = [](const TypeDomainEntry& entry) {
         return entry.term == TypeDomainTerm::object && entry.type_uuid &&
@@ -1404,28 +1405,41 @@ bool input_field_reference_type_compatible(
         declared[family - families.begin()] = true;
     }
     std::array<bool, families.size()> matched{};
-    std::size_t unnamed_references = 0;
-    for (const auto& entry : editor_entries) {
+    bool unresolved_type_set = false;
+    std::size_t visited = 0;
+    const auto match_entry = [&](const auto& match, const TypeDomainEntry& entry, std::size_t depth) -> bool {
+        if (depth > ::oof::MetadataContext::max_type_set_depth ||
+            ++visited > ::oof::MetadataContext::max_type_domain_entries) return false;
+        if (allow_string_context && entry.term == TypeDomainTerm::value_list) return true;
         if (is_nominal(entry)) {
-            if (!entry.type_name) {
-                ++unnamed_references;
-                continue;
+            const auto* known = metadata ? metadata->lookup_type(*entry.type_uuid) : nullptr;
+            if (known && known->type_set) {
+                return std::ranges::all_of(known->type_set->entries, [&](const auto& member) {
+                    return match(match, member, depth + 1);
+                });
+            }
+            const std::string_view name = known ? known->name :
+                entry.type_name ? std::string_view(entry.type_name->value) : std::string_view{};
+            if (name.empty() || name.starts_with("Characteristic.") || name.starts_with("DefinedType.")) {
+                // A portable stream carries the nominal UUID and the actual
+                // controllers. An unresolved nominal type can stand for a set.
+                unresolved_type_set = true;
+                return true;
             }
             const auto family = std::ranges::find_if(families, [&](const auto& value) {
-                return !value.nominal_type_prefix.empty() && entry.type_name->value.starts_with(value.nominal_type_prefix);
+                return !value.nominal_type_prefix.empty() && name.starts_with(value.nominal_type_prefix);
             });
             if (family == families.end() || !declared[family - families.begin()]) return false;
             matched[family - families.begin()] = true;
-        } else if ((extensions.size() == 1 && extensions.front().kind == InputFieldExtensionKind::document) ||
-            (entry.term != TypeDomainTerm::string && entry.term != TypeDomainTerm::boolean &&
-             entry.term != TypeDomainTerm::numeric && entry.term != TypeDomainTerm::date)) {
-            return false;
+            return true;
         }
-    }
-    std::size_t unmatched_families = 0;
-    for (std::size_t index = 0; index < families.size(); ++index)
-        if (declared[index] && !matched[index]) ++unmatched_families;
-    return unnamed_references >= unmatched_families;
+        if (extensions.size() == 1 && extensions.front().kind == InputFieldExtensionKind::document) return false;
+        return entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||
+            entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
+    };
+    if (!std::ranges::all_of(editor_entries, [&](const auto& entry) { return match_entry(match_entry, entry, 0); }))
+        return false;
+    return unresolved_type_set || matched == declared;
 }
 
 bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept {
@@ -4513,7 +4527,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (list_mode && std::get_if<bool>(&list_mode->value) && std::get<bool>(list_mode->value))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField reference extension is inapplicable in active list-choice mode");
-                if (!type || !input_field_reference_type_compatible(*type, input->extensions))
+                if (!type || !input_field_reference_type_compatible(*type, input->extensions, true, metadata_context_.get()))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField ValueType must be compatible with its reference extension");
             }
@@ -5198,7 +5212,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (!column.control->extensions.empty()) {
                     const auto& type = column.control->value_type;
                     if (column.control->kind != ControlKind::input_field ||
-                        !type || !input_field_reference_type_compatible(*type, column.control->extensions, false))
+                        !type || !input_field_reference_type_compatible(*type, column.control->extensions, false,
+                            metadata_context_.get()))
                         invalid_table("Table Column reference extension requires a compatible nominal ValueType");
                 }
                 if (column.control->kind != ControlKind::input_field && !column.control->events.empty())

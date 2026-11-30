@@ -4885,6 +4885,10 @@ private:
                         "invalid type name", "Type name requires a concrete object, reference, list, or type UUID");
                 if (metadata_annotations_ == FormXmlMetadataAnnotations::include)
                     attributes.emplace_back("typeName", entry.type_name->value);
+            } else if (metadata_annotations_ == FormXmlMetadataAnnotations::include &&
+                       entry.type_uuid && document_.metadata_context()) {
+                if (const auto* type = document_.metadata_context()->lookup_type(*entry.type_uuid); type && type->type_set)
+                    attributes.emplace_back("typeName", type->name);
             }
             writer_.empty("Entry", attributes);
         }
