@@ -5229,8 +5229,9 @@ LV named_small_editor_info(model::ControlKind kind, const model::PropertySet& pr
 
 LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
     const model::SpreadsheetDocumentCellControl& control, std::string_view path) {
-    if (type.entries.size() != 1)
-        fail("OOF1114", std::string(path), "one scalar Cell.ValueType", {}, "Cell editor requires one scalar type");
+    if (type.entries.size() != 1 || !is_scalar_input_field_type_domain(type))
+        fail("OOF1114", std::string(path), "one String, Number, Boolean, or Date editor type", {},
+            "Cell editor type is unsupported");
     const auto term = type.entries.front().term;
     const auto& properties = control.properties;
     InputFieldFlagValues flags{};
@@ -5248,9 +5249,6 @@ LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
     if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
         editor.items[34] = encoded_localized_text(format->value, path);
     encode_embedded_editor_appearance(editor.items[0], model::ControlKind::input_field, properties, path);
-    if (!is_scalar_input_field_type_domain(type))
-        fail("OOF1114", std::string(path), "String, Number, Boolean, or Date Cell editor", {},
-            "Cell editor type is unsupported");
     return info;
 }
 
@@ -5280,7 +5278,10 @@ LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, 
         model::metamodel::spreadsheet_cell_editor_kinds.end())
         fail("OOF1114", std::string(path), "named editor on a typed Cell", {}, "Cell editor owner or kind is unsupported");
     const bool input = kind == model::ControlKind::input_field;
-    auto info = input ? spreadsheet_input_field_info(cell.typed_value->type, control, path) :
+    const auto* value_type = control.properties.find(model::PropertyId::from_name("ValueType"));
+    const auto& editor_type = value_type
+        ? std::get<model::TypeDomainPatternValue>(value_type->value) : cell.typed_value->type;
+    auto info = input ? spreadsheet_input_field_info(editor_type, control, path) :
         named_small_editor_info(kind, control.properties, path);
     info.items[input ? 4 : 2] = spreadsheet_cell_editor_events(control, path);
     const bool has_choices = control.choices && *control.choices != model::ValueListValue{};
@@ -5300,7 +5301,7 @@ LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, 
 
 model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     const LV& packet, const model::TypeDomainPatternValue& type, std::string_view path,
-    Diagnostics& warnings, std::uint64_t owner_id) {
+    Diagnostics& warnings, bool& reconstruction_complete, std::uint64_t owner_id) {
     require_list(packet, path);
     constexpr std::size_t max_encoded_size = 1024 * 1024;
     if (packet.items.empty() || packet.items.size() > (max_encoded_size + 63) / 64)
@@ -5412,11 +5413,18 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
         const auto canonical = named_small_editor_info(kind, control.properties, path);
         if (kind == model::ControlKind::choice_field)
             normalize_editor_window_context(payload, canonical.items[1], kind);
-        require_exact(info, canonical, path,
-            "Cell editor contains an unsupported property");
+        report_unrepresented_fields(info, canonical, path, descriptor->public_name, owner_id,
+            warnings, reconstruction_complete);
         return control;
     }
     require_arity(info, 10, path);
+    require_raw_constant(info.items[0], "9", child_path(path, 0));
+    const auto editor_type = type_domain(info.items[1], child_path(path, 1));
+    if (editor_type.entries.size() != 1 || !is_scalar_input_field_type_domain(editor_type))
+        fail("OOF1114", child_path(path, 1), "one String, Number, Boolean, or Date editor type", {},
+            "Cell editor type is unsupported");
+    if (editor_type != type)
+        control.properties.set_explicit(model::PropertyId::from_name("ValueType"), editor_type);
     require_arity(info.items[2], 1, path);
     auto& payload = info.items[2].items[0];
     const auto generation = read_editor_properties(payload, model::ControlKind::input_field, path);
@@ -5447,17 +5455,17 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     const auto flags = decode_input_field_flags(info, path, InputFieldPairMode::payload_only);
     for (std::size_t i = 0; i < flags.size(); ++i) {
         const auto& mapping = input_field_flag_mappings[i];
-        if (flags[i] != spreadsheet_editor_flag_default(mapping, type.entries.front().term))
+        if (flags[i] != spreadsheet_editor_flag_default(mapping, editor_type.entries.front().term))
             control.properties.set_explicit(model::PropertyId::from_name(mapping.name), flags[i]);
     }
     for (auto& event : decode_control_event_collection(info.items[4], path, kind))
         control.events.push_back({std::move(event.name), std::move(event.handler), std::move(event.action_metadata)});
-    auto expected = spreadsheet_input_field_info(type, control, path);
-    normalize_input_field_runtime_state(info, expected, type, path, InputFieldOwner::spreadsheet_cell);
-    if (type_domain(info.items[1], path) == type) info.items[1] = expected.items[1];
+    auto expected = spreadsheet_input_field_info(editor_type, control, path);
+    normalize_input_field_runtime_state(info, expected, editor_type, path, InputFieldOwner::spreadsheet_cell);
+    info.items[1] = expected.items[1];
     info.items[4] = expected.items[4];
-    require_exact(info, expected, path,
-        "Cell editor contains an unsupported property, qualifier, or type mismatch");
+    report_unrepresented_fields(info, expected, path, "Cell.InputField", owner_id, warnings,
+        reconstruction_complete);
     return control;
 }
 
@@ -14127,7 +14135,9 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
                 else fail("OOF1114", document_path, "supported default typed value", {}, "Spreadsheet typed cell default is unsupported");
             }
             if (cell_flags[i] & 1) cell.control = decoded_spreadsheet_cell_control(
-                document_info.items[cell_record_indices[i]].items[3], cell.typed_value->type, document_path, warnings, raw_id);
+                document_info.items[cell_record_indices[i]].items[3], cell.typed_value->type,
+                child_path(child_path(document_path, cell_record_indices[i]), 3), warnings,
+                reconstruction_complete, raw_id);
             const auto kind = cell.control ? cell.control->kind : model::ControlKind::input_field;
             const model::UuidValue control_type{std::string(model::metamodel::descriptor_for(kind).guid)};
             for (const auto name : {"ContainsValue", "ValueType", "ControlType"}) {
@@ -15041,6 +15051,7 @@ DecodedControl decode_table(
     const GeometryContext& context,
     const model::OrdinaryFormDocument& document,
     Diagnostics& warnings,
+    Diagnostics& control_errors,
     bool& reconstruction_complete) {
     const auto* metadata_context = document.metadata_context().get();
     require_arity(record, 6, path);
@@ -15192,10 +15203,21 @@ DecodedControl decode_table(
     const auto* source_type = (tabular_section_source || register_list_source) && metadata_context
         ? metadata_context->lookup_type(*bound_type.entries.front().type_uuid) : nullptr;
     for (std::size_t index = 1; index < stored_columns.items.size(); ++index) {
-        auto column = decode_table_column(
-            stored_columns.items[index], child_path(columns_path, index), raw_id,
-            warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
-            document, source_extension);
+        const auto column_path = child_path(columns_path, index);
+        auto read = capture_decode_failure<model::TableColumn>([&] {
+            return decode_table_column(stored_columns.items[index], column_path, raw_id,
+                warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
+                document, source_extension);
+        });
+        if (!read) {
+            auto diagnostic = read.diagnostics().front();
+            if (diagnostic.path == "$") diagnostic.path = column_path;
+            if (diagnostic.object_id.empty()) diagnostic.object_id = std::to_string(raw_id);
+            if (diagnostic.property.empty()) diagnostic.property = "TableColumn";
+            control_errors.push_back(std::move(diagnostic));
+            continue;
+        }
+        auto column = read.take_value();
         if (source_type && column.source) {
             std::visit([&](model::TableMetadataColumnField& bindings) {
                 for (auto* member : {&bindings.field, bindings.check_data ? &*bindings.check_data : nullptr}) {
@@ -15210,7 +15232,7 @@ DecodedControl decode_table(
     const auto flags = integer_atom<std::uint32_t>(properties.items[1],
         child_path(child_path(child_path(info_path, 2), 1), 1));
     const bool read_only = (flags & 0x400U) == 0;
-    const LV canonical_info = canonical_table_control_info(linked_attribute.required_type(), table.columns, read_only,
+    const LV canonical_info = canonical_table_control_info(linked_attribute.required_type(), {}, read_only,
         info_path, tree_mode, source_extension, enable_period_setting, &document, model::ObjectId{raw_id}, &control.properties());
     const auto base_path = child_path(child_path(info_path, 2), 0);
     auto base = info.items[2].items[0];
@@ -18133,7 +18155,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                         child = decode_list_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
                         child = decode_table(record, record_path, *linked_attribute, context, document,
-                            warnings, reconstruction_complete);
+                            warnings, control_errors, reconstruction_complete);
                     } else {
                         child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
                     }

@@ -439,6 +439,19 @@ void test_captured_table_column_record() {
         expect(reconstructed && list_stream::dump_compact(reconstructed.value()) == list_stream::dump_compact(encoded.value()),
             "the readable projection must rebuild independently");
     }
+    auto& stored_columns = draft_table_record->items[2].items[2].items[1].items[23].items;
+    stored_columns[0].atom = "3";
+    stored_columns.insert(stored_columns.begin() + 1, {
+        list_stream::parse("{0}"), list_stream::parse("{1,0}")});
+    const auto damaged = form_stream::decode_document(captured_payload, "CapturedTable");
+    expect(!damaged, "structurally unreadable columns must leave the form incomplete");
+    std::string observed;
+    for (const auto& diagnostic : damaged.diagnostics())
+        if (diagnostic.property == "TableColumn" && diagnostic.object_id == std::to_string(table->id.value()))
+            observed += diagnostic.path + "\n";
+    for (const std::string_view path : {"/23/1", "/23/2", "/23/3/1/1/1/10"})
+        expect(observed.find(path) != std::string::npos,
+            "column diagnostics missing " + std::string(path) + ": " + observed);
 }
 
 void test_legacy_table_property_layouts() {
@@ -19183,6 +19196,10 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     qualified_cells[0].typed_value->type.entries.front().string = {37, true};
     qualified_cells[1].typed_value->type.entries.front().numeric = {12, 4, false};
     auto& editor = *qualified_cells[0].control;
+    const auto editor_value_type = model::PropertyId::from_name("ValueType");
+    auto independent_type = qualified_cells[1].typed_value->type;
+    independent_type.entries.front().numeric = {15, 3, true};
+    qualified_cells[1].control->properties.set_explicit(editor_value_type, independent_type);
     editor.properties.set_explicit(model::PropertyId::from_name("ChoiceButton"), true);
     editor.properties.set_explicit(model::PropertyId::from_name("Format"),
         model::LocalizedStringValue{{{"#", "ЧДЦ=2"}}});
@@ -19210,6 +19227,11 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     const auto qualified_decoded = form_stream::decode_document(qualified_encoded.value(), "Cells");
     expect(qualified_decoded.ok() && std::get<model::SpreadsheetDocumentFieldPayload>(qualified_decoded.value().find_control(model::ObjectId{2})->payload).document.cells == qualified_cells,
         "Named Cell.Control must round-trip supported qualifiers, settings, and actions");
+    const auto xml = source::serialize_form_xml(qualified_decoded.value());
+    const auto parsed = source::parse_form_xml(xml.value());
+    const auto rebuilt = form_stream::encode_document(parsed.value());
+    expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(qualified_encoded.value()),
+        "standalone XML must rebuild separate Cell and InputField types alongside settings and handlers");
     model::OrdinaryFormDocument unsupported(document.form());
     auto unsupported_field = *document.find_control(model::ObjectId{2});
     std::get<model::SpreadsheetDocumentFieldPayload>(unsupported_field.payload).document.cells[0].control->kind = model::ControlKind::button;
@@ -19232,7 +19254,15 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         if (mutation == 7) cell.items[1] = list_stream::ListValue::raw_atom("999");
         if (mutation == 10) cell.items[3].items.pop_back();
         if (mutation == 11) cell.items[2] = list_stream::ListValue::raw_atom("2");
-        expect(!form_stream::decode_document(broken, "Cells"), "Cell decoder must reject corrupted kind, field, Boolean, trailing data, base64, flags, and references");
+        const auto decoded = form_stream::decode_document(broken, "Cells");
+        if (mutation == 3 || mutation == 9) {
+            expect(decoded && !decoded.value().reconstruction_complete() &&
+                std::ranges::any_of(decoded.diagnostics(), [](const auto& issue) {
+                    return issue.code == "OOF1140" && issue.property == "Cell.InputField";
+                }), "independent residual fields must give named editor diagnostics without losing the cell");
+        } else {
+            expect(!decoded, "Cell decoder must reject corrupted kind, structural fields, Boolean, trailing data, base64, flags, and references");
+        }
     }
 }
 

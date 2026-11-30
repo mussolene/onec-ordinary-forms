@@ -6422,10 +6422,13 @@ private:
                 const auto kind = cell.control->kind;
                 writer_.open("Control", {{"type", std::string(mm::descriptor_for(kind).public_name)}});
                 for (const auto& property : mm::spreadsheet_cell_editor_properties()) {
-                    if (const auto* value = cell.control->properties.find(property.id))
-                        write_property(property, value->value, id);
-                    else if (kind == model::ControlKind::input_field && property.api_name == "ReadOnly")
+                    if (const auto* value = cell.control->properties.find(property.id)) {
+                        if (property.api_name != "ValueType" ||
+                            std::get<model::TypeDomainPatternValue>(value->value) != cell.typed_value->type)
+                            write_property(property, value->value, id);
+                    } else if (kind == model::ControlKind::input_field && property.api_name == "ReadOnly") {
                         writer_.text("ReadOnly", "false");
+                    }
                 }
                 if (cell.control->choices && *cell.control->choices != model::ValueListValue{}) {
                     writer_.open("ChoiceList");

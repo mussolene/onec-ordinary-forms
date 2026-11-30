@@ -1758,6 +1758,7 @@
     <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ThreeState" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="TitleLocation" type="IndicatorTitleLocationValueType" minOccurs="0" maxOccurs="1"/>

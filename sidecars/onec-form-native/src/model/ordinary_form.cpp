@@ -4778,7 +4778,20 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         (!cell.control->choices || kind == ControlKind::choice_field);
                     cell.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
                         const auto property = std::ranges::find(properties, entry.id, &metamodel::PropertyDescriptor::id);
-                        if (property == properties.end() || !property_value_matches(*property, entry.value)) supported = false;
+                        if (property == properties.end() || !property_value_matches(*property, entry.value)) {
+                            supported = false;
+                        } else if (property->api_name == "ValueType") {
+                            const auto& domain = std::get<TypeDomainPatternValue>(entry.value);
+                            if (domain.entries.size() != 1) {
+                                supported = false;
+                                return;
+                            }
+                            const auto& type = domain.entries.front();
+                            supported = supported && (type.term == TypeDomainTerm::string ||
+                                type.term == TypeDomainTerm::boolean ||
+                                (type.term == TypeDomainTerm::numeric && type.numeric.length <= 64) ||
+                                (type.term == TypeDomainTerm::date && (type.date.date || type.date.time)));
+                        }
                     });
                     const auto events = metamodel::event_descriptors(kind);
                     std::set<std::string> event_names;
