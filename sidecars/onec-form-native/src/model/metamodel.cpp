@@ -1445,6 +1445,18 @@ void apply_proven_storage_overrides(
     classify_property(picture_decoration, "PictureSize", StorageCodec::control_info,
         DefaultKind::enumeration, "RealSize");
     std::ranges::find(picture_decoration, "PictureSize", &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
+    static constexpr std::string_view file_drop_value_types[]{"File", "FileRef"};
+    PropertyDescriptor file_drop_value_type{
+        PropertyId::from_name("FileDropValueType"), DescriptorOwner::control, PropertySurface::control_payload,
+        ControlKind::picture_decoration, std::ranges::max_element(picture_decoration, {}, &PropertyDescriptor::order)->order + 1,
+        "FileDropValueType", "FileDropValueType", u8"ТипЗначенияПеретаскиваемогоФайла",
+        u8"ТипЗначенияПеретаскиваемогоФайла", ValueKind::enumeration, ValueCodec::enumeration,
+        ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+        StorageCodec::control_info, {DefaultKind::enumeration, "FileDropValueType.FileRef"}};
+    file_drop_value_type.designer_only = true;
+    file_drop_value_type.enumeration_type = "FileDropValueType";
+    file_drop_value_type.enumeration_members = file_drop_value_types;
+    picture_decoration.push_back(file_drop_value_type);
     static constexpr std::string_view interface_variants[]{"Version8_0", "Version8_2", "Version8_2_OrdinaryApp"};
     static constexpr std::string_view interface_themes[]{"Unspecified", "Light", "Dark"};
     static constexpr std::string_view interface_scales[]{"Unspecified", "Compact", "Normal"};

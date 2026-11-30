@@ -461,6 +461,7 @@
               <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" valueCodec="color"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="FileDropValueType" apiName="FileDropValueType" russianName="ТипЗначенияПеретаскиваемогоФайла" russianType="ТипЗначенияПеретаскиваемогоФайла" designerOnly="true" valueCodec="enumeration"/>
               <Property name="ClientInterfaceVariant" apiName="ClientInterfaceVariant" russianName="ВариантИнтерфейсаКлиентскогоПриложения" russianType="ВариантИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
               <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
               <Property name="ClientInterfaceScale" apiName="ClientInterfaceScale" russianName="МасштабИнтерфейсаКлиентскогоПриложения" russianType="МасштабИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>

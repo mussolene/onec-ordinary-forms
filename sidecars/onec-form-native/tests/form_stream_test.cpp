@@ -9494,7 +9494,7 @@ void test_decoration_property_and_picture_generations() {
                     "unknown, inconsistent and malformed PictureDecoration generations must reject");
             }
             auto unrepresented = stream;
-            find_record_with_guid(unrepresented, picture_guid)->items[2].items[1].items[13] = list_stream::ListValue::raw_atom("0");
+            find_record_with_guid(unrepresented, picture_guid)->items[2].items[1].items[13] = list_stream::ListValue::raw_atom("2");
             const auto partial = form_stream::decode_document(unrepresented, "PictureGenerations");
             expect(partial.ok() && !partial.value().reconstruction_complete(),
                 "known generation upgrade must not hide unrepresented PictureDecoration fields");
@@ -9525,14 +9525,29 @@ void test_decoration_property_and_picture_generations() {
         }
         expect(changed == 12, "legacy PictureDecoration generations must cover twelve controls");
         const auto decoded = form_stream::decode_document(stream, "LegacyPictureGenerations");
-        expect(decoded.ok() && !decoded.value().reconstruction_complete(),
-            decoded ? "native legacy PictureDecoration slot 13 must stay guarded until named" :
+        expect(decoded.ok() && decoded.value().reconstruction_complete(),
+            decoded ? "Legacy PictureDecoration must preserve the File type used when files are dropped" :
                 decoded.diagnostics().front().message);
+        const auto xml = source::serialize_form_xml(decoded.value());
+        constexpr std::string_view file_value =
+            R"(<FileDropValueType type="FileDropValueType" member="File"/>)";
+        expect(xml.ok() && xml.value().find(file_value) != std::string::npos,
+            "Legacy PictureDecoration must expose its file drop value type in named XML");
+        auto edited_xml = xml.value();
+        const auto edited_value = edited_xml.find(file_value);
+        edited_xml.replace(edited_value, file_value.size(),
+            R"(<FileDropValueType type="FileDropValueType" member="FileRef"/>)");
+        const auto edited = source::parse_form_xml(edited_xml);
+        expect(edited.ok(), "FileDropValueType must be editable without the binary source");
+        const auto rebuilt = form_stream::encode_document(edited.value());
+        expect(rebuilt.ok() && find_record_with_guid(rebuilt.value(), picture_guid)
+            ->items[2].items[1].items[13].atom == "1",
+            "An edited legacy PictureDecoration must emit the requested FileRef drop type");
         for (unsigned i = 0; i < 12; ++i) {
             const auto* control = decoded.value().find_control(model::ObjectId{i + 2});
             expect(control && control->kind() == model::ControlKind::picture_decoration &&
                    control->name == "Picture" + std::to_string(i),
-                "legacy PictureDecoration must retain every named control while incomplete");
+                "Legacy PictureDecoration must retain every named control");
         }
     }
 }
@@ -20740,6 +20755,21 @@ void test_owned_panel_colors_and_repeated_background() {
         expect(decoded.value().find_control(model::ObjectId{2})->properties().find(id)->value ==
             parsed.value().find_control(model::ObjectId{2})->properties().find(id)->value,
             "nested Panel colors must remain independent from main Panel colors");
+    }
+    for (const unsigned version : {15U, 16U}) {
+        auto legacy = encoded.value();
+        auto& base = find_record_with_guid(legacy,
+            model::metamodel::descriptor_for(model::ControlKind::panel).guid)->items[2].items[1].items[0];
+        base.items[16] = list_stream::ListValue::raw_atom("0");
+        base.items[17] = list_stream::ListValue::raw_atom("0");
+        base.items.resize(version == 15 ? 17 : 18);
+        base.items[0] = list_stream::ListValue::raw_atom(std::to_string(version));
+        const auto loaded = form_stream::decode_document(legacy, "PanelColors");
+        expect(loaded.ok() && loaded.value().reconstruction_complete(),
+            "Legacy Panel uses the same inherited interface settings as the modern constructor");
+        const auto rebuilt = form_stream::encode_document(loaded.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+            "Restoring inherited Panel defaults must preserve its colors, pages and bindings");
     }
     auto styled_form = parsed.value().form();
     model::ColorValue border_style; border_style.kind = model::ColorKind::style_reference;

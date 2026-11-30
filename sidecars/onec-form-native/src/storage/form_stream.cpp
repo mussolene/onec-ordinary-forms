@@ -1790,6 +1790,7 @@ std::string_view read_control_property_generation(const LV& properties, std::siz
 
 enum class CommonControlBaseStatePolicy {
     preserve,
+    legacy_panel_defaults,
     strict_default_layouts,
     strict_default_layouts_with_constructor_first,
 };
@@ -1830,6 +1831,7 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
     if (current_version) {
         normalize_common_base_value_encodings(base, path);
         if (read_context.state_policy == CommonControlBaseStatePolicy::preserve ||
+            read_context.state_policy == CommonControlBaseStatePolicy::legacy_panel_defaults ||
             !std::all_of(state_slots.begin() + 2, state_slots.end(), [&](const auto slot) {
                 const auto& value = base.items[slot];
                 return !value.is_list && value.atom_kind == LV::AtomKind::raw && value.atom == "0";
@@ -1861,10 +1863,11 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
             std::string(read_context.owner_name) + " state from strict export is normalized as confirmed by native reload."});
         return;
     }
-    const bool legacy_zero_state = version == "16" &&
+    const bool legacy_interface_state = version == "16" ||
+        (version == "15" && read_context.state_policy == CommonControlBaseStatePolicy::legacy_panel_defaults);
+    const bool legacy_zero_state = legacy_interface_state &&
         read_context.state_policy != CommonControlBaseStatePolicy::preserve &&
-        std::all_of(state_slots.begin(), state_slots.begin() + 2, [&](const auto slot) {
-            const auto& value = base.items[slot];
+        std::all_of(base.items.begin() + 16, base.items.end(), [](const auto& value) {
             return !value.is_list && value.atom_kind == LV::AtomKind::raw && value.atom == "0";
         });
     const auto copied_end = legacy_zero_state ? base.items.begin() + 16 : base.items.end();
@@ -2259,6 +2262,7 @@ struct PictureDecorationInfoValues {
     model::PropertyValue nonselected_picture_text{std::string{}};
     std::int32_t picture_size = 0;
     model::ShortcutValue shortcut{};
+    bool drop_file_references = true;
 };
 
 // PictureStyle saves the client interface used to select and scale picture variants.
@@ -2285,6 +2289,7 @@ LV canonical_picture_properties(bool enabled, model::PropertyValue tool_tip = st
     properties.items[9] = raw(picture_info.enable_drag ? "1" : "0");
     properties.items[10] = encoded_localized_text(picture_info.nonselected_picture_text,
         "$/PictureDecoration/NonselectedPictureText");
+    properties.items[13] = raw(picture_info.drop_file_references ? "1" : "0");
     return properties;
 }
 
@@ -3822,7 +3827,7 @@ DecodedOwnerPages decode_owner_pages(
         const auto base_path = child_path(child_path(path, 1), 0);
         read_common_control_base(normalized.items[0], base_path, [&] {
             return expected.items[1].items[0];
-        }, {warnings, owner_id, "Panel"});
+        }, {warnings, owner_id, "Panel", CommonControlBaseStatePolicy::legacy_panel_defaults});
         const auto style_path = child_path(child_path(path, 1), 2);
         require_arity(normalized.items[2], 3, style_path);
         require_raw_constant(normalized.items[2].items[0], "3", child_path(style_path, 0));
@@ -3905,7 +3910,8 @@ DecodedOwnerPages decode_owner_pages(
         require_exact(normalized.items[1], expected.items[1].items[1], child_path(child_path(path, 1), 1),
             "Legacy common base requires the supported current owner version");
         return expected.items[1].items[0];
-    }, {warnings, owner_id, panel ? "Panel" : "Form", form_legacy_zero_state ?
+    }, {warnings, owner_id, panel ? "Panel" : "Form", panel ?
+        CommonControlBaseStatePolicy::legacy_panel_defaults : form_legacy_zero_state ?
         CommonControlBaseStatePolicy::strict_default_layouts : CommonControlBaseStatePolicy::preserve});
     const auto auto_tab_order = bool_atom(normalized.items[7], child_path(child_path(path, 1), 7 + incoming_end - 2));
     expected.items[1].items[7] = raw(auto_tab_order ? "1" : "0");
@@ -8882,6 +8888,7 @@ DecodedControl decode_picture_decoration(
     picture_info.enable_drag = bool_atom(picture_properties.items[9], child_path(properties_path, 9));
     picture_info.nonselected_picture_text = decoded_localized_text(
         picture_properties.items[10], child_path(properties_path, 10));
+    picture_info.drop_file_references = !same_list_value(picture_properties.items[13], raw("0"));
     const auto picture = decode_button_picture(
         picture_slot.items[2], child_path(picture_slot_path, 2));
     auto normalized_properties = picture_properties;
@@ -8951,6 +8958,8 @@ DecodedControl decode_picture_decoration(
         model::PropertyId::from_name("EnableStartDrag"), true);
     if (picture_info.enable_drag) control.properties().set_explicit(
         model::PropertyId::from_name("EnableDrag"), true);
+    if (!picture_info.drop_file_references) control.properties().set_explicit(
+        model::PropertyId::from_name("FileDropValueType"), model::EnumerationValue{"FileDropValueType", "File"});
     if (picture_info.shortcut != model::ShortcutValue{}) control.properties().set_explicit(
         model::PropertyId::from_name("Shortcut"), picture_info.shortcut);
     if (const auto* plain = std::get_if<std::string>(&picture_info.nonselected_picture_text)) {
@@ -14986,7 +14995,7 @@ LV encode_picture_decoration(
     }
     require_allowed_properties(control.properties(), {"Enabled", "ToolTip", "Picture", "TextColor", "BackColor", "Border", "Shortcut",
         "Font", "BorderColor", "Transparent", "Hyperlink", "UseContextMenu", "Zoomable", "EnableStartDrag",
-        "EnableDrag", "NonselectedPictureText", "PictureSize", "ClientInterfaceVariant", "ClientInterfaceTheme",
+        "EnableDrag", "NonselectedPictureText", "PictureSize", "FileDropValueType", "ClientInterfaceVariant", "ClientInterfaceTheme",
         "ClientInterfaceScale"}, "$/PictureDecoration");
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/PictureDecoration");
@@ -15004,6 +15013,8 @@ LV encode_picture_decoration(
         explicit_enum_storage_value(control.properties(), "PictureDecoration", "PictureSize", "PictureSize", 0,
             {{"RealSize", 0}, {"Stretch", 1}, {"Proportionally", 2}, {"Tile", 3}, {"AutoSize", 4}, {"ByFontSize", 7}}),
         explicit_named_shortcut(control.properties(), "$/PictureDecoration/Shortcut"),
+        explicit_enum_storage_value(control.properties(), "PictureDecoration", "FileDropValueType",
+            "FileDropValueType", 1, {{"File", 0}, {"FileRef", 1}}) == 1,
     };
 
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::picture_decoration);
