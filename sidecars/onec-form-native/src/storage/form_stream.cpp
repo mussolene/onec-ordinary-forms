@@ -3116,7 +3116,37 @@ constexpr std::size_t input_field_precision_slot = 15;
 constexpr std::size_t input_field_sign_slot = 16;
 constexpr std::size_t input_field_mode_slot = 22;
 constexpr std::size_t input_field_date_parts_slot = 30;
-constexpr std::size_t input_field_interface_state_slot = 43;
+constexpr std::size_t editor_interface_variant_slot = 43;
+
+// WinControl refreshes these cached values from the window before activating
+// the editor. FldDropList writes the effective variant independently of the
+// old value in its record. FldEdit's known inactive profile mirrors the base.
+void normalize_editor_window_context(LV& payload, const LV& canonical, model::ControlKind kind) {
+    auto& base = payload.items[0];
+    const auto& default_base = canonical.items[0];
+    const auto [variant, os, theme, scale] = common_base_state_slots;
+    const auto base_matches = [&](std::size_t slot) {
+        return same_list_value(base.items[slot], default_base.items[slot]);
+    };
+    const auto base_zero = [&](std::size_t slot) {
+        return same_list_value(base.items[slot], raw("0"));
+    };
+    auto& mirror = payload.items[editor_interface_variant_slot];
+    const auto& default_mirror = canonical.items[editor_interface_variant_slot];
+    const bool classic_variant = same_list_value(base.items[variant], raw("1"));
+    const bool known_context = kind == model::ControlKind::choice_field
+        ? ((classic_variant || base_zero(variant)) && base_zero(os)) ||
+            (base_matches(variant) && base_matches(os))
+        : (classic_variant || base_matches(variant)) && (base_zero(os) || base_matches(os));
+    const bool known_mirror = kind == model::ControlKind::choice_field
+        ? same_list_value(mirror, raw("0")) || same_list_value(mirror, raw("1")) ||
+            same_list_value(mirror, default_mirror)
+        : same_list_value(mirror, base.items[variant]);
+    if (!known_context || !known_mirror ||
+        !((base_zero(theme) && base_zero(scale)) || (base_matches(theme) && base_matches(scale)))) return;
+    for (const auto slot : common_base_state_slots) base.items[slot] = default_base.items[slot];
+    mirror = default_mirror;
+}
 
 void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatternValue& type,
     InputFieldOwner owner, bool has_mask) {
@@ -3162,22 +3192,8 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
     const auto payload_path = child_path(child_path(path, 2), 0);
     static_cast<void>(bool_atom(payload.items[12], child_path(payload_path, 12)));
     payload.items[12] = canonical.items[12];
-    if (owner == InputFieldOwner::form) {
-        auto& base = payload.items[0];
-        const auto& default_base = canonical.items[0];
-        const auto [first, second, third, fourth] = common_base_state_slots;
-        auto& editor_state = payload.items[input_field_interface_state_slot];
-        // FldEdit rebuilds this interface state when it activates the editors.
-        // Before activation, Save mirrors the first common-state member in the editor record.
-        if (same_list_value(editor_state, base.items[first]) &&
-            (same_list_value(base.items[first], raw("1")) || same_list_value(base.items[first], default_base.items[first])) &&
-            (same_list_value(base.items[second], raw("0")) || same_list_value(base.items[second], default_base.items[second])) &&
-            ((same_list_value(base.items[third], raw("0")) && same_list_value(base.items[fourth], raw("0"))) ||
-                (same_list_value(base.items[third], default_base.items[third]) && same_list_value(base.items[fourth], default_base.items[fourth])))) {
-            for (const auto slot : common_base_state_slots) base.items[slot] = default_base.items[slot];
-            editor_state = canonical.items[input_field_interface_state_slot];
-        }
-    }
+    if (owner == InputFieldOwner::form)
+        normalize_editor_window_context(payload, canonical, model::ControlKind::input_field);
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         const auto term = entry.term;
@@ -5298,7 +5314,10 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
         for (auto& event : decode_control_event_collection(info.items[2], path, kind))
             control.events.push_back({std::move(event.name), std::move(event.handler), std::move(event.action_metadata)});
         info.items[2] = list({raw("0")});
-        require_exact(info, named_small_editor_info(kind, control.properties, path), path,
+        const auto canonical = named_small_editor_info(kind, control.properties, path);
+        if (kind == model::ControlKind::choice_field)
+            normalize_editor_window_context(payload, canonical.items[1], kind);
+        require_exact(info, canonical, path,
             "Cell editor contains an unsupported property");
         return control;
     }
@@ -12258,6 +12277,7 @@ DecodedControl decode_choice_field(
     const LV canonical_info = canonical_choice_field_info(enabled, tool_tip, border_color, &font, false,
         choice_button, clear_button, spin_button, open_button, read_only,
         choice_list_height, choice_list_width, text_edit);
+    normalize_editor_window_context(normalized_info.items[1], canonical_info.items[1], model::ControlKind::choice_field);
     require_list_stream_shape(normalized_info, canonical_info, info_path,
         "ChoiceField profile with valid record arity and atom types");
     report_unrepresented_fields(normalized_info, canonical_info, info_path, "ChoiceField", raw_id, warnings, reconstruction_complete);
@@ -14882,6 +14902,8 @@ model::TableColumn decode_table_column(
         if (editor_kind == model::ControlKind::input_field)
             normalize_input_field_runtime_state(editor_info, canonical_editor, column_type, editor_path,
                 InputFieldOwner::table_column);
+        if (editor_kind == model::ControlKind::choice_field)
+            normalize_editor_window_context(editor_info.items[1], canonical_editor.items[1], editor_kind);
         LV shape_editor = editor_info;
         if (input_field_pair_absent) shape_editor.items[3] = canonical_editor.items[3];
         require_list_stream_shape(shape_editor, canonical_editor, editor_path,

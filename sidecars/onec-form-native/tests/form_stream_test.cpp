@@ -4928,6 +4928,25 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     expect(list_stream::dump_compact(default_encoded.value()) ==
                list_stream::dump_compact(explicit_empty_encoded.value()),
         "explicit empty ChoiceField ToolTip must normalize to the default storage");
+    for (const auto mirror : {"0", "1", "2"}) {
+        auto legacy = default_encoded.value();
+        auto& payload = legacy.items[1].items[2].items[2].items[1].items[2].items[1];
+        auto& base = payload.items[0];
+        base.items.resize(18);
+        base.items[0] = list_stream::ListValue::raw_atom("16");
+        base.items[16] = list_stream::ListValue::raw_atom("1");
+        base.items[17] = list_stream::ListValue::raw_atom("0");
+        payload.items.resize(44);
+        payload.items[1] = list_stream::ListValue::raw_atom("30");
+        payload.items[43] = list_stream::ListValue::raw_atom(mirror);
+        const auto decoded = form_stream::decode_document(legacy, "ChoiceFieldProfile");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(),
+            "ChoiceField must reload a legacy window context with an independently computed interface variant");
+        const auto rebuilt = form_stream::encode_document(decoded.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) ==
+                list_stream::dump_compact(default_encoded.value()),
+            "ChoiceField must retain the typed binding and rebuild the current window context from defaults");
+    }
     auto residual_choice_result = form_stream::encode_document(make_document(std::nullopt, false));
     expect(residual_choice_result.ok(), "known disabled ChoiceField profile must encode before residual mutation");
     auto residual_choice = residual_choice_result.value();
