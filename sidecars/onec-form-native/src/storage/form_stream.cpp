@@ -3300,6 +3300,23 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
         auto& date_parts = payload.items[input_field_date_parts_slot];
         auto& length = payload.items[input_field_length_slot];
         auto& precision = payload.items[input_field_precision_slot];
+        if (owner == InputFieldOwner::table_column &&
+            (term == model::TypeDomainTerm::string || term == model::TypeDomainTerm::numeric ||
+                term == model::TypeDomainTerm::date)) {
+            // Rebinding initializes the active scalar editor from metadata. Inactive
+            // number and date settings can remain in Edit across that transition.
+            if (term != model::TypeDomainTerm::numeric) {
+                static_cast<void>(integer_atom<std::uint32_t>(precision, child_path(payload_path, input_field_precision_slot)));
+                precision = canonical.items[input_field_precision_slot];
+                payload.items[input_field_sign_slot] = canonical.items[input_field_sign_slot];
+            }
+            if (term != model::TypeDomainTerm::date &&
+                integer_atom<std::uint32_t>(date_parts, child_path(payload_path, input_field_date_parts_slot)) <= 2)
+                date_parts = canonical.items[input_field_date_parts_slot];
+            if (term == model::TypeDomainTerm::string &&
+                (same_list_value(mode, raw("1")) || same_list_value(mode, raw("2"))))
+                mode = canonical.items[input_field_mode_slot];
+        }
         if (owner != InputFieldOwner::spreadsheet_cell &&
             (term == model::TypeDomainTerm::numeric || term == model::TypeDomainTerm::date)) {
             if (same_list_value(mode, raw("0"))) {
@@ -15137,9 +15154,6 @@ model::TableColumn decode_table_column(
                     "Table Column outer link disagrees with its InputField link");
         }
         if (editor_kind == model::ControlKind::input_field) {
-            const auto& payload = editor_info.items[2].items[0];
-            const bool text_length = same_list_value(payload.items[input_field_mode_slot], raw("0")) &&
-                same_list_value(editor_info.items[9], raw("0"));
             auto& contexts = editor_info.items[3];
             const auto& expected_contexts = canonical_editor.items[3];
             // The optional scalar controller mirrors the named field flags.
@@ -15150,6 +15164,9 @@ model::TableColumn decode_table_column(
                 contexts = expected_contexts;
             normalize_input_field_runtime_state(editor_info, canonical_editor, editor_type, editor_path,
                 InputFieldOwner::table_column);
+            const auto& payload = editor_info.items[2].items[0];
+            const bool text_length = same_list_value(payload.items[input_field_mode_slot], raw("0")) &&
+                same_list_value(editor_info.items[9], raw("0"));
             auto& generated_length = canonical_editor.items[2].items[0].items[input_field_length_slot];
             auto& actual_length = editor_info.items[2].items[0].items[input_field_length_slot];
             if (text_length && !same_list_value(actual_length, generated_length)) {

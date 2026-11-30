@@ -2454,6 +2454,26 @@ void test_table_input_field_value_type_round_trip() {
     expect(runtime_rebuilt.ok() && list_stream::dump_compact(runtime_rebuilt.value()) ==
         list_stream::dump_compact(encoded.value()),
         "Временное состояние редактора не должно менять сохраняемые свойства колонки");
+    auto inactive_scalar_editors = encoded.value();
+    for (const auto [index, slots] : {
+            std::pair{0U, std::array{"64", "7", "1", "2", "2"}},
+            std::pair{1U, std::array{"12", "2", "1", "1", "2"}},
+            std::pair{2U, std::array{"0", "4", "0", "2", "0"}},
+        }) {
+        auto editor = table_column_editor_info(inactive_scalar_editors, index);
+        auto& payload = editor.items[2].items[0].items;
+        std::size_t next = 0;
+        for (const auto slot : {14U, 15U, 16U, 22U, 30U})
+            payload[slot] = list_stream::ListValue::raw_atom(slots[next++]);
+        replace_table_column_editor_info(inactive_scalar_editors, index, editor);
+    }
+    const auto inactive_scalar = form_stream::decode_document(inactive_scalar_editors, "TypedTable");
+    expect(inactive_scalar.ok() && inactive_scalar.value().reconstruction_complete(),
+        "a column editor must accept settings left by inactive scalar editors");
+    const auto rebuilt_scalar = form_stream::encode_document(inactive_scalar.value());
+    expect(rebuilt_scalar.ok() && list_stream::dump_compact(rebuilt_scalar.value()) ==
+        list_stream::dump_compact(encoded.value()),
+        "the shared scalar editor must reconstruct settings from the active type");
     auto malformed_column_index = runtime_editors;
     find_record_with_guid(malformed_column_index,
         model::metamodel::descriptor_for(model::ControlKind::table).guid)->items[2].items[2].items[1].items[23]
