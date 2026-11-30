@@ -3473,6 +3473,24 @@ void warn_incomplete_profile(
     std::string_view path,
     std::string_view kind);
 
+// Compare records after their reader has accounted for named properties and
+// proven format normalization. Report the remaining independent fields without
+// putting any serialized values into diagnostics.
+void report_unrepresented_fields(const LV& actual, const LV& expected, std::string_view path,
+    std::string_view kind, std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete) {
+    if (same_list_value(actual, expected)) return;
+    if (!actual.is_list || !expected.is_list || actual.items.size() != expected.items.size()) {
+        warn_incomplete_profile(warnings, reconstruction_complete, id, path, kind);
+        return;
+    }
+    for (std::size_t slot = 0; slot < actual.items.size(); ++slot) {
+        const auto& left = actual.items[slot];
+        const auto& right = expected.items[slot];
+        if (left.is_list || right.is_list || !same_list_value(left, right))
+            report_unrepresented_fields(left, right, child_path(path, slot), kind, id, warnings, reconstruction_complete);
+    }
+}
+
 void decode_control_metadata(const LV& metadata, std::string_view path, model::ControlNode& control, bool action_source = false) {
     require_arity(metadata, 6, path);
     require_raw_constant(metadata.items[0], "14", child_path(path, 0));
@@ -3889,15 +3907,12 @@ DecodedOwnerPages decode_owner_pages(
             }
         }
     }
-    const auto mismatch = std::mismatch(normalized.items.begin(), normalized.items.end(),
-        expected.items[1].items.begin(), expected.items[1].items.end(), [](const auto& left, const auto& right) {
-            return list_stream::dump_compact(left) == list_stream::dump_compact(right);
-        });
-    if (mismatch.first != normalized.items.end() || mismatch.second != expected.items[1].items.end()) {
-        const auto index = static_cast<std::size_t>(mismatch.first - normalized.items.begin());
+    const auto owner_path = child_path(path, 1);
+    for (std::size_t index = 0; index < normalized.items.size(); ++index) {
         const auto original_index = index < 2 ? index : index + incoming_end - 2;
-        warn_incomplete_profile(warnings, reconstruction_complete, owner_id,
-            child_path(child_path(path, 1), original_index), panel ? "Panel" : "Form");
+        report_unrepresented_fields(normalized.items[index], expected.items[1].items[index],
+            child_path(owner_path, original_index), panel ? "Panel" : "Form", owner_id,
+            warnings, reconstruction_complete);
     }
     if (pages.size() > std::numeric_limits<std::uint64_t>::max() - next_page_id) {
         fail("OOF1122", std::string(path), "Page IDs within uint64 range", std::to_string(pages.size()),
@@ -7250,15 +7265,8 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                         std::to_string(command_control_kind), "Command control kind is unsupported");
             }
             const auto expected_properties = menu_entry_properties(entry, item_owner, id);
-            const auto mismatch = std::mismatch(normalized.items.begin(), normalized.items.end(),
-                expected_properties.items.begin(), expected_properties.items.end(), [](const auto& left, const auto& right) {
-                    return list_stream::dump_compact(left) == list_stream::dump_compact(right);
-                });
-            if (mismatch.first != normalized.items.end()) {
-                const auto index = static_cast<std::size_t>(mismatch.first - normalized.items.begin());
-                warn_incomplete_profile(warnings, reconstruction_complete, id,
-                    child_path(path, index), "MenuAction");
-            }
+            report_unrepresented_fields(normalized, expected_properties, path, "MenuAction",
+                id, warnings, reconstruction_complete);
             const auto mask = action_record.mask;
             std::size_t cursor = 6;
             const auto take = [&]() -> const LV& { return at(action, cursor++, action_path); };
@@ -7602,8 +7610,7 @@ DecodedControl decode_default_complex_control(
         normalized_info.items[3] = list({raw("0")});
         output = integer_atom<std::int32_t>(normalized_info.items[5], child_path(child_path(path, 2), 5));
         normalized_info.items[5] = raw("0");
-        if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(canonical_graphical_schema_field_info()))
-            warn_incomplete_profile(warnings, reconstruction_complete, id, child_path(path, 2), "GraphicalSchemaField");
+        report_unrepresented_fields(normalized_info, canonical_graphical_schema_field_info(), child_path(path, 2), "GraphicalSchemaField", id, warnings, reconstruction_complete);
     } else if (kind == model::ControlKind::pivot_chart) {
         require_arity(record.items[2], 13, child_path(path, 2));
         require_raw_constant(record.items[2].items[0], "3", child_path(child_path(path, 2), 0));
@@ -7623,8 +7630,7 @@ DecodedControl decode_default_complex_control(
         normalized_info.items[1].items[2].items[108] = raw("6");
         back_color = decode_chart_back_color(renderer, 127, 378, renderer_path);
         encode_chart_back_color(normalized_info.items[1].items[2], 127, 378, {}, "$/PivotChart/BackColor");
-        if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(canonical_default_pivot_chart_info()))
-            warn_incomplete_profile(warnings, reconstruction_complete, id, child_path(path, 2), "PivotChart");
+        report_unrepresented_fields(normalized_info, canonical_default_pivot_chart_info(), child_path(path, 2), "PivotChart", id, warnings, reconstruction_complete);
     } else {
         auto normalized_info = record.items[2];
         read_common_control_base(normalized_info, child_path(path, 2), [] {
@@ -7635,16 +7641,14 @@ DecodedControl decode_default_complex_control(
         write_common_control_base_scalars(normalized_info, kind);
         border_color = decode_control_color(normalized_info.items[6], child_path(child_path(path, 2), 6));
         normalized_info.items[6] = canonical_geographical_schema_field_info().items[6];
-        if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(canonical_geographical_schema_field_info()))
-            warn_incomplete_profile(warnings, reconstruction_complete, id, child_path(path, 2), "GeographicalSchemaField");
+        report_unrepresented_fields(normalized_info, canonical_geographical_schema_field_info(), child_path(path, 2), "GeographicalSchemaField", id, warnings, reconstruction_complete);
         auto normalized_schema = record.items[3];
         require_arity(normalized_schema, 5, child_path(path, 3));
         named_events = decode_control_event_collection(normalized_schema.items[3], child_path(child_path(path, 3), 3), kind);
         normalized_schema.items[3] = list({raw("0")});
         output = integer_atom<std::int32_t>(normalized_schema.items[4], child_path(child_path(path, 3), 4));
         normalized_schema.items[4] = raw("0");
-        if (list_stream::dump_compact(normalized_schema) != list_stream::dump_compact(canonical_geographical_schema()))
-            warn_incomplete_profile(warnings, reconstruction_complete, id, child_path(path, 3), "GeographicalSchemaField");
+        report_unrepresented_fields(normalized_schema, canonical_geographical_schema(), child_path(path, 3), "GeographicalSchemaField", id, warnings, reconstruction_complete);
     }
     if (output < 0 || output > 2)
         fail("OOF1114", kind == model::ControlKind::graphical_schema_field ?
@@ -8209,9 +8213,7 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     normalized.items[25 + shift] = expected.items[25 + shift];
     for (const auto offset : {std::size_t{12}, std::size_t{13}, std::size_t{14}, std::size_t{15}, std::size_t{25}}) {
         const auto index = offset + shift;
-        if (list_stream::dump_compact(info.items[index]) != list_stream::dump_compact(normalized.items[index])) {
-            warn_incomplete_profile(warnings, reconstruction_complete, id, child_path(info_path, index), "GanttChart");
-        }
+        report_unrepresented_fields(info.items[index], normalized.items[index], child_path(info_path, index), "GanttChart", id, warnings, reconstruction_complete);
     }
     if (list_stream::dump_compact(expected) != list_stream::dump_compact(normalized))
         fail("OOF1114", info_path, "canonical Gantt info generated from named data", "unsupported private settings or table fields", "Gantt info differs from the proven typed storage profile");
@@ -8333,25 +8335,8 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     normalized.items[11] = raw("0");
     const auto expected = canonical_command_bar_properties(canonical_command_bar_base(common), {}, empty_document, raw_id,
         secondary, auto_fill, orientation, buttons_alignment);
-    const auto& expected_base = expected.items[0];
-    const auto base_mismatch = std::mismatch(normalized.items[0].items.begin(), normalized.items[0].items.end(),
-        expected_base.items.begin(), expected_base.items.end(), [](const auto& left, const auto& right) {
-            return list_stream::dump_compact(left) == list_stream::dump_compact(right);
-        });
-    if (base_mismatch.first != normalized.items[0].items.end()) {
-        const auto index = static_cast<std::size_t>(base_mismatch.first - normalized.items[0].items.begin());
-        fail("OOF1114", child_path(child_path(properties_path, 0), index), "observed canonical CommandBar base default",
-            "changed base default", "CommandBar differs from the observed canonical default profile");
-    }
-    const auto default_mismatch = std::mismatch(normalized.items.begin(), normalized.items.end(),
-        expected.items.begin(), expected.items.end(), [](const auto& left, const auto& right) {
-            return list_stream::dump_compact(left) == list_stream::dump_compact(right);
-        });
-    if (default_mismatch.first != normalized.items.end()) {
-        const auto index = static_cast<std::size_t>(default_mismatch.first - normalized.items.begin());
-        fail("OOF1114", child_path(properties_path, index), "observed canonical CommandBar default profile",
-            "changed default slot", "CommandBar differs from the observed canonical default profile");
-    }
+    report_unrepresented_fields(normalized, expected, properties_path, "CommandBar",
+        raw_id, warnings, reconstruction_complete);
 
     const auto geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto action_source = integer_atom<std::uint32_t>(metadata.items[2], child_path(metadata_path, 2));
@@ -8435,9 +8420,9 @@ DecodedControl decode_usual_group(const LV& record, std::string_view path, const
     normalized.items[2] = encoded_localized_text(caption, child_path(properties_path, 2));
     normalized.items[3] = encode_control_border(border, child_path(properties_path, 3),
         model::ControlKind::usual_group);
-    if (list_stream::dump_compact(normalized) != list_stream::dump_compact(
-        canonical_usual_group_properties(enabled, caption, tool_tip, &border_color, &font, &border).items[1]))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "UsualGroup");
+    report_unrepresented_fields(normalized,
+        canonical_usual_group_properties(enabled, caption, tool_tip, &border_color, &font, &border).items[1],
+        properties_path, "UsualGroup", raw_id, warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -8514,10 +8499,10 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     auto normalized_base = base;
     normalized_base.items[17] = raw("2");
     normalize_control_base_appearance(normalized_base, model::ControlKind::button, base_path);
-    if (list_stream::dump_compact(normalized_base) != list_stream::dump_compact(
+    report_unrepresented_fields(normalized_base,
         canonical_button_base(enabled, tool_tip, &border_color, &button_text_color, &button_back_color, &font,
-            "$/Button", model::ControlKind::button, common.transparent)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, base_path, "Button");
+            "$/Button", model::ControlKind::button, common.transparent),
+        base_path, "Button", raw_id, warnings, reconstruction_complete);
     const auto caption = decoded_localized_text(
         properties.items[2],
         child_path(properties_path, 2));
@@ -8569,11 +8554,11 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     if (control_state != 1 && control_state != 2)
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "Button");
     normalized_properties.items.back() = raw("1");
-    if (list_stream::dump_compact(normalized_properties) != list_stream::dump_compact(
+    report_unrepresented_fields(normalized_properties,
         canonical_button_properties(enabled, caption, horizontal_align, vertical_align, picture_location,
             picture_size, menu_mode, multi_line, tool_tip, border_color, button_text_color,
-            button_back_color, font, shortcut, common.transparent)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "Button");
+            button_back_color, font, shortcut, common.transparent),
+        properties_path, "Button", raw_id, warnings, reconstruction_complete);
 
     const auto click_handler = decode_button_event(
         info.items[2], child_path(info_path, 2));
@@ -8787,9 +8772,9 @@ DecodedControl decode_picture_decoration(
     normalize_named_control_border(normalized_base, model::ControlKind::picture_decoration, base_path);
     normalized_properties.items[0] = std::move(normalized_base);
     normalized_properties.items[4].items[2] = canonical_button_picture();
-    if (list_stream::dump_compact(normalized_properties) != list_stream::dump_compact(
-        canonical_picture_properties(enabled, tool_tip, nullptr, nullptr, false, picture_info)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "PictureDecoration");
+    report_unrepresented_fields(normalized_properties,
+        canonical_picture_properties(enabled, tool_tip, nullptr, nullptr, false, picture_info),
+        properties_path, "PictureDecoration", raw_id, warnings, reconstruction_complete);
     auto named_events = decode_control_event_collection(
         info.items[2], child_path(info_path, 2), model::ControlKind::picture_decoration);
 
@@ -8997,10 +8982,10 @@ DecodedControl decode_radio_button(
     normalized_properties.items[2] = encoded_localized_text(caption, child_path(properties_path, 2));
     normalized_info.items[2].items[0] = std::move(normalized_properties);
     normalized_info.items[5] = list({raw("0")});
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(
+    report_unrepresented_fields(normalized_info,
         canonical_radio_button_info(value_type, selection_value, enabled, caption, tool_tip,
-            &*common.font, &*common.border_color, false, title_location, horizontal_align, vertical_align)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "RadioButton");
+            &*common.font, &*common.border_color, false, title_location, horizontal_align, vertical_align),
+        info_path, "RadioButton", raw_id, warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -9359,11 +9344,7 @@ DecodedControl decode_label(
     canonical_properties.items.at(6) = raw(mark_negatives ? "1" : "0");
     canonical_properties.items.at(9) = raw(std::to_string(scrolling_text));
     canonical_properties.items.at(10) = encoded_localized(format);
-    if (list_stream::dump_compact(normalized_properties) !=
-        list_stream::dump_compact(canonical_properties)) {
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id,
-            properties_path, "LabelDecoration");
-    }
+    report_unrepresented_fields(normalized_properties, canonical_properties, properties_path, "LabelDecoration", raw_id, warnings, reconstruction_complete);
     auto named_events = decode_control_event_collection(
         info.items[2], child_path(info_path, 2), model::ControlKind::label_decoration);
 
@@ -11282,9 +11263,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
     }
     require_list_stream_shape(shape_info, normalized_expected_info, info_path,
         "Chart profile with valid record arity and atom types");
-    if (list_stream::dump_compact(scale_normalized_info) != list_stream::dump_compact(normalized_expected_info)) {
-        warn_incomplete_profile(warnings, reconstruction_complete, id, info_path, "Chart");
-    }
+    report_unrepresented_fields(scale_normalized_info, normalized_expected_info, info_path, "Chart", id, warnings, reconstruction_complete);
     payload.properties = std::move(properties);
     if (!std::holds_alternative<std::string>(title) || !std::get<std::string>(title).empty())
         payload.properties.set_explicit(model::PropertyId::from_name("Title"), title);
@@ -11482,9 +11461,9 @@ DecodedControl decode_progress_bar(
     normalized_info.items[5] = raw("1");
     normalized_info.items[6] = raw("0");
     normalized_info.items[7] = raw("2");
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(
-            canonical_progress_bar_info(true, "", 100, 0, 1, &font, &border_color)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_list_path, "ProgressBar");
+    report_unrepresented_fields(normalized_info,
+        canonical_progress_bar_info(true, "", 100, 0, 1, &font, &border_color),
+        info_list_path, "ProgressBar", raw_id, warnings, reconstruction_complete);
 
     const auto geometry_path = child_path(path, 3);
     auto decoded_geometry = decode_geometry(record.items[3], geometry_path, context);
@@ -11615,9 +11594,7 @@ DecodedControl decode_track_bar(
     normalized_info.items[1].items[6] = raw("2");
     normalized_info.items[1].items[7] = raw("2");
     normalized_info.items[2] = list({raw("0")});
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(
-            canonical_track_bar_info(true, "", 0, 100, 1, &border_color)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "TrackBar");
+    report_unrepresented_fields(normalized_info, canonical_track_bar_info(true, "", 0, 100, 1, &border_color), info_path, "TrackBar", raw_id, warnings, reconstruction_complete);
 
     const auto geometry_path = child_path(path, 3);
     auto decoded_geometry = decode_geometry(record.items[3], geometry_path, context);
@@ -11723,9 +11700,9 @@ DecodedControl decode_list_box(
     normalized_info.items[1].items[1].items[1] = raw("100743712");
     normalized_info.items[1].items[4] = raw("0");
     normalized_info.items[1].items[5] = raw("0");
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(
-        canonical_list_box_info(true, false, false, true, "", *common.border_color)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "ListBox");
+    report_unrepresented_fields(normalized_info,
+        canonical_list_box_info(true, false, false, true, "", *common.border_color),
+        info_path, "ListBox", raw_id, warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -11819,10 +11796,10 @@ DecodedControl decode_check_box(
     normalized_info.items[1].items[0].items[2] = encoded_localized_text(
         caption, child_path(child_path(child_path(info_path, 1), 0), 2));
     normalized_info.items[2] = list({raw("0")});
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(
+    report_unrepresented_fields(normalized_info,
         canonical_check_box_info(enabled, caption, tool_tip, &font, &border_color, false,
-            title_location, horizontal_align, vertical_align, three_state)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "CheckBox");
+            title_location, horizontal_align, vertical_align, three_state),
+        info_path, "CheckBox", raw_id, warnings, reconstruction_complete);
 
     const auto geometry_path = child_path(path, 3);
     auto decoded_geometry = decode_geometry(record.items[3], geometry_path, context);
@@ -11933,9 +11910,7 @@ DecodedControl decode_choice_field(
         choice_list_height, choice_list_width);
     require_list_stream_shape(normalized_info, canonical_info, info_path,
         "ChoiceField profile with valid record arity and atom types");
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(canonical_info)) {
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "ChoiceField");
-    }
+    report_unrepresented_fields(normalized_info, canonical_info, info_path, "ChoiceField", raw_id, warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -12007,8 +11982,9 @@ DecodedControl decode_text_document_field(
     const auto border_color = decode_control_color(base.items[6], child_path(child_path(path, 2), 0) + "/6");
     const auto font = decode_control_font(base.items[4], child_path(child_path(path, 2), 0) + "/4");
     const auto border = decode_control_border(base.items[11], child_path(child_path(path, 2), 0) + "/11", model::ControlKind::text_document_field);
-    if (list_stream::dump_compact(info) != list_stream::dump_compact(canonical_text_document_field_info(enabled, border_color, font, border)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, child_path(path, 2), "TextDocumentField");
+    report_unrepresented_fields(info,
+        canonical_text_document_field_info(enabled, border_color, font, border),
+        child_path(path, 2), "TextDocumentField", raw_id, warnings, reconstruction_complete);
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
     require_arity(metadata, 6, child_path(path, 4));
@@ -13574,31 +13550,8 @@ DecodedControl decode_spreadsheet_document_field(
     named_projection.insert(named_projection.end(), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.pictures_end + 6), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.masks_end));
     named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(masks_end), normalized.end());
     normalized = std::move(named_projection);
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(expected_info)) {
-        const auto first_difference = [&](auto&& self, const LV& actual, const LV& expected,
-            std::string current_path) -> std::string {
-            if (actual.is_list != expected.is_list) return current_path;
-            if (!actual.is_list)
-                return actual.atom_kind == expected.atom_kind && actual.atom == expected.atom ? std::string{} : current_path;
-            if (actual.items.size() != expected.items.size()) return current_path;
-            for (std::size_t i = 0; i < actual.items.size(); ++i) {
-                auto difference = self(self, actual.items[i], expected.items[i], child_path(current_path, i));
-                if (!difference.empty()) return difference;
-            }
-            return {};
-        };
-        if (normalized_info.items.size() != expected_info.items.size()) {
-            warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "SpreadsheetDocumentField");
-        } else {
-            // Report independent unrepresented sections together, without exposing their values.
-            for (std::size_t i = 0; i < normalized_info.items.size(); ++i) {
-                const auto difference = first_difference(first_difference, normalized_info.items[i],
-                    expected_info.items[i], child_path(info_path, i));
-                if (!difference.empty())
-                    warn_incomplete_profile(warnings, reconstruction_complete, raw_id, difference, "SpreadsheetDocumentField");
-            }
-        }
-    }
+    report_unrepresented_fields(normalized_info, expected_info, info_path, "SpreadsheetDocumentField",
+        raw_id, warnings, reconstruction_complete);
 
     auto geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -13891,8 +13844,7 @@ DecodedControl decode_input_field(
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
         input_extension, catalog_settings);
     normalize_input_field_runtime_state(normalized_info, expected_info, control_type, info_path, InputFieldOwner::form);
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(expected_info))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "InputField");
+    report_unrepresented_fields(normalized_info, expected_info, info_path, "InputField", raw_id, warnings, reconstruction_complete);
 
     const auto geometry_path = child_path(path, 3);
     auto decoded_geometry = decode_geometry(record.items[3], geometry_path, context);
@@ -14244,9 +14196,7 @@ model::TableColumn decode_table_column(
         if (input_field_pair_absent) shape_editor.items[3] = canonical_editor.items[3];
         require_list_stream_shape(shape_editor, canonical_editor, editor_path,
             "typed Table Column editor with valid record arity and atom types");
-        if (list_stream::dump_compact(editor_info) != list_stream::dump_compact(canonical_editor)) {
-            warn_incomplete_profile(warnings, reconstruction_complete, table_id, editor_path, "TableColumn");
-        }
+        report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
     }
     LV normalized = value;
     normalized.items[1].items[1].items[1] = properties;
@@ -14271,9 +14221,7 @@ model::TableColumn decode_table_column(
         normalized.items[1].items[1].items[1].items[39] = canonical.items[1].items[1].items[1].items[39];
     require_list_stream_shape(normalized, canonical, path,
         "Table Column with valid record arity and atom types");
-    if (list_stream::dump_compact(normalized) != list_stream::dump_compact(canonical)) {
-        warn_incomplete_profile(warnings, reconstruction_complete, table_id, path, "TableColumn");
-    }
+    report_unrepresented_fields(normalized, canonical, path, "TableColumn", table_id, warnings, reconstruction_complete);
     return column;
 }
 
@@ -14536,9 +14484,7 @@ DecodedControl decode_table(
     normalized_info.items[2].items[1].items[23] = canonical_info.items[2].items[1].items[23];
     require_list_stream_shape(normalized_info, canonical_info, info_path,
         "Table with valid property and column record arity and atom types");
-    if (list_stream::dump_compact(normalized_info) != list_stream::dump_compact(canonical_info)) {
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, info_path, "Table");
-    }
+    report_unrepresented_fields(normalized_info, canonical_info, info_path, "Table", raw_id, warnings, reconstruction_complete);
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5),
         "Table cannot contain storage children");
     DecodedControl decoded{std::move(control), std::nullopt, std::move(geometry.incoming), std::nullopt, {},

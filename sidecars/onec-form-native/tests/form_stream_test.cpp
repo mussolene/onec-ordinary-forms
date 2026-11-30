@@ -7670,6 +7670,12 @@ void test_save_restore_standard_actions_batch_aliases_and_guards() {
 }
 
 void test_command_bar_legacy8_and_base10_batch() {
+    const auto expect_incomplete = [](const auto& stream) {
+        const auto decoded = form_stream::decode_document(stream, "LegacyCommandBar");
+        expect(decoded.ok() && !decoded.value().reconstruction_complete() &&
+            !form_stream::encode_document(decoded.value()).ok(),
+            "Unrepresented properties must remain visible in diagnostics and block reconstruction");
+    };
     const auto properties_at = [](auto& tree) -> auto& {
         return find_record_with_guid(tree, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid)
             ->items[2].items[1];
@@ -7757,9 +7763,10 @@ void test_command_bar_legacy8_and_base10_batch() {
                 expect(!form_stream::decode_document(invalid, "LegacyCommandBar"), "Unsupported common-base version/arity combinations must reject");
             }
             auto unknown_property = legacy; properties_at(unknown_property).items[6] = list_stream::ListValue::raw_atom("2");
-            expect(!form_stream::decode_document(unknown_property, "LegacyCommandBar"), "Legacy version must not mask unknown property data");
-            auto unknown_base = legacy; properties_at(unknown_base).items[0].items[7] = list_stream::ListValue::raw_atom("1");
-            expect(!form_stream::decode_document(unknown_base, "LegacyCommandBar"), "Legacy version must not mask unknown common prefix data");
+            expect_incomplete(unknown_property);
+            auto malformed_color = legacy; properties_at(malformed_color).items[0].items[7] = list_stream::ListValue::raw_atom("1");
+            expect(!form_stream::decode_document(malformed_color, "LegacyCommandBar"),
+                "A malformed color must still fail typed reading");
             for (const auto length : old_base ? std::array{12U, 14U, 21U} : std::array{13U, 20U, 22U}) {
                 auto invalid = legacy; properties_at(invalid).items[0].items.resize(length);
                 expect(!form_stream::decode_document(invalid, "LegacyCommandBar"), "Common base arity must remain exact for both versions");
@@ -7793,21 +7800,27 @@ void test_command_bar_legacy8_and_base10_batch() {
         for (const auto slot : {16U, 17U, 18U, 19U}) {
             for (const auto atom : {"1", "2", "-1", "00"}) {
                 auto invalid = strict_export; properties_at(invalid).items[0].items[slot] = list_stream::ListValue::raw_atom(atom);
-                expect(!form_stream::decode_document(invalid, "LegacyCommandBar"), "Mixed state vectors must remain unsupported");
+                const auto decoded = form_stream::decode_document(invalid, "LegacyCommandBar");
+                expect(!decoded || !decoded.value().reconstruction_complete(),
+                    "Mixed state vectors must block reconstruction");
             }
             auto quoted = strict_export; properties_at(quoted).items[0].items[slot] = list_stream::ListValue::string_atom("0");
-            expect(!form_stream::decode_document(quoted, "LegacyCommandBar"), "Quoted zero cannot match the exact state predicate");
+            const auto quoted_result = form_stream::decode_document(quoted, "LegacyCommandBar");
+            expect(!quoted_result || !quoted_result.value().reconstruction_complete(),
+                "Quoted zero cannot match the exact state predicate");
             auto nested = strict_export; properties_at(nested).items[0].items[slot] = list_stream::parse("{0}");
-            expect(!form_stream::decode_document(nested, "LegacyCommandBar"), "Nested zero cannot match the exact state predicate");
+            const auto nested_result = form_stream::decode_document(nested, "LegacyCommandBar");
+            expect(!nested_result || !nested_result.value().reconstruction_complete(),
+                "Nested zero cannot match the exact state predicate");
         }
         auto strict_unknown = strict_export; properties_at(strict_unknown).items[0].items[15] = list_stream::ListValue::raw_atom("99");
-        expect(!form_stream::decode_document(strict_unknown, "LegacyCommandBar"), "Known strict-export state must not mask unknown neighboring data");
+        expect_incomplete(strict_unknown);
         auto malformed_properties = current.value(); properties_at(malformed_properties) = list_stream::ListValue::raw_atom("0");
         expect(!form_stream::decode_document(malformed_properties, "LegacyCommandBar"), "Malformed CommandBar properties must reject");
         auto extra_current = current.value(); properties_at(extra_current).items.push_back(list_stream::ListValue::raw_atom("0"));
         expect(!form_stream::decode_document(extra_current, "LegacyCommandBar"), "Modern CommandBar arity must remain strict");
         auto unknown_current = current.value(); properties_at(unknown_current).items[12] = list_stream::ListValue::raw_atom("1");
-        expect(!form_stream::decode_document(unknown_current, "LegacyCommandBar"), "Modern CommandBar suffix must remain strict");
+        expect_incomplete(unknown_current);
     }
 }
 
@@ -7849,9 +7862,21 @@ void test_command_bar_creation_state_and_strict_record_guards() {
         }
         auto quoted = created; base_at(quoted).items[17] = list_stream::ListValue::string_atom("1");
         expect(!form_stream::decode_document(quoted, "QuotedCreationState"), "state must be a raw integer atom");
-        auto unrelated = created; base_at(unrelated).items[16] = list_stream::ListValue::raw_atom("1");
-        expect(!form_stream::decode_document(unrelated, "UnprovenAdjacentField"),
-            "known state must not hide an unmodeled adjacent variation");
+        auto unrelated = created;
+        auto& properties = unrelated.items[1].items[2].items[2].items[1].items[2].items[1].items;
+        base_at(unrelated).items[16] = list_stream::ListValue::raw_atom("1");
+        properties[12] = list_stream::ListValue::raw_atom("1");
+        const auto partial = form_stream::decode_document(unrelated, "UnprovenAdjacentField");
+        expect(partial.ok() && !partial.value().reconstruction_complete() &&
+            partial.value().find_control(model::ObjectId{4}) != nullptr &&
+            !form_stream::encode_document(partial.value()).ok(),
+            "Known CommandBar properties must remain available without rebuilding unknown ones");
+        for (const std::string_view path : {"$/1/2/2/1/2/1/0/16", "$/1/2/2/1/2/1/12"}) {
+            expect(std::ranges::any_of(partial.diagnostics(), [path](const auto& diagnostic) {
+                return diagnostic.code == "OOF1140" && diagnostic.path == path &&
+                    diagnostic.property == "CommandBar" && diagnostic.actual.empty();
+            }), "All independent CommandBar differences must be reported without storage values");
+        }
     }
 }
 
@@ -9824,12 +9849,14 @@ void test_label_partial_reconstruction_warning_and_build() {
 
     const auto decoded = form_stream::decode_document(source_stream.value(), "LabelPartialRead");
     expect(decoded.ok(), "valid Label profile variation must return a partial document with warnings");
-    expect(decoded.diagnostics().size() == 1 &&
-               decoded.diagnostics().front().severity == oof::DiagnosticSeverity::warning &&
-               decoded.diagnostics().front().code == "OOF1140" &&
-               decoded.diagnostics().front().actual.empty() &&
-               decoded.diagnostics().front().expected.empty(),
-        "profile warning must be non-fatal and must not expose stored values");
+    expect(decoded.diagnostics().size() == 2 &&
+            std::ranges::all_of(decoded.diagnostics(), [](const auto& item) {
+                return item.severity == oof::DiagnosticSeverity::warning && item.code == "OOF1140" &&
+                    item.actual.empty() && item.expected.empty();
+            }) &&
+            decoded.diagnostics()[0].path == "$/1/2/2/1/2/1/0/17" &&
+            decoded.diagnostics()[1].path == "$/1/2/2/1/2/1/15",
+        "Both unrepresented LabelDecoration fields must be reported without storage values");
     expect(!decoded.value().reconstruction_complete(), "unsupported Label fields must mark reconstruction incomplete");
     const auto* decoded_label = decoded.value().find_control(model::ObjectId{2});
     expect(decoded_label != nullptr &&
@@ -13716,11 +13743,8 @@ void test_legacy_common_control_base10_batch() {
         auto unknown = current.value();
         base_for(unknown, kind).items[15] = list_stream::ListValue::raw_atom("99");
         const auto unknown_result = form_stream::decode_document(unknown, "LegacyCommonBase");
-        if (kind == model::ControlKind::command_bar)
-            expect(!unknown_result, name + " modern unknown suffix must reject");
-        else
-            expect(unknown_result.ok() && !unknown_result.value().reconstruction_complete(),
-                name + " modern unknown suffix must remain PARTIAL");
+        expect(unknown_result.ok() && !unknown_result.value().reconstruction_complete(),
+            name + " modern unknown suffix must remain PARTIAL");
     }
     const auto root_document = source::parse_form_xml(R"XML(<Form id="1" name="LegacyRootCommonBase" ordinaryFormVersion="2.1">
       <Panel><AutoTabOrder>false</AutoTabOrder><BorderColor kind="absolute" red="17" green="83" blue="201"/>
@@ -19751,7 +19775,7 @@ void test_canonical_unbound_input_fields_round_trip() {
     const auto partial = form_stream::decode_document(residual_precision, "StandaloneInput");
     expect(partial.ok() && !partial.value().reconstruction_complete() &&
         std::any_of(partial.diagnostics().begin(), partial.diagnostics().end(), [](const auto& diagnostic) {
-            return diagnostic.code == "OOF1140" && diagnostic.path == "$/1/2/2/1/2";
+            return diagnostic.code == "OOF1140" && diagnostic.path == "$/1/2/2/1/2/2/0/15";
         }), "the observed residual precision in an unbound String InputField must remain explicitly incomplete");
 }
 
@@ -29148,19 +29172,24 @@ void test_partial_complex_and_spreadsheet_profiles_reject_build_from_xml() {
     document.add_control(std::move(sheet));
     auto sheet_stream = form_stream::encode_document(document);
     expect(sheet_stream.ok(), "SpreadsheetDocumentField fixture must encode before profile mutation");
-    sheet_stream.value().items[1].items[2].items[2].items[1].items[2].items[14].items[22] =
-        list_stream::ListValue::raw_atom("1");
+    auto& view = sheet_stream.value().items[1].items[2].items[2].items[1].items[2].items[14].items;
+    for (const auto slot : {21U, 22U})
+        view[slot] = list_stream::ListValue::raw_atom(view[slot].atom == "0" ? "1" : "0");
     const auto partial_sheet = form_stream::decode_document(sheet_stream.value(), "PartialSheet");
     const auto* sheet_control = partial_sheet ? partial_sheet.value().find_control(model::ObjectId{9}) : nullptr;
     const auto* sheet_payload = sheet_control == nullptr ? nullptr :
         std::get_if<model::SpreadsheetDocumentFieldPayload>(&sheet_control->payload);
     expect(partial_sheet.ok() && !partial_sheet.value().reconstruction_complete() &&
-               std::any_of(partial_sheet.diagnostics().begin(), partial_sheet.diagnostics().end(),
-                   [](const auto& diagnostic) { return diagnostic.code == "OOF1140"; }) &&
                sheet_payload != nullptr && sheet_payload->document.cells ==
                    std::vector<model::SpreadsheetDocumentCell>{{1, 1, "Kept cell", std::nullopt}} &&
                sheet_control->position.left.value() == 18,
         "unknown SpreadsheetDocumentField view profile must warn while retaining known cells and geometry");
+    for (const std::string_view path : {"$/1/2/2/1/2/14/21", "$/1/2/2/1/2/14/22"}) {
+        expect(std::ranges::any_of(partial_sheet.diagnostics(), [path](const auto& diagnostic) {
+            return diagnostic.code == "OOF1140" && diagnostic.path == path &&
+                diagnostic.property == "SpreadsheetDocumentField" && diagnostic.actual.empty();
+        }), "All independent spreadsheet view differences must be reported without storage values");
+    }
     check_partial_xml_build(partial_sheet.value(), model::ObjectId{9}, "Sheet");
 }
 
