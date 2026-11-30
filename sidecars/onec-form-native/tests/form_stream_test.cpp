@@ -414,6 +414,31 @@ void test_captured_table_column_record() {
     expected_packet = encoded_packet;
     expect(list_stream::dump_compact(expected) == list_stream::dump_compact(*encoded_table_record),
         "independent captured Table/Column record must re-encode exactly apart from recompressed editor bytes");
+
+    auto* draft_table_record = find_record_with_guid(
+        captured_payload, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    auto& column_properties = draft_table_record->items[2].items[2].items[1].items[23]
+        .items[1].items[1].items[1].items[1].items;
+    column_properties[10].items.push_back(list_stream::ListValue::raw_atom("0"));
+    column_properties[11].items.push_back(list_stream::ListValue::raw_atom("0"));
+    auto draft = form_stream::decode_document(captured_payload, "CapturedTable");
+    expect(draft && !draft.value().reconstruction_complete(),
+        "unrepresented fields must leave a readable but incomplete Table");
+    if (draft) {
+        for (const std::string_view suffix : {"/23/1/1/1/1/10", "/23/1/1/1/1/11"}) {
+            expect(std::ranges::any_of(draft.diagnostics(), [suffix](const auto& diagnostic) {
+                return diagnostic.code == "OOF1140" && diagnostic.property == "TableColumn" &&
+                    diagnostic.path.ends_with(suffix);
+            }), "both unrepresented fields must have their own warning");
+        }
+        const auto* retained = draft.value().find_control(table->id);
+        expect(retained && std::get<model::TablePayload>(retained->payload).columns[0].data_path == "Code",
+            "the draft must keep the named table column and its data binding");
+        draft.value().set_reconstruction_complete(true);
+        const auto reconstructed = form_stream::encode_document(draft.value());
+        expect(reconstructed && list_stream::dump_compact(reconstructed.value()) == list_stream::dump_compact(encoded.value()),
+            "the readable projection must rebuild independently");
+    }
 }
 
 void test_legacy_table_property_layouts() {

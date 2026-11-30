@@ -14775,7 +14775,6 @@ model::TableColumn decode_table_column(
         }
         column.control->kind = editor_kind;
         const auto editor_path = child_path(properties_path, 39);
-        bool input_field_pair_absent = false;
         bool input_field_scalar_pair = false;
         bool default_system_enum = false;
         if (editor_kind == model::ControlKind::check_box) read_check_box_info(editor_info, editor_path);
@@ -14814,7 +14813,6 @@ model::TableColumn decode_table_column(
             const bool value_list = input_type_has_term(embedded_type, model::TypeDomainTerm::value_list) &&
                 (default_system_enum || embedded_type.entries.size() == 1);
             CatalogInputFieldSettings catalog_settings;
-            input_field_pair_absent = editor_info.items[3].items.size() == 1;
             read_input_field_contexts(editor_info.items[3], paired_path,
                 [&](const LV& pair, const std::string& guid, const std::string& pair_path) {
                     if (list_choice) {
@@ -14941,10 +14939,6 @@ model::TableColumn decode_table_column(
                 InputFieldOwner::table_column);
         if (editor_kind == model::ControlKind::choice_field)
             normalize_editor_window_context(editor_info.items[1], canonical_editor.items[1], editor_kind);
-        LV shape_editor = editor_info;
-        if (input_field_pair_absent) shape_editor.items[3] = canonical_editor.items[3];
-        require_list_stream_shape(shape_editor, canonical_editor, editor_path,
-            "typed Table Column editor with valid record arity and atom types");
         report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
     }
     LV normalized = value;
@@ -14972,8 +14966,6 @@ model::TableColumn decode_table_column(
         normalized.items[1].items[1].items[3] = canonical.items[1].items[1].items[3];
     if (has_editor)
         normalized.items[1].items[1].items[1].items[39] = canonical.items[1].items[1].items[1].items[39];
-    require_list_stream_shape(normalized, canonical, path,
-        "Table Column with valid record arity and atom types");
     report_unrepresented_fields(normalized, canonical, path, "TableColumn", table_id, warnings, reconstruction_complete);
     return column;
 }
@@ -15221,10 +15213,8 @@ DecodedControl decode_table(
     const auto& canonical_base = canonical_info.items[2].items[0];
     for (const auto slot : {4U, 6U, 7U, 11U}) normalized_base.items.at(slot) = canonical_base.items.at(slot);
     write_common_control_base_scalars(normalized_base, model::ControlKind::table);
-    // Each column has already checked its complete normalized profile above.
+    // Each column has already reported the parts of its profile that the model did not read.
     normalized_info.items[2].items[1].items[23] = canonical_info.items[2].items[1].items[23];
-    require_list_stream_shape(normalized_info, canonical_info, info_path,
-        "Table with valid property and column record arity and atom types");
     report_unrepresented_fields(normalized_info, canonical_info, info_path, "Table", raw_id, warnings, reconstruction_complete);
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5),
         "Table cannot contain storage children");
