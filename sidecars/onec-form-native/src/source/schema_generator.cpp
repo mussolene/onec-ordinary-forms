@@ -1532,12 +1532,39 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   </xs:complexType>
 )XSD";
     }
+    using model::metamodel::SpreadsheetPrintValue;
+    const auto print_enum_name = [](std::string_view name) {
+        return "Spreadsheet" + std::string(name) + (name.ends_with("Type") ? "" : "Type");
+    };
+    for (const auto& option : model::metamodel::spreadsheet_print_properties) {
+        if (option.value != SpreadsheetPrintValue::enumeration) continue;
+        output += "  <xs:simpleType name=\"" + print_enum_name(option.name) + "\"><xs:restriction base=\"xs:string\">";
+        for (const auto& member : option.members)
+            output += "<xs:enumeration value=\"" + std::string(member.first) + "\"/>";
+        output += "</xs:restriction></xs:simpleType>\n";
+    }
+    output += "  <xs:simpleType name=\"SpreadsheetPrintLengthType\"><xs:restriction base=\"xs:decimal\"><xs:fractionDigits value=\"2\"/></xs:restriction></xs:simpleType>\n"
+        "  <xs:complexType name=\"SpreadsheetPrintSettingsType\"><xs:sequence>\n"
+        "    <xs:choice minOccurs=\"0\"><xs:element name=\"Paper\" type=\"xs:decimal\"/><xs:element name=\"PageSize\" type=\"xs:string\"/></xs:choice>\n";
+    for (const auto& option : model::metamodel::spreadsheet_print_properties) {
+        if (option.key == 0) continue;
+        std::string type;
+        switch (option.value) {
+            case SpreadsheetPrintValue::text: type = "xs:string"; break;
+            case SpreadsheetPrintValue::flag: type = "xs:boolean"; break;
+            case SpreadsheetPrintValue::number: type = "xs:decimal"; break;
+            case SpreadsheetPrintValue::length: type = "SpreadsheetPrintLengthType"; break;
+            case SpreadsheetPrintValue::enumeration: type = print_enum_name(option.name); break;
+        }
+        output += "    <xs:element name=\"" + std::string(option.name) + "\" type=\"" + type + "\" minOccurs=\"0\"/>\n";
+    }
+    output += "  </xs:sequence></xs:complexType>\n";
     output += R"XSD(
   <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Drawings" type="SpreadsheetDrawingsType" minOccurs="0"/><xs:element name="Merge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="NamedArea" type="SpreadsheetNamedAreaType"/><xs:element name="NamedDrawing" type="SpreadsheetNamedDrawingType"/></xs:choice>)XSD";
     for (const auto& part : model::metamodel::spreadsheet_header_footer_parts)
         output += "<xs:element name=\"" + std::string(part.name) +
             "\" type=\"SpreadsheetHeaderFooterPartType\" minOccurs=\"0\"/>";
-    output += R"XSD(<xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
+    output += R"XSD(<xs:element name="PrintSettings" type="SpreadsheetPrintSettingsType" minOccurs="0"/><xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
 )XSD";
 

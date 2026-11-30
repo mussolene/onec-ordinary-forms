@@ -694,6 +694,54 @@ inline constexpr std::array spreadsheet_view_flags{
     SpreadsheetViewProperty{"ShowComments", &SpreadsheetViewSettings::show_comments, 22},
 };
 
+enum class SpreadsheetPrintValue { number, length, flag, text, enumeration };
+
+struct SpreadsheetPrintProperty {
+    unsigned key;
+    std::string_view name;
+    SpreadsheetPrintValue value;
+    std::span<const std::pair<std::string_view, int>> members{};
+};
+
+inline constexpr std::pair<std::string_view, int> spreadsheet_page_orientations[]{
+    {"Portrait", 1}, {"Landscape", 2},
+};
+inline constexpr std::pair<std::string_view, int> spreadsheet_print_accuracy[]{
+    {"Auto", 0}, {"Accurate", 1},
+};
+inline constexpr std::pair<std::string_view, int> spreadsheet_duplex_types[]{
+    {"None", 1}, {"FlipPagesLeft", 2}, {"FlipPagesUp", 3}, {"UsePrinterSettings", 4},
+};
+inline constexpr std::pair<std::string_view, int> spreadsheet_page_placement_alternation[]{
+    {"Auto", 0}, {"DontUse", 1}, {"MirrorOnLeft", 2}, {"MirrorOnTop", 3},
+};
+
+inline constexpr SpreadsheetPrintProperty spreadsheet_print_properties[]{
+    {0, "Paper", SpreadsheetPrintValue::number},
+    {0, "PageSize", SpreadsheetPrintValue::text},
+    {1, "PageOrientation", SpreadsheetPrintValue::enumeration, spreadsheet_page_orientations},
+    {2, "Scale", SpreadsheetPrintValue::number},
+    {3, "Collate", SpreadsheetPrintValue::flag},
+    {4, "Copies", SpreadsheetPrintValue::number},
+    {5, "PerPage", SpreadsheetPrintValue::number},
+    {6, "TopMargin", SpreadsheetPrintValue::length},
+    {7, "LeftMargin", SpreadsheetPrintValue::length},
+    {8, "BottomMargin", SpreadsheetPrintValue::length},
+    {9, "RightMargin", SpreadsheetPrintValue::length},
+    {10, "HeaderSize", SpreadsheetPrintValue::length},
+    {11, "FooterSize", SpreadsheetPrintValue::length},
+    {12, "FitToPage", SpreadsheetPrintValue::flag},
+    {13, "BlackAndWhite", SpreadsheetPrintValue::flag},
+    {14, "PrinterName", SpreadsheetPrintValue::text},
+    {15, "PaperSource", SpreadsheetPrintValue::number},
+    {16, "PageWidth", SpreadsheetPrintValue::number},
+    {17, "PageHeight", SpreadsheetPrintValue::number},
+    {18, "PrintAccuracy", SpreadsheetPrintValue::enumeration, spreadsheet_print_accuracy},
+    {19, "DuplexType", SpreadsheetPrintValue::enumeration, spreadsheet_duplex_types},
+    {20, "PagePlacementAlternation", SpreadsheetPrintValue::enumeration, spreadsheet_page_placement_alternation},
+    {21, "FirstPageNumber", SpreadsheetPrintValue::number},
+};
+
 struct SpreadsheetHeaderFooterDescriptor {
     std::string_view name;
     std::size_t slot;

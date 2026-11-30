@@ -12994,9 +12994,114 @@ model::SpreadsheetViewSettings decode_spreadsheet_view(const LV& view, std::stri
     return result;
 }
 
+LV encode_spreadsheet_print_settings(const model::PropertySet& properties) {
+    using model::metamodel::SpreadsheetPrintValue;
+    std::vector<LV> values{raw("0"), raw("0")};
+    for (const auto& option : model::metamodel::spreadsheet_print_properties) {
+        const auto* entry = properties.find(model::PropertyId::from_name(option.name));
+        if (!entry && option.value != SpreadsheetPrintValue::length) continue;
+        LV value;
+        switch (option.value) {
+            case SpreadsheetPrintValue::text:
+                value = list({string_value("S"), string_value(std::get<std::string>(entry->value))});
+                break;
+            case SpreadsheetPrintValue::enumeration: {
+                const auto& enumeration = std::get<model::EnumerationValue>(entry->value);
+                const auto found = std::ranges::find_if(option.members,
+                    [&](const auto& member) { return member.first == enumeration.member; });
+                value = list({string_value("N"), raw(std::to_string(found->second))});
+                break;
+            }
+            case SpreadsheetPrintValue::length: {
+                std::string digits = entry ? std::get<model::DecimalValue>(entry->value).canonical : "10";
+                const auto point = digits.find('.');
+                const auto fractional_digits = point == std::string::npos ? 0 : digits.size() - point - 1;
+                if (fractional_digits > 2)
+                    fail("OOF1122", "$/Document/PrintSettings/" + std::string(option.name), "hundredths of a millimeter", {},
+                        "Spreadsheet print length is more precise than the stored unit");
+                if (point != std::string::npos) digits.erase(point, 1);
+                digits.append(2 - fractional_digits, '0');
+                value = list({string_value("N"), raw(value_codec::canonical_decimal(digits))});
+                break;
+            }
+            case SpreadsheetPrintValue::number:
+                value = list({string_value("N"), raw(std::get<model::DecimalValue>(entry->value).canonical)});
+                break;
+            case SpreadsheetPrintValue::flag:
+                value = list({string_value("N"), raw(std::get<bool>(entry->value) ? "1" : "0")});
+                break;
+        }
+        values.push_back(raw(std::to_string(option.key)));
+        values.push_back(std::move(value));
+    }
+    values[1] = raw(std::to_string((values.size() - 2) / 2));
+    return list({list(std::move(values))});
+}
+
+model::PropertySet decode_spreadsheet_print_settings(const LV& owner, std::string_view path) {
+    using model::metamodel::SpreadsheetPrintValue;
+    using model::metamodel::spreadsheet_print_properties;
+    model::PropertySet result;
+    // Keep the unrecognized part in the comparison projection for complete-form diagnostics.
+    if (!owner.is_list || owner.items.size() != 1) return result;
+    const auto& map = owner.items.front();
+    if (!map.is_list || map.items.size() < 2 || (map.items.size() - 2) % 2 != 0 ||
+        !same_list_value(map.items[0], raw("0")))
+        return result;
+    std::set<unsigned> seen;
+    for (std::size_t slot = 2; slot < map.items.size(); slot += 2) {
+        const auto& value = map.items[slot + 1];
+        if (!value.is_list || value.items.size() != 2 || value.items[0].is_list) continue;
+        try {
+            const auto key = integer_atom<unsigned>(map.items[slot], path);
+            if (!seen.insert(key).second) continue;
+            const auto option = std::ranges::find_if(spreadsheet_print_properties, [&](const auto& field) {
+                return field.key == key && same_list_value(value.items[0],
+                    string_value(field.value == SpreadsheetPrintValue::text ? "S" : "N"));
+            });
+            if (option == std::end(spreadsheet_print_properties)) continue;
+            const auto& stored = value.items[1];
+            model::PropertyValue named;
+            switch (option->value) {
+                case SpreadsheetPrintValue::text:
+                    named = string_atom(stored, path);
+                    break;
+                case SpreadsheetPrintValue::flag:
+                    named = bool_atom(stored, path);
+                    break;
+                case SpreadsheetPrintValue::number:
+                    named = model::DecimalValue{value_codec::canonical_platform_decimal(raw_atom(stored, path))};
+                    break;
+                case SpreadsheetPrintValue::enumeration: {
+                    const auto code = integer_atom<int>(stored, path);
+                    const auto member = std::ranges::find_if(option->members,
+                        [&](const auto& item) { return item.second == code; });
+                    if (member == option->members.end()) continue;
+                    named = model::EnumerationValue{std::string(option->name), std::string(member->first)};
+                    break;
+                }
+                case SpreadsheetPrintValue::length: {
+                    const auto units = integer_atom<std::int64_t>(stored, path);
+                    if (units == 1000) continue;
+                    std::string digits = std::to_string(units);
+                    const std::size_t sign = units < 0 ? 1 : 0;
+                    if (digits.size() - sign < 3) digits.insert(sign, 3 - (digits.size() - sign), '0');
+                    digits.insert(digits.size() - 2, ".");
+                    named = model::DecimalValue{value_codec::canonical_decimal(digits)};
+                    break;
+                }
+            }
+            result.set_explicit(model::PropertyId::from_name(option->name), std::move(named));
+        } catch (const DecodeFailure&) {
+        } catch (const std::invalid_argument&) {
+        }
+    }
+    return result;
+}
+
 LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     std::span<const model::PictureAsset> assets, SpreadsheetSections* sections) {
-    LV document_info = list_stream::parse(R"LS({8,1,12,{"ru","ru",1,1,"ru","Русский","Русский",1},{128,72},{0},0,{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},0,2,0,{0,0,00000000-0000-0000-0000-000000000000,0},0,0,0,0,0,0,0,0,0,{0},{0},{0},{0},"",{{0,6,6,{"N",1000},7,{"N",1000},8,{"N",1000},9,{"N",1000},10,{"N",1000},11,{"N",1000}}},{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000},0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,2,{4,3,{-1},3},{4,3,{-3},3},0,0,0,"",0,{3,0,0,100,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0},{0},0,0,0,1,0,0,0})LS");
+    LV document_info = list_stream::parse(R"LS({8,1,12,{"ru","ru",1,1,"ru","Русский","Русский",1},{128,72},{0},0,{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},0,2,0,{0,0,00000000-0000-0000-0000-000000000000,0},0,0,0,0,0,0,0,0,0,{0},{0},{0},{0},"",{},{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000},0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,2,{4,3,{-1},3},{4,3,{-3},3},0,0,0,"",0,{3,0,0,100,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0},{0},0,0,0,1,0,0,0})LS");
     const auto& language = payload.language_settings;
     std::vector<LV> language_info{string_value(language.current_language), string_value(language.default_language),
         raw("1"), raw(std::to_string(language.languages.size()))};
@@ -13196,6 +13301,7 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     const auto print_settings_start = output.size();
     output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 12),
         factory.begin() + static_cast<std::ptrdiff_t>(tail + 25));
+    output[print_settings_start + 1] = encode_spreadsheet_print_settings(payload.print_settings);
     const auto formats_start = output.size();
     output.push_back(raw(std::to_string(formats.size())));
     output.insert(output.end(), formats.begin(), formats.end());
@@ -13514,6 +13620,8 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         }
     }
     const auto print_settings_start = cursor;
+    payload.print_settings = decode_spreadsheet_print_settings(at(document_info, print_settings_start + 1, document_path),
+        child_path(document_path, print_settings_start + 1));
     cursor = range_collection_start;
     if (bool_atom(at(document_info, cursor + 11, document_path), document_path))
         fail("OOF1114", child_path(document_path, cursor + 11), "named print column-set binding", {},
@@ -13782,6 +13890,9 @@ DecodedControl decode_spreadsheet_document_field(
     LV normalized_info = info;
     normalized_info.items[11] = std::move(document.normalized);
     normalized_info.items[14] = view_info;
+    // The window visibility cache is initialized independently of the form item's Position.Visible.
+    if (same_list_value(info.items[7], raw("0")))
+        normalized_info.items[7] = expected_info.items[7];
     if (sheet_properties.find(model::PropertyId::from_name("Output")))
         normalized_info.items[28] = expected_info.items[28];
     for (const auto& [name, slot, default_value] : spreadsheet_authoring_flags) {

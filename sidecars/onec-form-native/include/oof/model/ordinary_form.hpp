@@ -1645,6 +1645,7 @@ struct SpreadsheetHeaderFooterPart final {
 
 struct SpreadsheetDocument final {
     SpreadsheetViewSettings default_view;
+    PropertySet print_settings;
     std::vector<SpreadsheetDocumentCell> cells;
     std::vector<SpreadsheetDocumentRow> rows;
     std::vector<SpreadsheetDocumentColumn> columns;

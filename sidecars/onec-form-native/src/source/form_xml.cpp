@@ -2830,6 +2830,37 @@ private:
         return view;
     }
 
+    model::PropertySet parse_spreadsheet_print(xmlNodePtr node, const std::string& id) {
+        require_typed_container(node, id);
+        model::PropertySet settings;
+        using mm::SpreadsheetPrintValue;
+        for (auto* item : element_children(node)) {
+            const auto name = node_name(item);
+            const auto option = std::ranges::find(mm::spreadsheet_print_properties, name, &mm::SpreadsheetPrintProperty::name);
+            if (option == std::end(mm::spreadsheet_print_properties))
+                fail("OOF2003", item, id, name, "named print setting", name, "Unknown spreadsheet print setting");
+            const auto text = node_text(item);
+            model::PropertyValue value;
+            switch (option->value) {
+                case SpreadsheetPrintValue::text: value = text; break;
+                case SpreadsheetPrintValue::flag: value = parse_boolean(text, item, name, id); break;
+                case SpreadsheetPrintValue::enumeration:
+                    value = model::EnumerationValue{name, std::string(trim_ascii(text))};
+                    break;
+                case SpreadsheetPrintValue::number:
+                case SpreadsheetPrintValue::length: {
+                    const auto number = parse_property_value(item, mm::ValueCodec::decimal, id, typed_budget_);
+                    if (option->value == SpreadsheetPrintValue::length && std::get<model::DecimalValue>(number).canonical == "10")
+                        continue;
+                    value = number;
+                    break;
+                }
+            }
+            settings.set_explicit(model::PropertyId::from_name(name), std::move(value));
+        }
+        return settings;
+    }
+
     model::SpreadsheetDocument parse_spreadsheet_document(xmlNodePtr child, const std::string& id_text) {
         model::SpreadsheetDocument spreadsheet;
         for (xmlAttrPtr attribute = child->properties; attribute; attribute = attribute->next) {
@@ -2946,10 +2977,14 @@ private:
                 item_name == "Cell" ? 9 : item_name == "Drawings" ? 10 : item_name == "Merge" ? 11 :
                 item_name == "VerticalUnmerge" ? 12 : item_name == "HorizontalUnmerge" ? 13 :
                 item_name == "NamedArea" || item_name == "NamedDrawing" ? 14 : part_name != part_names.end() ? 15 :
-                item_name == "DefaultView" ? 16 : 17;
-            if (item_stage == 17 || item_stage < document_stage)
+                item_name == "PrintSettings" ? 16 : item_name == "DefaultView" ? 17 : 18;
+            if (item_stage == 18 || item_stage < document_stage)
                 fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
             document_stage = item_stage;
+            if (item_name == "PrintSettings") {
+                spreadsheet.print_settings = parse_spreadsheet_print(cell_node, id_text);
+                continue;
+            }
             if (item_name == "DefaultView") {
                 spreadsheet.default_view = parse_spreadsheet_view(cell_node, id_text, true);
                 continue;
@@ -6208,6 +6243,32 @@ private:
         writer_.close(name);
     }
 
+    void write_spreadsheet_print(const model::PropertySet& settings) {
+        if (settings.empty()) return;
+        using mm::SpreadsheetPrintValue;
+        writer_.open("PrintSettings");
+        for (const auto& option : mm::spreadsheet_print_properties) {
+            const auto* entry = settings.find(model::PropertyId::from_name(option.name));
+            if (!entry) continue;
+            switch (option.value) {
+                case SpreadsheetPrintValue::text:
+                    writer_.text(option.name, std::get<std::string>(entry->value));
+                    break;
+                case SpreadsheetPrintValue::flag:
+                    writer_.text(option.name, std::get<bool>(entry->value) ? "true" : "false");
+                    break;
+                case SpreadsheetPrintValue::enumeration:
+                    writer_.text(option.name, std::get<model::EnumerationValue>(entry->value).member);
+                    break;
+                case SpreadsheetPrintValue::number:
+                case SpreadsheetPrintValue::length:
+                    writer_.text(option.name, std::get<model::DecimalValue>(entry->value).canonical);
+                    break;
+            }
+        }
+        writer_.close("PrintSettings");
+    }
+
     void write_spreadsheet_document(const model::SpreadsheetDocument& spreadsheet, const std::string& id) {
         if (spreadsheet.cells.empty() && spreadsheet.rows.empty() && spreadsheet.columns.empty() &&
             spreadsheet.column_sets.empty() && spreadsheet.row_column_set_refs.empty() &&
@@ -6217,6 +6278,7 @@ private:
             spreadsheet.vertical_unmerges.empty() && spreadsheet.horizontal_unmerges.empty() &&
             spreadsheet.named_items.empty() &&
             !spreadsheet.height && !spreadsheet.width &&
+            spreadsheet.print_settings.empty() &&
             spreadsheet.default_view == model::SpreadsheetViewSettings{} &&
             spreadsheet.language_settings == model::SpreadsheetLanguageSettings{} &&
             std::ranges::none_of(spreadsheet.header_footer_parts, [](const auto& part) { return part.format || part.text; })) return;
@@ -6399,6 +6461,7 @@ private:
             if (part.format) write_format("Format", *part.format);
             writer_.close(name);
         }
+        write_spreadsheet_print(spreadsheet.print_settings);
         write_spreadsheet_view("DefaultView", spreadsheet.default_view, id, true);
         writer_.close("Document");
     }

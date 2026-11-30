@@ -4444,6 +4444,42 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (!valid_languages)
                 add_violation(report, InvariantCode::invalid_property, control.id, control.id,
                     "Spreadsheet LanguageSettings must contain valid XML strings");
+            const auto invalid_print_setting = [&] {
+                add_violation(report, InvariantCode::invalid_property, control.id, control.id,
+                    "Spreadsheet PrintSettings require named, correctly typed settings with one paper specification");
+            };
+            const auto print_properties = std::span(metamodel::spreadsheet_print_properties);
+            std::set<unsigned> print_keys;
+            spreadsheet->print_settings.for_each_explicit([&](const PropertyEntry& entry) {
+                using metamodel::SpreadsheetPrintValue;
+                const auto option = std::ranges::find_if(print_properties, [&](const auto& candidate) {
+                    return PropertyId::from_name(candidate.name) == entry.id;
+                });
+                if (option == print_properties.end() || !print_keys.insert(option->key).second) {
+                    invalid_print_setting();
+                    return;
+                }
+                bool valid = false;
+                switch (option->value) {
+                    case SpreadsheetPrintValue::text:
+                        if (const auto* text = std::get_if<std::string>(&entry.value))
+                            valid = valid_language_text(*text);
+                        break;
+                    case SpreadsheetPrintValue::flag:
+                        valid = std::holds_alternative<bool>(entry.value);
+                        break;
+                    case SpreadsheetPrintValue::enumeration:
+                        if (const auto* value = std::get_if<EnumerationValue>(&entry.value))
+                            valid = value->type_name == option->name &&
+                                std::ranges::any_of(option->members, [&](const auto& member) { return member.first == value->member; });
+                        break;
+                    case SpreadsheetPrintValue::number:
+                    case SpreadsheetPrintValue::length:
+                        valid = property_value_matches(metamodel::PropertyDescriptor{.value_codec = metamodel::ValueCodec::decimal}, entry.value);
+                        break;
+                }
+                if (!valid) invalid_print_setting();
+            });
             const auto validate_format = [&](const SpreadsheetDocumentFormat& format) {
                 std::optional<PropertySet> referenced_properties;
                 const auto picture_id = PropertyId::from_name("Picture");

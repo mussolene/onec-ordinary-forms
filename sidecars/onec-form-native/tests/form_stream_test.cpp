@@ -19077,6 +19077,28 @@ void test_spreadsheet_document_field_serialization_versions() {
         auto& payload = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload);
         payload.serialization_version = versions[index % versions.size()];
         const auto variant = index / versions.size();
+        if (variant >= 2) field.position.visible.set(false);
+        auto& print = payload.document.print_settings;
+        const auto set_print = [&](std::string_view name, model::PropertyValue value) {
+            print.set_explicit(model::PropertyId::from_name(name), std::move(value));
+        };
+        if (variant == 1) set_print("Paper", model::DecimalValue{"9"});
+        if (variant == 2) set_print("PageSize", std::string("A4"));
+        if (variant == 3) {
+            using model::metamodel::SpreadsheetPrintValue;
+            for (const auto& option : model::metamodel::spreadsheet_print_properties) {
+                if (option.key == 0) continue;
+                switch (option.value) {
+                    case SpreadsheetPrintValue::flag: set_print(option.name, option.key != 12); break;
+                    case SpreadsheetPrintValue::text: set_print(option.name, std::string("Printer")); break;
+                    case SpreadsheetPrintValue::length: set_print(option.name, model::DecimalValue{"12.34"}); break;
+                    case SpreadsheetPrintValue::number: set_print(option.name, model::DecimalValue{"125"}); break;
+                    case SpreadsheetPrintValue::enumeration:
+                        set_print(option.name, model::EnumerationValue{std::string(option.name), std::string(option.members.back().first)});
+                        break;
+                }
+            }
+        }
         if (variant % 2) payload.document.cells.push_back({1, 1, "Текст", std::nullopt});
         if (variant >= 2) {
             payload.document.height = 2;
@@ -19146,6 +19168,15 @@ void test_spreadsheet_document_field_serialization_versions() {
     }
     const auto decoded = form_stream::decode_document(encoded.value(), "SheetGenerations");
     expect(decoded.ok() && decoded.value().reconstruction_complete(), "Все поколения должны давать полную именованную модель");
+    auto hidden_windows = encoded.value();
+    for (std::size_t index = 1; index <= 12; ++index)
+        hidden_windows.items[1].items[2].items[2].items[index].items[2].items[7] = list_stream::ListValue::raw_atom("0");
+    const auto restored_windows = form_stream::decode_document(hidden_windows, "SheetGenerations");
+    expect(restored_windows.ok() && restored_windows.value().reconstruction_complete(),
+        "Состояние окна должно восстанавливаться независимо от видимости элемента и версии");
+    const auto restored_xml = source::serialize_form_xml(restored_windows.value());
+    expect(restored_xml.ok() && restored_xml.value() == source::serialize_form_xml(decoded.value()).value(),
+        "Состояние окна не должно менять видимость элемента в XML");
     const auto xml = source::serialize_form_xml(decoded.value());
     expect(xml.ok() && xml.value().find("serializationVersion=\"14\"") != std::string::npos &&
         xml.value().find("serializationVersion=\"16\"") != std::string::npos &&
@@ -19163,6 +19194,8 @@ void test_spreadsheet_document_field_serialization_versions() {
         expect(payload.serialization_version == versions[index % versions.size()], "Версия должна принадлежать конкретному контролу");
         expect(payload.view == original.view && payload.document.default_view == original.document.default_view,
             "Оба владельца настроек должны независимо сохранять выделение, фиксацию и режимы вида");
+        expect(payload.document.print_settings == original.document.print_settings,
+            "Параметры печати должны сохранять тип, значение и владельца независимо от поколения");
         const auto owner = model::OrdinaryFormDocument::ObjectKey{model::ObjectCategory::control, id};
         const auto enabled = fresh.value().get_prop_val(owner, model::PropertyId::from_name("Enabled"));
         expect(enabled.value.has_value() && fresh.value().set_prop_val(owner, model::PropertyId::from_name("Enabled"), !std::get<bool>(*enabled.value)) ==
