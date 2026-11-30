@@ -3497,6 +3497,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
             };
             check_format(spreadsheet->default_format);
             check_format(spreadsheet->default_column_format);
+            for (const auto& part : spreadsheet->header_footer_parts) {
+                if (part.format) check_format(*part.format);
+                if (part.text) check_composite_value(*part.text);
+            }
             for (const auto& row : spreadsheet->rows) check_format(row.format);
             for (const auto& column : spreadsheet->columns) check_format(column.format);
             for (const auto& set : spreadsheet->column_sets) {
@@ -4436,6 +4440,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
             };
             validate_format(spreadsheet->default_format);
             validate_format(spreadsheet->default_column_format);
+            for (const auto& part : spreadsheet->header_footer_parts) {
+                if (part.format) validate_format(*part.format);
+                if (part.text && !std::holds_alternative<std::string>(*part.text) &&
+                        !std::holds_alternative<LocalizedStringValue>(*part.text)) {
+                    add_violation(report, InvariantCode::invalid_property, control.id, control.id,
+                        "Spreadsheet header and footer text must be plain or localized text");
+                }
+            }
             const auto validate_indexed_formats = [&](const auto& items) {
                 std::uint32_t previous = 0;
                 for (const auto& item : items) {
@@ -5572,6 +5584,8 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
         if (const auto* field = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {
             const auto* spreadsheet = &field->document;
             if (has_picture(spreadsheet->default_format.properties) || has_picture(spreadsheet->default_column_format.properties)) return;
+            for (const auto& part : spreadsheet->header_footer_parts)
+                if (part.format && has_picture(part.format->properties)) return;
             for (const auto& row : spreadsheet->rows) if (has_picture(row.format.properties)) return;
             for (const auto& column : spreadsheet->columns) if (has_picture(column.format.properties)) return;
             for (const auto& set : spreadsheet->column_sets) {

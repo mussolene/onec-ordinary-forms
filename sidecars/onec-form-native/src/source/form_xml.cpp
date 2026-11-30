@@ -2906,16 +2906,40 @@ private:
         unsigned document_stage = 0;
         for (xmlNodePtr cell_node : element_children(child)) {
             const auto item_name = node_name(cell_node);
+            const auto& part_names = mm::spreadsheet_header_footer_parts;
+            const auto part_name = std::ranges::find(part_names, item_name,
+                &mm::SpreadsheetHeaderFooterDescriptor::name);
             const unsigned item_stage = item_name == "LanguageSettings" ? 0 : item_name == "DefaultFormat" ? 1 :
                 item_name == "DefaultColumnFormat" ? 2 : item_name == "Row" ? 3 : item_name == "Column" ? 4 :
                 item_name == "ColumnSet" ? 5 : item_name == "RowColumnSetRef" ? 6 :
                 item_name == "VerticalPageBreak" ? 7 : item_name == "HorizontalPageBreak" ? 8 :
                 item_name == "Cell" ? 9 : item_name == "Drawings" ? 10 : item_name == "Merge" ? 11 :
                 item_name == "VerticalUnmerge" ? 12 : item_name == "HorizontalUnmerge" ? 13 :
-                item_name == "NamedArea" || item_name == "NamedDrawing" ? 14 : 15;
-            if (item_stage == 15 || item_stage < document_stage)
+                item_name == "NamedArea" || item_name == "NamedDrawing" ? 14 : part_name != part_names.end() ? 15 : 16;
+            if (item_stage == 16 || item_stage < document_stage)
                 fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
             document_stage = item_stage;
+            if (part_name != part_names.end()) {
+                require_typed_container(cell_node, id_text);
+                auto& part = spreadsheet.header_footer_parts[part_name - part_names.begin()];
+                if (part.format || part.text)
+                    fail("OOF2003", cell_node, id_text, item_name, "one header or footer part", "duplicate",
+                        "Duplicate Spreadsheet header or footer part");
+                for (auto* field : element_children(cell_node)) {
+                    const auto name = node_name(field);
+                    if (name == "Text" && !part.text)
+                        part.text = parse_property_value(field, mm::ValueCodec::localized_text, id_text, typed_budget_);
+                    else if (name == "Format" && !part.format)
+                        part.format = parse_format(field);
+                    else
+                        fail("OOF2003", field, id_text, name, "unique Text or Format", name,
+                            "Unsupported Spreadsheet header or footer content");
+                }
+                if (!part.format && !part.text)
+                    fail("OOF2003", cell_node, id_text, item_name, "Text or Format", "empty",
+                        "Spreadsheet header or footer part requires content");
+                continue;
+            }
             if (item_name == "Drawings") {
                 if (const auto id = optional_attribute(cell_node, "lastAssignedId"))
                     spreadsheet.last_drawing_id = parse_integer<std::uint32_t>(*id, cell_node, "lastAssignedId", id_text);
@@ -6124,7 +6148,8 @@ private:
             spreadsheet.vertical_unmerges.empty() && spreadsheet.horizontal_unmerges.empty() &&
             spreadsheet.named_items.empty() &&
             !spreadsheet.height && !spreadsheet.width &&
-            spreadsheet.language_settings == model::SpreadsheetLanguageSettings{}) return;
+            spreadsheet.language_settings == model::SpreadsheetLanguageSettings{} &&
+            std::ranges::none_of(spreadsheet.header_footer_parts, [](const auto& part) { return part.format || part.text; })) return;
         const auto write_format = [&](std::string_view name, const model::SpreadsheetDocumentFormat& format) {
             writer_.open(name);
             for (const auto& property : mm::spreadsheet_format_properties()) {
@@ -6302,6 +6327,16 @@ private:
             } else {
                 writer_.empty("NamedDrawing", {{"name", item.name}, {"drawingId", std::to_string(std::get<std::uint32_t>(item.target))}});
             }
+        }
+        constexpr mm::PropertyDescriptor part_text{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text};
+        for (std::size_t i = 0; i < spreadsheet.header_footer_parts.size(); ++i) {
+            const auto& part = spreadsheet.header_footer_parts[i];
+            if (!part.text && !part.format) continue;
+            const auto name = mm::spreadsheet_header_footer_parts[i].name;
+            writer_.open(name);
+            if (part.text) write_property(part_text, *part.text, id);
+            if (part.format) write_format("Format", *part.format);
+            writer_.close(name);
         }
         writer_.close("Document");
     }

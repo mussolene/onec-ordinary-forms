@@ -1869,11 +1869,16 @@ void test_table_column_choice_and_check_box_profiles() {
     std::get<model::TablePayload>(localized_editor_table->payload).columns[1].control->properties.set_explicit(
         model::PropertyId::from_name("ToolTip"),
         model::LocalizedStringValue{{{"ru", "Подсказка"}, {"en", "Hint"}}});
+    std::get<model::TablePayload>(localized_editor_table->payload).columns[1].control->properties.set_explicit(
+        model::PropertyId::from_name("TextEdit"), false);
     const auto tooltip_encoded = form_stream::encode_document(localized_editor_tooltip);
     expect(tooltip_encoded.ok(), "Table ChoiceField must encode localized ToolTip");
     const auto tooltip_decoded = form_stream::decode_document(tooltip_encoded.value(), "Rows");
     expect(tooltip_decoded.ok() && tooltip_decoded.value().reconstruction_complete(),
         "Table ChoiceField must decode localized ToolTip completely");
+    const auto editor_xml = source::serialize_form_xml(tooltip_decoded.value());
+    expect(editor_xml.ok() && editor_xml.value().find("<TextEdit>false</TextEdit>") != std::string::npos,
+        "Table ChoiceField TextEdit must survive the shared embedded editor codec");
     auto three_state_editor = make_document();
     auto* three_state_table = const_cast<model::ControlNode*>(
         three_state_editor.find_control(model::ObjectId{3}));
@@ -15214,6 +15219,7 @@ void test_common_control_named_scalar_properties() {
         {model::ControlKind::choice_field, "ChoiceField", "SpinButton", false, {{false, 0}, {true, 1}}, 9, false},
         {model::ControlKind::choice_field, "ChoiceField", "OpenButton", false, {{false, 0}, {true, 1}}, 10, false},
         {model::ControlKind::choice_field, "ChoiceField", "ReadOnly", false, {{false, 0}, {true, 1}}, 13, false},
+        {model::ControlKind::choice_field, "ChoiceField", "TextEdit", true, {{false, 1}, {true, 0}}, 12, false},
         {model::ControlKind::choice_field, "ChoiceField", "Transparent", false, {{false, 0}, {true, 1}}, 5, true},
         {model::ControlKind::radio_button, "RadioButton", "Transparent", false, {{false, 0}, {true, 1}}, 5, true},
         {model::ControlKind::label_decoration, "LabelDecoration", "Transparent", false, {{false, 0}, {true, 1}}, 5, true},
@@ -18810,6 +18816,7 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     choice.control.emplace();
     choice.control->kind = model::ControlKind::choice_field;
     choice.control->properties.set_explicit(model::PropertyId::from_name("ChoiceButton"), true);
+    choice.control->properties.set_explicit(model::PropertyId::from_name("TextEdit"), false);
     choice.control->events.push_back({"OnChange", "ИзменениеВыбора", std::nullopt});
     choice.control->choices.emplace();
     choice.control->choices->items.push_back({0, std::string("Код"), std::string("Представление"), true, std::nullopt});
@@ -18921,6 +18928,40 @@ void test_spreadsheet_cell_detail_parameter_batch() {
         expect(!form_stream::decode_document(invalid, "CellDetails"),
             "a note bit without a named drawing must remain unsupported");
     }
+}
+
+void test_spreadsheet_header_footer_parts() {
+    constexpr std::string_view xml = R"XML(<Form id="1" name="Headers" ordinaryFormVersion="2.1"><ChildItems>
+      <SpreadsheetDocumentField id="2" name="Sheet"><Position/><Document>
+        <LeftHeader><Text>Left header</Text><Format><Width>72</Width></Format></LeftHeader>
+        <CenterHeader><Text>Center header</Text></CenterHeader>
+        <RightHeader><Text>Right header</Text><Format><Width>72</Width></Format></RightHeader>
+        <LeftFooter><Text>Left footer</Text></LeftFooter>
+        <CenterFooter><Format/></CenterFooter>
+        <RightFooter><Text>Right footer</Text></RightFooter>
+      </Document></SpreadsheetDocumentField>
+    </ChildItems></Form>)XML";
+    const auto authored = source::parse_form_xml(xml);
+    expect(authored.ok(), "Spreadsheet header and footer source must parse");
+    const auto encoded = form_stream::encode_document(authored.value());
+    expect(encoded.ok(), "All six named header/footer parts must build");
+    const auto& sheet = encoded.value().items[1].items[2].items[2].items[1].items[2].items[11].items;
+    expect(sheet[7].items[1].atom != "0" && sheet[7].items[1].atom == sheet[11].items[1].atom,
+        "Shared header formats must use the same resource reference");
+    expect(sheet[10].items[1].atom != "0" && sheet[10].items[0].atom == "0",
+        "An explicitly empty format is retained without introducing text");
+    const auto stored_text = [&](unsigned slot) {
+        return sheet[slot].items[2].items[2].items[1].atom;
+    };
+    expect(stored_text(7) == "Left header" && stored_text(9) == "Center header" && stored_text(11) == "Right header" &&
+            stored_text(8) == "Left footer" && stored_text(12) == "Right footer",
+        "Named sections must follow the platform's interleaved header/footer order");
+    const auto opened = form_stream::decode_document(encoded.value(), "Headers");
+    expect(opened.ok() && opened.value().reconstruction_complete(), "Spreadsheet print parts must reopen completely");
+    const auto rebuilt_xml = source::serialize_form_xml(opened.value());
+    const auto authored_xml = source::serialize_form_xml(authored.value());
+    expect(rebuilt_xml.ok() && authored_xml.ok() && rebuilt_xml.value() == authored_xml.value(),
+        "Print parts must round-trip through independent named XML");
 }
 
 void test_spreadsheet_document_field_serialization_versions() {
@@ -29913,6 +29954,7 @@ int main() {
         test_single_input_field_round_trip();
         test_spreadsheet_cell_controls();
         test_spreadsheet_cell_detail_parameter_batch();
+        test_spreadsheet_header_footer_parts();
         test_spreadsheet_document_field_serialization_versions();
         test_spreadsheet_document_field_named_properties_and_events();
         test_spreadsheet_document_field_round_trip();

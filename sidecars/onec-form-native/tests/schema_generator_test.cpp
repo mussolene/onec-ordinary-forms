@@ -1383,7 +1383,10 @@ void test_spreadsheet_document_schema(xmlNodePtr schema) {
     expect(schema_component(schema, "complexType", "SpreadsheetDocumentCellType") != nullptr,
         "named SpreadsheetDocument Cell type must exist");
     const auto cells = direct_children(sequence_for_type(schema, "SpreadsheetDocumentType"), "element");
-    expect(cells.size() == 14, "Spreadsheet Document must expose named sheet collections");
+    constexpr std::array print_parts{"LeftHeader", "CenterHeader", "RightHeader", "LeftFooter", "CenterFooter", "RightFooter"};
+    expect(cells.size() == 14 + print_parts.size(), "Spreadsheet Document must expose named sheet collections and print parts");
+    for (std::size_t i = 0; i < print_parts.size(); ++i)
+        expect_element_shape(cells.at(14 + i), print_parts[i], "SpreadsheetHeaderFooterPartType", "0", "");
     expect_element_shape(cells.at(0), "LanguageSettings", "SpreadsheetLanguageSettingsType", "0", "");
     expect_element_shape(cells.at(1), "DefaultFormat", "SpreadsheetDocumentFormatType", "0", "");
     expect_element_shape(cells.at(2), "DefaultColumnFormat", "SpreadsheetDocumentFormatType", "0", "");

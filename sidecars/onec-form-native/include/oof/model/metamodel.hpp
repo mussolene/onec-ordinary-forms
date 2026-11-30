@@ -650,6 +650,18 @@ struct TableColumnEnumerationMember {
 
 // Один именованный контракт для форматирования документа, строк, колонок и ячеек.
 [[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_format_properties();
+struct SpreadsheetHeaderFooterDescriptor {
+    std::string_view name;
+    std::size_t slot;
+};
+inline constexpr std::array spreadsheet_header_footer_parts{
+    SpreadsheetHeaderFooterDescriptor{"LeftHeader", 7},
+    SpreadsheetHeaderFooterDescriptor{"CenterHeader", 9},
+    SpreadsheetHeaderFooterDescriptor{"RightHeader", 11},
+    SpreadsheetHeaderFooterDescriptor{"LeftFooter", 8},
+    SpreadsheetHeaderFooterDescriptor{"CenterFooter", 10},
+    SpreadsheetHeaderFooterDescriptor{"RightFooter", 12},
+};
 inline constexpr std::array spreadsheet_cell_editor_kinds{
     ControlKind::input_field, ControlKind::check_box, ControlKind::choice_field};
 [[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties(
@@ -1003,8 +1015,8 @@ inline constexpr auto table_column_input_properties = [] {
 inline constexpr std::array<std::string_view, 12> table_column_check_box_properties{
     "Enabled", "BorderColor", "Border", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
     "ButtonBackColor", "ButtonTextColor", "Caption", "ToolTip", "Font"};
-inline constexpr std::array<std::string_view, 11> table_column_choice_field_properties{
-    "Enabled", "BorderColor", "Border", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
+inline constexpr std::array<std::string_view, 12> table_column_choice_field_properties{
+    "Enabled", "TextEdit", "BorderColor", "Border", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
     "ButtonBackColor", "ButtonTextColor", "ToolTip", "Font"};
 
 [[nodiscard]] constexpr std::span<const std::string_view> table_column_editor_property_names(ControlKind kind) noexcept {

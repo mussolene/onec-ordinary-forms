@@ -1514,6 +1514,19 @@ void apply_proven_storage_overrides(
         "");
 
     auto& choice_field = properties[static_cast<std::size_t>(ControlKind::choice_field)];
+    auto text_edit = std::ranges::find(choice_field, "TextEdit", &PropertyDescriptor::api_name);
+    if (text_edit == choice_field.end()) {
+        choice_field.push_back(PropertyDescriptor{
+            PropertyId::from_name("TextEdit"), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::choice_field,
+            static_cast<std::uint32_t>(choice_field.size()), "TextEdit", "TextEdit", u8"РедактированиеТекста", u8"Булево",
+            ValueKind::boolean, ValueCodec::boolean, ApiAccess::unknown, VersionMask::platform_8_5,
+            PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "true"}});
+        text_edit = std::prev(choice_field.end());
+    }
+    classify_property(choice_field, "TextEdit", StorageCodec::control_info, DefaultKind::boolean, "true");
+    text_edit->designer_only = true;
+    text_edit->authoring_id = 21;
     for (const auto name : {"Picture", "ChoiceButtonPicture", "SelButtonPicture"}) {
         classify_property(choice_field, name, StorageCodec::picture_record, DefaultKind::none, "");
     }

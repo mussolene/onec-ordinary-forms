@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -1598,6 +1599,11 @@ struct SpreadsheetLanguageSettings final {
     friend bool operator==(const SpreadsheetLanguageSettings&, const SpreadsheetLanguageSettings&) = default;
 };
 
+struct SpreadsheetHeaderFooterPart final {
+    std::optional<SpreadsheetDocumentFormat> format;
+    std::optional<PropertyValue> text;
+};
+
 struct SpreadsheetDocument final {
     std::vector<SpreadsheetDocumentCell> cells;
     std::vector<SpreadsheetDocumentRow> rows;
@@ -1617,6 +1623,7 @@ struct SpreadsheetDocument final {
     std::optional<std::uint32_t> height;
     std::optional<std::uint32_t> width;
     SpreadsheetLanguageSettings language_settings;
+    std::array<SpreadsheetHeaderFooterPart, 6> header_footer_parts;
     [[nodiscard]] const PropertyEntry* inherited_cell_property(
         const SpreadsheetDocumentCell& cell, PropertyId id) const;
 };

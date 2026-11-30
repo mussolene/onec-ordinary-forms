@@ -2352,6 +2352,13 @@ LV canonical_control_base_properties(bool enabled, model::PropertyValue tool_tip
     std::optional<model::ControlKind> named_transparent_control = std::nullopt,
     bool transparent = false);
 
+constexpr std::size_t choice_text_edit_slot = 12;
+
+bool choice_field_text_edit(const LV& properties, std::string_view path) {
+    // The ComboBox record stores the prohibition, independent of ReadOnly.
+    return !bool_atom(properties.items.at(choice_text_edit_slot), child_path(path, choice_text_edit_slot));
+}
+
 LV canonical_choice_field_info(
     bool enabled,
     model::PropertyValue tool_tip,
@@ -2364,7 +2371,8 @@ LV canonical_choice_field_info(
     bool open_button = false,
     bool read_only = false,
     std::int32_t choice_list_height = 0,
-    std::int32_t choice_list_width = 0) {
+    std::int32_t choice_list_width = 0,
+    bool text_edit = true) {
     auto properties = parse_constant(R"OOF(
 {{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},{3,1,{-18},0,0,0},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}},31,0,0,1,0,1,0,0,0,0,1,0,0,255,0,0,4,0,{"U"},{"U"},"",0,1,1,0,0,0,{4,0,{0},"",-1,-1,1,0,""},{4,0,{0},"",-1,-1,1,0,""},0,0,0,{0,0,0},{1,0},0,0,0,0,0,0,0,16777215,2,0,0}
 )OOF");
@@ -2378,6 +2386,7 @@ LV canonical_choice_field_info(
     properties.items[8] = raw(clear_button ? "1" : "0");
     properties.items[9] = raw(spin_button ? "1" : "0");
     properties.items[10] = raw(open_button ? "1" : "0");
+    properties.items[choice_text_edit_slot] = raw(text_edit ? "0" : "1");
     properties.items[13] = raw(read_only ? "1" : "0");
     properties.items[31] = raw(std::to_string(choice_list_height));
     properties.items[32] = raw(std::to_string(choice_list_width));
@@ -4765,7 +4774,7 @@ LV named_small_editor_info(model::ControlKind kind, const model::PropertySet& pr
             explicit_bool(properties, "ChoiceButton", false), explicit_bool(properties, "ClearButton", false),
             explicit_bool(properties, "SpinButton", false), explicit_bool(properties, "OpenButton", false),
             explicit_bool(properties, "ReadOnly", false), explicit_integer(properties, "ChoiceListHeight", 0, path),
-            explicit_integer(properties, "ChoiceListWidth", 0, path));
+            explicit_integer(properties, "ChoiceListWidth", 0, path), explicit_bool(properties, "TextEdit", true));
         encode_embedded_editor_appearance(info.items[1].items[0], kind, properties, path);
         return info;
     }
@@ -4915,6 +4924,8 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
             require_raw_constant(info.items[0], "2", path);
             read_editor_properties(payload, kind, path);
             base = &payload.items[0];
+            if (!choice_field_text_edit(payload, path))
+                control.properties.set_explicit(model::PropertyId::from_name("TextEdit"), false);
             for (const auto& [name, slot] : std::array<std::pair<std::string_view, unsigned>, 5>{{
                 {"ChoiceButton", 7U}, {"ClearButton", 8U}, {"SpinButton", 9U}, {"OpenButton", 10U},
                 {"ReadOnly", 13U}}})
@@ -11881,6 +11892,7 @@ DecodedControl decode_choice_field(
     const bool clear_button = bool_atom(info_properties.items[8], child_path(info_properties_path, 8));
     const bool spin_button = bool_atom(info_properties.items[9], child_path(info_properties_path, 9));
     const bool open_button = bool_atom(info_properties.items[10], child_path(info_properties_path, 10));
+    const bool text_edit = choice_field_text_edit(info_properties, info_properties_path);
     const bool read_only = bool_atom(info_properties.items[13], child_path(info_properties_path, 13));
     const auto choice_list_height = integer_atom<std::int32_t>(info_properties.items[31], child_path(info_properties_path, 31));
     const auto choice_list_width = integer_atom<std::int32_t>(info_properties.items[32], child_path(info_properties_path, 32));
@@ -11902,7 +11914,7 @@ DecodedControl decode_choice_field(
         tool_tip, child_path(child_path(info_path, 1), 0) + "/12");
     const LV canonical_info = canonical_choice_field_info(enabled, tool_tip, border_color, &font, false,
         choice_button, clear_button, spin_button, open_button, read_only,
-        choice_list_height, choice_list_width);
+        choice_list_height, choice_list_width, text_edit);
     require_list_stream_shape(normalized_info, canonical_info, info_path,
         "ChoiceField profile with valid record arity and atom types");
     report_unrepresented_fields(normalized_info, canonical_info, info_path, "ChoiceField", raw_id, warnings, reconstruction_complete);
@@ -11930,6 +11942,7 @@ DecodedControl decode_choice_field(
     if (clear_button) control.properties().set_explicit(model::PropertyId::from_name("ClearButton"), true);
     if (spin_button) control.properties().set_explicit(model::PropertyId::from_name("SpinButton"), true);
     if (open_button) control.properties().set_explicit(model::PropertyId::from_name("OpenButton"), true);
+    if (!text_edit) control.properties().set_explicit(model::PropertyId::from_name("TextEdit"), false);
     if (read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), true);
     if (choice_list_height != 0) control.properties().set_explicit(
         model::PropertyId::from_name("ChoiceListHeight"), static_cast<std::int64_t>(choice_list_height));
@@ -12693,6 +12706,7 @@ model::SpreadsheetDrawing decode_spreadsheet_drawing(const LV& record, std::stri
 template <class Sheet, class Visitor>
 void visit_spreadsheet_formats(Sheet& sheet, Visitor visitor) {
     visitor(sheet.default_format); visitor(sheet.default_column_format);
+    for (auto& part : sheet.header_footer_parts) if (part.format) visitor(*part.format);
     for (auto& row : sheet.rows) visitor(row.format);
     for (auto& column : sheet.columns) visitor(column.format);
     for (auto& set : sheet.column_sets) {
@@ -12762,14 +12776,26 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     document_info.items[4] = value_codec::encode_spreadsheet_format(default_format, resources);
     std::vector<LV> formats;
     std::unordered_map<std::string, std::uint64_t> format_ids;
-    const auto format_reference = [&](const model::SpreadsheetDocumentFormat& format) {
-        if (format.properties.empty()) return std::uint64_t{0};
+    const auto format_reference = [&](const model::SpreadsheetDocumentFormat& format, bool explicit_format = false) {
+        if (format.properties.empty() && !explicit_format) return std::uint64_t{0};
         auto encoded = value_codec::encode_spreadsheet_format(format, resources);
         const auto [entry, inserted] = format_ids.try_emplace(
             list_stream::dump_compact(encoded), static_cast<std::uint64_t>(formats.size() + 1));
         if (inserted) formats.push_back(std::move(encoded));
         return entry->second;
     };
+    for (std::size_t i = 0; i < payload.header_footer_parts.size(); ++i) {
+        const auto& descriptor = model::metamodel::spreadsheet_header_footer_parts[i];
+        const auto& part = payload.header_footer_parts[i];
+        const auto reference = part.format ? format_reference(*part.format, true) : 0U;
+        auto stored = std::vector<LV>{raw(part.text ? "16" : "0"), raw(std::to_string(reference))};
+        if (part.text) {
+            stored.push_back(encoded_localized_text(*part.text, "$/Document/" +
+                std::string(descriptor.name) + "/Text"));
+            stored.push_back(raw("0"));
+        }
+        document_info.items[descriptor.slot] = list(std::move(stored));
+    }
     std::map<std::uint32_t, std::vector<const model::SpreadsheetDocumentCell*>> rows;
     std::map<std::uint32_t, const model::SpreadsheetDocumentFormat*> row_formats;
     for (const auto& row : payload.rows) { rows[row.index - 1]; row_formats[row.index - 1] = &row.format; }
@@ -13338,6 +13364,29 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         if (index >= formats.size()) fail("OOF1114", document_path, "existing format reference", {}, "Spreadsheet format reference is dangling");
         return formats[index];
     };
+    for (std::size_t i = 0; i < payload.header_footer_parts.size(); ++i) {
+        const auto slot = model::metamodel::spreadsheet_header_footer_parts[i].slot;
+        const auto part_path = child_path(document_path, slot);
+        const auto& stored = document_info.items[slot];
+        const auto flags = integer_atom<unsigned>(at(stored, 0, part_path), child_path(part_path, 0));
+        const auto reference = integer_atom<std::uint32_t>(at(stored, 1, part_path), child_path(part_path, 1));
+        if ((flags != 0 && flags != 16) || reference >= formats.size()) {
+            warn_incomplete_profile(warnings, reconstruction_complete, raw_id, part_path, "SpreadsheetHeaderFooter");
+            continue;
+        }
+        auto& part = payload.header_footer_parts[i];
+        if (reference != 0) part.format = resolve(reference);
+        if (flags == 0) {
+            require_arity(stored, 2, part_path);
+        } else {
+            if (stored.items.size() != 3 && stored.items.size() != 4)
+                require_arity(stored, 4, part_path);
+            if (stored.items.size() == 4 && !same_list_value(stored.items[3], raw("0")))
+                warn_incomplete_profile(warnings, reconstruction_complete, raw_id,
+                    child_path(part_path, 3), "SpreadsheetHeaderFooter");
+            part.text = decoded_localized_text(stored.items[2], child_path(part_path, 2));
+        }
+    }
     for (std::uint32_t i = 0; i < drawing_count; ++i)
         payload.drawings.push_back(decode_spreadsheet_drawing(document_info.items[drawings_start + i],
             child_path(document_path, drawings_start + i), resolve, resources.pictures, document_version));
@@ -13538,6 +13587,9 @@ DecodedControl decode_spreadsheet_document_field(
     std::vector<LV> named_projection(normalized.begin(), normalized.begin() + 15);
     named_projection[3] = expected[3];
     named_projection[4] = expected[4]; named_projection[5] = expected[5];
+    // Header and footer values have passed the shared format and text codecs.
+    for (const auto& part : model::metamodel::spreadsheet_header_footer_parts)
+        named_projection[part.slot] = expected[part.slot];
     named_projection.insert(named_projection.end(), expected.begin() + 15, expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.print_settings_start));
     named_projection.insert(named_projection.end(), normalized.begin() + static_cast<std::ptrdiff_t>(print_settings_start), normalized.begin() + static_cast<std::ptrdiff_t>(formats_start));
     named_projection.insert(named_projection.end(), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.formats_start), expected.begin() + static_cast<std::ptrdiff_t>(expected_sections.pictures_end));
@@ -14153,6 +14205,8 @@ model::TableColumn decode_table_column(
             if (editor_kind == model::ControlKind::choice_field) {
                 require_raw_constant(editor_info.items[0], "2", child_path(editor_path, 0));
                 read_editor_properties(payload, editor_kind, embedded_payload_path);
+                if (!choice_field_text_edit(payload, embedded_payload_path))
+                    column.control->properties.set_explicit(model::PropertyId::from_name("TextEdit"), false);
                 const auto base_path = child_path(embedded_payload_path, 0);
                 read_common_control_base(payload.items[0], base_path, [&] {
                     return canonical_choice_field_info(true, std::string{}, {}).items[1].items[0];
@@ -15187,7 +15241,7 @@ LV encode_choice_field(
         fail("OOF1122", "$/ChoiceField", "named ChoiceField with optional resolved DataPath and plain Position", control.name,
             "ChoiceField uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture"}, "$/ChoiceField");
+    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture", "TextEdit"}, "$/ChoiceField");
     const auto& choices = std::get<model::ChoiceFieldPayload>(control.payload).choices;
     if (control.data_path && !resolve_attribute_reference(document, *control.data_path))
         fail("OOF1123", "$/ChoiceField/DataPath", "existing linked Attribute",
@@ -15209,7 +15263,7 @@ LV encode_choice_field(
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::choice_field);
     auto choice_info = canonical_choice_field_info(enabled, tool_tip, border_color, &font, transparent,
         choice_button, clear_button, spin_button, open_button, read_only,
-        choice_list_height, choice_list_width);
+        choice_list_height, choice_list_width, explicit_bool(control.properties(), "TextEdit", true));
     choice_info.items.at(2) = encode_control_event_collection(document, control, "$/ChoiceField/Events");
     encode_named_control_colors(choice_info.items[1].items[0], model::ControlKind::choice_field,
         control.properties(), "$/ChoiceField");
