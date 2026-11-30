@@ -1487,16 +1487,14 @@ void apply_proven_storage_overrides(
     file_drop_value_type.enumeration_type = "FileDropValueType";
     file_drop_value_type.enumeration_members = file_drop_value_types;
     picture_decoration.push_back(file_drop_value_type);
-    static constexpr std::string_view interface_variants[]{"Version8_0", "Version8_2", "Version8_2_OrdinaryApp"};
-    static constexpr std::string_view interface_themes[]{"Unspecified", "Light", "Dark"};
-    static constexpr std::string_view interface_scales[]{"Unspecified", "Compact", "Normal"};
-    for (const auto& [name, russian_name, members, default_value] : std::array{
+    constexpr std::array interface_properties{
              std::tuple{"ClientInterfaceVariant", u8"ВариантИнтерфейсаКлиентскогоПриложения",
-                std::span{interface_variants}, "ClientInterfaceVariant.Version8_2_OrdinaryApp"},
+                std::span{detail::client_interface_variants}, "ClientInterfaceVariant.Version8_2_OrdinaryApp"},
              std::tuple{"ClientInterfaceTheme", u8"ТемаИнтерфейсаКлиентскогоПриложения",
-                std::span{interface_themes}, "ClientInterfaceTheme.Light"},
+                std::span{detail::client_interface_themes}, "ClientInterfaceTheme.Light"},
              std::tuple{"ClientInterfaceScale", u8"МасштабИнтерфейсаКлиентскогоПриложения",
-                std::span{interface_scales}, "ClientInterfaceScale.Normal"}}) {
+                std::span{detail::client_interface_scales}, "ClientInterfaceScale.Normal"}};
+    for (const auto& [name, russian_name, members, default_value] : interface_properties) {
         PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
             PropertySurface::control_payload, ControlKind::picture_decoration,
             std::ranges::max_element(picture_decoration, {}, &PropertyDescriptor::order)->order + 1,
@@ -1741,6 +1739,38 @@ void apply_proven_storage_overrides(
         auto& property = *std::ranges::find(table, spec.property, &PropertyDescriptor::api_name);
         property.value_codec = ValueCodec::enumeration;
         property.allows_undefined = spec.allows_undefined;
+    }
+    for (const auto& [name, russian_name, members, default_value] : interface_properties) {
+        if (std::string_view(name) == "ClientInterfaceVariant") continue;
+        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::table, table.back().order + 1,
+            name, name, russian_name, russian_name, ValueKind::enumeration, ValueCodec::enumeration,
+            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_base, {DefaultKind::enumeration, default_value}};
+        property.designer_only = true;
+        property.enumeration_type = name;
+        property.enumeration_members = members;
+        table.push_back(property);
+    }
+    {
+        constexpr auto name = detail::table_inherit_client_os_info;
+        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::table, table.back().order + 1,
+            name, name, u8"Наследовать сведения об ОС клиента", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_base, {DefaultKind::boolean, "false"}};
+        property.designer_only = true;
+        table.push_back(property);
+    }
+    for (const auto& [name, localized] : std::array{
+             std::pair{"TextColor", u8"Цвет текста"}, std::pair{"FieldTextColor", u8"Цвет текста поля"}}) {
+        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::table, table.back().order + 1,
+            name, name, localized, u8"Цвет", ValueKind::color, ValueCodec::color,
+            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_base, {DefaultKind::color, "automatic"}};
+        property.designer_only = true;
+        table.push_back(property);
     }
     std::ranges::find(table, "RowSelectionMode", &PropertyDescriptor::api_name)->api_access = ApiAccess::read_write;
     for (const auto name : {"HeaderHeight", "FooterHeight"}) {

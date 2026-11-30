@@ -562,6 +562,12 @@ void test_legacy_table_property_layouts() {
                     "legacy Table defaults must emit false HorizontalLines and VerticalLines");
 
                 auto expected_record = source_record;
+                if (legacy_common) {
+                    auto& base = expected_record.items[2].items[2].items[0];
+                    base.items[18] = list_stream::ListValue::raw_atom("0");
+                    base.items[19] = list_stream::ListValue::raw_atom("0");
+                    if (layout.version != "19") base.items[17] = list_stream::ListValue::raw_atom("0");
+                }
                 auto& expected_properties = properties_of(expected_record);
                 expected_properties.items.at(0) = list_stream::ListValue::raw_atom("23");
                 expected_properties.items.resize(39);
@@ -13869,7 +13875,11 @@ void test_legacy_common_control_base10_batch() {
         const auto parsed = source::parse_form_xml(xml.value());
         expect(parsed.ok(), name + " base10 named XML must parse");
         const auto rebuilt = form_stream::encode_document(parsed.value());
-        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(current.value()),
+        auto expected_legacy = current.value();
+        if (kind == model::ControlKind::table)
+            for (const auto slot : {17U, 18U, 19U})
+                base_for(expected_legacy, kind).items[slot] = list_stream::ListValue::raw_atom("0");
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(expected_legacy),
             name + " supported common base must rebuild the complete current stream including its type-specific suffix");
         expect(base_for(rebuilt.value(), kind).items.size() == 21 &&
                 base_for(rebuilt.value(), kind).items[0].atom == "19",
@@ -13886,7 +13896,7 @@ void test_legacy_common_control_base10_batch() {
             expect(!form_stream::decode_document(invalid, "LegacyCommonBase").ok(),
                 name + " common base must reject unsupported version/arity combinations");
         }
-        const bool supports_zero_state = kind != model::ControlKind::panel;
+        const bool supports_zero_state = kind != model::ControlKind::panel && kind != model::ControlKind::table;
         for (const bool old_base16 : {false, true}) {
             auto intermediate = current.value();
             auto& base = base_for(intermediate, kind);
@@ -13911,7 +13921,11 @@ void test_legacy_common_control_base10_batch() {
             const auto intermediate_parsed = source::parse_form_xml(intermediate_xml.value());
             expect(intermediate_parsed.ok(), name + " intermediate named XML must parse");
             const auto intermediate_rebuilt = form_stream::encode_document(intermediate_parsed.value());
-            expect(intermediate_rebuilt.ok() && list_stream::dump_compact(intermediate_rebuilt.value()) == list_stream::dump_compact(current.value()),
+            auto expected_intermediate = current.value();
+            if (old_base16 && kind == model::ControlKind::table)
+                for (const auto slot : {18U, 19U})
+                    base_for(expected_intermediate, kind).items[slot] = list_stream::ListValue::raw_atom("0");
+            expect(intermediate_rebuilt.ok() && list_stream::dump_compact(intermediate_rebuilt.value()) == list_stream::dump_compact(expected_intermediate),
                 name + " intermediate layout must rebuild the complete current stream");
             if (old_base16) {
                 if (supports_zero_state) {
@@ -13978,6 +13992,38 @@ void test_legacy_common_control_base10_batch() {
                     name + " base16 must not mask unknown provided fields");
             }
         }
+        if (kind == model::ControlKind::table) {
+            auto historical = current.value();
+            auto& base = base_for(historical, kind);
+            base.items[0] = list_stream::ListValue::raw_atom("16");
+            base.items[17] = list_stream::ListValue::raw_atom("0");
+            base.items.resize(18);
+            const auto read = form_stream::decode_document(historical, "LegacyCommonBase");
+            expect(read && read.value().reconstruction_complete(), "Table must read its inherited window settings");
+            const auto named = source::serialize_form_xml(read.value());
+            expect(named && named.value().find("<InheritClientOSInfo>true</InheritClientOSInfo>") != std::string::npos,
+                "Table must expose inheritance of OS information");
+            auto independent = source::parse_form_xml(named.value());
+            expect(independent.ok(), "named Table with inherited context must parse");
+            const auto rewritten = form_stream::encode_document(independent.value());
+            expect(rewritten && list_stream::dump_compact(rewritten.value()) == list_stream::dump_compact(expected_legacy),
+                "Table must rebuild without freezing inherited window settings");
+            for (const auto variant : {"0", "1"}) {
+                auto earlier_variant = expected_legacy;
+                base_for(earlier_variant, kind).items[16] = list_stream::ListValue::raw_atom(variant);
+                const auto loaded = form_stream::decode_document(earlier_variant, "LegacyCommonBase");
+                expect(loaded && loaded.value().reconstruction_complete(), "Grid must accept its known incoming interface variants");
+                const auto modern = form_stream::encode_document(loaded.value());
+                expect(modern && list_stream::dump_compact(modern.value()) == list_stream::dump_compact(expected_legacy),
+                    "Grid must refresh the interface variant while retaining inherited OS, theme, and scale");
+            }
+            auto unsupported_os = expected_legacy;
+            base_for(unsupported_os, kind).items[17] = list_stream::ListValue::raw_atom("99");
+            const auto incomplete = form_stream::decode_document(unsupported_os, "LegacyCommonBase");
+            expect(incomplete && !incomplete.value().reconstruction_complete(),
+                "Grid must report an unknown OS profile without losing the table");
+            continue;
+        }
         auto zero_state = current.value();
         for (const auto slot : {16U, 17U, 18U, 19U})
             base_for(zero_state, kind).items[slot] = list_stream::ListValue::raw_atom("0");
@@ -14022,7 +14068,7 @@ void test_legacy_common_control_base10_batch() {
                 return diagnostic.code == "OOF1146";
             }), name + " unproven suffix must not report normalization");
 
-            if (kind == model::ControlKind::list_box || kind == model::ControlKind::table) {
+            if (kind == model::ControlKind::list_box) {
                 auto strict_constructor_first = zero_state;
                 base_for(strict_constructor_first, kind).items[16] = base_for(current.value(), kind).items[16];
                 check_normalized_state(strict_constructor_first, "native strict state with constructor first field");

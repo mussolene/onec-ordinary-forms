@@ -13,6 +13,7 @@ inline constexpr std::string_view table_tree_cell_appearance = "TreeCellAppearan
 inline constexpr std::string_view table_tree_row_appearance = "TreeRowAppearance";
 inline constexpr std::string_view table_drag_auto_scroll = "DragAutoScroll";
 inline constexpr std::string_view table_change_row_order = "ChangeRowOrder";
+inline constexpr std::string_view table_inherit_client_os_info = "InheritClientOSInfo";
 
 inline bool table_tree_appearance_property(PropertyId id) {
     return id == PropertyId::from_name(table_tree_cell_appearance) ||
@@ -44,6 +45,12 @@ inline constexpr std::array<std::string_view, 2> table_row_selection_mode{"Cell"
 inline constexpr std::array<std::string_view, 3> table_initial_list_view{"Beginning", "End", "Auto"};
 inline constexpr std::array<std::string_view, 3> table_initial_tree_view{"NoExpand", "ExpandTopLevel", "ExpandAllLevels"};
 inline constexpr std::array<std::string_view, 3> table_output{"Auto", "Enable", "Disable"};
+inline constexpr std::array<std::string_view, 3> client_interface_variants{
+    "Version8_0", "Version8_2", "Version8_2_OrdinaryApp"};
+inline constexpr std::array<std::string_view, 3> client_interface_themes{
+    "Unspecified", "Light", "Dark"};
+inline constexpr std::array<std::string_view, 3> client_interface_scales{
+    "Unspecified", "Compact", "Normal"};
 
 inline constexpr std::array<ControlEnumSpec, 2> input_field_scroll_bar_specs{{
     {"HorizontalScrollBar", "ScrollBarUse", scroll_bar_use, 2, 0, "ScrollBarUse.DontUse"},
@@ -59,6 +66,13 @@ inline constexpr std::array<ControlEnumSpec, 8> table_enum_specs{{
     {"InitialListView", "InitialListView", table_initial_list_view, 20, 0, "InitialListView.Beginning", true},
     {"InitialTreeView", "InitialTreeView", table_initial_tree_view, 21, 0, "InitialTreeView.NoExpand"},
     {"Output", "Output", table_output, 24, 0, "Output.Auto"},
+}};
+
+inline constexpr std::array<ControlEnumSpec, 2> table_base_window_enum_specs{{
+    {"ClientInterfaceTheme", "ClientInterfaceTheme", client_interface_themes, 18, 1,
+        "ClientInterfaceTheme.Light"},
+    {"ClientInterfaceScale", "ClientInterfaceScale", client_interface_scales, 19, 2,
+        "ClientInterfaceScale.Normal"},
 }};
 
 }  // namespace oof::model::detail

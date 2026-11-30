@@ -1730,7 +1730,9 @@ constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::track_bar, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::track_bar, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::track_bar, "ButtonBackColor", 9, ControlColorDefault::button_back},
+    {model::ControlKind::table, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::table, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::table, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::calendar_field, "ButtonTextColor", 10, ControlColorDefault::button_text},
     {model::ControlKind::calendar_field, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::calendar_field, "ButtonBackColor", 9, ControlColorDefault::button_back},
@@ -15238,9 +15240,29 @@ DecodedControl decode_table(
         info_path, tree_mode, source_extension, enable_period_setting, &document, model::ObjectId{raw_id}, &control.properties());
     const auto base_path = child_path(child_path(info_path, 2), 0);
     auto base = info.items[2].items[0];
+    const auto base_generation = integer_atom<unsigned>(at(base, 0, base_path), child_path(base_path, 0));
     read_common_control_base(base, base_path, [&] {
         return canonical_info.items[2].items[0];
-    }, {warnings, raw_id, "Table", CommonControlBaseStatePolicy::strict_default_layouts_with_constructor_first});
+    }, {warnings, raw_id, "Table"});
+    // Grid refreshes earlier interface variants and retains inherited settings omitted by older records.
+    const auto [variant, os, theme, scale] = common_base_state_slots;
+    if (base_generation < 15 || same_list_value(base.items[variant], raw("0")) ||
+        same_list_value(base.items[variant], raw("1")))
+        base.items[variant] = canonical_info.items[2].items[0].items[variant];
+    if (base_generation < 16) base.items[os] = raw("0");
+    if (base_generation < 17) base.items[theme] = raw("0");
+    if (base_generation < 18) base.items[scale] = raw("0");
+    for (const auto& spec : model::detail::table_base_window_enum_specs) {
+        const auto stored = integer_atom<std::int64_t>(base.items[spec.slot], child_path(base_path, spec.slot));
+        if (stored >= 0 && static_cast<std::uint64_t>(stored) < spec.members.size()) {
+            read_control_enumeration(base, spec, control.properties(), base_path, "Table");
+            base.items[spec.slot] = canonical_info.items[2].items[0].items[spec.slot];
+        }
+    }
+    if (same_list_value(base.items[os], raw("0"))) {
+        control.properties().set_explicit(model::PropertyId::from_name(model::detail::table_inherit_client_os_info), true);
+        base.items[os] = canonical_info.items[2].items[0].items[os];
+    }
     const auto common = decode_common_control_base(base, base_path,
         CommonControlBaseCapabilities{true, true, model::ControlKind::table, model::ControlKind::table,
             model::ControlKind::table});
@@ -15313,7 +15335,9 @@ DecodedControl decode_table(
     }
     auto& normalized_base = normalized_info.items[2].items[0];
     const auto& canonical_base = canonical_info.items[2].items[0];
-    for (const auto slot : {4U, 6U, 7U, 11U}) normalized_base.items.at(slot) = canonical_base.items.at(slot);
+    for (const auto slot : {4U, 6U, 11U}) normalized_base.items.at(slot) = canonical_base.items.at(slot);
+    for (const auto& spec : base_color_properties)
+        if (spec.control == model::ControlKind::table) normalized_base.items[spec.slot] = canonical_base.items[spec.slot];
     write_common_control_base_scalars(normalized_base, model::ControlKind::table);
     // Each column has already reported the parts of its profile that the model did not read.
     normalized_info.items[2].items[1].items[23] = canonical_info.items[2].items[1].items[23];
@@ -16553,7 +16577,8 @@ LV encode_table(
     const auto source_properties = metadata_source
         ? model::metamodel::table_source_property_descriptors(*table.source_extension)
         : std::span<const model::metamodel::PropertyDescriptor>{};
-    require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "FieldBackColor",
+    require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "TextColor", "FieldBackColor", "FieldTextColor",
+        "ClientInterfaceTheme", "ClientInterfaceScale", model::detail::table_inherit_client_os_info,
         "AutoInsertNewRow", "Footer", "Header", "EnableStartDrag", "EnableDrag", "ChangeSettingOfColumns",
         "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines", "UseAlternationRowColor",
         "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
@@ -16668,6 +16693,10 @@ LV encode_table(
     encode_common_control_base(base, common, "$/Table");
     write_common_control_base_scalars(base, control.kind(), control.properties());
     encode_named_control_colors(base, model::ControlKind::table, control.properties(), "$/Table");
+    for (const auto& spec : model::detail::table_base_window_enum_specs)
+        base.items[spec.slot] = write_control_enumeration(control.properties(), spec, "Table");
+    if (explicit_bool(control.properties(), model::detail::table_inherit_client_os_info, false))
+        base.items[common_base_state_slots[1]] = raw("0");
     return list({
         raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
         std::move(info),

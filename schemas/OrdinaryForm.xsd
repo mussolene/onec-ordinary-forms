@@ -3531,6 +3531,11 @@
       <xs:element name="DragAutoScroll" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InheritClientOSInfo" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DocumentListTableExtension" type="DocumentListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="CatalogListTableExtension" type="CatalogListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TabularSectionTableExtension" type="TabularSectionTableExtensionType" minOccurs="0" maxOccurs="1"/>
