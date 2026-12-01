@@ -1418,7 +1418,7 @@ bool input_field_reference_type_compatible(
     std::array<bool, families.size()> declared{};
     for (const auto& extension : extensions) {
         const auto family = std::ranges::find(families, extension.kind, &InputFieldExtensionDescriptor::kind);
-        if (family == families.end() || family->nominal_type_prefix.empty() ||
+        if (family == families.end() || (family->nominal_type_prefix.empty() && family->nominal_type_guids.empty()) ||
             declared[family - families.begin()]) return false;
         declared[family - families.begin()] = true;
     }
@@ -1438,18 +1438,19 @@ bool input_field_reference_type_compatible(
             }
             const std::string_view name = known ? known->name :
                 entry.type_name ? std::string_view(entry.type_name->value) : std::string_view{};
+            if (const auto* family = metamodel::input_field_controller_for_type(entry.type_uuid->canonical, name)) {
+                const auto index = static_cast<std::size_t>(family - families.data());
+                if (!declared[index]) return false;
+                matched[index] = true;
+                return true;
+            }
             if (name.empty() || name.starts_with("Characteristic.") || name.starts_with("DefinedType.")) {
                 // A portable stream carries the nominal UUID and the actual
                 // controllers. An unresolved nominal type can stand for a set.
                 unresolved_type_set = true;
                 return true;
             }
-            const auto family = std::ranges::find_if(families, [&](const auto& value) {
-                return !value.nominal_type_prefix.empty() && name.starts_with(value.nominal_type_prefix);
-            });
-            if (family == families.end() || !declared[family - families.begin()]) return false;
-            matched[family - families.begin()] = true;
-            return true;
+            return false;
         }
         if (extensions.size() == 1 && extensions.front().kind == InputFieldExtensionKind::document) return false;
         return entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||

@@ -31700,6 +31700,62 @@ void test_data_composition_field_column_editor() {
         "the named extension, type, and default string length must survive reconstruction");
 }
 
+void test_input_field_controller_domains() {
+    using Kind = model::InputFieldExtensionKind;
+    constexpr auto filter_type = model::metamodel::data_composition_filter_editor_types.front();
+    constexpr auto parameter_types = model::metamodel::data_composition_parameters_editor_types;
+    for (const auto type : parameter_types) {
+        const auto* descriptor = model::metamodel::input_field_controller_for_type(type, {});
+        expect(descriptor && descriptor->kind == Kind::data_composition_parameters &&
+            descriptor->empty_record_generation == 1, "all parameter domains share one persisted controller");
+    }
+
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="CompositionEditors" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain>
+        </Attribute></Attributes>
+        <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Filter"><DataPath>Filter</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="object" typeUuid="f6841c6b-6c71-4c82-ae9e-d08b49db326c"/></ValueType>
+            <DataCompositionFilterInputFieldExtension/>
+          </Control></Column>
+          <Column name="Parameters"><DataPath>Parameters</DataPath><Header/><Control type="InputField">
+            <ValueType>
+              <Entry term="object" typeUuid="6217eee1-6289-49d2-9315-d87888cd2d62"/>
+              <Entry term="object" typeUuid="3300f132-2b00-4f2d-a0bc-a1495d02d706"/>
+            </ValueType>
+            <DataCompositionParametersInputFieldExtension/>
+          </Control></Column>
+        </Columns></Table></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto* filter = model::metamodel::input_field_controller_for_type(filter_type, {});
+    expect(filter && filter->kind == Kind::data_composition_filter, "filter domain must select its own controller");
+    const auto* parameters = model::metamodel::input_field_controller_for_type(parameter_types.front(), {});
+    for (const auto [ordinal, descriptor] : {std::pair{0U, filter}, std::pair{1U, parameters}}) {
+        auto editor = table_column_editor_info(encoded.value(), ordinal);
+        const auto expected = "{1,{" + std::string(descriptor->guid) + ",{1}}}";
+        expect(list_stream::dump_compact(editor.items[3]) == expected,
+            "controller must save the descriptor identity and one generation-only record");
+    }
+    const auto decoded = form_stream::decode_document(encoded.value(), "CompositionEditors");
+    expect(decoded && decoded.value().reconstruction_complete(), "both DCS controller variants must read completely");
+    const auto named = source::serialize_form_xml(decoded.value());
+    expect(named && named.value() == source::serialize_form_xml(parsed.value()).value(),
+        "known controller identity and both parameter domains must survive named XML");
+
+    auto invalid_type = named.value();
+    invalid_type.replace(invalid_type.find(filter_type), filter_type.size(), parameter_types.front());
+    expect(!source::parse_form_xml(invalid_type), "an unrelated known domain must not select the filter controller");
+    auto malformed = table_column_editor_info(encoded.value(), 0);
+    malformed.items[3].items[1].items[1] = list_stream::parse("{2}");
+    replace_table_column_editor_info(encoded.value(), 0, malformed);
+    expect(!form_stream::decode_document(encoded.value(), "CompositionEditors"),
+        "an unknown controller generation must remain visible as an error");
+}
+
 void test_table_check_data_index() {
     struct Source {
         std::string_view type_id;
@@ -32378,6 +32434,7 @@ int main() {
         test_input_editors_after_type_change();
         test_composite_editor_active_types_and_column_length();
         test_data_composition_field_column_editor();
+        test_input_field_controller_domains();
         test_table_check_data_index();
         test_draft_table_column_source_fields();
         test_metadata_member_binding_shared_round_trip();

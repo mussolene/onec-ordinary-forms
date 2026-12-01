@@ -3051,16 +3051,16 @@ LV input_field_reference_pair(const model::InputFieldExtension& extension,
             settings = parse_constant("{3,00000000-0000-0000-0000-000000000000}"); break;
         case model::InputFieldExtensionKind::type_description:
             settings = parse_constant("{2,1,0}"); break;
-        case model::InputFieldExtensionKind::data_composition_field:
-        case model::InputFieldExtensionKind::data_composition_appearance_fields:
-            settings = list({raw("1")}); break;
         case model::InputFieldExtensionKind::data_exchange_endpoint:
             settings = parse_constant("{0,0,00000000-0000-0000-0000-000000000000}"); break;
         case model::InputFieldExtensionKind::calculation_kind:
         case model::InputFieldExtensionKind::business_process_task:
             settings = parse_constant("{0,0,00000000-0000-0000-0000-000000000000,{1,0}}"); break;
-        case model::InputFieldExtensionKind::business_process_route_point:
-            settings = list({raw("0")}); break;
+        default:
+            if (!descriptor->empty_record_generation)
+                throw std::logic_error("InputField extension has no storage record descriptor");
+            settings = list({raw(std::to_string(*descriptor->empty_record_generation))});
+            break;
     }
     for (const auto& property : model::metamodel::input_field_extension_property_descriptors(kind)) {
         const auto* entry = extension.properties.find(property.id);

@@ -371,11 +371,23 @@ struct InputFieldExtensionDescriptor {
     std::optional<std::size_t> quick_choice_storage_slot = std::nullopt;
     std::string_view nominal_type_prefix{};
     std::optional<unsigned> selection_generation{};
+    std::span<const std::string_view> nominal_type_guids{};
+    std::optional<unsigned> empty_record_generation{};
 };
 inline constexpr std::string_view scalar_input_field_controller_xml_name = "ScalarInputFieldController";
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
 inline constexpr std::string_view data_composition_appearance_fields_value_guid = "95a67d64-f655-4481-be98-d71154609507";
+inline constexpr std::array<std::string_view, 1> data_composition_filter_editor_types{
+    "f6841c6b-6c71-4c82-ae9e-d08b49db326c",
+};
+inline constexpr std::array<std::string_view, 10> data_composition_parameters_editor_types{
+    "6217eee1-6289-49d2-9315-d87888cd2d62", "3300f132-2b00-4f2d-a0bc-a1495d02d706",
+    "cf5b2a88-6d0a-4fc1-94b7-0f493f634515", "d5f47dde-c65d-47c0-89f8-15f430d42fad",
+    "a7951210-9783-4101-9d37-30a2248fac7f", "defbac7f-a5d7-457d-8439-2a1375ea079a",
+    "fccf7441-bb25-4fd1-93d6-88bee680ee36", "cace6510-b459-41cb-bdfd-b7c729442a9a",
+    "4298cbf9-6c11-41f3-8166-aa28e96e1093", "ef79cec8-7708-4386-9554-8852ebd9eaed",
+};
 struct TableSourceFieldDescriptor {
     std::string_view name;
     std::int64_t storage_identity;
@@ -504,9 +516,10 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::type_description, "8252d191-c351-4f4e-9ea1-1d43a7dc5f5c",
         "TypeDescriptionInputFieldExtension", u8"Расширение поля ввода описания типов", true},
     {InputFieldExtensionKind::data_composition_field, "2c3db0a5-5d79-4ed8-9a54-d15f19619e39",
-        "DataCompositionFieldInputFieldExtension", u8"Расширение ввода поля компоновки данных", true},
+        "DataCompositionFieldInputFieldExtension", u8"Расширение ввода поля компоновки данных", true, {}, {}, {}, {}, 1},
     {InputFieldExtensionKind::data_composition_appearance_fields, "dc0fe323-5f5b-4fdb-aeca-e91ae136a5ea",
-        "DataCompositionAppearanceFieldsInputFieldExtension", u8"Расширение ввода полей оформления компоновки данных", true},
+        "DataCompositionAppearanceFieldsInputFieldExtension", u8"Расширение ввода полей оформления компоновки данных",
+        true, {}, {}, {}, {}, 1},
     {InputFieldExtensionKind::data_exchange_endpoint, "3a6a7359-5297-419d-946c-baabae2292ab",
         "DataExchangeEndpointInputFieldExtension", u8"Расширение поля ввода узла плана обмена", false, {}, "ExchangePlanRef."},
     {InputFieldExtensionKind::calculation_kind, "967e026d-d0b9-4997-9f49-10fe10a2b093",
@@ -514,8 +527,27 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::business_process_task, "0630bf7e-4feb-4e98-88fa-284ff61a27d6",
         "TaskInputFieldExtension", u8"Расширение поля ввода задачи", false, {}, "TaskRef."},
     {InputFieldExtensionKind::business_process_route_point, "17492981-a5c4-4241-83f9-2a2c536d110f",
-        "BusinessProcessRoutePointInputFieldExtension", u8"Расширение поля ввода точки маршрута", false, {}, "BusinessProcessRoutePointRef."},
+        "BusinessProcessRoutePointInputFieldExtension", u8"Расширение поля ввода точки маршрута", false, {},
+        "BusinessProcessRoutePointRef.", {}, {}, 0},
+    {InputFieldExtensionKind::data_composition_filter, "f5f9ae01-4361-4bbd-8205-6b9167e6c5e8",
+        "DataCompositionFilterInputFieldExtension", u8"Расширение ввода отбора компоновки данных",
+        false, {}, {}, {}, data_composition_filter_editor_types, 1},
+    {InputFieldExtensionKind::data_composition_parameters, "dfd7b92f-c491-48ee-9728-c8db8d2b9dc3",
+        "DataCompositionParametersInputFieldExtension", u8"Расширение ввода параметров компоновки данных",
+        false, {}, {}, {}, data_composition_parameters_editor_types, 1},
 };
+
+[[nodiscard]] inline const InputFieldExtensionDescriptor* input_field_controller_for_type(
+    std::string_view type_guid, std::string_view type_name) noexcept {
+    const auto exact = std::ranges::find_if(input_field_extensions, [type_guid](const auto& descriptor) {
+        return std::ranges::find(descriptor.nominal_type_guids, type_guid) != descriptor.nominal_type_guids.end();
+    });
+    if (exact != std::end(input_field_extensions)) return exact;
+    const auto family = std::ranges::find_if(input_field_extensions, [type_name](const auto& descriptor) {
+        return !descriptor.nominal_type_prefix.empty() && type_name.starts_with(descriptor.nominal_type_prefix);
+    });
+    return family != std::end(input_field_extensions) ? family : nullptr;
+}
 
 inline constexpr std::string_view frontend_standard_command_namespace = "6b7291bf-bcd2-41af-bac7-414d47cc6e6a";
 inline constexpr std::string_view list_standard_command_namespace = "55c7732c-0c33-4394-adca-9d15082552b6";

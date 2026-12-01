@@ -2527,6 +2527,8 @@
         <xs:element name="CalculationKindInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="TaskInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="BusinessProcessRoutePointInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="DataCompositionFilterInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="DataCompositionParametersInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ScalarInputFieldController"><xs:complexType/></xs:element>
       </xs:choice>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3112,6 +3114,8 @@
         <xs:element name="CalculationKindInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="TaskInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="BusinessProcessRoutePointInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="DataCompositionFilterInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="DataCompositionParametersInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ScalarInputFieldController"><xs:complexType/></xs:element>
       </xs:choice>
       <xs:element name="AutoContextMenu" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
