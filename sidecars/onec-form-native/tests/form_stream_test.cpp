@@ -2299,8 +2299,10 @@ void test_table_column_choice_and_check_box_profiles() {
             "CheckBox generation normalization must preserve Table Column storage constraints");
     }
 
-    for (const auto column_index : {std::size_t{0}, std::size_t{1}}) {
-        const auto kind = column_index == 0 ? model::ControlKind::input_field : model::ControlKind::choice_field;
+    constexpr std::array event_editor_kinds{
+        model::ControlKind::input_field, model::ControlKind::choice_field, model::ControlKind::check_box};
+    for (std::size_t column_index = 0; column_index < event_editor_kinds.size(); ++column_index) {
+        const auto kind = event_editor_kinds[column_index];
         model::Form form;
         form.id = model::ObjectId{1}; form.name = "StandaloneEditorEvent";
         form.children = {model::ControlRef{model::ObjectId{2}}};
@@ -2312,6 +2314,12 @@ void test_table_column_choice_and_check_box_profiles() {
             entry.term = model::TypeDomainTerm::string; entry.string.length = 20;
             standalone.add_attribute(model::Attribute{model::ObjectId{3}, "Value", model::TypeDomainPatternValue{{entry}}});
             field.data_path = model::DataPath{model::AttributeRef{model::ObjectId{3}}, {}};
+        } else if (kind == model::ControlKind::check_box) {
+            field.payload = model::CheckBoxPayload{};
+        } else {
+            field.events.push_back(model::EventRef{model::ObjectId{101}});
+            standalone.add_event(model::Event{model::ObjectId{101}, "Opening", "HandleOpen",
+                model::ControlRef{model::ObjectId{2}}});
         }
         field.events.push_back(model::EventRef{model::ObjectId{100}});
         standalone.add_event(model::Event{model::ObjectId{100}, "OnChange", "HandleChange",
@@ -2329,10 +2337,20 @@ void test_table_column_choice_and_check_box_profiles() {
         editor.items.at(slot) = standalone_events;
         replace_table_column_editor_info(embedded_event, column_index, editor);
         const auto decoded_event = form_stream::decode_document(embedded_event, "TableEditorEvent");
-        if (column_index == 0)
-            expect(decoded_event.ok() && decoded_event.value().reconstruction_complete(),
-                "embedded InputField events must decode through their declared owner");
-        else expect(!decoded_event, "unrepresented ChoiceField events must remain an explicit failure");
+        expect(decoded_event.ok() && decoded_event.value().reconstruction_complete(),
+            "embedded editor events must decode through their declared owner");
+        const auto xml = source::serialize_form_xml(decoded_event.value());
+        expect(xml.ok(), "embedded events must serialize to named XML");
+        expect(xml.value().find("HandleChange") != std::string::npos, "XML must contain the editor event handler");
+        if (kind == model::ControlKind::choice_field)
+            expect(xml.value().find("HandleOpen") != std::string::npos, "XML must contain both ChoiceField handlers");
+        const auto parsed = source::parse_form_xml(xml.value());
+        expect(parsed.ok(), "named XML must accept events for each editor kind");
+        auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt.ok(), "embedded events must build from named XML");
+        const auto rebuilt_info = table_column_editor_info(rebuilt.value(), column_index);
+        expect(list_stream::dump_compact(rebuilt_info.items.at(slot)) == list_stream::dump_compact(standalone_events),
+            "autonomous write must preserve the editor's complete event collection");
     }
 
     auto mismatched_guid = encoded.value();

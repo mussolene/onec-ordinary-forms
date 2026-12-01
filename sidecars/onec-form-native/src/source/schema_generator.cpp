@@ -1316,11 +1316,14 @@ void append_position_type(
 void append_event_type(
     std::string& output,
     std::string_view type_name,
-    std::span<const EventDescriptor> events
+    std::span<const EventDescriptor> events,
+    std::string_view compositor = "sequence"
 ) {
     output += "  <xs:complexType";
     append_attribute(output, "name", type_name);
-    output += ">\n    <xs:sequence>\n";
+    output += ">\n    <xs:";
+    output += compositor;
+    output += ">\n";
     for (const auto& event : events) {
         if (event.persistence == model::metamodel::PersistenceClass::unsupported_by_platform) continue;
         output += "      <xs:element";
@@ -1328,7 +1331,9 @@ void append_event_type(
         output +=
             " type=\"EventHandlerType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
     }
-    output += "    </xs:sequence>\n  </xs:complexType>\n\n";
+    output += "    </xs:";
+    output += compositor;
+    output += ">\n  </xs:complexType>\n\n";
 }
 
 void append_child_item_type(
@@ -1720,6 +1725,14 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             output += "    <xs:element name=\"ChoiceByOwner\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         output += "  </xs:sequence></xs:complexType>\n";
     }
+    std::vector<EventDescriptor> column_editor_events;
+    for (const auto kind : {model::ControlKind::input_field, model::ControlKind::choice_field, model::ControlKind::check_box}) {
+        for (const auto& event : metamodel.events_for(kind)) {
+            if (std::ranges::find(column_editor_events, event.xml_name, &EventDescriptor::xml_name) == column_editor_events.end())
+                column_editor_events.push_back(event);
+        }
+    }
+    append_event_type(output, "TableColumnEditorEventsType", column_editor_events, "all");
     output +=
         "  <xs:complexType name=\"TableColumnControlType\">\n"
         "    <xs:sequence>\n"
@@ -1758,7 +1771,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      <xs:element name=\"ToolTip\" type=\"LocalizedTextValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Font\" type=\"FontValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"ChoiceList\" type=\"ChoiceFieldListType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
-        "      <xs:element name=\"Events\" type=\"InputFieldEventsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"Events\" type=\"TableColumnEditorEventsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "    </xs:sequence>\n"
         "    <xs:attribute name=\"type\" type=\"TableColumnEditorKindType\" use=\"required\"/>\n"
         "  </xs:complexType>\n"

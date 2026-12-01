@@ -3999,10 +3999,9 @@ private:
                             continue;
                         }
                         if (property_name == "Events") {
-                            if (column.control->kind != model::ControlKind::input_field ||
-                                !control_properties.insert(property_name).second)
+                            if (!control_properties.insert(property_name).second)
                                 fail("OOF2003", property_node, std::string(owner), property_name,
-                                    "one InputField Events collection", "invalid owner or duplicate", "Invalid editor Events");
+                                    "one editor Events collection", "duplicate", "Invalid editor Events");
                             column.control->events = parse_control_events(property_node,
                                 parse_object_id(std::string(owner), property_node, "ownerId"),
                                 mm::event_descriptors(column.control->kind), column.name);

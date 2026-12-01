@@ -5581,8 +5581,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                             metadata_context_.get()))
                         invalid_table("Table Column reference extension requires a compatible nominal ValueType");
                 }
-                if (column.control->kind != ControlKind::input_field && !column.control->events.empty())
-                    invalid_table("Table Column events require an InputField editor");
                 std::set<std::string_view> editor_event_names;
                 for (const auto reference : column.control->events) {
                     require_owned_event(control.id, reference, TableColumnControlRef{ControlRef{control.id}, column.name},

@@ -6049,6 +6049,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
     constexpr std::string_view path = "$/Table/Columns/Column/Control";
     if (!document && !control.events.empty())
         fail("OOF1123", std::string(path), "document context for editor events", "missing", "Editor event references require their document");
+    LV info;
     if (control.kind == model::ControlKind::input_field) {
         require_allowed_properties(control.properties, model::metamodel::table_column_input_properties, path);
         std::optional<LV> catalog_owner_link;
@@ -6091,7 +6092,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             fail("OOF1122", std::string(path) + "/Mask", "single-string InputField without ListChoiceMode", {},
                 "InputField Mask is unavailable for this editor");
         const auto item_type = explicit_value_list_item_type(control.properties, path);
-        LV info = canonical_input_field_info(
+        info = canonical_input_field_info(
             value_type, enabled, read_only, flags, text,
             layout, &font, &border_color, {}, control.extensions, catalog_owner_link,
             InputFieldOwner::table_column, item_type, control.scalar_controller);
@@ -6105,19 +6106,21 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             (value_type.entries.empty() || ((value_type.entries.front().term == model::TypeDomainTerm::object ||
               value_type.entries.front().term == model::TypeDomainTerm::reference) && value_type.entries.front().type_uuid)))
             info.items[3] = list({raw("0")});
-        if (document) info.items[4] = encode_named_control_events(*document, owner, control.events,
-            model::metamodel::event_descriptors(control.kind), "$/Table/Columns/Column/Control/Events");
-        return info;
-    }
-    if (control.kind == model::ControlKind::choice_field || control.kind == model::ControlKind::check_box) {
+    } else if (control.kind == model::ControlKind::choice_field || control.kind == model::ControlKind::check_box) {
         require_allowed_properties(control.properties, model::metamodel::table_column_editor_property_names(control.kind), path);
-        auto info = named_small_editor_info(control.kind, control.properties, path);
+        info = named_small_editor_info(control.kind, control.properties, path);
         if (control.choices)
             write_choice_field_list(info.items[1], *control.choices, path);
-        return info;
+    } else {
+        fail("OOF1122", std::string(path), "InputField, ChoiceField, or CheckBox", "unsupported kind",
+            "Table Column editor kind is unsupported");
     }
-    fail("OOF1122", std::string(path), "InputField, ChoiceField, or CheckBox", "unsupported kind",
-        "Table Column editor kind is unsupported");
+    if (document) {
+        const auto slot = control.kind == model::ControlKind::input_field ? 4U : 2U;
+        info.items[slot] = encode_named_control_events(*document, owner, control.events,
+            model::metamodel::event_descriptors(control.kind), "$/Table/Columns/Column/Control/Events");
+    }
+    return info;
 }
 
 std::size_t table_column_property_slot(std::size_t logical_slot, bool has_editor) {
@@ -15809,9 +15812,6 @@ model::TableColumn decode_table_column(
                     flags[index] != mapping.default_value)
                     column.control->properties.set_explicit(model::PropertyId::from_name(mapping.name), flags[index]);
             }
-            for (auto& event : decode_control_event_collection(editor_info.items[4], child_path(editor_path, 4), editor_kind))
-                column_events.push_back({column.name, std::move(event)});
-            editor_info.items[4] = list({raw("0")});
             if (!editor_type.entries.empty()) column.control->value_type = editor_type;
             const bool read_only = bool_atom(editor_info.items[2].items[0].items[13], editor_path);
             if (read_only) column.control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), true);
@@ -15819,8 +15819,6 @@ model::TableColumn decode_table_column(
             if (!column_type.entries.empty()) column.value_type = column_type;
             const auto embedded_payload_path = child_path(editor_path, 1);
             require_arity(editor_info, 3, editor_path);
-            require_exact(editor_info.items[2], list({raw("0")}), child_path(editor_path, 2),
-                "Table Column editor cannot contain storage children");
             auto& payload = editor_info.items[1];
             if (editor_kind == model::ControlKind::choice_field) {
                 require_raw_constant(editor_info.items[0], "2", child_path(editor_path, 0));
@@ -15848,6 +15846,10 @@ model::TableColumn decode_table_column(
                 properties.items[2] = encoded_localized_text(caption, caption_path);
             }
         }
+        const auto event_slot = editor_kind == model::ControlKind::input_field ? 4U : 2U;
+        for (auto& event : decode_control_event_collection(editor_info.items[event_slot], child_path(editor_path, event_slot), editor_kind))
+            column_events.push_back({column.name, std::move(event)});
+        editor_info.items[event_slot] = list({raw("0")});
         LV canonical_editor = canonical_table_column_editor_info(*column.control, &document,
             {model::ControlRef{model::ObjectId{table_id}}, column.name});
         if (default_system_enum && column.control->extensions.empty())

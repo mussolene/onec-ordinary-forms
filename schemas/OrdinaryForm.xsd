@@ -2521,6 +2521,20 @@
   <xs:complexType name="BusinessProcessInputFieldExtensionType"><xs:sequence>
     <xs:element name="ChoiceForm" type="UuidValueType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
+  <xs:complexType name="TableColumnEditorEventsType">
+    <xs:all>
+      <xs:element name="AutoCompleteText" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="StartChoice" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="StartListChoice" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ChoiceProcessing" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TextEditEnd" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Opening" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Clearing" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="OnChange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Tuning" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+    </xs:all>
+  </xs:complexType>
+
   <xs:complexType name="TableColumnControlType">
     <xs:sequence>
       <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
@@ -2588,7 +2602,7 @@
       <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChoiceList" type="ChoiceFieldListType" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="Events" type="InputFieldEventsType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Events" type="TableColumnEditorEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="type" type="TableColumnEditorKindType" use="required"/>
   </xs:complexType>
