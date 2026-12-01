@@ -3342,6 +3342,21 @@ void test_catalog_list_table_source_matrix() {
             std::get<model::TableMetadataColumnField>(*columns[2].source).field.name == "Description" &&
             std::get<model::TableMetadataColumnField>(*columns[3].source).field.uuid.has_value(),
             "Catalog standard and UUID columns keep their named families");
+        if (index == 0 || index == 10) {
+            auto legacy = encoded.value();
+            auto& body = legacy.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(3).items.at(1);
+            body.items[0].atom = "10";
+            body.items.resize(10);
+            const auto old = oof::storage::form_stream::decode_document(legacy, "CatalogRows");
+            expect(old.ok() && old.value().reconstruction_complete(), "CatalogList v10 decodes completely");
+            const auto old_xml = source::serialize_form_xml(old.value());
+            expect(old_xml.ok() && old_xml.value() == xml.value(),
+                "CatalogList v10 fills Designer defaults and preserves the other properties and events");
+            const auto rebuilt = oof::storage::form_stream::encode_document(old.value());
+            expect(rebuilt.ok() && oof::storage::list_stream::dump_compact(rebuilt.value()) ==
+                oof::storage::list_stream::dump_compact(encoded.value()),
+                "CatalogList v10 rebuilds with the current source generation");
+        }
         if (index == 0) {
             auto legacy = encoded.value();
             auto& body = legacy.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(3).items.at(1);

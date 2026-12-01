@@ -404,9 +404,7 @@ struct TableSourcePropertyLayout {
     std::optional<unsigned> last_property_record_version{};
 };
 struct HierarchicalTableSourceLayout {
-    unsigned current_version;
-    unsigned legacy_version;
-    std::size_t legacy_arity;
+    std::span<const StorageRecordLayout> generations;
     std::span<const TableSourceBindingRole> binding_roles;
 };
 inline constexpr std::array<std::string_view, 3> table_source_binding_names{"Owner", "Parent", "ActiveRow"};
@@ -415,6 +413,12 @@ inline constexpr std::array catalog_list_binding_roles{
 };
 inline constexpr std::array characteristic_type_list_binding_roles{
     TableSourceBindingRole::parent, TableSourceBindingRole::active_row,
+};
+inline constexpr std::array catalog_list_generations{
+    StorageRecordLayout{"10", 10}, StorageRecordLayout{"11", 11}, StorageRecordLayout{"12", 12},
+};
+inline constexpr std::array characteristic_type_list_generations{
+    StorageRecordLayout{"1", 10}, StorageRecordLayout{"3", 12},
 };
 enum class TableSourceColumnLayout : std::uint8_t { list, row_fields, value_list };
 
@@ -469,7 +473,7 @@ inline constexpr TableSourceExtensionDescriptor catalog_list_table_extension{
     "99f52caa-7b96-4bd4-a649-aedbd230a555",
     "CatalogListTableExtension",
     u8"Расширение табличного поля списка справочника",
-    catalog_list_fields, "CatalogList.", HierarchicalTableSourceLayout{12, 11, 11, catalog_list_binding_roles},
+    catalog_list_fields, "CatalogList.", HierarchicalTableSourceLayout{catalog_list_generations, catalog_list_binding_roles},
 };
 inline constexpr TableSourceExtensionDescriptor characteristic_type_list_table_extension{
     TableSourceExtensionKind::characteristic_type_list,
@@ -477,7 +481,7 @@ inline constexpr TableSourceExtensionDescriptor characteristic_type_list_table_e
     "CharacteristicTypeListTableExtension",
     u8"Расширение табличного поля списка видов характеристик",
     characteristic_type_list_fields, "ChartOfCharacteristicTypesList.",
-    HierarchicalTableSourceLayout{3, 1, 10, characteristic_type_list_binding_roles},
+    HierarchicalTableSourceLayout{characteristic_type_list_generations, characteristic_type_list_binding_roles},
 };
 inline constexpr TableSourceExtensionDescriptor tabular_section_table_extension{
     TableSourceExtensionKind::tabular_section,

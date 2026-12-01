@@ -66,40 +66,39 @@ inline std::string quote_string(std::string_view value) {
     return out;
 }
 
-inline std::string dump_compact(const ListValue& value) {
-    if (!value.is_list) {
-        if (value.atom_kind == ListValue::AtomKind::string) {
-            return quote_string(value.atom);
-        }
-        return value.atom;
-    }
-    std::string out = "{";
-    for (std::size_t index = 0; index < value.items.size(); ++index) {
-        if (index != 0) {
-            out += ",";
-        }
-        out += dump_compact(value.items[index]);
-    }
-    out += "}";
-    return out;
-}
-
 namespace detail {
 
-inline bool contains_list(const ListValue& value) {
-    for (const auto& item : value.items) {
-        if (item.is_list) {
-            return true;
-        }
-    }
-    return false;
+inline bool is_raw_atom(const ListValue& value) {
+    return !value.is_list && value.atom_kind == ListValue::AtomKind::raw;
 }
 
-inline bool is_base64_payload_list(const ListValue& value) {
-    return value.is_list &&
-           !value.items.empty() &&
-           !value.items[0].is_list &&
-           value.items[0].atom.rfind("#base64:", 0) == 0;
+inline bool starts_base64_payload(const ListValue& value) {
+    return is_raw_atom(value) && value.atom.starts_with("#base64:");
+}
+
+inline void append_stream(std::string& out, const ListValue& value, bool formatted) {
+    if (!value.is_list) {
+        if (is_raw_atom(value)) out += value.atom;
+        else out += quote_string(value.atom);
+        return;
+    }
+
+    const bool base64 = !value.items.empty() && starts_base64_payload(value.items.front());
+    out += '{';
+    for (std::size_t index = 0; index < value.items.size(); ++index) {
+        const auto& item = value.items[index];
+        if (index != 0) {
+            // Перенос между частями Base64 не является разделителем значений.
+            const auto& previous = value.items[index - 1];
+            if (base64 && is_raw_atom(item) && !item.atom.empty() &&
+                is_raw_atom(previous) && !previous.atom.empty()) out += "\r\n\r\n";
+            else out += ',';
+        }
+        if (formatted && !base64 && item.is_list) out += "\r\n";
+        append_stream(out, item, formatted);
+    }
+    if (formatted && !base64 && !value.items.empty() && value.items.back().is_list) out += "\r\n";
+    out += '}';
 }
 
 inline bool is_ascii_hex_digit(char ch) {
@@ -336,11 +335,8 @@ private:
             if (!expecting_value) {
                 const bool is_base64_chunk =
                     !items.empty() &&
-                    !items.front().is_list &&
-                    items.front().atom_kind == ListValue::AtomKind::raw &&
-                    items.front().atom.rfind("#base64:", 0) == 0 &&
-                    !items.back().is_list &&
-                    items.back().atom_kind == ListValue::AtomKind::raw &&
+                    starts_base64_payload(items.front()) &&
+                    is_raw_atom(items.back()) &&
                     token.kind == Token::Kind::raw_atom &&
                     token.preceded_by_whitespace;
                 if (!is_base64_chunk) {
@@ -361,40 +357,15 @@ private:
 
 }  // namespace detail
 
+inline std::string dump_compact(const ListValue& value) {
+    std::string out;
+    detail::append_stream(out, value, false);
+    return out;
+}
+
 inline std::string dump_listout(const ListValue& value) {
-    if (!value.is_list) {
-        return dump_compact(value);
-    }
-    if (detail::is_base64_payload_list(value)) {
-        std::string out = "{";
-        bool previous_was_atom = false;
-        for (std::size_t index = 0; index < value.items.size(); ++index) {
-            if (index != 0) {
-                out += (!value.items[index].is_list && previous_was_atom) ? "\r\n\r\n" : ",";
-            }
-            out += dump_listout(value.items[index]);
-            previous_was_atom = !value.items[index].is_list;
-        }
-        out += "}";
-        return out;
-    }
-    if (!detail::contains_list(value)) {
-        return dump_compact(value);
-    }
-    std::string out = "{";
-    for (std::size_t index = 0; index < value.items.size(); ++index) {
-        if (index != 0) {
-            out += ",";
-        }
-        if (value.items[index].is_list) {
-            out += "\r\n";
-        }
-        out += dump_listout(value.items[index]);
-    }
-    if (!value.items.empty() && value.items.back().is_list) {
-        out += "\r\n";
-    }
-    out += "}";
+    std::string out;
+    detail::append_stream(out, value, true);
     return out;
 }
 

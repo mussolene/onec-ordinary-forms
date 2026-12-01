@@ -6614,7 +6614,7 @@ void decode_table_source_properties(const LV& source, model::PropertySet& proper
 LV encode_hierarchical_table_source(const model::PropertySet& properties,
     const model::metamodel::TableSourceExtensionDescriptor& extension, std::string_view path) {
     auto source = parse_constant("{0,0,0,0,0,0,0,0,{0},{1,0},{3,1},0}");
-    source.items[0] = raw(std::to_string(extension.hierarchical_layout->current_version));
+    source.items[0] = raw(std::string(extension.hierarchical_layout->generations.back().version));
     const auto descriptors = model::metamodel::table_source_property_descriptors(extension.kind);
     for (std::size_t index = 0; index < descriptors.size(); ++index) {
         const auto slot = hierarchical_source_property_slots[index];
@@ -6628,12 +6628,8 @@ LV encode_hierarchical_table_source(const model::PropertySet& properties,
 void decode_hierarchical_table_source(const LV& source, model::PropertySet& properties,
     const model::metamodel::TableSourceExtensionDescriptor& extension, std::string_view path) {
     require_list(source, path);
-    const auto version = integer_atom<unsigned>(at(source, 0, path), path);
     const auto& layout = *extension.hierarchical_layout;
-    if (version != layout.legacy_version && version != layout.current_version)
-        fail("OOF1106", std::string(path), "supported hierarchical Table source generation", std::to_string(version),
-            "Hierarchical Table source version is unsupported");
-    require_arity(source, version == layout.legacy_version ? layout.legacy_arity : 12, path);
+    (void)read_property_record_generation(source, 0, layout.generations, extension.xml_name, path);
     if (source.items.size() > 10) {
         require_arity(source.items[10], 2, child_path(path, 10));
         require_raw_constant(source.items[10].items[0], "3", child_path(path, 10));

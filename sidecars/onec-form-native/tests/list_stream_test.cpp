@@ -332,13 +332,26 @@ void test_tree_roundtrip_and_determinism() {
 
 void test_listout_layout() {
     const auto payload = list_stream::ListValue::list({
-        list_stream::ListValue::raw_atom("#base64:QQ=="),
-        list_stream::ListValue::raw_atom("Rk9STQ=="),
+        list_stream::ListValue::raw_atom("#base64:" + std::string(64, 'A')),
+        list_stream::ListValue::raw_atom("AA=="),
     });
-    const std::string expected = "{#base64:QQ==\r\n\r\nRk9STQ==}";
+    const std::string expected = "{#base64:" + std::string(64, 'A') + "\r\n\r\nAA==}";
     expect(list_stream::dump_listout(payload) == expected, "ListOut base64 layout must remain byte-stable");
-    expect(list_stream::dump_listout(payload) == expected, "ListOut layout must be deterministic");
     expect(equal(list_stream::parse(expected), payload), "ListOut base64 layout must parse back to the same tree");
+
+    const auto nested = list_stream::ListValue::list({payload, list_stream::ListValue::raw_atom("1")});
+    expect(list_stream::dump_compact(nested) == "{" + expected + ",1}",
+        "compact layout must preserve native Base64 chunk separators inside a record");
+
+    const std::string marker_as_text = R"({"#base64:literal","second",1})";
+    const auto text = list_stream::parse(marker_as_text);
+    expect(list_stream::dump_listout(text) == marker_as_text && list_stream::dump_compact(text) == marker_as_text,
+        "a quoted Base64 marker is ordinary text and uses list commas");
+
+    const std::string empty_slots = "{#base64:QQ==,,}";
+    const auto empty = list_stream::parse(empty_slots);
+    expect(list_stream::dump_listout(empty) == empty_slots && list_stream::dump_compact(empty) == empty_slots,
+        "explicit empty list slots cannot become whitespace");
 }
 
 void test_malformed_input() {
