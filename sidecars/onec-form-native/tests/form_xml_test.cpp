@@ -2857,6 +2857,20 @@ void test_builtin_table_source_matrix() {
             expect(projected.ok(), projected ? "" : projected.diagnostics().front().message);
             const auto native = storage::encode_document(parsed.value());
             expect(native.ok(), native ? "" : native.diagnostics().front().message);
+            const auto& wrapped = native.value().items[1].items[2].items[2].items[1].items[2];
+            const auto flags = std::stoul(wrapped.items[2].items[1].items[1].atom);
+            const auto source_flags = extension.kind == model::TableSourceExtensionKind::composition_parameters ? 0x80000U :
+                extension.kind == model::TableSourceExtensionKind::composition_available_fields ? 0x100000U : 0U;
+            expect((flags & 0x180000U) == source_flags,
+                "The stored Grid defaults must follow the actual controller for each built-in source");
+            if (source_flags != 0) {
+                auto different_grid = native.value();
+                auto& saved_flags = different_grid.items[1].items[2].items[2].items[1].items[2].items[2].items[1].items[1];
+                saved_flags.atom = std::to_string(flags & ~source_flags);
+                const auto draft = storage::decode_document(different_grid, "BuiltInSource");
+                expect(draft && !draft.value().reconstruction_complete() && draft.value().find_control(model::ObjectId{3}),
+                    "A differing Grid state must leave the named table and report incomplete reconstruction");
+            }
             const auto loaded = storage::decode_document(native.value(), "BuiltInSource");
             expect(loaded && loaded.value().reconstruction_complete(),
                 loaded ? "Built-in source and every named column should be represented" : loaded.diagnostics().front().message);

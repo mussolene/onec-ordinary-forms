@@ -435,6 +435,7 @@ struct TableSourceExtensionDescriptor {
     TableSourceColumnLayout column_layout = TableSourceColumnLayout::list;
     std::string_view column_owner_category{};
     std::span<const StorageRecordLayout> register_list_generations{};
+    std::uint32_t grid_initial_flags = 0;
 
     [[nodiscard]] bool accepts_type(const TypeDomainPatternValue& type) const noexcept;
 };

@@ -6766,7 +6766,9 @@ LV canonical_table_control_info(
     auto properties = canonical_table_properties();
     if (base.items.size() != 21)
         throw std::logic_error("canonical Table common base has the wrong arity");
+    const auto* extension = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
     std::uint32_t flags = 117643809U | (!read_only ? 0x400U : 0U);
+    if (extension) flags |= extension->grid_initial_flags;
     if (tree_source && !tree_mode) flags &= ~table_tree_appearance_flags;
     properties.items[1] = raw(std::to_string(flags));
     std::vector<LV> column_records;
@@ -6784,7 +6786,6 @@ LV canonical_table_control_info(
             list({raw("4"), raw(tree_mode ? "1" : "0"), change_row_order, list({raw("0")})})})
         : list({raw("342cf854-134c-42bb-8af9-a2103d5d9723"), list({raw("5"), raw("0"), raw("0"), change_row_order})});
     if (source_extension) {
-        const auto* extension = model::metamodel::find_table_source_extension(*source_extension);
         if (extension && extension->property_layout) {
             const model::PropertySet defaults;
             source = list({raw(std::string(extension->guid)), encode_table_source_properties(
