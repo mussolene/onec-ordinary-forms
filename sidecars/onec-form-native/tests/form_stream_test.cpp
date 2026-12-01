@@ -28274,9 +28274,9 @@ void test_legacy_root_owner20_decoding() {
     expect(!form_stream::decode_document(trailing_owner, "TrailingLegacyRootOwner"),
         "legacy root owner20 must reject trailing fields");
     auto wrong_tuple = legacy_payload;
-    wrong_tuple.items[0] = list_stream::ListValue::raw_atom("23");
+    wrong_tuple.items[0] = list_stream::ListValue::raw_atom("26");
     expect(!form_stream::decode_document(wrong_tuple, "WrongLegacyRootOwnerTuple"),
-        "legacy root owner20 must reject an unproven outer tuple");
+        "wrong outer form arity must be diagnosed independently of the page owner");
 }
 
 void test_legacy_panel_owner_generations() {
@@ -28335,8 +28335,10 @@ void test_legacy_panel_owner_generations() {
     expect(current_model.ok() && current_model.value().reconstruction_complete(), "the current Panel matrix must decode completely");
     const auto expected_xml = source::serialize_form_xml(current_model.value());
     expect(expected_xml.ok(), "the current Panel matrix must serialize as named XML");
-    for (const auto owner_version : {20U, 21U, 25U}) for (const auto base_version : {10U, 16U, 19U}) {
-        auto old = current.value(); unsigned count = 0;
+    for (unsigned owner_version = 18; owner_version <= 26; ++owner_version) for (const auto base_version : {10U, 16U, 19U}) {
+        constexpr std::array<std::size_t, 9> tail_sizes{0, 1, 2, 3, 4, 6, 7, 8, 9};
+        auto old = current.value();
+        unsigned count = 0;
         for (auto& record : old.items[1].items[2].items[2].items) {
             if (!record.is_list || record.items.size() != 6) continue;
             auto& owner = record.items[2].items[1];
@@ -28352,38 +28354,50 @@ void test_legacy_panel_owner_generations() {
             base.items[0] = list_stream::ListValue::raw_atom(std::to_string(base_version));
             base.items.resize(base_version == 10 ? 13 : base_version == 16 ? 18 : 21);
             owner.items[1] = list_stream::ListValue::raw_atom(std::to_string(owner_version));
-            if (owner_version == 25) {
-                owner.items.pop_back();
-            } else {
+            if (owner_version <= 21) {
                 auto& style = owner.items[2]; style.items.resize(3); style.items[0] = list_stream::ListValue::raw_atom("3");
                 style.items[2].items.resize(8); style.items[2].items[0] = list_stream::ListValue::raw_atom("3");
-                owner.items.resize(owner.items.size() - (owner_version == 20 ? 7 : 6));
             }
+            owner.items.resize(owner.items.size() - (tail_sizes.back() - tail_sizes[owner_version - 18]));
             owner.items.insert(owner.items.begin() + 2, incoming.begin(), incoming.end()); ++count;
         }
         expect(count == 12, "every owner/base combination must cover all twelve Panels");
         const auto decoded = form_stream::decode_document(old, "LegacyPanelOwners");
         expect(decoded.ok() && decoded.value().reconstruction_complete(),
             decoded ? "old Panel owners must decode completely" : decoded.diagnostics().front().message);
+        auto reference = current.value();
+        if (owner_version == 18) {
+            for (auto& record : reference.items[1].items[2].items[2].items) {
+                if (!record.is_list) continue;
+                auto& owner = record.items[2].items[1].items;
+                owner[owner.size() - 9] = list_stream::ListValue::raw_atom("5");
+            }
+        }
+        const auto reference_model = form_stream::decode_document(reference, "LegacyPanelOwners");
+        expect(reference_model && reference_model.value().reconstruction_complete(), "modern reference must preserve the correct defaults");
+        const auto reference_xml = source::serialize_form_xml(reference_model.value());
         const auto xml = source::serialize_form_xml(decoded.value());
-        expect(xml.ok() && xml.value() == expected_xml.value(), "old Panel owners must preserve all named properties, Pages, geometry and children");
+        expect(reference_xml && xml && xml.value() == reference_xml.value(),
+            "old Panel owners must preserve named properties, Pages, geometry and children");
         const auto parsed = source::parse_form_xml(xml.value());
         expect(parsed.ok(), "old Panel owners must reopen only from named XML");
         const auto rebuilt = form_stream::encode_document(parsed.value());
-        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(current.value()),
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(reference),
             "old Panel owners must XML-only rebuild the current stream with a dynamic page-dependent tail");
         for (unsigned corruption = 0; corruption < 4; ++corruption) {
             auto invalid = old;
             auto& owner = invalid.items[1].items[2].items[2].items[1].items[2].items[1];
             if (corruption == 0) owner.items.push_back(list_stream::ListValue::raw_atom("0"));
             if (corruption == 1) owner.items.pop_back();
-            if (corruption == 2) owner.items[1] = list_stream::ListValue::raw_atom("22");
+            if (corruption == 2) owner.items[1] = list_stream::ListValue::raw_atom("27");
             if (corruption == 3) owner.items[0].items[0] = list_stream::ListValue::raw_atom("15");
             expect(!form_stream::decode_document(invalid, "LegacyPanelOwners"), "unknown or malformed Panel owner/base layouts must reject");
         }
+        if (owner_version <= 19) continue;
         auto unrepresented = old;
         auto& owner = unrepresented.items[1].items[2].items[2].items[1].items[2].items[1];
-        owner.items[owner.items.size() - (owner_version == 21 ? 2 : 1)] = list_stream::ListValue::raw_atom("63");
+        const auto tail = tail_sizes[owner_version - 18];
+        owner.items[owner.items.size() - tail + 1] = list_stream::ListValue::raw_atom("63");
         const auto partial = form_stream::decode_document(unrepresented, "LegacyPanelOwners");
         expect(partial.ok() && !partial.value().reconstruction_complete(), "upgrading known Panel generations must not hide unknown provided values");
     }

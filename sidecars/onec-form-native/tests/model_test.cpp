@@ -59,7 +59,8 @@ void test_descriptors() {
         panel_scale->storage_record == StorageRecordFamily::picture_style &&
         panel_picture->storage_generations.data() == panel.picture_style_generations.data() &&
         panel_scale->storage_generations.data() == panel.picture_style_generations.data() &&
-        panel.picture_style_generations.size() == 4 && panel.picture_style_generations.back().version == "10",
+        panel.picture_style_generations.size() == 5 && panel.picture_style_generations.front().version == "3" &&
+        panel.picture_style_generations.back().version == "10",
         "Panel picture and scale must share the containing style record generations");
     for (const auto kind : {ControlKind::label_decoration, ControlKind::picture_decoration}) {
         const auto* picture = find_property(kind, "Picture");

@@ -173,6 +173,7 @@ constexpr std::array<ControlIdentity, control_kind_count> control_identities{{
 }};
 
 constexpr std::array panel_picture_style_layouts{
+    StorageRecordLayout{"3", 3},
     StorageRecordLayout{"4", 5}, StorageRecordLayout{"7", 8},
     StorageRecordLayout{"8", 9}, StorageRecordLayout{"10", 11},
 };

@@ -4504,10 +4504,8 @@ constexpr std::array<std::string_view, 8> panel_picture_size_members{
 
 DecodedOwnerPages decode_owner_pages(
     const LV& envelope,
-    const StorageLayout& layout,
     std::uint64_t& next_page_id,
     std::optional<model::ControlRef> owner,
-    bool panel,
     std::uint64_t owner_id,
     Diagnostics& warnings,
     bool& reconstruction_complete,
@@ -4515,6 +4513,7 @@ DecodedOwnerPages decode_owner_pages(
     FormReadMode mode,
     PendingPageAssets& assets,
     std::string_view picture_owner) {
+    const bool panel = owner.has_value();
     const auto owner_loss = [&](Diagnostic diagnostic, std::string_view property) {
         if (mode == FormReadMode::strict) {
             diagnostic.severity = DiagnosticSeverity::error;
@@ -4645,126 +4644,60 @@ DecodedOwnerPages decode_owner_pages(
         expected.items[1].items.begin() + 8);
     // Page rows have already passed their complete typed decoder, including legacy style guards.
     normalized.items[5] = expected.items[1].items[5];
-    const bool outer27_legacy_tuple = !panel && layout.outer_format == OuterFormat::v27 &&
-        layout.root_arity == 20 && layout.kind == LayoutKind::form_section_16 &&
-        layout.page_style_section_version == 3;
-    const bool owner_version_is_raw = normalized.items.size() > 1 && !normalized.items[1].is_list &&
-        normalized.items[1].atom_kind == LV::AtomKind::raw;
-    const bool owner_version18 = owner_version_is_raw && normalized.items[1].atom == "18";
-    const bool owner_version20 = owner_version_is_raw && normalized.items[1].atom == "20";
-    const bool owner_version21 = owner_version_is_raw && normalized.items[1].atom == "21";
-    const bool owner_version25 = owner_version_is_raw && normalized.items[1].atom == "25";
-    const bool owner_version26 = owner_version_is_raw && normalized.items[1].atom == "26";
-    const bool proven_root_owner18_layout = !panel &&
-        (((layout.outer_format == OuterFormat::v19 || layout.outer_format == OuterFormat::v20) &&
-            layout.kind == LayoutKind::form_section_16) ||
-         (layout.outer_format == OuterFormat::v23 && layout.root_arity == 18 &&
-            layout.kind == LayoutKind::form_section_16 && layout.page_style_section_version == 3) ||
-         (layout.outer_format == OuterFormat::v27 && layout.root_arity == 20 &&
-            layout.kind == LayoutKind::form_section_18 && layout.page_style_section_version == 10));
-    if (owner_version18 && (!proven_root_owner18_layout || normalized.items.size() != 16 || pages.size() != 1))
-        fail("OOF1114", child_path(path, 1), "root owner18/16 with one Page in a proven layout",
-            std::to_string(normalized.items.size()), "Поколение корневой панели 18 не соответствует доказанной структуре");
-    const bool legacy_root_owner18 = owner_version18 && proven_root_owner18_layout;
-    if (outer27_legacy_tuple && !owner_version20 && !owner_version21 && !owner_version25 && !owner_version26)
-        fail("OOF1114", child_path(child_path(path, 1), 1), "root owner version 20, 21, 25, or 26 for the proven outer27 tuple",
-            owner_version_is_raw ? normalized.items[1].atom : "non-raw owner version",
-            "Root owner version is unsupported for the outer27 legacy layout");
-    const auto current_owner_arity = expected.items[1].items.size();
-    if (outer27_legacy_tuple && ((owner_version20 && normalized.items.size() != current_owner_arity - 7) ||
-            (owner_version21 && normalized.items.size() != current_owner_arity - 6)))
-        fail("OOF1114", child_path(path, 1), "owner20 or owner21 arity for the decoded Page geometry",
-            std::to_string(normalized.items.size()), "Root owner version and arity do not match a proven layout");
-    const bool proven_root_owner20_layout =
-        (layout.outer_format == OuterFormat::v25 && layout.root_arity == 18) ||
-        (layout.outer_format == OuterFormat::v26 && layout.root_arity == 19) || outer27_legacy_tuple;
-    const bool legacy_root_owner20 = !panel && proven_root_owner20_layout &&
-        layout.kind == LayoutKind::form_section_16 && layout.page_style_section_version == 3 &&
-        normalized.items.size() == current_owner_arity - 7 && owner_version20;
-    const bool legacy_root_owner21 = outer27_legacy_tuple && owner_version21 &&
-        normalized.items.size() == current_owner_arity - 6;
-    if (panel && (owner_version20 || owner_version21)) {
-        const auto omitted_count = owner_version20 ? 7U : 6U;
-        require_arity(normalized, expected.items[1].items.size() - omitted_count, child_path(path, 1));
-        const auto base_path = child_path(child_path(path, 1), 0);
-        read_common_control_base(normalized.items[0], base_path, [&] {
-            return expected.items[1].items[0];
-        }, {warnings, owner_id, "Panel", CommonControlBaseStatePolicy::legacy_panel_defaults});
-        const auto style_path = child_path(child_path(path, 1), 2);
-        require_arity(normalized.items[2], 3, style_path);
-        require_raw_constant(normalized.items[2].items[0], "3", child_path(style_path, 0));
-        auto current_style = expected.items[1].items[2];
-        std::copy(normalized.items[2].items.begin() + 1, normalized.items[2].items.end(),
-            current_style.items.begin() + 1);
-        normalized.items[1] = expected.items[1].items[1];
-        normalized.items[2] = std::move(current_style);
-        const auto provided_count = normalized.items.size();
-        normalized.items.insert(normalized.items.end(),
-            expected.items[1].items.begin() + static_cast<std::ptrdiff_t>(provided_count),
-            expected.items[1].items.end());
+    const auto owner_path = child_path(path, 1);
+    const auto version_path = child_path(owner_path, 1);
+    const auto version = integer_atom<unsigned>(at(normalized, 1, owner_path), version_path);
+    // FrameBaseLayouter loads these fields after the per-area default controls.
+    // Versions 19 through 26 append 1, 1, 1, 1, 2, 1, 1, and 1 fields.
+    constexpr std::array<std::size_t, 9> saved_tail_fields{0, 1, 2, 3, 4, 6, 7, 8, 9};
+    constexpr unsigned first_supported_owner_version = 18;
+    constexpr unsigned current_owner_version = first_supported_owner_version + saved_tail_fields.size() - 1;
+    if (version < first_supported_owner_version || version > current_owner_version)
+        fail("OOF1114", version_path, "owner version 18 through 26", std::to_string(version),
+            "Owner Page generation is unsupported");
+    auto& expected_owner = expected.items[1].items;
+    const auto saved_tail_size = saved_tail_fields[version - first_supported_owner_version];
+    const auto omitted_fields = saved_tail_fields.back() - saved_tail_size;
+    const auto saved_size = expected_owner.size() - omitted_fields;
+    require_arity(normalized, saved_size, owner_path);
+    normalized.items.insert(normalized.items.end(),
+        expected_owner.begin() + static_cast<std::ptrdiff_t>(saved_size), expected_owner.end());
+    normalized.items[1] = expected_owner[1];
+
+    const auto owner_base_path = child_path(owner_path, 0);
+    read_common_control_base(normalized.items[0], owner_base_path, [&] {
+        return expected_owner[0];
+    }, {warnings, owner_id, panel ? "Panel" : "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
+    if (version < 22) {
+        // Before generation 22 the independent background mirror is absent.
         normalized.items[normalized.items.size() - 6] = normalized.items[0].items[2];
     }
-    if (legacy_root_owner18 || legacy_root_owner20 || legacy_root_owner21) {
-        const auto source_base_path = child_path(child_path(path, 1), 0);
-        const auto& source_base = normalized.items[0];
-        if (!legacy_root_owner18) {
-            require_arity(source_base, 13, source_base_path);
-            require_raw_constant(source_base.items[0], "10", child_path(source_base_path, 0));
-        }
-        auto canonical_base = source_base;
-        read_common_control_base(canonical_base, source_base_path, [&] {
-            return expected.items[1].items[0];
-        }, {warnings, owner_id, "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
+    if (!panel && version <= 21) {
         for (const auto slot : {1U, 5U, 12U}) {
-            auto& stored = canonical_base.items[slot];
-            const auto& canonical = expected.items[1].items[0].items[slot];
-            const auto field_path = child_path(source_base_path, slot);
+            auto& field = normalized.items[0].items[slot];
+            const auto& default_value = expected_owner[0].items[slot];
+            if (same_list_value(field, default_value)) continue;
+            const auto field_path = child_path(owner_base_path, slot);
             if (mode == FormReadMode::strict)
-                require_exact(stored, canonical, field_path, "Legacy root common-base field is unsupported");
-            else if (!same_list_value(stored, canonical)) {
-                report_unrepresented_fields(stored, canonical, field_path, "Form", owner_id, warnings, reconstruction_complete);
-                stored = canonical;
+                require_exact(field, default_value, field_path, "Legacy root common-base field is unsupported");
+            else {
+                report_unrepresented_fields(field, default_value, field_path, "Form", owner_id, warnings, reconstruction_complete);
+                field = default_value;
             }
         }
-        for (const auto slot : {2U, 3U, 6U, 7U, 8U, 9U, 10U}) {
-            const auto color_path = child_path(source_base_path, slot);
-            canonical_base.items[slot] = encode_control_color(
-                decode_control_color(source_base.items[slot], color_path), color_path);
-        }
-        const auto font_path = child_path(source_base_path, 4);
-        canonical_base.items[4] = encode_control_font(decode_control_font(source_base.items[4], font_path), font_path);
-
-        normalized.items[0] = std::move(canonical_base);
-        normalized.items[1] = expected.items[1].items[1];
-        // Поколения 18, 20 и 21 опускают только доказанные служебные поля современного конструктора.
-        const auto first_omitted_slot = normalized.items.size();
-        normalized.items.insert(normalized.items.end(),
-            expected.items[1].items.begin() + static_cast<std::ptrdiff_t>(first_omitted_slot),
-            expected.items[1].items.end());
-        normalized.items[normalized.items.size() - 6] = normalized.items[0].items[2];
-        // AutoTabOrder and DefaultControl use the typed validation and named mappings below.
         if (mode == FormReadMode::strict)
             for (const auto slot : {3U, 8U, 9U})
-                require_exact(normalized.items[slot], expected.items[1].items[slot],
-                    child_path(child_path(path, 1), slot), "Legacy root owner field is unsupported");
-        const auto first_legacy_setting = 11 + boundary_page_count * 5;
-        const auto legacy_setting_count = legacy_root_owner21 ? 3U : 2U;
-        for (auto slot = first_legacy_setting; slot < first_legacy_setting + legacy_setting_count; ++slot) {
-            if (!same_list_value(normalized.items[slot], expected.items[1].items[slot])) {
-                owner_loss({"OOF1114", DiagnosticSeverity::warning, {},
-                    child_path(child_path(path, 1), slot), {}, "supported legacy owner setting", {},
-                    "Unrepresented legacy owner setting omitted from draft"}, "Pages");
-                normalized.items[slot] = expected.items[1].items[slot];
-            }
+                require_exact(normalized.items[slot], expected_owner[slot],
+                    child_path(owner_path, slot), "Legacy root owner field is unsupported");
+        const auto first_setting = expected_owner.size() - saved_tail_fields.back();
+        for (std::size_t slot = first_setting; slot < first_setting + saved_tail_size; ++slot) {
+            if (same_list_value(normalized.items[slot], expected_owner[slot])) continue;
+            owner_loss({"OOF1114", DiagnosticSeverity::warning, {},
+                child_path(owner_path, slot + incoming_end - 2), {}, "supported legacy owner setting", {},
+                "Unrepresented legacy owner setting omitted from draft"}, "Pages");
+            normalized.items[slot] = expected_owner[slot];
         }
     }
-    if (owner_version25) {
-        require_arity(normalized, expected.items[1].items.size() - 1, child_path(path, 1));
-        // Load reads the final field from generation 26 onwards. Older records retain its constructor value.
-        normalized.items.push_back(expected.items[1].items.back());
-        normalized.items[1] = expected.items[1].items[1];
-    }
-    require_arity(normalized, expected.items[1].items.size(), child_path(path, 1));
     std::vector<std::uint32_t> default_controls;
     const auto focus_start = 11 + boundary_page_count * 4;
     for (std::size_t index = 0; index < boundary_page_count; ++index) {
@@ -4774,11 +4707,6 @@ DecodedOwnerPages decode_owner_pages(
         default_controls.push_back(id);
         expected.items[1].items.at(focus_start + index) = raw(std::to_string(id));
     }
-    read_common_control_base(normalized.items[0], child_path(child_path(path, 1), 0), [&] {
-        require_exact(normalized.items[1], expected.items[1].items[1], child_path(child_path(path, 1), 1),
-            "Legacy common base requires the supported current owner version");
-        return expected.items[1].items[0];
-    }, {warnings, owner_id, panel ? "Panel" : "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
     const auto auto_tab_order = bool_atom(normalized.items[7], child_path(child_path(path, 1), 7 + incoming_end - 2));
     expected.items[1].items[7] = raw(auto_tab_order ? "1" : "0");
     const auto auto_link = bool_atom(normalized.items[6], child_path(child_path(path, 1), 6 + incoming_end - 2));
@@ -4934,7 +4862,6 @@ DecodedOwnerPages decode_owner_pages(
             }
         }
     }
-    const auto owner_path = child_path(path, 1);
     for (std::size_t index = 0; index < normalized.items.size(); ++index) {
         const auto original_index = index < 2 ? index : index + incoming_end - 2;
         report_unrepresented_fields(normalized.items[index], expected.items[1].items[index],
@@ -19088,7 +19015,7 @@ Result<model::OrdinaryFormDocument> decode_document(
         // Synthetic pages are allocated after every declared identity, independently of that history.
         std::uint64_t next_page_id = declared_id_bound + 1;
         PendingPageAssets pending_page_assets;
-        auto root_owner = decode_owner_pages(root_panel_envelope, layout.value(), next_page_id, std::nullopt, false,
+        auto root_owner = decode_owner_pages(root_panel_envelope, next_page_id, std::nullopt,
             1, warnings, reconstruction_complete, "$/1/2/1", mode, pending_page_assets, "Panel");
         std::optional<DecodedPictureDescriptor> root_panel_picture;
         if (root_owner.picture) {
@@ -19528,7 +19455,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (name.empty()) fail("OOF1115", child_path(child_path(record_path, 4), 1), "non-empty Panel Name", "empty", "Panel Name is required");
 
                     const model::ControlRef panel_ref{model::ObjectId{raw_id}};
-                    auto panel_owner = decode_owner_pages(at(record, 2, record_path), layout.value(), next_page_id, panel_ref, true,
+                    auto panel_owner = decode_owner_pages(at(record, 2, record_path), next_page_id, panel_ref,
                         raw_id, warnings, reconstruction_complete, child_path(record_path, 2), mode, pending_page_assets,
                         "Items/" + name);
                     auto named_events = decode_control_event_collection(record.items[2].items[2],
