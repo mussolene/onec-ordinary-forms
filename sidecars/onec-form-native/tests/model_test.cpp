@@ -2420,8 +2420,8 @@ void test_command_bar_action_source_model() {
     expect(validate(ControlRef{ObjectId{3}}).ok(), "ActionSource may reference HTMLDocumentField");
     expect(validate(FormRef{ObjectId{9}}).has(InvariantCode::dangling_reference),
         "ActionSource must reject a FormRef that does not identify the current form");
-    expect(validate(ControlRef{ObjectId{4}}).has(InvariantCode::invalid_property),
-        "ActionSource must reject a resolved control that is not a supported source kind");
+    expect(validate(ControlRef{ObjectId{4}}).ok(),
+        "CommandBar must retain an existing control reference loaded from storage");
     expect(validate(ControlRef{ObjectId{99}}).has(InvariantCode::dangling_reference),
         "ActionSource must reject a dangling ControlRef");
 
@@ -3401,7 +3401,12 @@ void test_help_metamodel() {
     expect(
         coverage.panel_placement_property_count == 9,
         "panel-control extension must retain its 9 properties");
-    expect(coverage.form_property_count == 43, "Дескрипторы Form должны включать четыре доказанных параметра редактора");
+    const auto* auto_fill_check = find_form_property("AutoFillCheck");
+    expect(coverage.form_property_count == 44 && auto_fill_check &&
+        auto_fill_check->value_codec == ValueCodec::boolean &&
+        auto_fill_check->storage_codec == StorageCodec::root_record &&
+        auto_fill_check->default_value.canonical == "true",
+        "Метамодель Form должна включать автоматическую проверку заполнения с умолчанием true");
     expect(coverage.form_event_count == 19, "Form must retain 13 common, four shared CatalogItem/Document and two DataProcessor extension events");
     for (const auto name : {"BeforeWrite", "OnWrite", "AfterWrite", "OnDataChange"}) {
         const auto* descriptor = find_form_event(name);
@@ -4243,7 +4248,8 @@ void test_recursive_typed_values() {
         TypedValueBudget budget;
         return validate_typed_value(value, budget);
     };
-    static_assert(std::variant_size_v<PropertyValue::Variant> == 46);
+    static_assert(std::variant_size_v<PropertyValue::Variant> == 47);
+    expect(!valid(MissingActionSource{}), "a missing action source is specific to its owning property");
     [&]<std::size_t... Index>(std::index_sequence<Index...>) {
         ([&] {
             using Value = std::variant_alternative_t<Index, PropertyValue::Variant>;

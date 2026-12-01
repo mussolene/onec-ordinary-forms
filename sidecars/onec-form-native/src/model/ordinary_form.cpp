@@ -311,6 +311,8 @@ bool property_value_matches(
                         expected == metamodel::ValueCodec::control_reference) ||
                        (descriptor.control_kind == ControlKind::chart && descriptor.api_name == "ActivePoint" &&
                         expected == metamodel::ValueCodec::chart_point_reference);
+            } else if constexpr (std::is_same_v<Value, MissingActionSource>) {
+                return expected == metamodel::ValueCodec::action_source_reference;
             } else if constexpr (std::is_same_v<Value, bool>) {
                 return expected == metamodel::ValueCodec::boolean;
             } else if constexpr (std::is_same_v<Value, std::int64_t>) {
@@ -1626,6 +1628,18 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
     return resolved ? resolved.value().leaf_type : std::nullopt;
 }
 
+bool OrdinaryFormDocument::supports_table_source_binding_path(const DataPath& path) const {
+    if (path.members.size() < 2 || std::none_of(path.members.begin(), path.members.end() - 1,
+        [](const auto& member) { return !member.uuid; })) return true;
+    const auto reference = path.attribute();
+    const auto* attribute = reference ? find_attribute(reference.id()) : nullptr;
+    if (!attribute) return false;
+    const auto filter = MetadataContext::resolve_list_filter(attribute->type, path.members,
+        form_.extension == FormExtensionKind::catalog_list && form_.main_attribute == reference,
+        metadata_context_.get());
+    return filter && *filter;
+}
+
 std::optional<TypeDomainPatternValue> OrdinaryFormDocument::input_field_editor_type(const ControlNode& control) const {
     if (control.kind() != ControlKind::input_field) return std::nullopt;
     const auto* local = control.extension_properties.find(PropertyId::from_name("ValueType"));
@@ -2791,6 +2805,8 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
         }, *position_property);
     }
     if (const PropertyEntry* entry = properties->find(descriptor->id)) {
+        if (std::holds_alternative<MissingActionSource>(entry->value))
+            return {PropertyReadStatus::computed_value, PropertyValue{UndefinedValue{}}};
         return {PropertyReadStatus::explicit_value, entry->value};
     }
     if (descriptor->owner == metamodel::DescriptorOwner::control &&
@@ -3479,6 +3495,7 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         return applied ? PropertyMutationStatus::applied : PropertyMutationStatus::invalid_value;
     }
     if (descriptor->value_codec == metamodel::ValueCodec::action_source_reference) {
+        if (std::holds_alternative<MissingActionSource>(value)) return PropertyMutationStatus::invalid_reference;
         if (const auto* target = std::get_if<ControlRef>(&value)) {
             const ControlNode* source_control = find_control(target->id());
             if (source_control != nullptr && source_control->kind() != ControlKind::table &&
@@ -4101,6 +4118,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
     }
     for (const auto& attribute : collections_.attributes) {
         record_id(attribute.id, ObjectCategory::attribute);
+        if (attribute.keep_on_unbind.value() && !attribute.main.value())
+            add_violation(report, InvariantCode::invalid_property, attribute.id, attribute.id,
+                "KeepOnUnbind requires an automatically created Attribute");
         if (!type_domain_numeric_precision_normalized(attribute.type))
             add_violation(report, InvariantCode::invalid_property, attribute.id, attribute.id,
                 "numeric type-domain precision must be zero when length is zero");
@@ -4379,18 +4399,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     source,
                     {},
                     std::string(descriptor->xml_name) + " property value does not match its metamodel value kind");
-            }
-            if (descriptor != nullptr && descriptor->api_name == "ActionSource" &&
-                descriptor->control_kind == ControlKind::command_bar) {
-                if (const auto* target = std::get_if<ControlRef>(&property.value)) {
-                    const ControlNode* source_control = find_control(target->id());
-                    if (source_control != nullptr &&
-                        source_control->kind() != ControlKind::table &&
-                        source_control->kind() != ControlKind::html_document_field) {
-                        add_violation(report, InvariantCode::invalid_property, source,
-                            target->id(), "CommandBar ActionSource control must be Table or HTMLDocumentField");
-                    }
-                }
             }
             if (descriptor != nullptr && descriptor->value_codec == metamodel::ValueCodec::context_menu_reference) {
                 if (const auto* target = std::get_if<ControlRef>(&property.value)) {
@@ -5543,9 +5551,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         if (member.type)
                             invalid_table("Table source binding member types belong to the metadata context");
                     }
-                    if (!path->members.empty() && std::any_of(path->members.begin(), path->members.end() - 1,
-                        [](const auto& member) { return !member.uuid; }))
-                        invalid_table("Table source DataPath cannot continue through a standard member");
+                    if (!supports_table_source_binding_path(*path))
+                        invalid_table("Table source DataPath cannot continue through this standard member");
                 } else {
                     const auto& source = std::get<TableEventSource>(binding.source);
                     const metamodel::EventDescriptor* descriptor = nullptr;

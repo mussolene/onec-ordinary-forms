@@ -1619,10 +1619,11 @@ model::PropertyValue parse_property_value(
         case mm::ValueCodec::action_source_reference: {
             const auto form_id = optional_attribute(node, "formId");
             const auto control_id = optional_attribute(node, "controlId");
-            if (form_id && control_id) {
+            const auto missing_control = optional_attribute(node, "missingControl");
+            if (form_id.has_value() + control_id.has_value() + missing_control.has_value() > 1) {
                 fail("OOF2003", node, std::string(object_id), property,
-                    "at most one of formId or controlId", "both reference attributes",
-                    "ActionSource must reference either the form or one control");
+                    "one of formId, controlId or missingControl", "multiple source attributes",
+                    "ActionSource states are mutually exclusive");
             }
             for (xmlNodePtr child = node->children; child != nullptr; child = child->next) {
                 if (child->type == XML_COMMENT_NODE || child->type == XML_PI_NODE) {
@@ -1639,6 +1640,7 @@ model::PropertyValue parse_property_value(
             }
             if (form_id) return model::FormRef{parse_object_id(*form_id, node, property, object_id)};
             if (control_id) return model::ControlRef{parse_object_id(*control_id, node, property, object_id)};
+            if (missing_control) return model::MissingActionSource{};
             return model::UndefinedValue{};
         }
         case mm::ValueCodec::chart_trendlines:
@@ -2329,6 +2331,8 @@ private:
                 } else if (name == "StoredData") {
                     const bool value = parse_boolean(node_text(child), child, name, id);
                     if (value) attribute.stored_data.set(true);
+                } else if (name == "KeepOnUnbind") {
+                    if (parse_boolean(node_text(child), child, name, id)) attribute.keep_on_unbind.set(true);
                 }
             }
             objects_.attributes.push_back(std::move(attribute));
@@ -5565,6 +5569,8 @@ private:
             case mm::ValueCodec::action_source_reference:
                 if (std::holds_alternative<model::UndefinedValue>(value)) {
                     writer_.empty(name);
+                } else if (std::holds_alternative<model::MissingActionSource>(value)) {
+                    writer_.empty(name, {{"missingControl", "true"}});
                 } else if (const auto* form = std::get_if<model::FormRef>(&value)) {
                     writer_.empty(name, {{"formId", object_id_text(form->id())}});
                 } else {
@@ -5816,6 +5822,7 @@ private:
             write_type_domain("TypeDomain", attribute.type, id);
             if (attribute.main.is_explicit() && attribute.main.value()) writer_.text("Main", "true");
             if (attribute.stored_data.is_explicit() && attribute.stored_data.value()) writer_.text("StoredData", "true");
+            if (attribute.keep_on_unbind.value()) writer_.text("KeepOnUnbind", "true");
             writer_.close("Attribute");
         }
         writer_.close("Attributes");

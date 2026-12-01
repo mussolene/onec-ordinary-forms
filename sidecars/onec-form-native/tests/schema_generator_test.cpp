@@ -899,11 +899,12 @@ void test_document_package_types(
 
     const auto attribute_elements =
         direct_children(sequence_for_type(schema, "AttributeType"), "element");
-    expect(attribute_elements.size() == 3, "AttributeType surface drift");
+    expect(attribute_elements.size() == 4, "AttributeType surface drift");
     expect_element_shape(
         attribute_elements[0], "TypeDomain", "TypeDomainValueType", "1", "1");
     expect_element_shape(attribute_elements[1], "Main", "xs:boolean", "0", "1");
     expect_element_shape(attribute_elements[2], "StoredData", "xs:boolean", "0", "1");
+    expect_element_shape(attribute_elements[3], "KeepOnUnbind", "xs:boolean", "0", "1");
     expect_type_attribute(schema, "AttributeType", "id", "AttributeIdType", "required");
     expect_type_attribute(schema, "AttributeType", "name", "xs:string", "required");
     const auto attributes =

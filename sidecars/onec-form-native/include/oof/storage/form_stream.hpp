@@ -54,6 +54,7 @@ struct AttributeRecord {
     bool stored_data = false;
     std::string name;
     model::TypeDomainPatternValue type;
+    bool keep_on_unbind = false;
 
     friend bool operator==(const AttributeRecord&, const AttributeRecord&) = default;
 };

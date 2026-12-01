@@ -3214,7 +3214,7 @@ void test_attributes() {
     for (const auto row5 : {false, true}) {
         auto counted = list_stream::parse(row5 ? legacy_row5_fixture : one_component_fixture);
         const auto slot = row5 ? 2U : 3U;
-        counted.items[2].items[1].items[slot] = list_stream::ListValue::raw_atom("2");
+        counted.items[2].items[1].items[slot] = list_stream::ListValue::raw_atom("4");
         expect(!form_stream::decode_attributes(counted),
             "Необъясненное владение реквизитом нельзя молча терять при сборке");
         const auto& identity = counted.items[2].items[1].items[0];
@@ -3223,8 +3223,23 @@ void test_attributes() {
                 list_stream::ListValue::list({list_stream::ListValue::raw_atom("1"), identity})}),
             list_stream::ListValue::list({list_stream::ListValue::raw_atom("102"),
                 list_stream::ListValue::list({list_stream::ListValue::raw_atom("1"), identity})})});
+        counted.items[2].items[1].items[slot] = list_stream::ListValue::raw_atom("2");
         const auto read = form_stream::decode_attributes(counted);
         expect(read.ok(), "Платформенный счетчик не является константой формата реквизита");
+        counted.items[2].items[1].items[slot] = list_stream::ListValue::raw_atom("3");
+        const auto retained = form_stream::decode_attributes(counted);
+        expect(retained.ok() && retained.value().attributes.front().keep_on_unbind,
+            "Реквизит с двумя прямыми привязками и собственным владением должен оставаться после снятия привязок");
+        const auto retained_again = form_stream::encode_attributes(retained.value());
+        expect(retained_again.ok() && retained_again.value().items[2].items[1].items[3].atom == "3",
+            "Независимое владение должно учитываться при вычислении счетчика");
+        auto unbound = retained.value();
+        unbound.links.clear();
+        const auto unbound_encoded = form_stream::encode_attributes(unbound);
+        expect(unbound_encoded.ok() && unbound_encoded.value().items[2].items[1].items[3].atom == "1",
+            "После снятия всех привязок реквизит должен остаться с одним владельцем");
+        counted.items[2].items[1].items[slot] = list_stream::ListValue::raw_atom("4");
+        expect(!form_stream::decode_attributes(counted), "Дополнительное необъясненное владение должно давать диагностику");
         for (const auto bad : {"0", "-1", "2147483648", "1.5"}) {
             auto invalid = counted;
             invalid.items[2].items[1].items[slot] = list_stream::ListValue::raw_atom(bad);
@@ -7800,20 +7815,27 @@ void test_command_bar_five_named_properties_and_invalid_variants() {
 void test_command_bar_named_action_source_references() {
     const auto make_document = [](std::optional<model::PropertyValue> source) {
         model::Form form; form.id = model::ObjectId{1}; form.name = "ActionSources";
-        form.children = {model::ControlRef{model::ObjectId{2}}, model::ControlRef{model::ObjectId{3}}};
+        form.children = {model::ControlRef{model::ObjectId{2}}, model::ControlRef{model::ObjectId{3}},
+            model::ControlRef{model::ObjectId{4}}};
         model::OrdinaryFormDocument document(std::move(form));
         model::ControlNode bar{model::ObjectId{2}, "Tools", model::CommandBarPayload{}};
         if (source) bar.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"), *source);
         document.add_control(std::move(bar));
         model::ControlNode html{model::ObjectId{3}, "Browser", model::HtmlDocumentFieldPayload{}};
         document.add_control(std::move(html));
+        model::ControlNode input{model::ObjectId{4}, "Input", model::InputFieldPayload{}};
+        input.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"),
+            model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::string}}});
+        document.add_control(std::move(input));
         return document;
     };
-    const std::array<std::pair<std::optional<model::PropertyValue>, std::string_view>, 4> sources{{
+    const std::array<std::pair<std::optional<model::PropertyValue>, std::string_view>, 6> sources{{
         {std::nullopt, "4294967295"},
         {model::UndefinedValue{}, "4294967295"},
         {model::FormRef{model::ObjectId{1}}, "0"},
-        {model::ControlRef{model::ObjectId{3}}, "3"}
+        {model::ControlRef{model::ObjectId{3}}, "3"},
+        {model::ControlRef{model::ObjectId{4}}, "4"},
+        {model::MissingActionSource{}, "5"},
     }};
     for (const auto& [source_value, expected] : sources) {
         const auto document = make_document(source_value);
@@ -7822,7 +7844,7 @@ void test_command_bar_named_action_source_references() {
         auto loaded = source::parse_form_xml(xml.value());
         expect(loaded.ok(), "named ActionSource XML must parse");
         const auto encoded = form_stream::encode_document(loaded.value());
-        expect(encoded.ok(), "fresh ActionSource XML must encode without baseline");
+        expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
         expect(encoded.value().items[1].items[2].items[2].items[1].items[4].items[2].atom == expected,
             "ActionSource metadata must match independent native mapping");
         const auto decoded = form_stream::decode_document(encoded.value(), "ActionSources");
@@ -7831,13 +7853,31 @@ void test_command_bar_named_action_source_references() {
         expect(repeated.ok(), "decoded ActionSource must serialize");
         if (expected == "0") expect(repeated.value().find("formId=\"1\"") != std::string::npos, "form source must remain named");
         if (expected == "3") expect(repeated.value().find("controlId=\"3\"") != std::string::npos, "control source must remain named");
+        if (expected == "4") {
+            expect(repeated.value().find("controlId=\"4\"") != std::string::npos,
+                "stored InputField source must remain named");
+            auto editable = decoded.value();
+            expect(editable.set_prop_val({model::ObjectCategory::control, model::ObjectId{2}},
+                model::PropertyId::from_name("ActionSource"), model::ControlRef{model::ObjectId{4}}) ==
+                model::PropertyMutationStatus::invalid_reference,
+                "interactive assignment still restricts new ActionSource targets");
+        }
+        if (expected == "5") {
+            expect(encoded.value().items[1].items[1].items[1].atom == "5" &&
+                decoded.value().reconstruction_complete() &&
+                repeated.value().find("<ActionSource missingControl=\"true\"/>") != std::string::npos,
+                "missing ActionSource must retain a reserved non-object source in the named model");
+            const auto value = decoded.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{2}},
+                model::PropertyId::from_name("ActionSource"));
+            expect(value.value == model::PropertyValue{model::UndefinedValue{}},
+                "the effective ActionSource is Undefined while its target is absent");
+        }
         const auto rebuilt = form_stream::encode_document(decoded.value());
         expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
             "ActionSource canonical stream must round-trip");
     }
     for (const auto& invalid : {model::PropertyValue{model::FormRef{model::ObjectId{9}}},
                               model::PropertyValue{model::ControlRef{model::ObjectId{9}}},
-                              model::PropertyValue{model::ControlRef{model::ObjectId{2}}},
                               model::PropertyValue{true}})
         expect(!form_stream::encode_document(make_document(invalid)), "invalid ActionSource must be rejected");
     auto tree = form_stream::encode_document(make_document(std::nullopt)).value();
@@ -7866,11 +7906,16 @@ void test_button_form_action_source_batch() {
         if (id == 3)
             button.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"),
                 model::ControlRef{model::ObjectId{4}});
+        if (id == 4)
+            button.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"),
+                model::MissingActionSource{});
         document.add_control(std::move(button));
     }
     const auto xml = source::serialize_form_xml(document);
     expect(xml.ok() && xml.value().find("<ActionSource formId=\"1\"/>") != std::string::npos,
         "twelve-button XML must name its Form ActionSource");
+    expect(xml.value().find("<ActionSource missingControl=\"true\"/>") != std::string::npos,
+        "known absence must survive without an ID for the removed control");
     const auto parsed = source::parse_form_xml(xml.value());
     expect(parsed.ok(), "Button Form ActionSource XML must parse without a source stream");
     const auto encoded = form_stream::encode_document(parsed.value());
@@ -13488,7 +13533,7 @@ void test_form_window_appearance_change() {
         document.get_prop_val(owner, property).value == initial.value, "reset must restore Auto");
 }
 
-void test_form_allow_close_round_trip() {
+void test_form_root_boolean_properties_round_trip() {
     model::Form form; form.id = model::ObjectId{1}; form.name = "AllowClose";
     for (std::uint64_t i = 0; i < 12; ++i) form.children.push_back(model::ControlRef{model::ObjectId{100 + i}});
     model::OrdinaryFormDocument document(std::move(form));
@@ -13504,6 +13549,12 @@ void test_form_allow_close_round_trip() {
         "AllowClose must default to true");
     expect(document.set_prop_val(owner, property, false) == model::PropertyMutationStatus::applied,
         "AllowClose false must be editable");
+    const auto fill_check = model::PropertyId::from_name("AutoFillCheck");
+    const auto fill_check_default = document.get_prop_val(owner, fill_check);
+    expect(fill_check_default.status == model::PropertyReadStatus::proven_default &&
+        fill_check_default.value == std::optional<model::PropertyValue>{true}, "AutoFillCheck must default to true");
+    expect(document.set_prop_val(owner, fill_check, false) == model::PropertyMutationStatus::applied,
+        "AutoFillCheck false must be editable");
     const auto desktop = model::PropertyId::from_name("DesktopMode");
     const auto desktop_default = document.get_prop_val(owner, desktop);
     expect(desktop_default.status == model::PropertyReadStatus::proven_default && desktop_default.value == std::optional<model::PropertyValue>{false},
@@ -13514,6 +13565,9 @@ void test_form_allow_close_round_trip() {
     expect(encoded.ok(), "AllowClose false must encode");
     const auto* slot = bounded_list_item(encoded.value(), {18});
     expect(slot && !slot->is_list && slot->atom == "0", "AllowClose false must match the observed platform field");
+    const auto* fill_check_slot = bounded_list_item(encoded.value(), {19});
+    expect(fill_check_slot && !fill_check_slot->is_list && fill_check_slot->atom == "0",
+        "AutoFillCheck false must match its separate platform field");
     const auto* desktop_slot = bounded_list_item(encoded.value(), {17});
     expect(desktop_slot && !desktop_slot->is_list && desktop_slot->atom == "1", "DesktopMode true must match the observed platform field");
     const auto decoded = form_stream::decode_document(encoded.value(), "AllowClose");
@@ -13521,9 +13575,12 @@ void test_form_allow_close_round_trip() {
         "AllowClose must preserve the twelve controls");
     const auto value = decoded.value().get_prop_val(owner, property);
     expect(value.value == std::optional<model::PropertyValue>{false}, "AllowClose must decode as false");
+    expect(decoded.value().get_prop_val(owner, fill_check).value == std::optional<model::PropertyValue>{false},
+        "AutoFillCheck must decode as false");
     expect(decoded.value().get_prop_val(owner, desktop).value == std::optional<model::PropertyValue>{true}, "DesktopMode must decode as true");
     const auto xml = source::serialize_form_xml(decoded.value());
     expect(xml.ok() && xml.value().find("<AllowClose>false</AllowClose>") != std::string::npos &&
+        xml.value().find("<AutoFillCheck>false</AutoFillCheck>") != std::string::npos &&
         xml.value().find("<DesktopMode>true</DesktopMode>") != std::string::npos,
         "AllowClose must be named in XML");
     const auto parsed = source::parse_form_xml(xml.value());
@@ -13536,6 +13593,10 @@ void test_form_allow_close_round_trip() {
     expect(document.reset_prop_val(owner, property) == model::PropertyMutationStatus::reset &&
         document.get_prop_val(owner, property).status == model::PropertyReadStatus::proven_default,
         "AllowClose reset must restore the default");
+    expect(document.set_prop_val(owner, fill_check, std::string("false")) == model::PropertyMutationStatus::invalid_value &&
+        document.reset_prop_val(owner, fill_check) == model::PropertyMutationStatus::reset &&
+        document.get_prop_val(owner, fill_check).value == fill_check_default.value,
+        "AutoFillCheck must reject wrong types and reset to default");
     expect(document.set_prop_val(owner, desktop, std::string("true")) == model::PropertyMutationStatus::invalid_value &&
         document.reset_prop_val(owner, desktop) == model::PropertyMutationStatus::reset &&
         document.get_prop_val(owner, desktop).status == model::PropertyReadStatus::proven_default,
@@ -13550,6 +13611,9 @@ void test_form_allow_close_round_trip() {
     expect(malformed_slot != nullptr, "AllowClose slot must exist");
     *malformed_slot = list_stream::ListValue::raw_atom("2");
     expect(!form_stream::decode_document(malformed), "AllowClose must reject invalid stored values");
+    auto malformed_fill_check = encoded.value();
+    malformed_fill_check.items[19] = list_stream::ListValue::raw_atom("2");
+    expect(!form_stream::decode_document(malformed_fill_check), "AutoFillCheck must reject invalid stored values");
 }
 
 void test_radio_button_group_order_inherited_decimal_selection_and_boundaries() {
@@ -18960,6 +19024,12 @@ void test_input_field_date_type_domain_round_trip() {
         .items[2].items[2].items[0].items[14] = list_stream::ListValue::raw_atom("1");
     expect_failure(form_stream::decode_document(nonzero_date_payload, "DateInput"), "OOF1114",
         "$/1/2/2/1/2/2/0", "Date InputField reader must require payload slot 14 to be zero");
+    const auto date_draft = form_stream::decode_document(nonzero_date_payload, "DateInput", {}, oof::FormReadMode::draft);
+    expect(date_draft.ok() && !date_draft.value().reconstruction_complete() &&
+        date_draft.value().find_control(model::ObjectId{2}) &&
+        std::ranges::any_of(date_draft.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1140" && issue.property == "InputField";
+        }), "draft must retain the date editor and diagnose the unresolved payload setting");
 
     const auto decoded = form_stream::decode_document(encoded.value(), "DateInput");
     expect(decoded.ok() && decoded.value().reconstruction_complete(), decoded ?
@@ -19167,6 +19237,22 @@ void test_shared_recursive_typed_values() {
     const auto rebuilt = form_stream::encode_document(parsed.value());
     expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "recursive values must survive named XML and binary rebuild without raw preservation");
+
+    auto disagreements = encoded.value();
+    auto& editor = disagreements.items[1].items[2].items[2].items[1].items[2];
+    auto& scalar = editor.items[3].items[1].items[1];
+    scalar.items[1] = list_stream::parse(R"VALUE({"U"})VALUE");
+    scalar.items[3].atom = "1";
+    expect(!form_stream::decode_document(disagreements, "SharedValues"),
+        "strict reading must reject disagreeing editor copies");
+    const auto draft = form_stream::decode_document(disagreements, "SharedValues", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete(), "draft must report both editor disagreements");
+    const auto* draft_field = draft.value().find_control(model::ObjectId{100});
+    expect(draft_field && draft_field->data_path && !draft_field->properties().contains(min) &&
+        draft_field->properties().find(max) && draft_field->properties().find(max)->value == values[0] &&
+        std::ranges::count_if(draft.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1140" && issue.property == "InputField";
+        }) >= 2, "draft must retain the bound editor and its other bound while listing independent differences");
 
     auto malformed = encoded.value();
     auto& record = malformed.items[1].items[2].items[2].items[1].items[2];
@@ -19930,6 +20016,10 @@ void test_input_list_choice_mode_round_trip() {
     inactive_length = list_stream::ListValue::raw_atom("20");
     const auto older = form_stream::decode_document(legacy_length, "InputListChoice");
     expect(older && older.value().reconstruction_complete(), "a saved copy of the declared length remains readable");
+    inactive_length = list_stream::ListValue::raw_atom("255");
+    const auto cached = form_stream::decode_document(legacy_length, "InputListChoice");
+    expect(cached && cached.value().reconstruction_complete() && cached.value().find_control(model::ObjectId{12}),
+        "list choice must preserve the editor when an inactive constructor length is present");
     const auto decoded = form_stream::decode_document(encoded.value(), "InputListChoice");
     expect(decoded.ok() && decoded.value().reconstruction_complete(),
         decoded ? "all list choice mode records must decode completely" : decoded.diagnostics().front().message);
@@ -21118,6 +21208,7 @@ void test_spreadsheet_format_owners_and_assets() {
         view.items[0] = list_stream::ListValue::raw_atom(std::to_string(version));
     };
     const std::array<unsigned, 12> versions{0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12};
+    std::uint32_t unused_format = 0;
     for (unsigned i = 0; i < versions.size(); ++i) {
         auto* record = const_cast<list_stream::ListValue*>(find_control_record(legacy_stream.value(), i + 2));
         expect(record->items[2].items[14].items[4].atom == record->items[2].items[21].atom,
@@ -21158,6 +21249,12 @@ void test_spreadsheet_format_owners_and_assets() {
             }
         }
         cursor += 2 + 25;
+        if (versions[i] == 6) {
+            unused_format = std::stoul(d.items[cursor].atom) + 1;
+            d.items[cursor].atom = std::to_string(unused_format);
+            d.items.insert(d.items.begin() + cursor + unused_format, list_stream::parse("{8,15}"));
+            original = d.items;
+        }
         for (unsigned registry = 0; registry < 7; ++registry) {
             const auto count = std::stoul(d.items[cursor++].atom); cursor += count;
         }
@@ -21182,7 +21279,13 @@ void test_spreadsheet_format_owners_and_assets() {
     expect(legacy_decoded.value().reconstruction_complete(), "all twelve old Sheet variants must retain complete named state");
     auto legacy_xml = source::serialize_form_xml(legacy_decoded.value());
     expect(legacy_xml && legacy_xml.value() == xml.value(),
-        "conditional Sheet Load must normalize omitted default sections without changing named values or resources");
+        "legacy Sheet Load must normalize omitted defaults and an unowned format without changing named values or resources");
+    auto* version_six = const_cast<list_stream::ListValue*>(find_control_record(legacy_stream.value(), 8));
+    version_six->items[2].items[11].items[7].items[1].atom = std::to_string(unused_format);
+    const auto active_border = form_stream::decode_document(legacy_stream.value(), "ActiveBorder");
+    expect(!active_border && std::ranges::any_of(active_border.diagnostics(), [](const auto& issue) {
+        return issue.message.find("missing resource: RightBorder") != std::string::npos;
+    }), "a format referenced by a header or footer must still check its border resource");
     auto nondefault_alias = form_stream::encode_document(document);
     auto* first_sheet = const_cast<list_stream::ListValue*>(find_control_record(nondefault_alias.value(), 2));
     auto& language_info = first_sheet->items[2].items[11].items[3];
@@ -28119,8 +28222,8 @@ void test_supported_legacy_root_layout_decoding() {
     }};
 
     const model::OrdinaryFormDocument::ObjectKey form_owner{model::ObjectCategory::form, model::ObjectId{1}};
-    const std::array<std::string_view, 7> compared_properties{
-        "Caption", "CaptionPicture", "Width", "Height", "EnterKeyBehavior", "AllowClose", "DesktopMode"};
+    const std::array<std::string_view, 8> compared_properties{
+        "Caption", "CaptionPicture", "Width", "Height", "EnterKeyBehavior", "AllowClose", "AutoFillCheck", "DesktopMode"};
     const auto modern_xml = source::serialize_form_xml(modern_document.value());
     expect(modern_xml.ok(), "modern fixture model must serialize for semantic comparison");
 
@@ -33678,7 +33781,7 @@ int main() {
         test_form_window_appearance_change();
         test_form_window_location();
         test_form_window_dock_location();
-        test_form_allow_close_round_trip();
+        test_form_root_boolean_properties_round_trip();
         test_radio_button_group_order_inherited_decimal_selection_and_boundaries();
         test_html_document_field_output_platform_record_and_guards();
         test_calendar_field_enabled_round_trip_and_rejections();

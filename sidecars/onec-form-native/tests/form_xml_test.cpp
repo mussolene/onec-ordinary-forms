@@ -1231,6 +1231,23 @@ void test_attribute_id_zero_xml_contract() {
     expect(reparsed_absent.ok() && !reparsed_absent.value().form().main_attribute.has_value(),
         "absent MainAttribute must remain absent after named XML round trip");
 
+    constexpr std::string_view retained_xml = R"XML(<Form id="1" name="AttributeLifetime" ordinaryFormVersion="2.1">
+      <Attributes><Attribute id="2" name="Positive"><TypeDomain><Entry term="string" length="20"/></TypeDomain>
+        <Main>true</Main><KeepOnUnbind>true</KeepOnUnbind></Attribute></Attributes>
+      <ChildItems><InputField id="4" name="InputPositive"><DataPath attributeId="2"/><Position/></InputField></ChildItems>
+    </Form>)XML";
+    const auto retained = source::parse_form_xml(retained_xml);
+    expect(retained.ok(), "named independent attribute lifetime must parse");
+    const auto retained_stream = oof::storage::form_stream::encode_document(retained.value());
+    expect(retained_stream.ok(), retained_stream ? "" : retained_stream.diagnostics().front().message);
+    const auto retained_read = oof::storage::form_stream::decode_document(retained_stream.value(), "AttributeLifetime");
+    expect(retained_read.ok() && retained_read.value().find_attribute(model::ObjectId{2})->keep_on_unbind.value(),
+        "attribute lifetime must survive binary readback independently from the selected MainAttribute");
+    const auto retained_read_xml = source::serialize_form_xml(retained_read.value());
+    expect(retained_read_xml.ok() &&
+        retained_read_xml.value().find("<KeepOnUnbind>true</KeepOnUnbind>") != std::string::npos,
+        "attribute lifetime must survive the named XML cycle");
+
     auto explicit_main_xml = std::string(absent_main_xml);
     explicit_main_xml.replace(explicit_main_xml.find("<Attributes>"), std::string("<Attributes>").size(),
         "<MainAttribute attributeId=\"0\"/><Attributes>");
@@ -3621,6 +3638,23 @@ void test_catalog_source_bindings_matrix() {
     expect(!source::parse_form_xml(catalog_prefix +
         "<Parent><DataPath attributeId=\"2\"><Member name=\"Parent\"/><Member name=\"Parent\"/></DataPath></Parent>" + suffix),
         "unrepresentable repeated Parent source paths must fail before writing a BIN");
+
+    auto list_prefix = prefix;
+    list_prefix.insert(list_prefix.find("<Attributes>"),
+        "<MainAttribute attributeId=\"0\"/><CatalogListFormExtension/>");
+    const auto filter = source::parse_form_xml(list_prefix +
+        "<Owner><DataPath attributeId=\"0\"><Member name=\"Filter\"/><Member name=\"Owner\"/>"
+        "<Member name=\"Value\"/></DataPath></Owner>" + suffix);
+    expect(filter.ok(), "a source binding may use the standard filter path of the catalog list");
+    const auto filter_stream = oof::storage::form_stream::encode_document(filter.value());
+    expect(filter_stream.ok(), "the filter path must encode without metadata");
+    const auto filter_read = oof::storage::form_stream::decode_document(filter_stream.value(), "CatalogBindings");
+    expect(filter_read.ok() && filter_read.value().reconstruction_complete(),
+        "the catalog filter source must stay complete after binary readback");
+    const auto filter_xml = source::serialize_form_xml(filter.value());
+    const auto filter_read_xml = source::serialize_form_xml(filter_read.value());
+    expect(filter_xml.ok() && filter_read_xml.ok() && filter_xml.value() == filter_read_xml.value(),
+        "named source filter survives the autonomous cycle");
 }
 
 void test_document_list_table_source_xml_and_native() {
@@ -5488,8 +5522,11 @@ void test_command_bar_action_source_xml_contract() {
         "OOF2004", "ActionSource must reject a FormRef to another form");
     expect_code(source::parse_form_xml(replace_once(std::string(xml), "controlId=\"6\"", "controlId=\"999\"")),
         "OOF2004", "ActionSource must reject a dangling control reference");
-    expect_code(source::parse_form_xml(replace_once(std::string(xml), "controlId=\"6\"", "controlId=\"8\"")),
-        "OOF2004", "ActionSource must reject an unsupported control source kind");
+    const auto stored_input_source =
+        source::parse_form_xml(replace_once(std::string(xml), "controlId=\"6\"", "controlId=\"8\""));
+    expect(stored_input_source.ok() && std::get<model::ControlRef>(
+        stored_input_source.value().find_control(model::ObjectId{3})->extension_properties.find(action_source_id)->value)
+        == model::ControlRef{model::ObjectId{8}}, "stored CommandBar ActionSource must retain an existing InputField");
     const auto button_reference = source::parse_form_xml(replace_once(std::string(xml),
         "<Button id=\"9\" name=\"ButtonSource\"><ActionSource formId=\"1\"/>",
         "<Button id=\"9\" name=\"ButtonSource\"><ActionSource controlId=\"6\"/>"));
@@ -5498,6 +5535,8 @@ void test_command_bar_action_source_xml_contract() {
         == model::ControlRef{model::ObjectId{6}}, "Button ActionSource must retain a typed control reference");
     expect_code(source::parse_form_xml(replace_once(std::string(xml), "formId=\"1\"", "formId=\"1\" controlId=\"6\"")),
         "OOF2003", "ActionSource must reject two reference attributes");
+    expect_code(source::parse_form_xml(replace_once(std::string(xml), "controlId=\"6\"", "controlId=\"6\" missingControl=\"true\"")),
+        "OOF2003", "a missing ActionSource cannot also name a control");
     expect_code(source::parse_form_xml(replace_once(std::string(xml), "<ActionSource/>", "<ActionSource>text</ActionSource>")),
         "OOF2002", "ActionSource must reject text content");
     expect_code(source::parse_form_xml(replace_once(std::string(xml), "<ActionSource/>", "<ActionSource otherId=\"6\"/>")),

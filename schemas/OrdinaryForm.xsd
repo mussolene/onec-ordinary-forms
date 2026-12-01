@@ -413,6 +413,7 @@
   <xs:complexType name="ActionSourceReferenceValueType">
     <xs:attribute name="formId" type="ObjectIdType" use="optional"/>
     <xs:attribute name="controlId" type="ObjectIdType" use="optional"/>
+    <xs:attribute name="missingControl" type="xs:boolean" use="optional" fixed="true"/>
   </xs:complexType>
 
   <xs:simpleType name="AttributeReferenceValueType">
@@ -1613,6 +1614,7 @@
       <xs:element name="TypeDomain" type="TypeDomainValueType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="Main" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="StoredData" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="KeepOnUnbind" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="id" type="AttributeIdType" use="required"/>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -2425,6 +2427,7 @@
       <xs:element name="EnableLevelLines" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="GridStepHor" type="xs:long" minOccurs="0" maxOccurs="1"/>
       <xs:element name="GridStepVer" type="xs:long" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AutoFillCheck" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MainAttribute" minOccurs="0" maxOccurs="1"><xs:complexType><xs:attribute name="attributeId" type="AttributeIdType" use="required"/></xs:complexType></xs:element>
       <xs:choice minOccurs="0" maxOccurs="1">
         <xs:element name="DataProcessorFormExtension"><xs:complexType><xs:sequence>

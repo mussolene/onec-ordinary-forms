@@ -281,6 +281,10 @@ struct UndefinedValue {
     friend bool operator==(UndefinedValue, UndefinedValue) = default;
 };
 
+struct MissingActionSource {
+    friend bool operator==(MissingActionSource, MissingActionSource) = default;
+};
+
 struct NullValue {
     friend bool operator==(NullValue, NullValue) = default;
 };
@@ -870,7 +874,8 @@ using PropertyValueVariant = std::variant<
     CalendarSelectedDatesRef,
     ValueListItemRef,
     RuntimeCollectionRef,
-    EnumerationReferenceValue>;
+    EnumerationReferenceValue,
+    MissingActionSource>;
 
 struct PropertyValue : PropertyValueVariant {
     using Variant = PropertyValueVariant;
@@ -1122,6 +1127,7 @@ struct Attribute {
     TypeDomainPatternValue type;
     Property<bool> main{false};
     Property<bool> stored_data{false};
+    Property<bool> keep_on_unbind{false};
 };
 
 struct Command {
@@ -2059,6 +2065,7 @@ public:
     }
 
     [[nodiscard]] std::optional<TypeDomainPatternValue> resolve_data_path_type(const DataPath& path) const;
+    [[nodiscard]] bool supports_table_source_binding_path(const DataPath& path) const;
     [[nodiscard]] std::optional<TypeDomainPatternValue> input_field_editor_type(const ControlNode& control) const;
     [[nodiscard]] std::optional<TypeDomainPatternValue> table_source_type(const ControlNode& control) const;
     [[nodiscard]] PropertyMutationStatus assign_input_field_type(ControlRef owner, TypeDomainPatternValue type);

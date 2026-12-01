@@ -166,6 +166,39 @@ bool test_list_filter_paths() {
         expect(!context.value().resolve_keys(root, journal), "filter column from another owner must be rejected");
 }
 
+bool test_register_list_filter_fields() {
+    const UuidValue account_field{"33333333-3333-4333-8333-333333333333"};
+    const UuidValue calculation_field{"44444444-4444-4444-8444-444444444444"};
+    const auto account_type = object_type("11111111-1111-4111-8111-111111111111");
+    const auto calculation_type = object_type("22222222-2222-4222-8222-222222222222");
+    const auto xml = std::array{
+        metadata_document("AccountingRegister", "Ledger", "99999999-9999-4999-8999-999999999999",
+            "AccountingRegisterList.Ledger", account_type.entries.front().type_uuid->canonical,
+            "<ChildObjects><Dimension uuid=\"" + account_field.canonical + "\">"
+            "<Properties><Name>Department</Name><Type><v8:Type>xs:string</v8:Type></Type></Properties>"
+            "</Dimension></ChildObjects>", "List"),
+        metadata_document("CalculationRegister", "Payroll", "88888888-8888-4888-8888-888888888888",
+            "CalculationRegisterList.Payroll", calculation_type.entries.front().type_uuid->canonical,
+            "<ChildObjects><Dimension uuid=\"" + calculation_field.canonical + "\">"
+            "<Properties><Name>Department</Name><Type><v8:Type>xs:string</v8:Type></Type></Properties>"
+            "</Dimension></ChildObjects>", "List"),
+    };
+    const auto context = oof::source::parse_metadata_context(xml);
+    if (!expect(context.ok(), "accounting and calculation register dimensions must be indexed")) return false;
+    const std::array<std::string, 3> names{"Filter", "Department", "Use"};
+    const std::array<MetadataMemberKey, 3> account_keys{std::int64_t{-60001}, account_field, std::int64_t{-3}};
+    const std::array<MetadataMemberKey, 3> calculation_keys{std::int64_t{-60001}, calculation_field, std::int64_t{-3}};
+    const auto account = context.value().resolve_names(account_type, names);
+    const auto calculation = context.value().resolve_names(calculation_type, names);
+    return expect(account && calculation &&
+        account.value().keys == std::vector<MetadataMemberKey>(account_keys.begin(), account_keys.end()) &&
+        calculation.value().keys == std::vector<MetadataMemberKey>(calculation_keys.begin(), calculation_keys.end()) &&
+        context.value().resolve_keys(account_type, account_keys) &&
+        context.value().resolve_keys(calculation_type, calculation_keys) &&
+        !context.value().resolve_keys(account_type, calculation_keys),
+        "register-list dimensions must resolve by UUID and name within their own owner");
+}
+
 bool test_platform_binding_owners() {
     const auto composer = object_type("cab0d12b-3c88-4993-8edc-8c3827cadc7d");
     const auto report_builder = object_type("0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059");
@@ -612,7 +645,8 @@ bool test_configuration_type_schema_rejections() {
 
 int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
-        test_context_lookup_and_path() && test_list_filter_paths() && test_platform_binding_owners() &&
+        test_context_lookup_and_path() && test_list_filter_paths() && test_register_list_filter_fields() &&
+        test_platform_binding_owners() &&
         test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&
         test_tabular_section_path_and_field_owner() && test_constants_share_configuration_owner() &&
         test_generated_type_categories_use_nominal_identity() &&

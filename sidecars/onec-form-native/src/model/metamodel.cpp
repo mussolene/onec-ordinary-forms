@@ -659,6 +659,11 @@ std::vector<PropertyDescriptor> make_form_property_descriptors() {
         property.authoring_id = authoring_id;
         descriptors.push_back(property);
     }
+    descriptors.push_back({PropertyId::from_name("AutoFillCheck"), DescriptorOwner::form,
+        PropertySurface::form, ControlKind::panel, descriptors.size(), "AutoFillCheck", "AutoFillCheck",
+        u8"АвтоПроверкаЗаполнения", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+        ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+        StorageCodec::root_record, {DefaultKind::boolean, "true"}});
     return descriptors;
 }
 

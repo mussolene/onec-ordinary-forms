@@ -49,6 +49,7 @@
             <Property name="EnableLevelLines" apiName="EnableLevelLines" russianName="ИспользоватьВыравнивающиеЛинии" russianType="Булево" designerOnly="true" authoringId="4" authoringDefault="true" valueCodec="boolean"/>
             <Property name="GridStepHor" apiName="GridStepHor" russianName="ШагСеткиПоГоризонтали" russianType="Число" designerOnly="true" authoringId="6" authoringDefault="4" valueCodec="integer"/>
             <Property name="GridStepVer" apiName="GridStepVer" russianName="ШагСеткиПоВертикали" russianType="Число" designerOnly="true" authoringId="7" authoringDefault="4" valueCodec="integer"/>
+            <Property name="AutoFillCheck" apiName="AutoFillCheck" russianName="АвтоПроверкаЗаполнения" russianType="Булево" valueCodec="boolean"/>
           </Properties>
           <Events>
             <Event name="ExternalEvent" apiName="ExternalEvent" russianName="ВнешнееСобытие"/>

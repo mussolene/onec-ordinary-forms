@@ -599,7 +599,8 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 }
             }
             const auto object_kind = local_name(metadata_object);
-            const bool register_owner = object_kind == "InformationRegister" || object_kind == "AccumulationRegister";
+            const bool register_owner = object_kind == "InformationRegister" || object_kind == "AccumulationRegister" ||
+                object_kind == "AccountingRegister" || object_kind == "CalculationRegister";
             for (const auto member : children(direct_child(metadata_object, "ChildObjects", md_uri))) {
                 if (namespace_uri(member) != md_uri) continue;
                 const auto kind = local_name(member);

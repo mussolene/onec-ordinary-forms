@@ -3343,7 +3343,7 @@ InputFieldBounds read_input_field_bounds(const LV& info, const model::TypeDomain
             if (!std::holds_alternative<model::UndefinedValue>(*value)) bounds[index] = std::move(value);
         } catch (const DecodeFailure&) {
             if (!retain_editor) throw;
-            // The column residual reports the failed bound without losing its other properties.
+            // The owner comparison reports the failed bound after the other settings are read.
         }
     }
     return bounds;
@@ -3434,7 +3434,7 @@ void apply_input_field_layout(model::PropertySet& properties, const InputFieldLa
 }
 
 InputFieldFlagValues decode_input_field_flags(
-    const LV& info, std::string_view path, InputFieldPairMode pair_mode) {
+    const LV& info, std::string_view path, InputFieldPairMode pair_mode, bool retain_editor = false) {
     static_cast<void>(bool_atom(info.items[2].items[0].items[12],
         child_path(child_path(child_path(path, 2), 0), 12)));
     const auto paired_path = child_path(path, 3);
@@ -3462,7 +3462,7 @@ InputFieldFlagValues decode_input_field_flags(
         if (scalar && mapping.paired_slot != no_paired_slot) {
             const auto paired_value = bool_atom(scalar->items[mapping.paired_slot], child_path(scalar_path, mapping.paired_slot));
             if (pair_mode == InputFieldPairMode::scalar_definition) flags[index] = paired_value;
-            else if (paired_value != flags[index]) {
+            else if (paired_value != flags[index] && !retain_editor) {
                 fail("OOF1122", flag_path, "matching paired InputField Boolean", paired_value ? "1" : "0",
                     "InputField payload and paired control-info flags disagree");
             }
@@ -4520,6 +4520,8 @@ void decode_control_metadata(const LV& metadata, std::string_view path, model::C
     }
 }
 
+std::uint32_t missing_control_source_id(const model::OrdinaryFormDocument& document);
+
 LV encode_control_metadata(const model::ControlNode& control, std::string_view path,
     const model::OrdinaryFormDocument* document = nullptr) {
     if (control.kind() == model::ControlKind::command_bar)
@@ -4545,8 +4547,11 @@ LV encode_control_metadata(const model::ControlNode& control, std::string_view p
                 fail("OOF1123", source_path, "available control with positive uint32 identity",
                     std::to_string(id), "Invalid ActionSource control");
             action_source = static_cast<std::uint32_t>(id);
+        } else if (std::holds_alternative<model::MissingActionSource>(entry->value)) {
+            if (!document) throw std::logic_error("Missing ActionSource needs the form's control ID space");
+            action_source = missing_control_source_id(*document);
         } else if (!std::holds_alternative<model::UndefinedValue>(entry->value)) {
-            fail("OOF1122", source_path, "Undefined, FormRef or ControlRef", {}, "Invalid ActionSource value");
+            fail("OOF1122", source_path, "Undefined, FormRef, ControlRef or missing control", {}, "Invalid ActionSource value");
         }
     }
     return list({raw("14"), string_value(control.name), raw(std::to_string(action_source)),
@@ -6757,6 +6762,9 @@ model::TableSourceBinding resolve_table_source_binding(const PendingTableSourceB
             "Table source DataPath Attribute does not resolve");
         model::DataPath result{reference, {}};
         (void)decode_binding_members(document, attribute->type, target->members, result, path);
+        if (!document.supports_table_source_binding_path(result))
+            fail("OOF1123", std::string(path), "terminal standard member or a recognized list filter", {},
+                "Table source DataPath cannot continue through this standard member");
         return {binding.role, std::move(result)};
     }
     const auto& target = std::get<PendingTableEventSource>(binding.source);
@@ -7573,12 +7581,12 @@ LV encode_automatic_menu_context(std::uint64_t collection_id, bool automatic = t
         raw(std::to_string(collection_id)), raw(automatic ? "1" : "0")});
 }
 
-std::uint32_t missing_menu_source_id(const model::OrdinaryFormDocument& document) {
+std::uint32_t missing_control_source_id(const model::OrdinaryFormDocument& document) {
     std::uint32_t id = 2;
     while (document.find_control(model::ObjectId{id}) || document.find_attribute(model::ObjectId{id})) {
         if (id == std::numeric_limits<std::int32_t>::max())
-            fail("OOF1120", "$/Buttons/StandardAction", "a free positive int32 object ID", {},
-                "Cannot reserve an ID for the missing standard command source");
+            fail("OOF1120", "$/ActionSource", "a free positive int32 object ID", {},
+                "Cannot reserve an ID for the missing control source");
         ++id;
     }
     return id;
@@ -7593,7 +7601,7 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
     switch (action.source) {
         case model::StandardMenuActionSource::form: source = std::numeric_limits<std::uint32_t>::max(); break;
         case model::StandardMenuActionSource::all_sources: source = 0; break;
-        case model::StandardMenuActionSource::missing_control: source = missing_menu_source_id(document); break;
+        case model::StandardMenuActionSource::missing_control: source = missing_control_source_id(document); break;
         case model::StandardMenuActionSource::control: {
             const auto id = action.source_control.id().value();
             if (id == 0 || id > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
@@ -15231,7 +15239,10 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
             "Spreadsheet drawing data sources are unsupported");
     cursor += 17;
     const auto formats_start = cursor;
-    std::vector<LV> format_records;
+    const auto format_count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
+    if (format_count > document_info.items.size() - cursor)
+        fail("OOF1114", document_path, "bounded resource count", {}, "Spreadsheet resource count exceeds its document");
+    cursor += format_count;
     const auto read_resources = [&](auto& destination, auto decode, std::string_view name) {
         const auto count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
         if (cursor > document_info.items.size() || count > document_info.items.size() - cursor)
@@ -15245,7 +15256,6 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
             }
         }
     };
-    read_resources(format_records, [](const LV& v) { return v; }, "Format");
     read_resources(resources.fonts, [](const LV& v) { return value_codec::decode_font(list_stream::dump_compact(v)); }, "Font");
     read_resources(resources.strings, [](const LV& v) { return value_codec::decode_localized_string(list_stream::dump_compact(v)); }, "String");
     read_resources(resources.types, [](const LV& v) { return value_codec::decode_type_domain(list_stream::dump_compact(v)); }, "ValueType");
@@ -15300,11 +15310,15 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     document_info.items.resize(pictures_end);
     document_info.items.insert(document_info.items.end(), normalized_tail.begin(), normalized_tail.end());
     document_info.items[2] = raw("12");
-    std::vector<model::SpreadsheetDocumentFormat> formats(1);
-    for (const auto& value : format_records) formats.push_back(value_codec::decode_spreadsheet_format(value, resources));
+    // The format registry can retain entries without any owner in the sheet.
+    std::vector<std::optional<model::SpreadsheetDocumentFormat>> formats(std::size_t(format_count) + 1);
+    formats.front().emplace();
     const auto resolve = [&](std::uint32_t index) -> const model::SpreadsheetDocumentFormat& {
         if (index >= formats.size()) fail("OOF1114", document_path, "existing format reference", {}, "Spreadsheet format reference is dangling");
-        return formats[index];
+        auto& format = formats[index];
+        if (!format)
+            format = value_codec::decode_spreadsheet_format(document_info.items[formats_start + index], resources);
+        return *format;
     };
     for (std::size_t i = 0; i < payload.header_footer_parts.size(); ++i) {
         const auto slot = model::metamodel::spreadsheet_header_footer_parts[i].slot;
@@ -15774,26 +15788,29 @@ DecodedControl decode_input_field(
     read_common_control_base(base_info, base_info_path, [&] {
         return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
     }, {warnings, raw_id, "InputField", CommonControlBaseStatePolicy::strict_default_layouts});
+    const bool retain_editor = mode == FormReadMode::draft;
     const auto mask = read_input_field_mask(info, control_type, list_choice_mode,
-        !list_choice_mode && input_extensions.empty() && scalar_pair_present, info_path);
+        !retain_editor && !list_choice_mode && input_extensions.empty() && scalar_pair_present, info_path);
     const auto stored_length = integer_atom<std::uint32_t>(payload.items[14], child_path(payload_path, 14));
     const bool independent_length = is_single_string_type_domain(control_type) && !list_choice_mode && mask.empty();
-    if (is_single_string_type_domain(control_type) && !independent_length && !(list_choice_mode && stored_length == 0) &&
-        stored_length != (mask.empty() ? control_type.entries.front().string.length : 0)) {
-        fail("OOF1114", info_path, "String length matching the named ValueType", {},
-            "InputField payload length differs from its named String type");
-    }
-    if (is_supported_input_date_type_domain(control_type) &&
-        (stored_length != 0 || integer_atom<std::uint32_t>(payload.items[15], child_path(payload_path, 15)) != 0)) {
-        fail("OOF1114", payload_path, "zero Date InputField payload slots 14 and 15", {},
-            "Date InputField payload qualifiers must be zero");
-    }
-    if (is_single_numeric_type_domain(control_type)) {
-        const auto stored_precision = integer_atom<std::uint32_t>(payload.items[15], child_path(payload_path, 15));
-        const auto& numeric = control_type.entries.front().numeric;
-        if (stored_length != numeric.length || stored_precision != (numeric.length == 0 ? 0 : numeric.precision))
-            fail("OOF1114", payload_path, "numeric length and precision matching the named ValueType", {},
-                "InputField numeric payload qualifiers differ from its named Numeric type");
+    // Draft compares unresolved settings after constructing the editor. In list
+    // choice mode the shared normalizer accounts for the inactive length.
+    if (mode == FormReadMode::strict) {
+        if (is_single_string_type_domain(control_type) && !list_choice_mode && !mask.empty() && stored_length != 0)
+            fail("OOF1114", info_path, "zero length for masked String InputField", {},
+                "InputField payload length differs from its named String type");
+        if (is_supported_input_date_type_domain(control_type) &&
+            (stored_length != 0 || integer_atom<std::uint32_t>(payload.items[15], child_path(payload_path, 15)) != 0))
+            fail("OOF1114", payload_path, "zero Date InputField payload slots 14 and 15", {},
+                "Date InputField payload qualifiers must be zero");
+        if (is_single_numeric_type_domain(control_type)) {
+            const auto stored_precision = integer_atom<std::uint32_t>(payload.items[15], child_path(payload_path, 15));
+            const auto& numeric = control_type.entries.front().numeric;
+            if ((!list_choice_mode && stored_length != numeric.length) ||
+                stored_precision != (numeric.length == 0 ? 0 : numeric.precision))
+                fail("OOF1114", payload_path, "numeric qualifiers matching the active editor", {},
+                    "InputField numeric payload qualifiers differ from its named Numeric type");
+        }
     }
     const auto common = decode_common_control_base(
         base_info, base_info_path, CommonControlBaseCapabilities{true, true, model::ControlKind::input_field,
@@ -15813,18 +15830,21 @@ DecodedControl decode_input_field(
         scalar_controller.has_value());
     const auto input_field_flags = decode_input_field_flags(info, info_path,
         composite_reference && scalar_pair_present && !list_choice_mode ? InputFieldPairMode::scalar_definition :
-            scalar_pair_present ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only);
+            scalar_pair_present ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only,
+        retain_editor);
     const InputFieldTextValues text_values{tool_tip, format, mask};
     auto named_events = decode_control_event_collection(info.items[4], child_path(info_path, 4),
         model::ControlKind::input_field);
-    auto input_bounds = read_input_field_bounds(info, control_type, list_choice_mode, info_path, false);
+    auto input_bounds = read_input_field_bounds(info, control_type, list_choice_mode, info_path, retain_editor);
+    bool normalize_inactive_reference = false;
     if (default_system_enum && input_extensions.empty()) {
         const auto generated = canonical_input_field_info(control_type, enabled, read_only, input_field_flags,
             text_values, layout_values, nullptr, nullptr, {}, {}, {}, InputFieldOwner::form, value_list_item_type).items[3];
         normalize_input_field_system_enum_contexts(info.items[3], generated);
-        require_exact(info.items[3], generated, child_path(info_path, 3),
-            "InputField contexts must match their named type and flags");
-    } else {
+        if (!retain_editor)
+            require_exact(info.items[3], generated, child_path(info_path, 3),
+                "InputField contexts must match their named type and flags");
+    } else if (!retain_editor || inactive_reference_pair) {
         std::vector<LV> expected_contexts{raw("0")};
         if (scalar_controller ||
             (!control_type.entries.empty() && input_extensions.empty() && !plain_reference && !list_choice_mode &&
@@ -15844,8 +15864,11 @@ DecodedControl decode_input_field(
             expected_contexts.push_back(parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"));
         place_input_field_scalar_controller(expected_contexts, scalar_controller);
         expected_contexts[0] = raw(std::to_string(expected_contexts.size() - 1));
-        require_exact(info.items[3], list(std::move(expected_contexts)), child_path(info_path, 3),
-            "InputField contexts must exactly match their named type, flags, mask, and active mode");
+        const auto expected = list(std::move(expected_contexts));
+        if (!retain_editor)
+            require_exact(info.items[3], expected, child_path(info_path, 3),
+                "InputField contexts must exactly match their named type, flags, mask, and active mode");
+        normalize_inactive_reference = inactive_reference_pair && same_list_value(info.items[3], expected);
     }
     if (list_choice_mode) input_extensions.clear();
     LV normalized_info = info;
@@ -15853,16 +15876,16 @@ DecodedControl decode_input_field(
     if (composite_reference)
         normalize_input_field_composite_cache(normalized_info, control_type, input_field_flags, info_path,
             InputFieldOwner::form, list_choice_mode);
-    if (inactive_reference_pair)
+    if (normalize_inactive_reference)
         normalized_info.items[3] = parse_constant("{1,{763308b0-510d-4302-8689-9d9f2a562598,{0}}}");
     normalized_info.items[7] = raw("0");
     normalized_info.items[8] = list({raw("1"), raw("0")});
     normalized_info.items[4] = list({raw("0")});
-    if (is_supported_input_numeric_type_domain(control_type) && !list_choice_mode) {
-        auto& pair = normalized_info.items[3].items[1].items[1];
+    if (auto* pair = input_field_scalar_settings(normalized_info)) {
         for (std::size_t index = 0; index < input_bounds.size(); ++index) {
+            if (!input_bounds[index]) continue;
             normalized_info.items[2].items[0].items[19 + index] = list({string_value("U")});
-            pair.items[1 + index] = list({string_value("U")});
+            pair->items[1 + index] = list({string_value("U")});
         }
     }
     normalized_info.items[2].items[0].items[28] = canonical_button_picture();
@@ -16230,7 +16253,8 @@ model::TableColumn decode_table_column(
                     column.control->scalar_controller.has_value());
             const auto flags = decode_input_field_flags(editor_info, editor_path,
                 composite_reference && input_field_scalar_pair ? InputFieldPairMode::scalar_definition :
-                    input_field_scalar_pair ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only);
+                    input_field_scalar_pair ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only,
+                mode == FormReadMode::draft);
             if (input_field_scalar_pair && editor_info.items[3].items.size() == 2)
                 only_generated_scalar_context =
                     same_list_value(editor_info.items[3].items[1], canonical_input_field_scalar_pair(flags, {}));
@@ -18661,10 +18685,16 @@ Result<AttributesRecord> decode_attributes(
                 ++direct_link_counts[{link.attribute_id.object_id, link.attribute_id.uuid.canonical, link.attribute_id.is_null}];
         }
         for (std::size_t index = 0; index < result.attributes.size(); ++index) {
-            const auto& attribute = result.attributes[index];
+            auto& attribute = result.attributes[index];
             const auto found = direct_link_counts.find({attribute.id.object_id, attribute.id.uuid.canonical, attribute.id.is_null});
-            const auto expected = attribute.main && found != direct_link_counts.end() ? std::max(1U, found->second) : 1U;
-            if (static_cast<std::uint32_t>(stored_usage_counts[index]) != expected) {
+            const auto direct_links = attribute.main && found != direct_link_counts.end() ? found->second : 0U;
+            const auto stored = static_cast<std::uint32_t>(stored_usage_counts[index]);
+            if (direct_links != 0 && stored - 1 == direct_links) {
+                attribute.keep_on_unbind = true;
+                continue;
+            }
+            const auto expected = std::max(1U, direct_links);
+            if (stored != expected) {
                 const auto& row = table.items[index + 1];
                 const auto count_path = child_path(child_path(child_path(path, 2), index + 1), row.items.size() == 5 ? 2 : 3);
                 constexpr std::string_view message = "Attribute usage count has ownership not represented by its named bindings";
@@ -18857,14 +18887,18 @@ Result<list_stream::ListValue> encode_attributes(const AttributesRecord& record)
             const std::string record_path = "$/2/2/" + std::to_string(index + 1);
             const auto found = direct_link_counts.find({attribute.id.object_id, attribute.id.uuid.canonical, attribute.id.is_null});
             const auto direct_links = attribute.main && found != direct_link_counts.end() ? found->second : 0U;
-            if (direct_links > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()))
+            if (attribute.keep_on_unbind && !attribute.main)
+                fail("OOF1122", record_path + "/3", "KeepOnUnbind on an automatically created Attribute", "Main is false",
+                    "Only an automatically created Attribute needs a separate lifetime after unbind");
+            const auto usage_count = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(direct_links) + attribute.keep_on_unbind);
+            if (usage_count > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()))
                 fail("OOF1112", record_path + "/3", "Attribute usage count within int32 range",
                     "count overflow", "Attribute has too many direct bindings");
             attributes.push_back(list_stream::ListValue::list({
                 encoded_composite_id(attribute.id, record_path + "/0"),
                 list_stream::ListValue::raw_atom(attribute.main ? "1" : "0"),
                 list_stream::ListValue::raw_atom(attribute.stored_data ? "1" : "0"),
-                list_stream::ListValue::raw_atom(std::to_string(std::max(1U, direct_links))),
+                list_stream::ListValue::raw_atom(std::to_string(usage_count)),
                 list_stream::ListValue::string_atom(attribute.name),
                 encoded_type_domain(attribute.type, record_path + "/5"),
             }));
@@ -19266,12 +19300,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             fail("OOF1114", "$/Form/WindowLocation", "at most one location flag", "both flags set", "Conflicting window location modes");
         const bool desktop_mode = root_arity > 17 && bool_atom(payload.items[17], "$/17");
         const bool allow_close = root_arity < 19 || bool_atom(payload.items[18], "$/18");
-        if (root_arity == 20) {
-            if (mode == FormReadMode::draft && same_list_value(payload.items[19], raw("0")))
-                report_draft_loss({"OOF1114", DiagnosticSeverity::warning, "1", "$/19", {},
-                    "supported window trailer value", "0", "Unrepresented window setting omitted from draft"});
-            else require_raw_constant(payload.items[19], "1", "$/19");
-        }
+        const bool auto_fill_check = root_arity < 20 || bool_atom(payload.items[19], "$/19");
 
         const auto& form_section = payload.items[1];
         const auto& header = form_section.items[1];
@@ -19460,6 +19489,9 @@ Result<model::OrdinaryFormDocument> decode_document(
         if (!allow_close) {
             form.properties.set_explicit(model::PropertyId::from_name("AllowClose"), false);
         }
+        if (!auto_fill_check) {
+            form.properties.set_explicit(model::PropertyId::from_name("AutoFillCheck"), false);
+        }
         if (desktop_mode) {
             form.properties.set_explicit(model::PropertyId::from_name("DesktopMode"), true);
         }
@@ -19496,6 +19528,9 @@ Result<model::OrdinaryFormDocument> decode_document(
             }
             if (stored.stored_data) {
                 attribute.stored_data.set(true);
+            }
+            if (stored.keep_on_unbind) {
+                attribute.keep_on_unbind.set(true);
             }
             document.add_attribute(std::move(attribute));
             actual_max_id = std::max(actual_max_id, object_id);
@@ -20101,6 +20136,20 @@ Result<model::OrdinaryFormDocument> decode_document(
 
         std::unordered_map<std::uint64_t, DecodedControl*> controls;
         for (auto& item : pending_controls) controls.emplace(item.control.id.value(), &item);
+        const auto reserved_control_id = std::max(stored_max_id, declared_id_bound);
+        const auto missing_reserved_control = [&](std::uint64_t id) {
+            return id > 0 && id <= reserved_control_id &&
+                !declared_control_ids.contains(id) && !controls.contains(id);
+        };
+        const auto action_source_property = model::PropertyId::from_name("ActionSource");
+        for (auto& item : pending_controls) {
+            auto& properties = item.control.extension_properties;
+            auto* entry = properties.find(action_source_property);
+            if (!entry) continue;
+            const auto* target = std::get_if<model::ControlRef>(&entry->value);
+            if (target && missing_reserved_control(target->id().value()))
+                properties.set_explicit(action_source_property, model::MissingActionSource{});
+        }
         if (mode == FormReadMode::draft) {
             const auto retain_properties = [&](model::ObjectId owner, model::PropertySet& properties,
                                                const auto& find_descriptor) {
@@ -20118,12 +20167,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (!ref) return;
                     const auto target = controls.find(ref->id().value());
                     const auto name = descriptor->xml_name;
-                    if (target != controls.end()) {
-                        const auto kind = target->second->control.kind();
-                        if ((name != "ReportResult" || kind == model::ControlKind::spreadsheet_document_field) &&
-                            (name != "ActionSource" || descriptor->control_kind != model::ControlKind::command_bar ||
-                                kind == model::ControlKind::table || kind == model::ControlKind::html_document_field)) return;
-                    }
+                    if (target != controls.end() && (name != "ReportResult" ||
+                        target->second->control.kind() == model::ControlKind::spreadsheet_document_field)) return;
                     report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
                         "$/References", std::string(name), "available control of the required kind",
                         std::to_string(ref->id().value()), "Control reference omitted from draft"});
@@ -20245,7 +20290,6 @@ Result<model::OrdinaryFormDocument> decode_document(
             if (count > (table.items.size() - 1) / 5 || table.items.size() != 1 + count * 5)
                 fail("OOF1102", "$/11", "exact context menu table size", "invalid", "Context menu table size is invalid");
             std::unordered_set<std::uint64_t> seen;
-            const auto reserved_control_id = std::max(stored_max_id, declared_id_bound);
             for (std::size_t i = 0; i < count; ++i) {
                 const auto base = 1 + 5 * i;
                 try {
@@ -20331,8 +20375,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             }
             if (standard->source != model::StandardMenuActionSource::control) return;
             const auto id = standard->source_control.id().value();
-            if (standard->context == model::StandardMenuActionContext::default_context &&
-                id <= std::max(stored_max_id, declared_id_bound) && !declared_control_ids.contains(id)) {
+            if (standard->context == model::StandardMenuActionContext::default_context && missing_reserved_control(id)) {
                 standard->source = model::StandardMenuActionSource::missing_control;
                 standard->source_control = {};
             } else if (!controls.contains(id)) {
@@ -20459,13 +20502,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             auto& table = std::get<model::TablePayload>(control->payload);
             for (const auto& binding : bindings) {
                 try {
-                    auto resolved = resolve_table_source_binding(binding, document, "$/Table/Bindings");
-                    if (const auto* path = std::get_if<model::DataPath>(&resolved.source);
-                        mode == FormReadMode::draft && path && !path->members.empty() &&
-                        std::any_of(path->members.begin(), path->members.end() - 1, [](const auto& member) { return !member.uuid; }))
-                        fail("OOF1123", "$/Table/Bindings", "path ending at the standard member", {},
-                            "Table source DataPath cannot continue through a standard member");
-                    table.source_bindings.push_back(std::move(resolved));
+                    table.source_bindings.push_back(resolve_table_source_binding(binding, document, "$/Table/Bindings"));
                 } catch (const DecodeFailure& error) {
                     if (mode == FormReadMode::strict) throw;
                     auto issue = error.diagnostic();
@@ -20550,7 +20587,13 @@ Result<list_stream::ListValue> encode_document(
                     self(self, item.buttons);
             });
         };
-        const bool reserve_missing_source = std::ranges::any_of(document.collections().controls, [&](const auto& control) {
+        const auto action_source_property = model::PropertyId::from_name("ActionSource");
+        const bool event_needs_source_reservation = std::ranges::any_of(document.collections().events, [](const auto& event) {
+            return event.standard_action && event.standard_action->source == model::StandardMenuActionSource::missing_control;
+        });
+        const bool control_needs_source_reservation = std::ranges::any_of(document.collections().controls, [&](const auto& control) {
+            const auto* source = control.extension_properties.find(action_source_property);
+            if (source && std::holds_alternative<model::MissingActionSource>(source->value)) return true;
             if (const auto* button = std::get_if<model::ButtonPayload>(&control.payload))
                 return uses_missing_source(uses_missing_source, button->buttons);
             if (const auto* bar = std::get_if<model::CommandBarPayload>(&control.payload)) {
@@ -20561,6 +20604,7 @@ Result<list_stream::ListValue> encode_document(
             }
             return false;
         });
+        const bool reserve_missing_source = event_needs_source_reservation || control_needs_source_reservation;
         std::unordered_set<std::uint64_t> referenced_picture_ids;
         for (const auto& [properties, name] : {
                 std::pair{&document.form().properties, "CaptionPicture"},
@@ -20639,7 +20683,9 @@ Result<list_stream::ListValue> encode_document(
         }
         require_allowed_properties(
             document.form().properties,
-            {"Caption", "CaptionPicture", "Style", "AutoTitle", "AllowClose", "DesktopMode", "Width", "Height", "AutoContextMenu", "ContextMenu", "EnterKeyBehavior", "SizeChange", "ChangeWindowAppearanceMode", "WindowAppearanceMode", "WindowLocation", "WindowDockLocation", "WindowState", "ConnectableWindow", "EnableGrid", "EnableLevelLines", "GridStepHor", "GridStepVer"},
+            {"Caption", "CaptionPicture", "Style", "AutoTitle", "AllowClose", "AutoFillCheck", "DesktopMode", "Width", "Height",
+             "AutoContextMenu", "ContextMenu", "EnterKeyBehavior", "SizeChange", "ChangeWindowAppearanceMode", "WindowAppearanceMode",
+             "WindowLocation", "WindowDockLocation", "WindowState", "ConnectableWindow", "EnableGrid", "EnableLevelLines", "GridStepHor", "GridStepVer"},
             "$/Form");
 
         const auto caption = explicit_localized_text(
@@ -20658,6 +20704,7 @@ Result<list_stream::ListValue> encode_document(
             grid_steps[index] = *value;
         }
         const bool allow_close = explicit_bool(document.form().properties, "AllowClose", true);
+        const bool auto_fill_check = explicit_bool(document.form().properties, "AutoFillCheck", true);
         const bool desktop_mode = explicit_bool(document.form().properties, "DesktopMode", false);
         const bool connectable_window = explicit_bool(document.form().properties, "ConnectableWindow", false);
         const auto enter_behavior = explicit_enum_storage_value(document.form().properties, "Form", "EnterKeyBehavior",
@@ -21020,6 +21067,7 @@ Result<list_stream::ListValue> encode_document(
                 attribute.stored_data.value(),
                 attribute.name,
                 attribute.type,
+                attribute.keep_on_unbind.value(),
             });
             max_attribute_id = std::max(max_attribute_id, attribute.id.value());
             max_id = std::max(max_id, attribute.id.value());
@@ -21064,7 +21112,7 @@ Result<list_stream::ListValue> encode_document(
             raw("18"),
             list({
                 encoded_localized_text(caption, "$/Form/Caption"),
-                raw(std::to_string(reserve_missing_source ? std::max<std::uint64_t>(max_id, missing_menu_source_id(document)) : max_id)),
+                raw(std::to_string(reserve_missing_source ? std::max<std::uint64_t>(max_id, missing_control_source_id(document)) : max_id)),
                 raw(std::to_string(default_selected_owner_id(document))),
             }),
             root_panel,
@@ -21216,7 +21264,7 @@ Result<list_stream::ListValue> encode_document(
             raw(window_location == 2 ? "1" : "0"),
             raw(desktop_mode ? "1" : "0"),
             raw(allow_close ? "1" : "0"),
-            raw("1"),
+            raw(auto_fill_check ? "1" : "0"),
         });
 
         const auto decoded = decode_document(encoded, document.form().name, document.metadata_context());

@@ -804,6 +804,7 @@ void append_value_types(std::string& output) {
   <xs:complexType name="ActionSourceReferenceValueType">
     <xs:attribute name="formId" type="ObjectIdType" use="optional"/>
     <xs:attribute name="controlId" type="ObjectIdType" use="optional"/>
+    <xs:attribute name="missingControl" type="xs:boolean" use="optional" fixed="true"/>
   </xs:complexType>
 
   <xs:simpleType name="AttributeReferenceValueType">
@@ -1207,6 +1208,7 @@ void append_document_types(std::string& output) {
       <xs:element name="TypeDomain" type="TypeDomainValueType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="Main" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="StoredData" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="KeepOnUnbind" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="id" type="AttributeIdType" use="required"/>
     <xs:attribute name="name" type="xs:string" use="required"/>
