@@ -125,15 +125,19 @@ namespace {
 struct FontLayout {
     std::uint32_t version;
     bool has_scale;
-    bool scale_override_allowed;
     bool has_line_height;
 };
 
 constexpr std::array font_layouts{
-    FontLayout{6, false, false, false},
-    FontLayout{7, true, true, false},
-    FontLayout{8, true, true, true},
+    FontLayout{6, false, false},
+    FontLayout{7, true, false},
+    FontLayout{8, true, true},
 };
+
+constexpr std::uint32_t font_char_set_override_flag = 64U;
+constexpr std::uint32_t font_scale_override_flag = 512U;
+constexpr std::uint32_t font_property_flags =
+    1U | 2U | 4U | 8U | 16U | 32U | font_char_set_override_flag | font_scale_override_flag;
 
 constexpr std::uint32_t localized_string_version = 1;
 constexpr std::uint32_t formatted_string_version = 1;
@@ -723,8 +727,10 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
     if (value.kind != model::FontKind::windows_font && value.windows_font)
         throw std::runtime_error("Windows font selector belongs only to Windows fonts");
     if (value.kind != model::FontKind::absolute &&
-        (value.char_set || value.out_precision || value.clip_precision || value.quality || value.pitch_and_family))
+        (value.out_precision || value.clip_precision || value.quality || value.pitch_and_family))
         throw std::runtime_error("LOGFONT byte properties belong only to absolute Fonts");
+    if (value.kind != model::FontKind::absolute && value.char_set && !value.char_set_override)
+        throw std::runtime_error("Nonabsolute Font CharSet requires an explicit override");
     if (value.kind != model::FontKind::absolute &&
         (!value.face_name_explicit || !value.height_explicit || !value.bold_explicit ||
          !value.italic_explicit || !value.underline_explicit || !value.strikeout_explicit))
@@ -754,7 +760,8 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
     if (value.italic && value.italic_explicit) flags |= 8U;
     if (value.underline && value.underline_explicit) flags |= 16U;
     if (value.strikeout && value.strikeout_explicit) flags |= 32U;
-    if (value.scale_override) flags |= 512U;
+    if (value.char_set_override) flags |= font_char_set_override_flag;
+    if (value.scale_override) flags |= font_scale_override_flag;
     const auto height = scaled_integer(value.height, 10.0, "height");
     const auto scale = scaled_integer(value.scale, 1.0, "scale");
     if (value.kind != model::FontKind::absolute) {
@@ -794,6 +801,7 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
         if (value.italic) out.write_bool(*value.italic);
         if (value.underline) out.write_bool(*value.underline);
         if (value.strikeout) out.write_bool(*value.strikeout);
+        if (value.char_set_override) out.write_uint32(value.char_set);
         if (value.face_name) out.write_string(*value.face_name);
         out.write_bool(value.auto_char_set); out.write_uint32(scale); out.end_list();
         return;
@@ -823,11 +831,18 @@ model::FontValue read_font(list_stream::ListInStream& in) {
     if (layout == font_layouts.end()) throw std::runtime_error("Font version marker is unsupported");
     model::FontValue value;
     value.kind = parse_font_kind(in.read_uint32());
+    const auto flags = in.read_uint32();
+    const auto allowed_flags = font_property_flags |
+        (layout->has_line_height && value.kind == model::FontKind::absolute ? 128U | 256U : 0U);
+    if (flags & ~allowed_flags) throw std::runtime_error("Font contains unknown presence flags");
+    value.char_set_override = (flags & font_char_set_override_flag) != 0;
+    value.scale_override = (flags & font_scale_override_flag) != 0;
+    const auto read_byte = [&](std::string_view name) {
+        const auto number = in.read_uint32();
+        if (number > 255U) throw std::runtime_error("Font " + std::string(name) + " exceeds byte storage range");
+        return static_cast<std::uint8_t>(number);
+    };
     if (value.kind != model::FontKind::absolute) {
-        const auto flags = in.read_uint32();
-        const std::uint32_t basic_flags = 1U | 2U | 4U | 8U | 16U | 32U;
-        const std::uint32_t allowed_flags = layout->scale_override_allowed ? basic_flags | 512U : basic_flags;
-        if (flags & ~allowed_flags) throw std::runtime_error("Font contains unknown presence flags");
         if (value.kind == model::FontKind::windows_font) {
             in.begin_list(); const auto selector = in.read_uint32();
             if (selector > 4 || in.has_next()) throw std::runtime_error("unknown Windows font selector");
@@ -863,22 +878,16 @@ model::FontValue read_font(list_stream::ListInStream& in) {
         if (flags & 8U) value.italic = in.read_bool();
         if (flags & 16U) value.underline = in.read_bool();
         if (flags & 32U) value.strikeout = in.read_bool();
+        if (value.char_set_override) value.char_set = read_byte("CharSet");
         if (flags & 1U) value.face_name = in.read_string();
         value.auto_char_set = in.read_bool();
         const auto scale = layout->has_scale ? in.read_uint32() : 100U;
         if (scale > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) || in.has_next())
             throw std::runtime_error("Font scale or trailer is unsupported");
         value.scale = scale;
-        value.scale_override = (flags & 512U) != 0;
         in.end_list();
         return value;
     }
-    const std::uint32_t flags = in.read_uint32();
-    const std::uint32_t basic_flags = 1U | 2U | 4U | 8U | 16U | 32U;
-    const std::uint32_t allowed_flags = basic_flags |
-        (layout->scale_override_allowed ? 512U : 0U) |
-        (layout->has_line_height ? 128U | 256U : 0U);
-    if ((flags & ~allowed_flags) != 0) throw std::runtime_error("Font contains unknown presence flags");
     const auto height = in.read_uint32();
     if (height > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
         throw std::runtime_error("Font height exceeds the supported signed 32-bit storage range");
@@ -892,11 +901,6 @@ model::FontValue read_font(list_stream::ListInStream& in) {
     const bool italic = in.read_bool();
     const bool underline = in.read_bool();
     const bool strikeout = in.read_bool();
-    const auto read_byte = [&](std::string_view name) {
-        const auto number = in.read_uint32();
-        if (number > 255U) throw std::runtime_error("Font " + std::string(name) + " exceeds byte storage range");
-        return static_cast<std::uint8_t>(number);
-    };
     value.char_set = read_byte("CharSet");
     value.out_precision = read_byte("OutPrecision");
     value.clip_precision = read_byte("ClipPrecision");
@@ -939,7 +943,6 @@ model::FontValue read_font(list_stream::ListInStream& in) {
         value.strikeout_explicit = (flags & 32U) != 0;
     }
     value.scale = scale;
-    value.scale_override = (flags & 512U) != 0;
     in.end_list();
     return value;
 }

@@ -512,6 +512,7 @@ struct FontValue {
     std::optional<WindowsFont> windows_font;
     bool auto_char_set = true;
     std::uint8_t char_set = 0;
+    bool char_set_override = false;
     std::uint8_t out_precision = 0;
     std::uint8_t clip_precision = 0;
     std::uint8_t quality = 0;

@@ -1027,7 +1027,7 @@ model::FontValue parse_font(xmlNodePtr node) {
     static constexpr std::string_view allowed_attributes[] = {
         "kind", "styleName", "styleObjectId", "styleUuid", "faceName", "faceNameExplicit", "height", "heightExplicit",
         "bold", "boldExplicit", "italic", "italicExplicit", "underline", "underlineExplicit", "strikeout", "strikeoutExplicit", "scale", "scaleOverride", "windowsFont", "autoCharSet",
-        "charSet", "outPrecision", "clipPrecision", "quality", "pitchAndFamily"};
+        "charSet", "charSetOverride", "outPrecision", "clipPrecision", "quality", "pitchAndFamily"};
     for (xmlAttrPtr attribute = node->properties; attribute != nullptr; attribute = attribute->next) {
         const std::string_view name(reinterpret_cast<const char*>(attribute->name));
         if (std::ranges::find(allowed_attributes, name) == std::end(allowed_attributes)) {
@@ -1092,6 +1092,9 @@ model::FontValue parse_font(xmlNodePtr node) {
         return static_cast<std::uint8_t>(number);
     };
     value.char_set = parse_byte("charSet");
+    if (auto override = optional_attribute(node, "charSetOverride")) {
+        value.char_set_override = parse_boolean(*override, node, "charSetOverride");
+    }
     value.out_precision = parse_byte("outPrecision");
     value.clip_precision = parse_byte("clipPrecision");
     value.quality = parse_byte("quality");
@@ -5062,7 +5065,9 @@ private:
         }
         if (value.scale_override) attributes.emplace_back("scaleOverride", "true");
         if (!value.auto_char_set) attributes.emplace_back("autoCharSet", "false");
-        if (value.char_set) attributes.emplace_back("charSet", std::to_string(value.char_set));
+        if (value.char_set || value.char_set_override)
+            attributes.emplace_back("charSet", std::to_string(value.char_set));
+        if (value.char_set_override) attributes.emplace_back("charSetOverride", "true");
         if (value.out_precision) attributes.emplace_back("outPrecision", std::to_string(value.out_precision));
         if (value.clip_precision) attributes.emplace_back("clipPrecision", std::to_string(value.clip_precision));
         if (value.quality) attributes.emplace_back("quality", std::to_string(value.quality));

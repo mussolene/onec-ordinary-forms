@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -18,7 +19,7 @@
 namespace oof::storage::list_stream {
 
 inline constexpr std::size_t max_list_depth = 256;
-inline constexpr std::size_t max_list_tokens = 1024 * 1024;
+inline constexpr std::size_t max_list_values = 1024 * 1024;
 
 struct ListValue {
     enum class AtomKind { raw, string };
@@ -144,36 +145,33 @@ inline bool is_token_separator(char ch) {
     return ch == '{' || ch == '}' || ch == ',';
 }
 
-inline std::vector<Token> tokenize(std::string_view text) {
-    std::vector<Token> tokens;
-    std::size_t index = 0;
-    while (index < text.size()) {
+class ListLexer {
+public:
+    explicit ListLexer(std::string_view text) : text_(text) {}
+
+    std::optional<Token> next() {
+        const auto text = text_;
+        auto& index = index_;
         bool preceded_by_whitespace = false;
         while (index < text.size() && std::isspace(static_cast<unsigned char>(text[index]))) {
             preceded_by_whitespace = true;
             ++index;
         }
         if (index == text.size()) {
-            break;
-        }
-        if (tokens.size() >= max_list_tokens) {
-            throw std::runtime_error("ListInStream resource limit: token count exceeds 1048576");
+            return std::nullopt;
         }
         const std::size_t start = index;
         if (text[index] == '{') {
-            tokens.push_back({Token::Kind::open, "{", start, preceded_by_whitespace});
             ++index;
-            continue;
+            return Token{Token::Kind::open, {}, start, preceded_by_whitespace};
         }
         if (text[index] == '}') {
-            tokens.push_back({Token::Kind::close, "}", start, preceded_by_whitespace});
             ++index;
-            continue;
+            return Token{Token::Kind::close, {}, start, preceded_by_whitespace};
         }
         if (text[index] == ',') {
-            tokens.push_back({Token::Kind::comma, ",", start, preceded_by_whitespace});
             ++index;
-            continue;
+            return Token{Token::Kind::comma, {}, start, preceded_by_whitespace};
         }
         if (text[index] == '"') {
             ++index;
@@ -244,8 +242,7 @@ inline std::vector<Token> tokenize(std::string_view text) {
                                 std::to_string(index));
                         }
                     }
-                    tokens.push_back({Token::Kind::string_atom, value, start, preceded_by_whitespace});
-                    goto next_token;
+                    return Token{Token::Kind::string_atom, std::move(value), start, preceded_by_whitespace};
                 }
                 if (current == '\r' && index < text.size() && text[index] == '\n') {
                     continue;
@@ -265,69 +262,82 @@ inline std::vector<Token> tokenize(std::string_view text) {
             }
             ++index;
         }
-        tokens.push_back({
+        return Token{
             Token::Kind::raw_atom,
             std::string(text.substr(start, index - start)),
             start,
             preceded_by_whitespace,
-        });
-    next_token:
-        continue;
+        };
     }
-    return tokens;
-}
+
+private:
+    std::string_view text_;
+    std::size_t index_ = 0;
+};
 
 class ListParser {
 public:
-    explicit ListParser(std::vector<Token> tokens) : tokens_(std::move(tokens)) {}
+    explicit ListParser(std::string_view text) : lexer_(text), token_(lexer_.next()) {}
 
     ListValue parse_document() {
         ListValue value = parse_value(0);
-        if (index_ != tokens_.size()) {
-            throw std::runtime_error("ListInStream trailing token at offset " + std::to_string(tokens_[index_].offset));
+        if (token_) {
+            throw std::runtime_error("ListInStream trailing token at offset " + std::to_string(token_->offset));
         }
         return value;
     }
 
 private:
+    void count_value() {
+        if (values_ >= max_list_values) {
+            throw std::runtime_error("ListInStream resource limit: value count exceeds " + std::to_string(max_list_values));
+        }
+        ++values_;
+    }
+
     ListValue parse_value(std::size_t depth) {
-        if (index_ >= tokens_.size()) {
+        if (!token_) {
             throw std::runtime_error("ListInStream unexpected end of input");
         }
-        const Token token = tokens_[index_++];
-        if (token.kind == Token::Kind::open) {
+        const auto kind = token_->kind;
+        if (kind == Token::Kind::open) {
             if (depth >= max_list_depth) {
                 throw std::runtime_error("ListInStream resource limit: list nesting exceeds 256 levels");
             }
+            count_value();
+            token_ = lexer_.next();
             return parse_list(depth + 1);
         }
-        if (token.kind == Token::Kind::raw_atom) {
-            return ListValue::raw_atom(token.value);
+        if (kind == Token::Kind::raw_atom || kind == Token::Kind::string_atom) {
+            count_value();
+            auto value = std::move(token_->value);
+            token_ = lexer_.next();
+            return kind == Token::Kind::raw_atom ?
+                ListValue::raw_atom(std::move(value)) : ListValue::string_atom(std::move(value));
         }
-        if (token.kind == Token::Kind::string_atom) {
-            return ListValue::string_atom(token.value);
-        }
-        throw std::runtime_error("ListInStream unexpected token at offset " + std::to_string(token.offset));
+        throw std::runtime_error("ListInStream unexpected token at offset " + std::to_string(token_->offset));
     }
 
     ListValue parse_list(std::size_t depth) {
         std::vector<ListValue> items;
         bool expecting_value = true;
         bool saw_separator = false;
-        while (index_ < tokens_.size()) {
-            const Token token = tokens_[index_];
+        while (token_) {
+            const auto& token = *token_;
             if (token.kind == Token::Kind::close) {
                 if (expecting_value && saw_separator) {
+                    count_value();
                     items.push_back(ListValue::raw_atom(""));
                 }
-                ++index_;
+                token_ = lexer_.next();
                 return ListValue::list(std::move(items));
             }
             if (token.kind == Token::Kind::comma) {
                 if (expecting_value) {
+                    count_value();
                     items.push_back(ListValue::raw_atom(""));
                 }
-                ++index_;
+                token_ = lexer_.next();
                 expecting_value = true;
                 saw_separator = true;
                 continue;
@@ -351,8 +361,9 @@ private:
         throw std::runtime_error("ListInStream missing closing list delimiter");
     }
 
-    std::vector<Token> tokens_;
-    std::size_t index_ = 0;
+    ListLexer lexer_;
+    std::optional<Token> token_;
+    std::size_t values_ = 0;
 };
 
 }  // namespace detail
@@ -451,7 +462,7 @@ private:
 };
 
 inline ListValue parse(std::string_view text) {
-    return detail::ListParser(detail::tokenize(text)).parse_document();
+    return detail::ListParser(text).parse_document();
 }
 
 class ListInStream {

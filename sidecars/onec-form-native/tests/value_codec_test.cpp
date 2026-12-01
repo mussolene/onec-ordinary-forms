@@ -563,9 +563,24 @@ void test_font() {
                 "native Windows Font6 selectors must preserve named kind and overrides through Font8");
         }
     }
-    for (const auto legacy : {"{6,3,512,1}", "{6,3,64,1}", "{6,1,0,{5},1}"}) {
+    for (const auto& [record, canonical, character_set, override, scale_override] : {
+             std::tuple{"{6,0,3,90,0,0,0,400,0,0,0,204,0,0,0,0,\"Arial\",1}",
+                        "{8,0,3,90,0,0,0,400,0,0,0,204,0,0,0,0,\"Arial\",1,100,0}", 204, false, false},
+             std::tuple{"{6,0,579,90,0,0,0,400,0,0,0,204,0,0,0,0,\"Arial\",0}",
+                        "{8,0,579,90,0,0,0,400,0,0,0,204,0,0,0,0,\"Arial\",0,100,0}", 204, true, true},
+             std::tuple{"{6,2,67,{-20},80,204,\"Arial\",0}",
+                        "{8,2,67,{-20},80,204,\"Arial\",0,100}", 204, true, false},
+             std::tuple{"{7,1,64,{0},0,1,100}", "{8,1,64,{0},0,1,100}", 0, true, false},
+             std::tuple{"{6,3,512,1}", "{8,3,512,1,100}", 0, false, true}}) {
+        const auto value = codec::decode_font(record);
+        expect(value.char_set == character_set && value.char_set_override == override &&
+                   value.scale_override == scale_override && value.scale == 100 &&
+                   codec::encode_font(value) == canonical && codec::decode_font(canonical) == value,
+            "Font must preserve character set, automatic selection and scale override independently");
+    }
+    for (const auto legacy : {"{6,3,64,1}", "{6,3,64,256,1}", "{6,1,0,{5},1}"}) {
         expect_rejected([legacy] { static_cast<void>(codec::decode_font(legacy)); },
-            "unproven legacy Font6 settings must remain rejected");
+            "malformed legacy Font6 overrides or selectors must be rejected");
     }
     for (const auto& value : {font, automatic}) {
         const auto modern = codec::encode_font(value);

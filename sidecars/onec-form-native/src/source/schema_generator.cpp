@@ -778,6 +778,7 @@ void append_value_types(std::string& output) {
     <xs:attribute name="scaleOverride" type="xs:boolean" use="optional"/>
     <xs:attribute name="autoCharSet" type="xs:boolean" use="optional" default="true"/>
     <xs:attribute name="charSet" type="xs:unsignedByte" use="optional"/>
+    <xs:attribute name="charSetOverride" type="xs:boolean" use="optional"/>
     <xs:attribute name="outPrecision" type="xs:unsignedByte" use="optional"/>
     <xs:attribute name="clipPrecision" type="xs:unsignedByte" use="optional"/>
     <xs:attribute name="quality" type="xs:unsignedByte" use="optional"/>

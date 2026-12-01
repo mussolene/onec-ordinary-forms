@@ -1036,7 +1036,7 @@ std::string decoded_single_language_text(const LV& value, std::string_view path)
 
 model::PropertyValue decoded_localized_text(const LV& value, std::string_view path,
     bool normalize_line_endings = true) {
-    static_assert(model::max_localized_text_items * 6 < list_stream::max_list_tokens);
+    static_assert(model::max_localized_text_items * 6 < list_stream::max_list_values);
     if (value.items.size() >= 2 &&
         integer_atom<std::uint32_t>(value.items[1], child_path(path, 1)) > model::max_localized_text_items) {
         fail("OOF1108", std::string(path), "at most 65536 translations", "too many translations",
@@ -5173,7 +5173,7 @@ LV encode_menu_action(const model::CommandBarAction& action, std::string_view pa
 }
 
 model::LocalizedStringValue decode_action_localized(const LV& value, std::string_view path) {
-    static_assert(model::max_localized_text_items * 6 < list_stream::max_list_tokens);
+    static_assert(model::max_localized_text_items * 6 < list_stream::max_list_values);
     if (value.items.size() >= 2 &&
         integer_atom<std::uint32_t>(value.items[1], child_path(path, 1)) > model::max_localized_text_items) {
         fail("OOF1108", std::string(path), "at most 65536 translations", "too many translations",
