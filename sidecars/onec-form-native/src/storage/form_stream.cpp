@@ -3296,6 +3296,10 @@ void normalize_editor_window_context(LV& payload, const LV& canonical, model::Co
     mirror = default_mirror;
 }
 
+unsigned input_field_date_parts(const model::DateQualifiers& date) {
+    return date.time ? (date.date ? 2 : 1) : 0;
+}
+
 void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatternValue& type,
     InputFieldOwner owner, bool has_mask) {
     unsigned length = 0;
@@ -3318,7 +3322,7 @@ void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatter
                 break;
             case model::TypeDomainTerm::date:
                 mode = owner == InputFieldOwner::spreadsheet_cell ? 2 : 0;
-                date_parts = entry.date.time ? (entry.date.date ? 2 : 1) : 0;
+                date_parts = input_field_date_parts(entry.date);
                 break;
             default:
                 break;
@@ -3421,37 +3425,78 @@ bool input_field_has_composite_reference(const model::TypeDomainPatternValue& ty
 }
 
 void normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatternValue& type,
-    const InputFieldFlagValues& flags, std::string_view path, bool list_choice_mode) {
+    const InputFieldFlagValues& flags, std::string_view path, InputFieldOwner owner, bool list_choice_mode) {
     auto& payload = info.items[2].items[0];
     const auto payload_path = child_path(child_path(path, 2), 0);
-    const auto text_type = std::ranges::find(type.entries, model::TypeDomainTerm::string, &model::TypeDomainEntry::term);
-    const auto length = integer_atom<std::uint32_t>(payload.items[input_field_length_slot],
-        child_path(payload_path, input_field_length_slot));
-    if (integer_atom<std::uint32_t>(payload.items[input_field_precision_slot],
-            child_path(payload_path, input_field_precision_slot)) != 0)
-        fail("OOF1122", payload_path, "zero composite input precision cache", "nonzero precision",
-            "Composite InputField cache precision is unsupported");
-    bool reference_cache = length == 0;
-    bool scalar_cache = length == (text_type == type.entries.end() ? 0 : text_type->string.length);
+    const auto read_setting = [&](std::size_t slot) {
+        return integer_atom<std::uint32_t>(payload.items[slot], child_path(payload_path, slot));
+    };
+    const auto length = read_setting(input_field_length_slot);
+    const auto precision = read_setting(input_field_precision_slot);
+    const auto mode = read_setting(input_field_mode_slot);
+    const auto date_parts = read_setting(input_field_date_parts_slot);
+    const bool non_negative = bool_atom(payload.items[input_field_sign_slot], child_path(payload_path, input_field_sign_slot));
+    bool neutral_flags = true;
+    bool matches_text_flags = true;
     for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
         const auto& mapping = input_field_flag_mappings[index];
         if (mapping.paired_slot == no_paired_slot) continue;
         const bool cached = bool_atom(input_field_flag_value(info, mapping), payload_path);
-        reference_cache = reference_cache && !cached;
-        scalar_cache = scalar_cache && cached == flags[index];
+        neutral_flags = neutral_flags && !cached;
+        matches_text_flags = matches_text_flags && cached == flags[index];
         if (list_choice_mode && flags[index])
             fail("OOF1122", std::string(path), "default inactive scalar settings", "nondefault settings",
                 "Composite list-choice mode cannot discard named scalar definitions");
     }
-    if (list_choice_mode && text_type != type.entries.end() && text_type->string != model::LengthQualifiers{})
+    if (list_choice_mode && std::ranges::any_of(type.entries, [](const auto& entry) {
+            return entry.term == model::TypeDomainTerm::string && entry.string != model::LengthQualifiers{};
+        }))
         fail("OOF1122", std::string(path), "default String qualifiers in list-choice mode", "nondefault qualifiers",
             "Composite list-choice String qualifiers require independent native proof");
-    if (!reference_cache && !scalar_cache)
-        fail("OOF1122", payload_path, "consistent reference or scalar editor cache", "mixed cache fields",
-            "Composite InputField cache fields describe incompatible editors");
+    const bool text_mode = mode == 0 && !non_negative;
+    // Edit retains the previous numeric precision and date parts when the active
+    // controller changes. Both still have to belong to the declared domain.
+    const bool matches_precision = precision == 0 || (!list_choice_mode &&
+        std::ranges::any_of(type.entries, [precision](const auto& entry) {
+            return entry.term == model::TypeDomainTerm::numeric && entry.numeric.precision == precision;
+        }));
+    const auto matches_date_parts = [date_parts](const auto& entry) {
+        return entry.term == model::TypeDomainTerm::date && input_field_date_parts(entry.date) == date_parts;
+    };
+    const bool matches_date_cache = date_parts == 0 ||
+        (!list_choice_mode && std::ranges::any_of(type.entries, matches_date_parts));
+    const bool text_cache = text_mode && matches_text_flags &&
+        (std::ranges::any_of(type.entries, [length](const auto& entry) {
+            return entry.term == model::TypeDomainTerm::string && entry.string.length == length;
+        }) || (length == 0 && !input_type_has_term(type, model::TypeDomainTerm::string)));
+    const bool neutral_mode = text_mode && neutral_flags;
+    // The form editor has a constructor length of 10. A detached column can
+    // instead carry its own length, which the column reader exposes by name.
+    const bool dormant_length = !list_choice_mode && neutral_mode && precision == 0 && date_parts == 0 &&
+        (owner == InputFieldOwner::table_column || length == 10);
+    const bool preserve_column_length = owner == InputFieldOwner::table_column && dormant_length && !text_cache;
+    const bool numeric_cache = !list_choice_mode && mode == 1 && neutral_flags &&
+        std::ranges::any_of(type.entries, [&](const auto& entry) {
+            return entry.term == model::TypeDomainTerm::numeric && entry.numeric.length == length &&
+                entry.numeric.precision == precision && entry.numeric.non_negative == non_negative;
+        });
+    const bool date_cache = !list_choice_mode && mode == 2 && length == 0 && !non_negative && neutral_flags &&
+        std::ranges::any_of(type.entries, matches_date_parts);
+    if (!matches_precision || !matches_date_cache ||
+        !(text_cache || (neutral_mode && length == 0) || dormant_length || numeric_cache || date_cache)) {
+        if (list_choice_mode)
+            fail("OOF1122", payload_path, "consistent list-choice editor cache", "mixed cache fields",
+                "Composite list-choice cache fields describe incompatible editors");
+        // The enclosing reader reports unfamiliar cache fields against the
+        // generated record and keeps the editor's named properties available.
+        return;
+    }
 
-    payload.items[input_field_length_slot] = raw("0");
+    if (!preserve_column_length) payload.items[input_field_length_slot] = raw("0");
     payload.items[input_field_precision_slot] = raw("0");
+    payload.items[input_field_sign_slot] = raw("0");
+    payload.items[input_field_mode_slot] = raw("0");
+    payload.items[input_field_date_parts_slot] = raw("0");
     for (const auto& mapping : input_field_flag_mappings)
         if (mapping.paired_slot != no_paired_slot) input_field_flag_value(info, mapping) = raw("0");
 }
@@ -15071,7 +15116,8 @@ DecodedControl decode_input_field(
     LV normalized_info = info;
     normalized_info.items[2].items[0].items[0] = base_info;
     if (composite_reference)
-        normalize_input_field_composite_cache(normalized_info, control_type, input_field_flags, info_path, list_choice_mode);
+        normalize_input_field_composite_cache(normalized_info, control_type, input_field_flags, info_path,
+            InputFieldOwner::form, list_choice_mode);
     if (inactive_reference_pair)
         normalized_info.items[3] = parse_constant("{1,{763308b0-510d-4302-8689-9d9f2a562598,{0}}}");
     normalized_info.items[7] = raw("0");
@@ -15410,7 +15456,8 @@ model::TableColumn decode_table_column(
                 only_generated_scalar_context =
                     same_list_value(editor_info.items[3].items[1], canonical_input_field_scalar_pair(flags, {}));
             if (composite_reference)
-                normalize_input_field_composite_cache(editor_info, editor_type, flags, editor_path, list_choice);
+                normalize_input_field_composite_cache(editor_info, editor_type, flags, editor_path,
+                    InputFieldOwner::table_column, list_choice);
             for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
                 const auto& mapping = input_field_flag_mappings[index];
                 if (std::ranges::find(model::metamodel::table_column_input_boolean_properties, mapping.name) !=

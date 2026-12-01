@@ -16469,6 +16469,26 @@ void test_fresh_progress_bar_runtime_record_and_rejections() {
                list_stream::dump_compact(data_path_encoded.value()),
         "ProgressBar direct numeric DataPath must survive encode-decode-encode");
 
+    const auto member_path = source::parse_form_xml(R"XML(
+      <Form id="1" name="Progress" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="3" name="Object"><TypeDomain>
+          <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems><ProgressBar id="4" name="P">
+          <DataPath attributeId="3"><Member uuid="22222222-2222-4222-8222-222222222222"><TypeDomain>
+            <Entry term="numeric" length="10" precision="2"/>
+          </TypeDomain></Member></DataPath><Position/>
+        </ProgressBar></ChildItems>
+      </Form>)XML");
+    expect(member_path.ok(), member_path ? "" : member_path.diagnostics().front().message);
+    const auto member_bin = oof::save_form_bin(member_path.value());
+    expect(member_bin.ok(), member_bin ? "" : member_bin.diagnostics().front().message);
+    const auto member_reopened = oof::load_form_bin(member_bin.value(), "Progress");
+    expect(member_reopened.ok(), member_reopened ? "" : member_reopened.diagnostics().front().message);
+    expect(source::verify_form_xml_readback(member_path.value(), member_reopened.value(),
+        source::FormXmlMetadataAnnotations::omit).ok(),
+        "ProgressBar stores a UUID binding without the metadata type of its target");
+
     const auto xml_for_domain = [](std::string_view domain, std::string_view target = "3") {
         return std::string("<Form id=\"1\" name=\"Progress\" ordinaryFormVersion=\"2.1\"><Attributes><Attribute id=\"3\" name=\"Amount\"><TypeDomain>") +
             std::string(domain) + "</TypeDomain></Attribute></Attributes><ChildItems><ProgressBar id=\"4\" name=\"P\"><DataPath attributeId=\"" +
@@ -30327,8 +30347,15 @@ void test_input_field_composite_reference_domains_round_trip_and_guards() {
                         bad.items[2].items[0].items[14] = list_stream::ListValue::raw_atom(std::to_string(lengths[variant]));
                         if (variant == 0) bad.items[2].items[0].items[26] = list_stream::ListValue::raw_atom("1");
                     } else pairs.items[1].items[1].items[3] = list_stream::ListValue::raw_atom("9");
-                    expect(!form_stream::decode_document(corrupt, "Composite"),
-                        "Composite contexts must reject wrong counts, unknown or duplicate contexts, masks, invalid flags and mixed cache profiles");
+                    const auto decoded_corrupt = form_stream::decode_document(corrupt, "Composite");
+                    if (mutation == 7 || mutation == 8) {
+                        expect(decoded_corrupt && !decoded_corrupt.value().reconstruction_complete() &&
+                            decoded_corrupt.value().find_control(model::ObjectId{2}) != nullptr,
+                            "unfamiliar cache settings must report incomplete reconstruction and retain the InputField");
+                    } else {
+                        expect(!decoded_corrupt,
+                            "Composite contexts must reject wrong counts, unknown or duplicate contexts, masks and invalid flags");
+                    }
                 }
                 if (variant == 0) {
                     auto runtime_list = encoded.value();
@@ -31326,6 +31353,101 @@ void test_default_choice_lists_in_report_editors() {
     }
 }
 
+void test_composite_editor_active_types_and_column_length() {
+    constexpr std::string_view type = R"XML(<ValueType>
+        <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
+        <Entry term="string" length="24"/>
+        <Entry term="numeric" length="8" precision="2"/>
+        <Entry term="date" date="true" time="false"/>
+    </ValueType>)XML";
+    const auto xml = std::string(R"XML(
+      <Form id="1" name="CompositeEditors" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+        <ChildItems><InputField id="3" name="Field"><CatalogInputFieldExtension/>)XML") +
+        std::string(type) + R"XML(<Position/><PasswordMode>true</PasswordMode></InputField>
+          <Table id="4" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Item"><DataPath>Item</DataPath><Header/><Control type="InputField">)XML" +
+        std::string(type) + R"XML(<CatalogInputFieldExtension/><PasswordMode>true</PasswordMode>
+            </Control></Column>
+          </Columns></Table>
+        </ChildItems>
+      </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto expected = source::serialize_form_xml(parsed.value());
+    expect(expected.ok(), expected ? "" : expected.diagnostics().front().message);
+    auto draft = parsed.value();
+    draft.set_reconstruction_complete(false);
+    const auto expected_draft = source::serialize_form_xml(draft);
+    expect(expected_draft.ok(), expected_draft ? "" : expected_draft.diagnostics().front().message);
+
+    struct ActiveType {
+        std::string_view length;
+        std::string_view precision;
+        std::string_view mode;
+        std::string_view password_mode;
+        std::string_view date_parts = "0";
+        bool supported = true;
+    };
+    constexpr std::array active_types{
+        ActiveType{"8", "2", "1", "0"},
+        ActiveType{"24", "2", "0", "1"},
+        ActiveType{"0", "2", "2", "0"},
+        ActiveType{"0", "2", "0", "0"},
+        ActiveType{"8", "3", "1", "0", "0", false},
+        ActiveType{"0", "0", "0", "0", "1", false},
+    };
+    const auto set_active_type = [](list_stream::ListValue& editor, const ActiveType& state) {
+        auto& payload = editor.items[2].items[0].items;
+        payload[14].atom = state.length;
+        payload[15].atom = state.precision;
+        payload[22].atom = state.mode;
+        payload[5].atom = state.password_mode;
+        payload[30].atom = state.date_parts;
+    };
+    for (const auto& state : active_types) {
+        auto stored = encoded.value();
+        auto* field = find_record_with_guid(stored, model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+        expect(field != nullptr, "fixture must contain an InputField");
+        set_active_type(field->items[2], state);
+        auto editor = table_column_editor_info(stored, 0);
+        set_active_type(editor, state);
+        replace_table_column_editor_info(stored, 0, editor);
+        const auto reopened = form_stream::decode_document(stored, "CompositeEditors");
+        if (!state.supported) {
+            expect(reopened && !reopened.value().reconstruction_complete(),
+                "the reader must report unfamiliar precision or date parts");
+            const auto draft_xml = source::serialize_form_xml(reopened.value());
+            expect(draft_xml && draft_xml.value() == expected_draft.value(),
+                "both owners must keep all named properties in the draft");
+            continue;
+        }
+        expect(reopened && reopened.value().reconstruction_complete(),
+            reopened ? "active scalar definitions must decode completely" : reopened.diagnostics().front().message);
+        expect(source::serialize_form_xml(reopened.value()).value() == expected.value(),
+            "runtime type transitions must retain both declared types and the inactive password definition");
+    }
+
+    auto dormant = encoded.value();
+    auto* field = find_record_with_guid(dormant, model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+    set_active_type(field->items[2], {"10", "0", "0", "0"});
+    auto editor = table_column_editor_info(dormant, 0);
+    set_active_type(editor, {"255", "0", "0", "0"});
+    replace_table_column_editor_info(dormant, 0, editor);
+    const auto reopened = form_stream::decode_document(dormant, "CompositeEditors");
+    expect(reopened && reopened.value().reconstruction_complete(), "dormant field and column editors must decode completely");
+    const auto named = source::serialize_form_xml(reopened.value());
+    expect(named && named.value().find("<DefaultStringLength>255</DefaultStringLength>") != std::string::npos,
+        "the column must retain its independent default string length");
+    const auto reparsed = source::parse_form_xml(named.value());
+    expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
+    auto rebuilt = form_stream::encode_document(reparsed.value());
+    expect(rebuilt && table_column_editor_info(rebuilt.value(), 0).items[2].items[0].items[14].atom == "255",
+        "named XML must restore the dormant column length");
+}
+
 void test_data_composition_field_column_editor() {
     const auto parsed = source::parse_form_xml(R"XML(
       <Form id="1" name="CompositionFieldEditor" ordinaryFormVersion="2.1">
@@ -31939,6 +32061,7 @@ int main() {
         test_attribute_id_zero_form_bin_round_trip();
         test_platform_member_binding_round_trip();
         test_default_choice_lists_in_report_editors();
+        test_composite_editor_active_types_and_column_length();
         test_data_composition_field_column_editor();
         test_table_check_data_index();
         test_metadata_member_binding_shared_round_trip();
