@@ -3155,6 +3155,80 @@ LV canonical_input_field_scalar_pair(const InputFieldFlagValues& flags, std::str
     return pair;
 }
 
+template <typename Info>
+auto* input_field_scalar_settings(Info& info) {
+    auto& contexts = info.items[3].items;
+    const auto scalar = std::ranges::find_if(contexts, [](const auto& pair) {
+        return pair.items.size() == 2 && pair.items[0].atom == input_field_scalar_context_guid;
+    });
+    return scalar == contexts.end() ? nullptr : &scalar->items[1];
+}
+
+constexpr std::array input_field_bound_names{"MinValue", "MaxValue"};
+using InputFieldBounds = std::array<std::optional<model::PropertyValue>, input_field_bound_names.size()>;
+
+InputFieldBounds read_input_field_bounds(const LV& info, const model::TypeDomainPatternValue& type,
+    bool list_choice, std::string_view path, bool retain_editor) {
+    InputFieldBounds bounds;
+    if (!is_supported_input_numeric_type_domain(type) || list_choice) return bounds;
+    const auto* scalar = input_field_scalar_settings(info);
+    if (!scalar && retain_editor) return bounds;
+    if (!scalar)
+        fail("OOF1102", child_path(path, 3), "scalar InputField context", "absent", "InputField scalar context is absent");
+    const auto& payload = info.items[2].items[0];
+    const auto payload_path = child_path(child_path(path, 2), 0);
+    for (std::size_t index = 0; index < bounds.size(); ++index) {
+        const auto bound_path = child_path(payload_path, 19 + index);
+        try {
+            const auto& primary = at(payload, 19 + index, payload_path);
+            const auto& mirror = at(*scalar, 1 + index, child_path(path, 3));
+            auto value = decoded_typed_value(primary, bound_path);
+            if (!value || !decoded_typed_value(mirror, bound_path))
+                fail("OOF1122", bound_path, "supported named InputField bound", {}, "Unsupported InputField bound value");
+            if (!same_list_value(primary, mirror))
+                fail("OOF1114", bound_path, "matching InputField bound copies", {}, "InputField bound copies differ");
+            if (!std::holds_alternative<model::UndefinedValue>(*value)) bounds[index] = std::move(value);
+        } catch (const DecodeFailure&) {
+            if (!retain_editor) throw;
+            // The column residual reports the failed bound without losing its other properties.
+        }
+    }
+    return bounds;
+}
+
+void write_input_field_bounds(LV& info, const model::PropertySet& properties,
+    const model::TypeDomainPatternValue& type, bool list_choice, std::string_view path) {
+    for (std::size_t index = 0; index < input_field_bound_names.size(); ++index) {
+        const auto name = input_field_bound_names[index];
+        const auto* bound = properties.find(model::PropertyId::from_name(name));
+        if (!bound) continue;
+        const auto bound_path = std::string(path) + "/" + name;
+        auto* scalar = input_field_scalar_settings(info);
+        if (!scalar || !is_supported_input_numeric_type_domain(type) || list_choice)
+            fail("OOF1122", bound_path, "numeric InputField with paired bounds", {},
+                "InputField bound is outside supported profile");
+        auto value = encoded_typed_value(bound->value, bound_path);
+        info.items[2].items[0].items[19 + index] = value;
+        scalar->items[1 + index] = std::move(value);
+    }
+}
+
+std::string read_input_field_mask(const LV& info, const model::TypeDomainPatternValue& type,
+    bool list_choice, bool check_mirror, std::string_view path) {
+    const auto mask_path = child_path(child_path(child_path(path, 2), 0), 21);
+    const auto mask = string_atom(info.items[2].items[0].items[21], mask_path);
+    if (!mask.empty() && (!is_single_string_type_domain(type) || list_choice))
+        fail("OOF1122", mask_path, "Mask on a single-string InputField without ListChoiceMode", {},
+            "InputField Mask is unavailable for this editor");
+    if (check_mirror) {
+        const auto* scalar = input_field_scalar_settings(info);
+        const auto contexts_path = child_path(path, 3);
+        if (!scalar || string_atom(at(*scalar, 4, contexts_path), contexts_path) != mask)
+            fail("OOF1114", mask_path, "matching InputField Mask copies", {}, "InputField Mask copies differ");
+    }
+    return mask;
+}
+
 struct InputFieldTextValues {
     model::PropertyValue tool_tip{std::string{}};
     std::string format;
@@ -5940,12 +6014,17 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const auto layout = explicit_input_field_layout(control.properties, path);
         const InputFieldTextValues text{
             explicit_localized_text(control.properties, "ToolTip", path),
-            explicit_string(control.properties, "Format")};
+            explicit_string(control.properties, "Format"),
+            explicit_string(control.properties, "Mask")};
+        if (!text.mask.empty() && (!is_single_string_type_domain(value_type) || list_choice))
+            fail("OOF1122", std::string(path) + "/Mask", "single-string InputField without ListChoiceMode", {},
+                "InputField Mask is unavailable for this editor");
         const auto item_type = explicit_value_list_item_type(control.properties, path);
         LV info = canonical_input_field_info(
             value_type, enabled, read_only, flags, text,
             layout, &font, &border_color, {}, control.extensions, catalog_owner_link,
             InputFieldOwner::table_column, item_type, control.scalar_controller);
+        write_input_field_bounds(info, control.properties, value_type, list_choice, path);
         if (control.default_string_length)
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
@@ -15067,18 +15146,8 @@ DecodedControl decode_input_field(
     read_common_control_base(base_info, base_info_path, [&] {
         return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
     }, {warnings, raw_id, "InputField", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto mask = string_atom(payload.items[21], child_path(payload_path, 21));
-    if (!mask.empty() && (!is_single_string_type_domain(control_type) || list_choice_mode))
-        fail("OOF1122", child_path(payload_path, 21), "Mask on a single-string InputField without ListChoiceMode", {},
-            "InputField Mask is unavailable for this editor");
-    if (!list_choice_mode && input_extensions.empty() && scalar_pair_present) {
-        const auto scalar = std::find_if(info.items[3].items.begin() + 1, info.items[3].items.end(), [](const LV& pair) {
-            return pair.items[0].atom == input_field_scalar_context_guid;
-        });
-        const auto& paired_mask = at(scalar->items[1], 4, child_path(info_path, 3));
-        if (string_atom(paired_mask, info_path) != mask)
-            fail("OOF1114", info_path, "matching InputField Mask copies", {}, "InputField Mask copies differ");
-    }
+    const auto mask = read_input_field_mask(info, control_type, list_choice_mode,
+        !list_choice_mode && input_extensions.empty() && scalar_pair_present, info_path);
     const auto stored_length = integer_atom<std::uint32_t>(payload.items[14], child_path(payload_path, 14));
     if (is_single_string_type_domain(control_type) && !(list_choice_mode && stored_length == 0) &&
         stored_length != (mask.empty() ? control_type.entries.front().string.length : 0)) {
@@ -15123,20 +15192,7 @@ DecodedControl decode_input_field(
     const InputFieldTextValues text_values{tool_tip, format, mask};
     auto named_events = decode_control_event_collection(info.items[4], child_path(info_path, 4),
         model::ControlKind::input_field);
-    std::array<std::optional<model::PropertyValue>, 2> input_bounds;
-    if (is_supported_input_numeric_type_domain(control_type) && !list_choice_mode) {
-        const auto& pair = at(at(info.items[3], 1, child_path(info_path, 3)), 1, child_path(child_path(info_path, 3), 1));
-        for (std::size_t index = 0; index < input_bounds.size(); ++index) {
-            const auto& primary = at(payload, 19 + index, payload_path);
-            const auto& secondary = at(pair, 1 + index, child_path(child_path(child_path(info_path, 3), 1), 1));
-            input_bounds[index] = decoded_typed_value(primary, info_path);
-            const auto secondary_value = decoded_typed_value(secondary, info_path);
-            if (!input_bounds[index] || !secondary_value)
-                fail("OOF1122", info_path, "supported named InputField bound", {}, "Unsupported InputField bound value");
-            if (list_stream::dump_compact(primary) != list_stream::dump_compact(secondary))
-                fail("OOF1114", info_path, "matching InputField bound copies", {}, "InputField bound copies differ");
-        }
-    }
+    auto input_bounds = read_input_field_bounds(info, control_type, list_choice_mode, info_path, false);
     if (default_system_enum && input_extensions.empty()) {
         const auto generated = canonical_input_field_info(control_type, enabled, read_only, input_field_flags,
             text_values, layout_values, nullptr, nullptr, {}, {}, {}, InputFieldOwner::form, value_list_item_type).items[3];
@@ -15230,8 +15286,8 @@ DecodedControl decode_input_field(
         control.properties().set_explicit(model::PropertyId::from_name("TypeLinkItem"),
             static_cast<std::int64_t>(type_link_index) + 1);
     for (std::size_t index = 0; index < input_bounds.size(); ++index) {
-        if (input_bounds[index] && !std::holds_alternative<model::UndefinedValue>(*input_bounds[index]))
-            control.properties().set_explicit(model::PropertyId::from_name(index == 0 ? "MinValue" : "MaxValue"), *input_bounds[index]);
+        if (input_bounds[index])
+            control.properties().set_explicit(model::PropertyId::from_name(input_field_bound_names[index]), std::move(*input_bounds[index]));
     }
     if (read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), true);
     if (shortcut != model::ShortcutValue{}) control.properties().set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
@@ -15533,6 +15589,20 @@ model::TableColumn decode_table_column(
             if (input_field_scalar_pair && editor_info.items[3].items.size() == 2)
                 only_generated_scalar_context =
                     same_list_value(editor_info.items[3].items[1], canonical_input_field_scalar_pair(flags, {}));
+            if (input_field_scalar_pair) {
+                auto bounds = read_input_field_bounds(editor_info, editor_type, list_choice, editor_path, true);
+                for (std::size_t index = 0; index < bounds.size(); ++index)
+                    if (bounds[index])
+                        column.control->properties.set_explicit(model::PropertyId::from_name(input_field_bound_names[index]),
+                            std::move(*bounds[index]));
+                write_input_field_bounds(editor_info, column.control->properties, editor_type, list_choice, editor_path);
+                try {
+                    auto mask = read_input_field_mask(editor_info, editor_type, list_choice, true, editor_path);
+                    if (!mask.empty()) column.control->properties.set_explicit(model::PropertyId::from_name("Mask"), std::move(mask));
+                } catch (const DecodeFailure&) {
+                    // The residual check reports a malformed or mismatched mirror while keeping the editor.
+                }
+            }
             if (composite_reference)
                 normalize_input_field_composite_cache(editor_info, editor_type, flags, editor_path,
                     InputFieldOwner::table_column, list_choice);
@@ -17184,16 +17254,7 @@ LV encode_input_field(
         fail("OOF1122", "$/InputField/TypeLink", "named source for nondefault TypeLinkItem", {},
             "InputField TypeLinkItem cannot be reconstructed without its source");
     }
-    for (std::size_t index = 0; index < 2; ++index) {
-        const auto name = index == 0 ? "MinValue" : "MaxValue";
-        const auto* bound = control.properties().find(model::PropertyId::from_name(name));
-        if (bound == nullptr) continue;
-        if (!is_supported_input_numeric_type_domain(*effective_type) || explicit_bool(control.properties(), "ListChoiceMode", false))
-            fail("OOF1122", "$/InputField/" + std::string(name), "numeric InputField with paired bounds", {}, "InputField bound is outside supported profile");
-        const auto value = encoded_typed_value(bound->value, "$/InputField/" + std::string(name));
-        input_info.items[2].items[0].items[19 + index] = value;
-        input_info.items[3].items[1].items[1].items[1 + index] = value;
-    }
+    write_input_field_bounds(input_info, control.properties(), *effective_type, list_choice_mode, "$/InputField");
     input_info.items.at(4) = encode_control_event_collection(document, control, "$/InputField/Events");
     encode_named_control_colors(input_info.items[2].items[0].items[0], model::ControlKind::input_field,
         control.properties(), "$/InputField");

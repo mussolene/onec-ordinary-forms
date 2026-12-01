@@ -31894,6 +31894,54 @@ void test_table_check_data_index() {
     }
 }
 
+void test_table_column_scalar_settings() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="ColumnScalarProperties" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain>
+        </Attribute></Attributes>
+        <ChildItems><Table id="3" name="RowsGrid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Amount"><DataPath>Amount</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="numeric" length="12" precision="2"/></ValueType>
+            <MinValue><Number>-1.25</Number></MinValue><MaxValue><Number>42.5</Number></MaxValue>
+            <ToolTip>Amount range</ToolTip>
+          </Control></Column>
+          <Column name="Code"><DataPath>Code</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="string" length="6" variable="true"/></ValueType><Mask>999999</Mask>
+          </Control></Column>
+        </Columns></Table></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto bounds = table_column_editor_info(encoded.value(), 0);
+    auto mask = table_column_editor_info(encoded.value(), 1);
+    for (std::size_t index = 0; index < 2; ++index)
+        expect(list_stream::dump_compact(bounds.items[2].items[0].items[19 + index]) ==
+            list_stream::dump_compact(bounds.items[3].items[1].items[1].items[1 + index]),
+            "both copies of each column bound must read back the named value");
+    expect(mask.items[2].items[0].items[21].atom == "999999" &&
+        mask.items[3].items[1].items[1].items[4].atom == "999999",
+        "both copies of the mask must read back the named value");
+    const auto decoded = form_stream::decode_document(encoded.value(), "ColumnScalarProperties");
+    expect(decoded && decoded.value().reconstruction_complete(), "column settings must read completely");
+    expect(source::serialize_form_xml(decoded.value()).value() == source::serialize_form_xml(parsed.value()).value(),
+        "numeric and string editor properties must survive the named XML cycle");
+
+    bounds.items[3].items[1].items[1].items[2] = list_stream::parse("{\"N\",0}");
+    replace_table_column_editor_info(encoded.value(), 0, bounds);
+    mask.items[3].items[1].items[1].items[4].atom = "9";
+    replace_table_column_editor_info(encoded.value(), 1, mask);
+    const auto draft = form_stream::decode_document(encoded.value(), "ColumnScalarProperties", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete(), "conflicting settings must leave the form incomplete");
+    const auto named = source::serialize_form_xml(draft.value());
+    expect(named && named.value().find("<MinValue>") != std::string::npos &&
+        named.value().find("<MaxValue>") == std::string::npos && named.value().find("<Mask>") == std::string::npos,
+        "matching bounds and editors must remain visible alongside diagnostics for conflicting copies");
+    const auto& columns = std::get<model::TablePayload>(draft.value().find_control(model::ObjectId{3})->payload).columns;
+    expect(columns.size() == 2 && columns[0].control && columns[1].control,
+        "both editors must survive independent malformed settings");
+}
+
 void test_draft_table_column_source_fields() {
     const auto parsed = source::parse_form_xml(R"XML(
       <Form id="1" name="DraftColumnSource" ordinaryFormVersion="2.1">
@@ -32509,6 +32557,7 @@ int main() {
         test_data_composition_field_column_editor();
         test_input_field_controller_domains();
         test_assign_input_field_controller_types();
+        test_table_column_scalar_settings();
         test_table_check_data_index();
         test_draft_table_column_source_fields();
         test_metadata_member_binding_shared_round_trip();

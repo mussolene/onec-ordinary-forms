@@ -2564,6 +2564,9 @@
       <xs:element name="ButtonBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Mask" type="xs:string" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MinValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MaxValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>

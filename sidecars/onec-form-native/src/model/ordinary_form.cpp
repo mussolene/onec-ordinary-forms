@@ -1977,16 +1977,14 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
     selected.erase(std::ranges::unique(selected).begin(), selected.end());
     if (!selected.empty() && (system_enum || (table_column && value_list)))
         return PropertyMutationStatus::unsupported_surface;
-    if (!table_column) {
-        if (const auto* mask = properties.find(PropertyId::from_name("Mask"));
-            mask && mask->value != PropertyValue{std::string{}} &&
-            (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
-            return PropertyMutationStatus::unsupported_surface;
-        if ((properties.contains(PropertyId::from_name("MinValue")) ||
-             properties.contains(PropertyId::from_name("MaxValue"))) &&
-            (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::numeric)))
-            return PropertyMutationStatus::unsupported_surface;
-    }
+    if (const auto* mask = properties.find(PropertyId::from_name("Mask"));
+        mask && mask->value != PropertyValue{std::string{}} &&
+        (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
+        return PropertyMutationStatus::unsupported_surface;
+    if ((properties.contains(PropertyId::from_name("MinValue")) ||
+         properties.contains(PropertyId::from_name("MaxValue"))) &&
+        (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::numeric)))
+        return PropertyMutationStatus::unsupported_surface;
 
     InputFieldExtensions extensions;
     extensions.reserve(selected.size());

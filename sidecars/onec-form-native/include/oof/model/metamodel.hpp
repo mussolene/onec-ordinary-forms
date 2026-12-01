@@ -1187,15 +1187,21 @@ inline constexpr std::initializer_list<std::string_view> table_column_input_bool
     "SpinButton", "ChoiceListButton", "MarkNegatives", "AutoMarkIncomplete", "AutoChoiceIncomplete", "Transparent",
     "ListChoiceMode", "MultiLine", "ExtendedEdit", "PasswordMode", "TextEdit"};
 
+inline constexpr std::array<std::string_view, 3> table_column_input_scalar_properties{"Mask", "MinValue", "MaxValue"};
+
 inline constexpr auto table_column_input_properties = [] {
-    constexpr std::array<std::string_view, 17> other_properties{
+    constexpr std::array<std::string_view, 15> other_properties{
         "BorderColor", "Border", "HorizontalAlign", "VerticalAlign", "ChoiceListHeight", "ChoiceListWidth",
         "IncompleteChoiceMode", "Format", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
-        "ButtonBackColor", "ButtonTextColor", "ValueListItemType", "ToolTip", "Font"};
-    std::array<std::string_view, table_column_input_boolean_properties.size() + other_properties.size()> names{};
+        "ButtonBackColor", "ButtonTextColor", "ValueListItemType"};
+    std::array<std::string_view, table_column_input_boolean_properties.size() + other_properties.size() +
+        table_column_input_scalar_properties.size() + 2> names{};
     std::size_t index = 0;
     for (const auto name : table_column_input_boolean_properties) names[index++] = name;
     for (const auto name : other_properties) names[index++] = name;
+    for (const auto name : table_column_input_scalar_properties) names[index++] = name;
+    names[index++] = "ToolTip";
+    names[index] = "Font";
     return names;
 }();
 
