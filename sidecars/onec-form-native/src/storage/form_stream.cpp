@@ -9659,8 +9659,7 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
         const auto index = offset + shift;
         report_unrepresented_fields(info.items[index], normalized.items[index], child_path(info_path, index), "GanttChart", id, warnings, reconstruction_complete);
     }
-    if (list_stream::dump_compact(expected) != list_stream::dump_compact(normalized))
-        fail("OOF1114", info_path, "canonical Gantt info generated from named data", "unsupported private settings or table fields", "Gantt info differs from the proven typed storage profile");
+    report_unrepresented_fields(normalized, expected, info_path, "GanttChart", id, warnings, reconstruction_complete);
 
     const LV& metadata = record.items[4];
     const auto metadata_path = child_path(path, 4);
@@ -12058,19 +12057,33 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         fail("OOF1102", info_path, "bounded document Chart collections", {}, "Chart dimensions exceed the shared document collection budget");
     auto chart_collection_items = dimension_items;
     const auto owner_records_start = owner_count_slot + 1;
-    // Designer may serialize the constructor's empty SummarySeries collection as an owner.
-    const auto* first_owner = trendline_owners != 0 ? &at(stored_info, owner_records_start, info_path) : nullptr;
-    const bool empty_summary_owner = first_owner && first_owner->is_list && first_owner->items.size() == 3 &&
-        list_stream::dump_compact(*first_owner) == "{0,1,0}";
-    for (std::size_t index = empty_summary_owner ? 1 : 0; index < trendline_owners; ++index) {
+    std::unordered_set<std::uint64_t> series_ids;
+    if (trendline_owners != 0) {
+        series_ids.reserve(series_size + 1);
+        series_ids.insert(1);
+        for (std::size_t index = 0; index < series_size; ++index) {
+            const auto id_slot = std::size_t{12} + index * 11;
+            series_ids.insert(integer_atom<std::uint64_t>(at(stored_info, id_slot, info_path), child_path(info_path, id_slot)));
+        }
+    }
+    std::uint64_t previous_owner = 0;
+    std::size_t empty_owners = 0;
+    for (std::size_t index = 0; index < trendline_owners; ++index) {
         const auto record_path = child_path(info_path, owner_records_start + index);
         const auto& record = at(stored_info, owner_records_start + index, info_path);
         require_list(record, record_path);
         if (record.items.size() < 3) fail("OOF1115", record_path, "Trendline owner header", {}, "Truncated Trendline owner record");
+        require_raw_constant(record.items[0], "0", child_path(record_path, 0));
+        const auto owner = integer_atom<std::uint64_t>(record.items[1], child_path(record_path, 1));
+        if (owner <= previous_owner || !series_ids.contains(owner))
+            fail("OOF1115", record_path, "existing Series IDs in strictly ascending order", std::to_string(owner),
+                "Unknown, duplicate or unordered Trendline owner");
+        previous_owner = owner;
         const auto count = integer_atom<std::size_t>(record.items[2], child_path(record_path, 2));
-        if (count == 0 || count > available_items - chart_collection_items)
-            fail("OOF1102", record_path, "positive Trendlines within shared document budget", {}, "Trendlines exceed the shared document collection budget");
+        if (count > available_items - chart_collection_items)
+            fail("OOF1102", record_path, "Trendlines within shared document budget", {}, "Trendlines exceed the shared document collection budget");
         require_arity(record, 3 + count, record_path);
+        if (count == 0) ++empty_owners;
         chart_collection_items += count;
     }
     const auto band_slot = points_count_offset + 1 + static_cast<std::size_t>(point_count) * 11 + 69;
@@ -12078,9 +12091,13 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         child_path(info_path, band_slot), available_items - chart_collection_items);
     decoded_collection_items += chart_collection_items + gauge_bands.size();
     LV info = stored_info;
-    if (empty_summary_owner) {
-        info.items[owner_count_slot] = raw(std::to_string(--trendline_owners));
-        info.items.erase(info.items.begin() + static_cast<std::ptrdiff_t>(owner_records_start));
+    if (empty_owners != 0) {
+        // Designer иногда сохраняет пустые коллекции линий тренда у любой серии.
+        const auto first = info.items.begin() + static_cast<std::ptrdiff_t>(owner_records_start);
+        const auto last = first + static_cast<std::ptrdiff_t>(trendline_owners);
+        info.items.erase(std::remove_if(first, last, [](const LV& entry) { return entry.items.size() == 3; }), last);
+        trendline_owners -= empty_owners;
+        info.items[owner_count_slot] = raw(std::to_string(trendline_owners));
     }
     std::vector<DecodedControlEvent> chart_events;
     if (has_events) {
@@ -12282,17 +12299,11 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         const auto indicator = bool_atom(at(info, row + 6, info_path), info_path);
         if (indicator != (style.items[3].atom == "1")) fail("OOF1115", info_path, "Indicator matching GraphicalRepresentationType Line", {}, "Series Indicator alias mismatch");
     }
-    std::uint64_t previous_trendline_owner = empty_summary_owner ? 1 : 0;
     for (std::size_t index = 0; index < trendline_owners; ++index) {
         const auto owner_slot = trendline_owners_start + index;
         const auto owner_path = child_path(info_path, owner_slot);
         const auto& record = at(info, owner_slot, info_path);
-        require_list(record, owner_path);
-        if (record.items.size() < 3) fail("OOF1115", owner_path, "Trendline owner header", {}, "Truncated Trendline owner record");
-        require_raw_constant(record.items[0], "0", child_path(owner_path, 0));
         const auto series_id = integer_atom<std::uint64_t>(record.items[1], child_path(owner_path, 1));
-        if (series_id <= previous_trendline_owner) fail("OOF1115", owner_path, "unique ascending Trendline owner IDs", {}, "Duplicate or unordered Trendline owner");
-        previous_trendline_owner = series_id;
         model::metamodel::ChartSeriesObject object{&payload.summary_series};
         if (series_id != 1) {
             const auto series = std::ranges::find(payload.series, model::ObjectId{series_id}, &model::ChartSeries::id);
@@ -12300,8 +12311,6 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
             object = &*series;
         }
         const auto count = integer_atom<std::size_t>(record.items[2], child_path(owner_path, 2));
-        if (count == 0 || count > model::max_chart_collection_items) fail("OOF1115", owner_path, "positive bounded Trendline count", {}, "Invalid Trendline count");
-        require_arity(record, 3 + count, owner_path);
         std::visit([&](auto* item) {
             item->trendlines.reserve(count);
             for (std::size_t i = 0; i < count; ++i) {
@@ -12404,7 +12413,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         const auto& stored = at(info, index, info_path);
         const auto border = decode_control_border(stored, child_path(info_path, index));
         if (border.kind == model::BorderKind::absolute)
-            require_raw_constant(at(stored, 5, child_path(info_path, index)), border == default_border ? "0" : "3", child_path(child_path(info_path, index), 5));
+            info.items[index].items[5] = raw(border == default_border ? "0" : "3");
         if (border != default_border) properties.set_explicit(model::PropertyId::from_name(name), border);
     }
     for (const auto& spec : chart_boolean_properties) {

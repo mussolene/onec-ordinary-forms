@@ -4358,6 +4358,20 @@ void test_gantt_chart_named_storage_round_trip() {
         }
     }
     auto nonnumeric_gantt_default = encoded.value();
+    {
+        auto unrepresented_settings = encoded.value();
+        find_gantt_record(find_gantt_record, unrepresented_settings)->items[2].items.back() =
+            list_stream::ListValue::raw_atom("999");
+        const auto partial = form_stream::decode_document(unrepresented_settings, "GanttSettings");
+        expect(partial.ok() && !partial.value().reconstruction_complete() &&
+            std::ranges::any_of(partial.diagnostics(), [](const auto& diagnostic) {
+                return diagnostic.code == "OOF1140" && diagnostic.property == "GanttChart";
+            }), "unknown Gantt settings must be reported after reading the named object");
+        const auto* control = partial.value().find_control(model::ObjectId{2});
+        expect(control && control->kind() == model::ControlKind::gantt_chart &&
+            std::get<model::GanttChartPayload>(control->payload).intervals.size() == 2,
+            "unknown outer Gantt settings must retain its named intervals and control identity");
+    }
     mutate_gantt_default_word(nonnumeric_gantt_default, 2, "not-a-uint32");
     expect(!form_stream::decode_document(nonnumeric_gantt_default, "GanttInvalidDefaultWord").ok(),
         "non-numeric Gantt default word must remain a hard failure");
@@ -25919,6 +25933,25 @@ void test_chart_series_family_named_round_trip() {
         "sparse Trendline table declares its nonempty owners in ascending Series ID order");
     expect(first_info.items[companion_index + 2].items.size() == 2 && first_info.items[companion_index + 3].items.size() == 2,
         "sparse Trendline records precede the unchanged Series visibility pairs");
+    {
+        auto allocated_empty = encoded.value();
+        auto& info = find_chart_record(allocated_empty)->items[3];
+        info.items[companion_index + 1] = list_stream::parse("{0,2,0}");
+        const auto restored = form_stream::decode_document(allocated_empty, "SharedSeriesFamily");
+        expect(restored.ok() && restored.value().reconstruction_complete(),
+            "Designer can save an allocated empty Trendlines collection on a regular series");
+        expect(restored.value().chart_trendline_count(model::ObjectId{100}, model::ObjectId{1}) == 1 &&
+            restored.value().chart_trendline_count(model::ObjectId{100}, model::ObjectId{2}) == 0,
+            "loading an empty owner must preserve the neighboring nonempty collection");
+        const auto normalized = form_stream::encode_document(restored.value());
+        expect(normalized.ok(), "normalized Trendline collections must encode");
+        auto result = normalized.value();
+        expect(find_chart_record(result)->items[3].items[companion_index - 1].atom == "1",
+            "saving a Chart with an empty collection need not materialize an owner record");
+        info.items[companion_index + 1].items[1] = list_stream::ListValue::raw_atom("999");
+        expect(!form_stream::decode_document(allocated_empty, "SharedSeriesFamily"),
+            "an allocated empty Trendlines collection still needs an existing owner");
+    }
     for (const auto owner_count : {"0", "3"}) {
         auto invalid = encoded.value();
         find_chart_record(invalid)->items[3].items[companion_index - 1] = list_stream::ListValue::raw_atom(owner_count);
