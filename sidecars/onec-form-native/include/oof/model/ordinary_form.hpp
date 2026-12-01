@@ -1065,6 +1065,20 @@ struct Bindings {
     Property<bool> manual_vertical{false};
 };
 
+struct SpreadsheetDrawingAnchor final {
+    std::uint32_t row{};
+    std::uint32_t column{};
+    std::int32_t row_offset{};
+    std::int32_t column_offset{};
+    friend bool operator==(const SpreadsheetDrawingAnchor&, const SpreadsheetDrawingAnchor&) = default;
+};
+struct SpreadsheetPosition final {
+    SpreadsheetDrawingAnchor begin;
+    SpreadsheetDrawingAnchor end;
+    std::uint64_t drawing_id{};
+    bool embedded_into_cell{};
+};
+
 struct Position {
     Property<std::optional<bool>> default_control{std::nullopt};
     Property<std::int32_t> left{0};
@@ -1076,6 +1090,7 @@ struct Position {
     Property<std::optional<std::int32_t>> z_order{std::nullopt};
     Property<std::optional<EnumerationValue>> collapse{std::nullopt};
     Bindings bindings;
+    std::optional<SpreadsheetPosition> spreadsheet;
 };
 
 enum class AttributeType : std::uint8_t {
@@ -1501,13 +1516,6 @@ struct SpreadsheetViewSettings final {
     std::vector<SpreadsheetViewSelection> selection;
     std::vector<std::uint64_t> selected_drawings;
     friend bool operator==(const SpreadsheetViewSettings&, const SpreadsheetViewSettings&) = default;
-};
-struct SpreadsheetDrawingAnchor final {
-    std::uint32_t row{};
-    std::uint32_t column{};
-    std::int32_t row_offset{};
-    std::int32_t column_offset{};
-    friend bool operator==(const SpreadsheetDrawingAnchor&, const SpreadsheetDrawingAnchor&) = default;
 };
 enum class SpreadsheetDrawingKind { line, rectangle, text, object, picture, ellipse, group, comment };
 struct SpreadsheetDrawing final {

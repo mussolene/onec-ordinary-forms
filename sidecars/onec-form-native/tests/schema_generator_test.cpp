@@ -1066,6 +1066,7 @@ void test_data_path_position_and_bindings(
         metamodel.panel_placement_properties(),
         position, 0, true);
     expect_element_shape(position[cursor++], "Bindings", "BindingsType", "0", "1");
+    expect_element_shape(position[cursor++], "SpreadsheetPosition", "SpreadsheetPositionType", "0", "");
     expect(cursor == position.size(), "PositionType descriptor sequence drift");
 }
 
@@ -1698,7 +1699,7 @@ void test_child_policy(const Metamodel& metamodel, xmlNodePtr schema) {
                 : "ControlChildItemsType";
         expect(attribute(child_items, "type") == expected_type, "child policy type drift");
     }
-    expect(containers == 2, "only Panel and UsualGroup may contain children");
+    expect(containers == 3, "Panel, UsualGroup and SpreadsheetDocumentField may contain children");
 }
 
 void expect_palette_properties(

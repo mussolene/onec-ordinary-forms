@@ -83,6 +83,7 @@ struct GeometryContext {
     GeometryOwner owner = FormGeometryOwner{};
     std::uint32_t page_index = 0;
     std::uint32_t sibling_ordinal = 0;
+    bool in_spreadsheet = false;
 };
 
 struct GeometryIncomingAnchor {

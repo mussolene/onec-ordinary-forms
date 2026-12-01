@@ -20992,6 +20992,82 @@ void test_spreadsheet_format_owners_and_assets() {
         "all twelve sheets must rebuild from named XML and resources without source binary");
 }
 
+void test_controls_inside_spreadsheet_document_field() {
+    constexpr std::string_view xml = R"XML(
+      <Form id="1" name="SpreadsheetControls" ordinaryFormVersion="2.1"><ChildItems>
+        <SpreadsheetDocumentField id="2" name="Sheet">
+          <Position/><Document><Cell row="1" column="1"><Text>Result</Text></Cell></Document>
+          <ChildItems>
+            <Panel id="5" name="Filters">
+              <Position><SpreadsheetPosition drawingId="8" embeddedIntoCell="true">
+                <Begin row="1" column="2" rowOffset="2" columnOffset="-3"/>
+                <End row="3" column="4" rowOffset="5" columnOffset="6"/>
+              </SpreadsheetPosition></Position>
+              <ChildItems><Page name="Options">
+                <Position><Top>5</Top><Height>90</Height><Left>5</Left><Width>140</Width><Bindings>
+                  <AnchorBinding coordinate="right" targetCoordinate="right" targetId="5" offset="-5"/>
+                  <AnchorBinding coordinate="bottom" targetCoordinate="bottom" targetId="5" offset="-5"/>
+                </Bindings></Position>
+                <ChildItems><Button id="10" name="Run"><Position/><Caption>Run</Caption></Button></ChildItems>
+              </Page><Page name="Options2">
+                <Position><Top>5</Top><Height>90</Height><Left>5</Left><Width>140</Width><Bindings>
+                  <AnchorBinding coordinate="right" targetCoordinate="right" targetId="5" offset="-5"/>
+                  <AnchorBinding coordinate="bottom" targetCoordinate="bottom" targetId="5" offset="-5"/>
+                </Bindings></Position>
+                <ChildItems><Button id="11" name="Cancel"><Position/></Button></ChildItems>
+              </Page></ChildItems>
+            </Panel>
+            <LabelDecoration id="4" name="Status">
+              <Position><Visible>false</Visible><SpreadsheetPosition>
+                <Begin row="5" column="1" rowOffset="0" columnOffset="0"/>
+                <End row="5" column="2" rowOffset="8" columnOffset="3"/>
+              </SpreadsheetPosition></Position>
+              <Caption>Status</Caption>
+            </LabelDecoration>
+          </ChildItems>
+        </SpreadsheetDocumentField>
+      </ChildItems></Form>)XML";
+    const auto source = oof::source::parse_form_xml(xml);
+    expect(source.ok(), source ? "" : source.diagnostics().front().message);
+    expect(source.value().find_page(model::ObjectId{2}) && source.value().find_control(model::ObjectId{2}),
+        "page identities must remain distinct from spreadsheet control identities");
+    const auto stream = form_stream::encode_document(source.value());
+    expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+    const auto decoded = form_stream::decode_document(stream.value(), "SpreadsheetControls");
+    expect(decoded && decoded.value().reconstruction_complete(), "spreadsheet and window owners must share the control graph");
+    const auto* sheet = decoded.value().find_control(model::ObjectId{2});
+    const auto* panel = decoded.value().find_control(model::ObjectId{5});
+    const auto* label = decoded.value().find_control(model::ObjectId{4});
+    const auto* button = decoded.value().find_control(model::ObjectId{10});
+    expect(sheet && panel && label && button &&
+        sheet->children == std::vector<model::ChildItemRef>{model::ControlRef{label->id}, model::ControlRef{panel->id}} &&
+        panel->position.spreadsheet && panel->position.spreadsheet->embedded_into_cell &&
+        panel->position.spreadsheet->begin.column == 2 && panel->position.spreadsheet->drawing_id == 8 &&
+        label->position.spreadsheet && !label->position.visible.value() && !button->position.spreadsheet,
+        "Designer orders sheet controls by identity independently of anchors and window geometry");
+    const auto named = oof::source::serialize_form_xml(decoded.value());
+    expect(named.ok(), named ? "" : named.diagnostics().front().message);
+    const auto reopened = oof::source::parse_form_xml(named.value());
+    expect(reopened.ok(), reopened ? "" : reopened.diagnostics().front().message);
+    const auto rebuilt = form_stream::encode_document(reopened.value());
+    expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(stream.value()),
+        "spreadsheet-owned trees must rebuild only from named XML");
+    auto damaged = stream.value();
+    auto& children = damaged.items[1].items[2].items[2].items[1].items[5].items;
+    children[0].atom = "9";
+    children[2].items[1].atom = "invalid";
+    const auto draft = form_stream::decode_document(damaged, "SpreadsheetControls", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete() &&
+        draft.value().find_control(model::ObjectId{2}) &&
+        draft.value().find_control(model::ObjectId{4}) && !draft.value().find_control(model::ObjectId{5}),
+        "draft must read the owner and readable siblings despite a malformed spreadsheet table");
+    expect(!form_stream::decode_document(damaged, "SpreadsheetControls"),
+        "strict reading must detect malformed control tables");
+    auto bad_owner = reopened.value();
+    const_cast<model::ControlNode*>(bad_owner.find_control(model::ObjectId{5}))->position.spreadsheet.reset();
+    expect(!form_stream::encode_document(bad_owner), "a spreadsheet child must declare its named spreadsheet position");
+}
+
 void test_spreadsheet_document_field_round_trip() {
     model::Form form;
     form.id = model::ObjectId{1};
@@ -33213,6 +33289,7 @@ int main() {
         test_spreadsheet_header_footer_parts();
         test_spreadsheet_document_field_serialization_versions();
         test_spreadsheet_document_field_named_properties_and_events();
+        test_controls_inside_spreadsheet_document_field();
         test_spreadsheet_document_field_round_trip();
         test_spreadsheet_format_owners_and_assets();
         test_two_input_fields_round_trip();

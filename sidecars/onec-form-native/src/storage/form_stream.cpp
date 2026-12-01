@@ -4096,6 +4096,32 @@ model::Position decode_geometry(
     const GeometryContext& context,
     IncomingAnchorLists* incoming = nullptr) {
     validate_geometry_context(context, path);
+    if (context.in_spreadsheet) {
+        require_arity(geometry, 15, path);
+        require_raw_constant(geometry.items[0], "3", child_path(path, 0));
+        const auto coordinate = [&](std::size_t slot) {
+            const auto field_path = child_path(path, slot);
+            const auto index = integer_atom<std::uint32_t>(geometry.items[slot], field_path);
+            if (index == UINT32_MAX)
+                fail("OOF1114", field_path, "one-based spreadsheet coordinate", {}, "Spreadsheet coordinate overflows");
+            return index + 1;
+        };
+        const auto offset = [&](std::size_t slot) {
+            return integer_atom<std::int32_t>(geometry.items[slot], child_path(path, slot));
+        };
+        model::Position position;
+        position.spreadsheet = model::SpreadsheetPosition{
+            {coordinate(2), coordinate(1), offset(4), offset(3)},
+            {coordinate(6), coordinate(5), offset(8), offset(7)},
+            integer_atom<std::uint64_t>(geometry.items[14], child_path(path, 14)),
+            bool_atom(geometry.items[9], child_path(path, 9))};
+        if (!bool_atom(geometry.items[10], child_path(path, 10))) position.visible.set(false);
+        // MoxelLayouterItem::Load uses Visible and consumes this runtime copy.
+        (void)bool_atom(geometry.items[11], child_path(path, 11));
+        for (const auto slot : {12U, 13U})
+            require_raw_constant(geometry.items[slot], "0", child_path(path, slot));
+        return position;
+    }
     require_list(geometry, path);
     if (geometry.items.size() < 23) {
         fail("OOF1102", std::string(path), "geometry prefix, six counts, and five tail values", describe(geometry),
@@ -4263,6 +4289,29 @@ LV encode_geometry(
     const GeometryContext& context,
     const IncomingAnchorLists& incoming) {
     validate_geometry_context(context, "$/Position");
+    if (context.in_spreadsheet) {
+        if (!position.spreadsheet || position.left.value() || position.top.value() ||
+            position.width.value() || position.height.value() || position.default_control.is_explicit() ||
+            position.tab_order.is_explicit() || position.z_order.is_explicit() || position.collapse.is_explicit() ||
+            !position.bindings.anchors.empty() || !position.bindings.dimensions.empty() ||
+            position.bindings.manual_horizontal.value() || position.bindings.manual_vertical.value() ||
+            std::ranges::any_of(incoming, [](const auto& links) { return !links.empty(); }))
+            fail("OOF1122", "$/Position", "SpreadsheetPosition and Visible", {},
+                "Spreadsheet controls are positioned by spreadsheet anchors");
+        const auto& sheet = *position.spreadsheet;
+        if (!sheet.begin.row || !sheet.begin.column || !sheet.end.row || !sheet.end.column)
+            fail("OOF1120", "$/Position/SpreadsheetPosition", "positive row and column coordinates", {},
+                "Spreadsheet anchors require one-based coordinates");
+        const auto number = [](auto value) { return raw(std::to_string(value)); };
+        const auto visible = position.visible.value() ? "1" : "0";
+        return list({raw("3"), number(sheet.begin.column - 1), number(sheet.begin.row - 1),
+            number(sheet.begin.column_offset), number(sheet.begin.row_offset), number(sheet.end.column - 1),
+            number(sheet.end.row - 1), number(sheet.end.column_offset), number(sheet.end.row_offset),
+            raw(sheet.embedded_into_cell ? "1" : "0"), raw(visible), raw(visible), raw("0"), raw("0"), number(sheet.drawing_id)});
+    }
+    if (position.spreadsheet)
+        fail("OOF1122", "$/Position/SpreadsheetPosition", "owner SpreadsheetDocumentField", {},
+            "SpreadsheetPosition requires a spreadsheet owner");
     if (position.z_order.is_explicit() || position.collapse.is_explicit() ||
         !position.bindings.dimensions.empty()) {
         fail("OOF1122", "$/Position", "geometry Position without unsupported control or dimension properties",
@@ -8919,6 +8968,11 @@ LV encode_owned_chart(const std::optional<model::ChartPayload>& stored_chart,
 std::size_t control_geometry_slot(std::string_view guid) {
     const auto* control = model::metamodel::find_by_guid(guid);
     return control ? control->geometry_slot : 3;
+}
+
+bool has_owned_control_table(model::ControlKind kind) {
+    return kind == model::ControlKind::panel ||
+        kind == model::ControlKind::spreadsheet_document_field;
 }
 
 LV canonical_graphical_schema_field_info() {
@@ -15242,7 +15296,6 @@ DecodedControl decode_spreadsheet_document_field(
     require_raw_constant(metadata.items[0], "14", child_path(metadata_path, 0));
     const auto name = string_atom(metadata.items[1], child_path(metadata_path, 1));
     if (name.empty()) fail("OOF1115", child_path(metadata_path, 1), "non-empty control name", "empty", "Control name is required");
-    require_exact(record.items[5], list({raw("0")}), child_path(path, 5), "SpreadsheetDocumentField cannot contain storage children");
 
     model::ControlNode control{model::ObjectId{raw_id}, name, model::SpreadsheetDocumentFieldPayload{}};
     decode_control_metadata(metadata, metadata_path, control);
@@ -15260,8 +15313,8 @@ LV encode_spreadsheet_document_field(
     const GeometryContext& context) {
     if (control.kind() != model::ControlKind::spreadsheet_document_field || control.id.value() == 0 ||
         control.id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) ||
-        control.data_path  || !control.children.empty()) {
-        fail("OOF1122", "$", "SpreadsheetDocumentField without binding or children",
+        control.data_path) {
+        fail("OOF1122", "$", "SpreadsheetDocumentField without DataPath",
             control.name, "Control uses an unsupported storage concept");
     }
     require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "Border", "ShowSelection",
@@ -18589,7 +18642,7 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
     });
 
     const auto inspect_controls = [&](const auto& visit, const LV& table, std::string_view path,
-                                      const GeometryOwner& owner) -> void {
+                                      const GeometryOwner& owner, bool in_spreadsheet) -> void {
         require_list(table, path);
         for (std::size_t index = 1; index < table.items.size(); ++index) {
             const auto& record = table.items[index];
@@ -18607,15 +18660,17 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
                     const auto geometry_path = child_path(record_path, slot);
                     const auto& geometry = at(record, slot, record_path);
                     std::size_t ordinal_slot = 0;
-                    const auto position = geometry_page_ordinal(geometry, geometry_path, ordinal_slot);
-                    context = GeometryContext{owner, position.page, position.ordinal};
+                    const auto position = in_spreadsheet ? GeometryPageOrdinal{0, static_cast<std::uint32_t>(index - 1)}
+                        : geometry_page_ordinal(geometry, geometry_path, ordinal_slot);
+                    context = GeometryContext{owner, position.page, position.ordinal, in_spreadsheet};
                     (void)decode_geometry(geometry, geometry_path, *context);
                 });
-                if (descriptor->kind == Kind::panel) {
+                if (has_owned_control_table(descriptor->kind)) {
                     const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
                     visit(visit, at(record, 5, record_path), child_path(record_path, 5),
-                        GeometryOwner{model::ControlRef{model::ObjectId{id}}});
-                } else if (descriptor->kind == Kind::command_bar) {
+                        GeometryOwner{model::ControlRef{model::ObjectId{id}}}, descriptor->kind == Kind::spreadsheet_document_field);
+                }
+                if (descriptor->kind == Kind::command_bar) {
                     const auto& info = at(record, 2, record_path);
                     const auto properties_path = record_path + "/2/1";
                     const auto& properties = at(info, 1, record_path + "/2");
@@ -18649,7 +18704,7 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
     inspect([&] {
         const auto& form = at(payload, 1, "$");
         const auto& panel = at(form, 2, "$/1");
-        inspect_controls(inspect_controls, at(panel, 2, "$/1/2"), "$/1/2/2", FormGeometryOwner{});
+        inspect_controls(inspect_controls, at(panel, 2, "$/1/2"), "$/1/2/2", FormGeometryOwner{}, false);
     });
 }
 
@@ -18981,29 +19036,39 @@ Result<model::OrdinaryFormDocument> decode_document(
             if (attribute.id.object_id >= 0)
                 declared_id_bound = std::max(declared_id_bound, static_cast<std::uint64_t>(attribute.id.object_id));
         const auto reserve_control_ids = [&](const auto& self, const LV& table, std::string_view path) -> void {
-            require_list(table, path);
-            const auto count = integer_atom<std::uint32_t>(at(table, 0, path), child_path(path, 0));
-            if (table.items.size() != static_cast<std::size_t>(count) + 1)
-                fail("OOF1102", std::string(path), "control count matching records", {},
-                    "Control table count does not match its records");
+            if (mode == FormReadMode::strict) {
+                require_list(table, path);
+                const auto count = integer_atom<std::uint32_t>(at(table, 0, path), child_path(path, 0));
+                if (table.items.size() != static_cast<std::size_t>(count) + 1)
+                    fail("OOF1102", std::string(path), "control count matching records", {},
+                        "Control table count does not match its records");
+            } else if (!table.is_list) {
+                return;
+            }
             for (std::size_t index = 1; index < table.items.size(); ++index) {
                 const auto record_path = child_path(path, index);
                 const auto& record = table.items[index];
-                const auto guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
-                const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
-                declared_id_bound = std::max(declared_id_bound, id);
-                declared_control_ids.insert(id);
-                if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
-                    try {
-                        if (auto provider = read_table_row_provider(record, record_path))
-                            row_providers.try_emplace(id, std::move(*provider));
-                    } catch (const DecodeFailure&) {
-                        // The control reader owns diagnostics for the malformed table.
+                try {
+                    const auto guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
+                    const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
+                    declared_id_bound = std::max(declared_id_bound, id);
+                    declared_control_ids.insert(id);
+                    if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
+                        try {
+                            if (auto provider = read_table_row_provider(record, record_path))
+                                row_providers.try_emplace(id, std::move(*provider));
+                        } catch (const DecodeFailure&) {
+                            // The control reader owns diagnostics for the malformed table.
+                        }
                     }
-                }
-                if (guid == model::metamodel::descriptor_for(model::ControlKind::panel).guid) {
-                    require_arity(record, 6, record_path);
-                    self(self, record.items[5], child_path(record_path, 5));
+                    const auto* descriptor = model::metamodel::find_by_guid(guid);
+                    if (descriptor && has_owned_control_table(descriptor->kind)) {
+                        require_arity(record, 6, record_path);
+                        self(self, record.items[5], child_path(record_path, 5));
+                    }
+                } catch (const DecodeFailure&) {
+                    if (mode == FormReadMode::strict) throw;
+                    // Report structural failures during child loading, after reserving readable siblings.
                 }
             }
         };
@@ -19200,13 +19265,21 @@ Result<model::OrdinaryFormDocument> decode_document(
         const auto& list_box_descriptor = model::metamodel::descriptor_for(model::ControlKind::list_box);
         const auto& panel_descriptor = model::metamodel::descriptor_for(model::ControlKind::panel);
         std::unordered_map<std::string, std::vector<model::ObjectId>> command_bar_contexts;
+        using ChildItems = std::vector<model::ChildItemRef>;
+        using ChildAreas = std::vector<ChildItems*>;
+        const auto page_areas = [](std::vector<model::Page>& pages) {
+            ChildAreas areas;
+            areas.reserve(pages.size());
+            for (auto& page : pages) areas.push_back(&page.children);
+            return areas;
+        };
         using DecodeChildTable = std::function<void(
-            const LV&, std::vector<model::Page>&, GeometryOwner,
-            const std::vector<std::uint32_t>&, std::string_view)>;
+            const LV&, const ChildAreas&, GeometryOwner, std::span<const std::uint32_t>,
+            bool, std::string_view)>;
         DecodeChildTable decode_child_table;
-        decode_child_table = [&](const LV& child_table, std::vector<model::Page>& pages,
-                                 GeometryOwner owner,
-                                 const std::vector<std::uint32_t>& default_controls, std::string_view path) {
+        decode_child_table = [&](const LV& child_table, const ChildAreas& areas, GeometryOwner owner,
+                                 std::span<const std::uint32_t> default_controls,
+                                 bool in_spreadsheet, std::string_view path) {
             const auto errors_at_entry = control_errors.size();
             const auto report_child_error = [&](Diagnostic issue) {
                 if (mode == FormReadMode::draft) report_draft_loss(std::move(issue));
@@ -19224,8 +19297,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                 report_child_error(error.diagnostic());
             }
             struct RecordSlot { const LV* record; std::string path; std::uint32_t ordinal; };
-            std::vector<std::vector<std::optional<RecordSlot>>> ordered(pages.size());
-            std::vector<std::size_t> page_counts(pages.size());
+            std::vector<std::vector<std::optional<RecordSlot>>> ordered(areas.size());
+            std::vector<std::size_t> page_counts(areas.size());
             for (std::size_t index = 0; index < count; ++index) {
                 try {
                     const auto record_path = child_path(path, index + 1);
@@ -19237,8 +19310,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                     const auto geometry_path = child_path(record_path, geometry_slot);
                     const auto& geometry = at(record, geometry_slot, record_path);
                     std::size_t ordinal_slot = 0;
-                    const auto page_ordinal = geometry_page_ordinal(geometry, geometry_path, ordinal_slot);
-                    if (page_ordinal.page >= pages.size()) {
+                    const auto page_ordinal = in_spreadsheet
+                        ? GeometryPageOrdinal{0, static_cast<std::uint32_t>(index)}
+                        : geometry_page_ordinal(geometry, geometry_path, ordinal_slot);
+                    if (page_ordinal.page >= areas.size()) {
                         fail("OOF1114", child_path(geometry_path, ordinal_slot - 1), "owner Page index below Page count",
                             std::to_string(page_ordinal.page), "Control geometry references a missing Page");
                     }
@@ -19258,7 +19333,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     report_child_error(error.diagnostic());
                 }
             }
-            if (control_errors.size() == errors_at_entry) {
+            if (!in_spreadsheet && control_errors.size() == errors_at_entry) {
                 for (std::size_t page_index = 0; page_index < ordered.size(); ++page_index) {
                     if (ordered[page_index].size() != page_counts[page_index]) {
                         report_child_error({"OOF1114", DiagnosticSeverity::error, {}, std::string(path), {},
@@ -19273,7 +19348,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             const auto decode_child = [&](const RecordSlot& slot, std::size_t page_index) {
                 const auto& record = *slot.record;
                 const auto& record_path = slot.path;
-                const GeometryContext context{owner, static_cast<std::uint32_t>(page_index), slot.ordinal};
+                const GeometryContext context{owner, static_cast<std::uint32_t>(page_index), slot.ordinal, in_spreadsheet};
                 const std::string guid = raw_atom(at(record, 0, record_path), child_path(record_path, 0));
                 const auto record_id = integer_atom<std::uint64_t>(record.items[1], child_path(record_path, 1));
                 if (owner_child_ids.contains(record_id))
@@ -19471,23 +19546,28 @@ Result<model::OrdinaryFormDocument> decode_document(
                     child = DecodedControl{std::move(panel), std::nullopt, std::nullopt, {}, std::move(named_events)};
                     if (picture && !picture->reference)
                         child.picture_property_assets.push_back({"Picture", model::PictureAsset{{}, "Items/" + name + "/Picture." + std::string(picture_format_extension(picture->format)), picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
-                    decode_child_table(at(record, 5, record_path), panel_owner.pages, GeometryOwner{panel_ref},
-                        panel_owner.default_controls, child_path(record_path, 5));
+                    decode_child_table(at(record, 5, record_path), page_areas(panel_owner.pages), GeometryOwner{panel_ref},
+                        panel_owner.default_controls, false, child_path(record_path, 5));
                     for (auto& page : panel_owner.pages) nested_pages.push_back(std::move(page));
                 } else {
                     fail("OOF1122", record_path, "supported leaf controls or Panel", guid, "Control payload is unsupported");
                 }
                 const auto child_id = child.control.id.value();
+                if (child.control.kind() == model::ControlKind::spreadsheet_document_field) {
+                    const auto ref = model::ControlRef{child.control.id};
+                    decode_child_table(at(record, 5, record_path), ChildAreas{&child.control.children}, GeometryOwner{ref},
+                        {}, true, child_path(record_path, 5));
+                }
                 if (!owner_child_ids.insert(child_id).second) fail("OOF1122", std::string(path), "unique immediate child Control IDs",
                     std::to_string(child_id), "Owner child table contains a duplicate Control ID");
                 if (!child.menu_root_key.empty())
                     command_bar_contexts[child.menu_root_key].push_back(model::ObjectId{child_id});
                 const auto focus_group = default_controls.size() == 1 ? std::size_t{0} : page_index;
-                if (child_id == default_controls.at(focus_group)) {
+                if (!default_controls.empty() && child_id == default_controls[focus_group]) {
                     child.control.position.default_control.set(true);
                     found_default[focus_group] = true;
                 }
-                if (mode == FormReadMode::draft) {
+                if (mode == FormReadMode::draft && !in_spreadsheet) {
                     auto& tab_order = child.control.position.tab_order;
                     const auto original = tab_order.value().value_or(static_cast<std::int32_t>(slot.ordinal + 1));
                     const auto retained_ordinal = decoded[page_index].size() + 1;
@@ -19495,7 +19575,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     else tab_order.set(original);
                 }
                 actual_max_id = std::max(actual_max_id, child_id);
-                pages[page_index].children.push_back(model::ControlRef{child.control.id});
+                areas[page_index]->push_back(model::ControlRef{child.control.id});
                 decoded[page_index].push_back(std::move(child));
             };
             for (std::size_t page_index = 0; page_index < ordered.size(); ++page_index) {
@@ -19551,7 +19631,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                 pending_controls.push_back(std::move(child));
             }
         };
-        decode_child_table(root_panel.items[2], root_pages, GeometryOwner{FormGeometryOwner{}}, root_owner.default_controls, "$/1/2/2");
+        decode_child_table(root_panel.items[2], page_areas(root_pages), GeometryOwner{FormGeometryOwner{}},
+            root_owner.default_controls, false, "$/1/2/2");
         if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
 
         if (metadata_context || mode == FormReadMode::draft) {
@@ -19673,14 +19754,15 @@ Result<model::OrdinaryFormDocument> decode_document(
                 });
                 std::unordered_map<std::uint64_t, model::ControlNode*> retained;
                 for (auto& item : pending_controls) retained.emplace(item.control.id.value(), &item.control);
-                const auto retain_children = [&](model::Page& page) {
+                const auto retain_children = [&](std::vector<model::ChildItemRef>& children, bool in_spreadsheet) {
                     std::int32_t prior_ordinal = 0;
                     std::int32_t current_ordinal = 0;
-                    std::erase_if(page.children, [&](const auto& item) {
+                    std::erase_if(children, [&](const auto& item) {
                         const auto* control = std::get_if<model::ControlRef>(&item);
                         if (!control) return false;
                         ++prior_ordinal;
                         if (omitted_controls.contains(control->id().value())) return true;
+                        if (in_spreadsheet) return false;
                         ++current_ordinal;
                         auto& tab_order = retained.at(control->id().value())->position.tab_order;
                         const auto value = tab_order.value().value_or(prior_ordinal);
@@ -19689,8 +19771,11 @@ Result<model::OrdinaryFormDocument> decode_document(
                         return false;
                     });
                 };
-                for (auto& page : root_pages) retain_children(page);
-                for (auto& page : nested_pages) retain_children(page);
+                for (auto& page : root_pages) retain_children(page.children, false);
+                for (auto& page : nested_pages) retain_children(page.children, false);
+                for (auto& item : pending_controls)
+                    if (item.control.kind() == model::ControlKind::spreadsheet_document_field)
+                        retain_children(item.control.children, true);
                 actual_max_id = form.id.value();
                 for (const auto& attribute : document.collections().attributes)
                     actual_max_id = std::max(actual_max_id, attribute.id.value());
@@ -20392,11 +20477,12 @@ Result<list_stream::ListValue> encode_document(
                 fail("OOF1122", std::string(path), "explicit Page references inside Panel", "direct controls",
                     "Panel storage requires named Pages");
             }
-            bool shared_page = false;
-            if (const auto* panel_ref = std::get_if<model::ControlRef>(&owner)) {
-                const auto* panel = document.find_control(panel_ref->id());
-                shared_page = panel && !explicit_bool(panel->properties(), "SeparateByPage", true);
-            } else shared_page = !explicit_bool(document.form().panel.properties, "SeparateByPage", true);
+            const auto* owner_ref = std::get_if<model::ControlRef>(&owner);
+            const auto* control_owner = owner_ref ? document.find_control(owner_ref->id()) : nullptr;
+            const bool in_spreadsheet = control_owner && control_owner->kind() == model::ControlKind::spreadsheet_document_field;
+            const bool shared_page = !owner_ref
+                ? !explicit_bool(document.form().panel.properties, "SeparateByPage", true)
+                : panel_owner && control_owner && !explicit_bool(control_owner->properties(), "SeparateByPage", true);
             std::vector<EncodedChild> children;
             const auto append_control = [&](const model::ControlRef& reference, std::uint32_t page_index,
                                             std::size_t ordinal) {
@@ -20407,7 +20493,7 @@ Result<list_stream::ListValue> encode_document(
                     std::to_string(control->id.value()), "Control is assigned to more than one owner");
                 if (ordinal >= std::numeric_limits<std::uint32_t>::max()) fail("OOF1120", std::string(path),
                     "page-local ordinal within uint32 range", std::to_string(ordinal), "Child ordinal overflows");
-                const GeometryContext context{owner, page_index, static_cast<std::uint32_t>(ordinal)};
+                const GeometryContext context{owner, page_index, static_cast<std::uint32_t>(ordinal), in_spreadsheet};
                 LV record;
                 if (control->kind() == model::ControlKind::chart) {
                     record = encode_chart(document, *control, context);
@@ -20534,6 +20620,11 @@ Result<list_stream::ListValue> encode_document(
                     fail("OOF1122", std::string(path), "UsualGroup, Button, RadioButton, HTMLDocumentField, TextDocumentField, PictureDecoration, LabelDecoration, CalendarField, GanttChart, InputField, CheckBox, ChoiceField, ProgressBar, TrackBar, ListBox, or Panel", control->name,
                         "Control payload is unsupported");
                 }
+                if (control->kind() == model::ControlKind::spreadsheet_document_field && !control->children.empty()) {
+                    auto nested = encode_owner(control->children, GeometryOwner{model::ControlRef{control->id}}, false,
+                        child_path(path, ordinal) + "/ChildItems");
+                    record.items.at(5) = std::move(nested.child_table);
+                }
                 if (control->data_path) {
                     auto path = encode_data_path(document, *control->data_path, "$/DataPath");
                     form_stream::AttributeLink link{
@@ -20596,7 +20687,7 @@ Result<list_stream::ListValue> encode_document(
                 const auto found = child_incoming.find(child.control->id.value());
                 const IncomingAnchorLists empty;
                 child.record.items[control_geometry_slot(model::metamodel::descriptor_for(child.control->kind()).guid)] = encode_geometry(child.control->position,
-                    GeometryContext{owner, child.page_index, static_cast<std::uint32_t>(child.ordinal)},
+                    GeometryContext{owner, child.page_index, static_cast<std::uint32_t>(child.ordinal), in_spreadsheet},
                     found == child_incoming.end() ? empty : found->second);
             }
             std::sort(children.begin(), children.end(), [](const EncodedChild& left, const EncodedChild& right) {

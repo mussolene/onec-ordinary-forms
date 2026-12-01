@@ -1314,7 +1314,7 @@
               <Event name="DragCheck" apiName="DragCheck" russianName="ПроверкаПеретаскивания"/>
             </Events>
           </Control>
-          <Control name="SpreadsheetDocumentField" apiName="SpreadsheetDocumentField" russianName="ПолеТабличногоДокумента" children="none">
+          <Control name="SpreadsheetDocumentField" apiName="SpreadsheetDocumentField" russianName="ПолеТабличногоДокумента" children="controls">
             <Properties>
               <Property name="VerticalScrollBar" apiName="VerticalScrollBar" russianName="ВертикальнаяПолосаПрокрутки" russianType="Булево" valueCodec="boolean"/>
               <Property name="HorizontalScrollBar" apiName="HorizontalScrollBar" russianName="ГоризонтальнаяПолосаПрокрутки" russianType="Булево" valueCodec="boolean"/>

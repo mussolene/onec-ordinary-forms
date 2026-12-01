@@ -2515,6 +2515,16 @@ private:
         return bindings;
     }
 
+    model::SpreadsheetDrawingAnchor parse_spreadsheet_anchor(xmlNodePtr item, std::string_view owner_id) {
+        const auto coordinate = [&](std::string_view name) {
+            return parse_integer<std::uint32_t>(required_attribute(item, name, owner_id), item, name, owner_id);
+        };
+        const auto offset = [&](std::string_view name) {
+            return parse_integer<std::int32_t>(required_attribute(item, name, owner_id), item, name, owner_id);
+        };
+        return {coordinate("row"), coordinate("column"), offset("rowOffset"), offset("columnOffset")};
+    }
+
     model::Position parse_position(xmlNodePtr node, std::string_view owner_id) {
         model::Position position;
         for (xmlNodePtr child : element_children(node)) {
@@ -2542,6 +2552,16 @@ private:
                 if (value != 0) position.width.set(value);
             } else if (name == "Bindings") {
                 position.bindings = parse_bindings(child, owner_id);
+            } else if (name == "SpreadsheetPosition") {
+                const auto anchors = element_children(child);
+                model::SpreadsheetPosition sheet;
+                sheet.begin = parse_spreadsheet_anchor(anchors.at(0), owner_id);
+                sheet.end = parse_spreadsheet_anchor(anchors.at(1), owner_id);
+                if (const auto id = optional_attribute(child, "drawingId"))
+                    sheet.drawing_id = parse_integer<std::uint64_t>(*id, child, "drawingId", owner_id);
+                if (const auto embedded = optional_attribute(child, "embeddedIntoCell"))
+                    sheet.embedded_into_cell = parse_boolean(*embedded, child, "embeddedIntoCell", owner_id);
+                position.spreadsheet = std::move(sheet);
             }
         }
         return position;
@@ -3026,20 +3046,11 @@ private:
             if (const auto auto_size = optional_attribute(node, "autoSize"))
                 drawing.auto_size = parse_boolean(*auto_size, node, "autoSize", id_text);
             if (const auto size = optional_attribute(node, "pictureSize")) drawing.picture_size = *size;
-            const auto anchor = [&](xmlNodePtr item) {
-                const auto coordinate = [&](std::string_view name) {
-                    return parse_integer<std::uint32_t>(required_attribute(item, name, id_text), item, name, id_text);
-                };
-                const auto offset = [&](std::string_view name) {
-                    return parse_integer<std::int32_t>(required_attribute(item, name, id_text), item, name, id_text);
-                };
-                return model::SpreadsheetDrawingAnchor{coordinate("row"), coordinate("column"), offset("rowOffset"), offset("columnOffset")};
-            };
             bool begin = false, end = false;
             for (auto* item : element_children(node)) {
                 const auto property = node_name(item);
-                if (property == "Begin") { drawing.begin = anchor(item); begin = true; }
-                else if (property == "End") { drawing.end = anchor(item); end = true; }
+                if (property == "Begin") { drawing.begin = parse_spreadsheet_anchor(item, id_text); begin = true; }
+                else if (property == "End") { drawing.end = parse_spreadsheet_anchor(item, id_text); end = true; }
                 else if (property == "Format") drawing.format = parse_format(item);
                 else if (property == "Text") drawing.text = parse_property_value(item, mm::ValueCodec::localized_text, id_text, typed_budget_);
                 else if (property == "Value") drawing.value = parse_typed_value(item, id_text, typed_budget_);
@@ -5925,6 +5936,11 @@ private:
         writer_.close("Bindings");
     }
 
+    void write_spreadsheet_anchor(std::string_view tag, const model::SpreadsheetDrawingAnchor& value) {
+        writer_.empty(tag, {{"row", std::to_string(value.row)}, {"column", std::to_string(value.column)},
+            {"rowOffset", std::to_string(value.row_offset)}, {"columnOffset", std::to_string(value.column_offset)}});
+    }
+
     void write_position(const model::Position& position, std::string_view object_id) {
         if (position.collapse.is_explicit()) {
             serialization_fail(std::string(object_id), "Collapse", "persisted property", "runtime-only value",
@@ -5942,7 +5958,7 @@ private:
         const bool bindings = !position.bindings.anchors.empty() || !position.bindings.dimensions.empty() ||
             position.bindings.manual_horizontal.value() || position.bindings.manual_vertical.value();
         if (!(default_control || top || visible || height || left || tab_order || z_order ||
-              width || bindings)) {
+              width || bindings || position.spreadsheet)) {
             writer_.empty("Position");
             return;
         }
@@ -5956,6 +5972,15 @@ private:
         if (z_order) writer_.text("ZOrder", std::to_string(*position.z_order.value()));
         if (width) writer_.text("Width", std::to_string(position.width.value()));
         if (bindings) write_bindings(position.bindings);
+        if (const auto& sheet = position.spreadsheet) {
+            XmlAttributes attributes;
+            if (sheet->drawing_id) attributes.emplace_back("drawingId", std::to_string(sheet->drawing_id));
+            if (sheet->embedded_into_cell) attributes.emplace_back("embeddedIntoCell", "true");
+            writer_.open("SpreadsheetPosition", attributes);
+            write_spreadsheet_anchor("Begin", sheet->begin);
+            write_spreadsheet_anchor("End", sheet->end);
+            writer_.close("SpreadsheetPosition");
+        }
         writer_.close("Position");
     }
 
@@ -6605,12 +6630,8 @@ private:
             if (drawing.auto_size) properties.emplace_back("autoSize", "true");
             if (drawing.picture_size != "Stretch") properties.emplace_back("pictureSize", drawing.picture_size);
             writer_.open("Drawing", properties);
-            const auto anchor = [&](std::string_view tag, const model::SpreadsheetDrawingAnchor& value) {
-                writer_.empty(tag, {{"row", std::to_string(value.row)}, {"column", std::to_string(value.column)},
-                    {"rowOffset", std::to_string(value.row_offset)}, {"columnOffset", std::to_string(value.column_offset)}});
-            };
-            anchor("Begin", drawing.begin);
-            anchor("End", drawing.end);
+            write_spreadsheet_anchor("Begin", drawing.begin);
+            write_spreadsheet_anchor("End", drawing.end);
             if (!drawing.format.properties.empty()) write_format("Format", drawing.format);
             if (drawing.text) write_property(
                 mm::PropertyDescriptor{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text}, *drawing.text, id);

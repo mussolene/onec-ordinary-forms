@@ -1325,6 +1325,7 @@ void append_position_type(
     append_property_elements(output, properties, "      ", false);
     output +=
         "      <xs:element name=\"Bindings\" type=\"BindingsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"SpreadsheetPosition\" type=\"SpreadsheetPositionType\" minOccurs=\"0\"/>\n"
         "    </xs:sequence>\n"
         "  </xs:complexType>\n\n";
 }
@@ -1507,6 +1508,11 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         output += "    <xs:enumeration value=\"" + std::string(size) + "\"/>\n";
     output += R"XSD(  </xs:restriction></xs:simpleType>
   <xs:complexType name="SpreadsheetDrawingAnchorType"><xs:attribute name="row" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="column" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="rowOffset" type="xs:int" use="required"/><xs:attribute name="columnOffset" type="xs:int" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetPositionType">
+    <xs:sequence><xs:element name="Begin" type="SpreadsheetDrawingAnchorType"/><xs:element name="End" type="SpreadsheetDrawingAnchorType"/></xs:sequence>
+    <xs:attribute name="drawingId" type="xs:unsignedLong" default="0"/>
+    <xs:attribute name="embeddedIntoCell" type="xs:boolean" default="false"/>
+  </xs:complexType>
   <xs:complexType name="SpreadsheetDrawingType"><xs:sequence>
     <xs:element name="Begin" type="SpreadsheetDrawingAnchorType"/><xs:element name="End" type="SpreadsheetDrawingAnchorType"/>
     <xs:element name="Format" type="SpreadsheetDocumentFormatType" minOccurs="0"/>

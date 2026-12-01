@@ -167,7 +167,7 @@ constexpr std::array<ControlIdentity, control_kind_count> control_identities{{
     {ControlKind::geographical_schema_field, "ad37194e-555e-4305-b718-5dca84baf145", "gm", all_versions, ClassificationStatus::corpus_xsd_correlated, ChildPolicy::forbidden},
     {ControlKind::graphical_schema_field, "42248403-7748-49da-b782-e4438fd7bff3", "flwchrt", all_versions, ClassificationStatus::corpus_xsd_correlated, ChildPolicy::forbidden},
     {ControlKind::table, "ea83fe3a-ac3c-4cce-8045-3dddf35b28b1", "tbl", all_versions, ClassificationStatus::platform_resource_backed, ChildPolicy::forbidden},
-    {ControlKind::spreadsheet_document_field, "236a17b3-7f44-46d9-a907-75f9cdc61ab5", "sprdsht", all_versions, ClassificationStatus::binary_guid_corpus_xsd_correlated, ChildPolicy::forbidden},
+    {ControlKind::spreadsheet_document_field, "236a17b3-7f44-46d9-a907-75f9cdc61ab5", "sprdsht", all_versions, ClassificationStatus::binary_guid_corpus_xsd_correlated, ChildPolicy::ordered_controls},
     {ControlKind::label_decoration, "0fc7e20d-f241-460c-bdf4-5ad88e5474a5", "lbl", all_versions, ClassificationStatus::platform_resource_backed, ChildPolicy::forbidden},
     {ControlKind::active_x_control, "621e95f1-064f-11d4-9400-008048da11f9", "", all_versions, ClassificationStatus::windows_harness_required, ChildPolicy::forbidden},
 }};

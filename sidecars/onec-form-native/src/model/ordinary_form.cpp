@@ -1785,6 +1785,11 @@ void OrdinaryFormDocument::set_asset_bytes(ObjectId id, std::vector<std::uint8_t
 }
 
 void OrdinaryFormDocument::add_control(ControlNode control) {
+    if (control.kind() == ControlKind::spreadsheet_document_field) {
+        std::ranges::sort(control.children, {}, [](const ChildItemRef& child) {
+            return std::visit([](const auto& reference) { return reference.id(); }, child);
+        });
+    }
     const std::size_t index = collections_.controls.size();
     collections_.controls.push_back(std::move(control));
     index_first(collections_.controls.back().id, ObjectCategory::control, index);
@@ -4356,6 +4361,18 @@ ValidationReport OrdinaryFormDocument::validate() const {
     };
 
     const auto validate_position = [&](ObjectId source, const Position& position) {
+        if (const auto& sheet = position.spreadsheet) {
+            if (!sheet->begin.row || !sheet->begin.column || !sheet->end.row || !sheet->end.column)
+                add_violation(report, InvariantCode::invalid_property, source, {},
+                    "Spreadsheet anchors require positive row and column coordinates");
+            if (position.left.value() || position.top.value() || position.width.value() || position.height.value() ||
+                position.default_control.is_explicit() || position.tab_order.is_explicit() ||
+                position.z_order.is_explicit() || position.collapse.is_explicit() ||
+                !position.bindings.anchors.empty() || !position.bindings.dimensions.empty() ||
+                position.bindings.manual_horizontal.value() || position.bindings.manual_vertical.value())
+                add_violation(report, InvariantCode::invalid_property, source, {},
+                    "SpreadsheetPosition conflicts with window geometry");
+        }
         if (position.collapse.value() && !property_value_matches(
                 *metamodel::find_property(ControlKind::panel, PropertyId::from_name("Collapse")),
                 PropertyValue{*position.collapse.value()}))
@@ -4582,7 +4599,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
     }
 
     std::unordered_map<ObjectKey, std::size_t, ObjectKeyHash> parent_counts;
-    const auto register_parent = [&](ObjectId source, const ChildItemRef& child) {
+    const auto register_parent = [&](ObjectId source, const ChildItemRef& child, bool inside_spreadsheet) {
         const ObjectId id = child_id(child);
         const ObjectKey key = child_key(child);
         const bool resolves = std::visit(
@@ -4598,6 +4615,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
         if (!resolves) {
             return;
         }
+        if (const auto* ref = std::get_if<ControlRef>(&child)) {
+            const auto* control = find_control(ref->id());
+            if (control->position.spreadsheet.has_value() != inside_spreadsheet)
+                add_violation(report, InvariantCode::invalid_property, id, source,
+                    "SpreadsheetPosition belongs to a direct child of SpreadsheetDocumentField");
+        }
         const std::size_t count = ++parent_counts[key];
         if (count > 1) {
             add_violation(
@@ -4609,7 +4632,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
     };
     for (const ChildItemRef& child : form_.children) {
-        register_parent(form_.id, child);
+        register_parent(form_.id, child, false);
     }
 
     std::size_t default_button_count = 0;
@@ -5287,7 +5310,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     child_id(child),
                     "control kind accepts controls but not panel pages");
             }
-            register_parent(control.id, child);
+            register_parent(control.id, child, control.kind() == ControlKind::spreadsheet_document_field);
         }
         std::set<std::string_view> control_event_names;
         for (const EventRef event : control.events) {
@@ -5909,6 +5932,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
     }
 
     for (const auto& page : collections_.pages) {
+        if (page.position.value().spreadsheet)
+            add_violation(report, InvariantCode::invalid_property, page.id, {},
+                "Page uses window geometry");
         validate_position(page.id, page.position.value());
         validate_level_lines(page.id, page.level_lines);
         if (page.title_picture) require_picture(page.id, *page.title_picture);
@@ -5922,7 +5948,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     child_id(child),
                     "panel page accepts controls but not nested pages");
             }
-            register_parent(page.id, child);
+            register_parent(page.id, child, false);
         }
     }
 
