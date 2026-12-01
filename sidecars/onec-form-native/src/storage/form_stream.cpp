@@ -1977,8 +1977,8 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
             std::string(read_context.owner_name) + " state from strict export is normalized as confirmed by native reload."});
         return;
     }
-    const bool legacy_interface_state = version == "16" ||
-        (version == "15" && read_context.state_policy == CommonControlBaseStatePolicy::legacy_panel_defaults);
+    // Load supplies zero for the missing context fields of generation 15.
+    const bool legacy_interface_state = version == "15" || version == "16";
     const bool legacy_zero_state = legacy_interface_state &&
         read_context.state_policy != CommonControlBaseStatePolicy::preserve &&
         std::all_of(base.items.begin() + 16, base.items.end(), [](const auto& value) {

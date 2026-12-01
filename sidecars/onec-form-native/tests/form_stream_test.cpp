@@ -14593,6 +14593,18 @@ void test_legacy_common_control_base10_batch() {
                     context + " must rebuild the native-confirmed constructor serialization");
             };
             check_normalized_state(zero_state, "native zero state");
+            auto legacy15 = zero_state;
+            auto& base15 = base_for(legacy15, kind);
+            base15.items[0] = list_stream::ListValue::raw_atom("15");
+            base15.items.resize(17);
+            check_normalized_state(legacy15, "native zero state from layout15");
+            for (const auto& value : {list_stream::ListValue::raw_atom("1"), list_stream::ListValue::string_atom("0")}) {
+                base15.items[16] = value;
+                const auto different = form_stream::decode_document(legacy15, "LegacyCommonBase");
+                expect(std::ranges::none_of(different.diagnostics(), [](const auto& diagnostic) {
+                    return diagnostic.code == "OOF1146";
+                }), name + " explicit or malformed variant is outside legacy zero normalization");
+            }
             auto strict_base16 = zero_state;
             for (const auto slot : {16U, 17U})
                 base_for(strict_base16, kind).items[slot] = base_for(current.value(), kind).items[slot];
