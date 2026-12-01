@@ -4143,6 +4143,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
             }
         }
     };
+    const auto validate_type_link = [&](ObjectId owner, const InputFieldLinks& links, const PropertySet& properties) {
+        if (links.type_link) {
+            validate_input_field_link(owner, *links.type_link, true);
+        } else if (const auto* item = properties.find(PropertyId::from_name("TypeLinkItem"));
+                   item && std::holds_alternative<std::int64_t>(item->value) && std::get<std::int64_t>(item->value) != 1) {
+            add_violation(report, InvariantCode::invalid_property, owner, {},
+                "InputField TypeLinkItem requires a named TypeLink source");
+        }
+    };
 
     const auto validate_property_value = [&](ObjectId source, const PropertyValue& value) {
         std::visit(
@@ -4828,15 +4837,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "InputField ValueType must be compatible with its reference extension");
             }
-            const auto* type_link_item = control.properties().find(PropertyId::from_name("TypeLinkItem"));
-            const auto item_value = type_link_item != nullptr && std::holds_alternative<std::int64_t>(type_link_item->value)
-                ? std::get<std::int64_t>(type_link_item->value) : std::int64_t{1};
-            if (input->links.type_link) {
-                validate_input_field_link(control.id, *input->links.type_link, true);
-            } else if (item_value != 1) {
-                add_violation(report, InvariantCode::invalid_property, control.id, {},
-                    "InputField TypeLinkItem requires a named TypeLink source");
-            }
+            validate_type_link(control.id, input->links, control.properties());
             if (input->links.choice_by_owner) {
                 if (!has_input_field_extension(input->extensions, InputFieldExtensionKind::catalog))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
@@ -5501,9 +5502,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (column.control->kind != ControlKind::input_field ||
                         (links.choice_by_owner && !has_input_field_extension(column.control->extensions, InputFieldExtensionKind::catalog)))
                         invalid_table("Table Column link is incompatible with its editor");
-                    if (links.type_link) validate_input_field_link(control.id, *links.type_link, true);
                     if (links.choice_by_owner) validate_input_field_link(control.id, *links.choice_by_owner, false);
                 }
+                validate_type_link(control.id, links, column.control->properties);
                 validate_scalar_controller(control.id, column.control->scalar_controller,
                     column.control->extensions, column.control->value_type);
                 if (!column.control->extensions.empty()) {

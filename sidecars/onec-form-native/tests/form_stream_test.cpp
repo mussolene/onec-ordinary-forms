@@ -3567,6 +3567,33 @@ void test_input_type_link_item_storage() {
         without_source.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{100}}, property).value ==
             model::PropertyValue{std::int64_t{1}},
         "platform ignores an inactive item index when the TypeLink source is absent");
+
+    const auto linked_table = source::parse_form_xml(R"XML(
+<Form id="1" name="DraftLink" ordinaryFormVersion="2.1"><Attributes>
+  <Attribute id="10" name="SourceRows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute>
+  <Attribute id="11" name="OwnerRows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute>
+</Attributes><ChildItems>
+  <Table id="20" name="SourceRows"><DataPath attributeId="10"/><Position/><Columns/></Table>
+  <Table id="21" name="OwnerRows"><DataPath attributeId="11"/><Position/><Columns>
+    <Column name="Name" id="0"><DataPath>Name</DataPath><Header/><Control type="InputField">
+      <ValueType><Entry term="string" length="10"/></ValueType><TypeLink tableId="20"/><TypeLinkItem>2</TypeLinkItem>
+    </Control></Column>
+  </Columns></Table>
+</ChildItems></Form>)XML");
+    expect(linked_table.ok(), linked_table ? "" : linked_table.diagnostics().front().message);
+    auto damaged_link_source = form_stream::encode_document(linked_table.value());
+    expect(damaged_link_source.ok(), damaged_link_source ? "" : damaged_link_source.diagnostics().front().message);
+    auto* source_record = find_record_with_guid(damaged_link_source.value(),
+        model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(source_record && source_record->items[1].atom == "20", "source table is the first table in the form");
+    source_record->items[2].items[0].atom = "99";
+    const auto draft = form_stream::decode_document(damaged_link_source.value(), "DraftLink", {}, oof::FormReadMode::draft);
+    expect(draft.ok() && !draft.value().reconstruction_complete(), "missing CurrentData owner must produce a draft");
+    const auto* owner = draft.value().find_control(model::ObjectId{21});
+    expect(owner != nullptr, "missing TypeLink source must retain its independent owner");
+    const auto& editor = std::get<model::TablePayload>(owner->payload).columns.at(0).control;
+    expect(editor && !editor->links.type_link && !editor->properties.contains(property),
+        "removal of an unreachable whole-row TypeLink must also clear the item");
 }
 
 void test_geographical_schema_runtime_scale() {

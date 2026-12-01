@@ -2843,6 +2843,17 @@ std::optional<model::DataPath> decode_input_field_link_collection(const LV& coll
     return decode_input_field_link(collection.items[2], document, child_path(path, 2));
 }
 
+std::int64_t read_input_field_type_link(const LV& info, model::InputFieldLinks& links,
+    const model::OrdinaryFormDocument& document, std::string_view path) {
+    const auto index_path = child_path(path, 7);
+    const auto index = integer_atom<std::int32_t>(at(info, 7, path), index_path);
+    if (index < 0 || index == std::numeric_limits<std::int32_t>::max())
+        fail("OOF1114", index_path, "zero-based TypeLinkItem in 0..2147483646", {},
+            "InputField TypeLinkItem index is outside its supported range");
+    links.type_link = decode_input_field_link_collection(at(info, 8, path), document, child_path(path, 8));
+    return links.type_link ? static_cast<std::int64_t>(index) + 1 : 1;
+}
+
 struct InputFieldFlagMapping {
     std::string_view name;
     InputFieldFlagScope scope;
@@ -4755,6 +4766,23 @@ std::int32_t explicit_enum_storage_value(
 std::int32_t explicit_integer(const model::PropertySet& properties, std::string_view name,
     std::int32_t default_value, std::string_view property_path);
 
+void write_input_field_type_link(LV& info, const model::InputFieldLinks& links,
+    const model::PropertySet& properties, const model::OrdinaryFormDocument* document, std::string_view path) {
+    const auto item = explicit_integer(properties, "TypeLinkItem", 1, std::string(path) + "/TypeLinkItem");
+    if (item < 1)
+        fail("OOF1122", std::string(path) + "/TypeLinkItem", "positive int32 item number", {},
+            "InputField TypeLinkItem is outside its supported range");
+    if (links.type_link) {
+        const auto link_path = std::string(path) + "/TypeLink";
+        if (!document) fail("OOF1123", link_path, "document for TypeLink", {}, "Editor link context is missing");
+        info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*links.type_link, *document, link_path)});
+    } else if (item != 1) {
+        fail("OOF1122", std::string(path) + "/TypeLink", "named source for nondefault TypeLinkItem", {},
+            "InputField TypeLinkItem cannot be reconstructed without its source");
+    }
+    info.items[7] = raw(std::to_string(item - 1));
+}
+
 InputFieldLayoutValues explicit_input_field_layout(const model::PropertySet& properties,
     std::string_view path) {
     return {explicit_enum_storage_value(properties, "InputField", "HorizontalAlign", "HorizontalAlign", 4,
@@ -6028,10 +6056,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         if (control.default_string_length)
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
-        if (control.links.type_link) {
-            if (!document) fail("OOF1123", std::string(path), "document for TypeLink", {}, "Editor link context is missing");
-            info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*control.links.type_link, *document, path)});
-        }
+        write_input_field_type_link(info, control.links, control.properties, document, path);
         if (!default_system_enum && !list_choice && control.extensions.empty() &&
             (value_type.entries.empty() || ((value_type.entries.front().term == model::TypeDomainTerm::object ||
               value_type.entries.front().term == model::TypeDomainTerm::reference) && value_type.entries.front().type_uuid)))
@@ -15175,11 +15200,7 @@ DecodedControl decode_input_field(
     model::PropertySet scroll_bars;
     for (const auto& spec : model::detail::input_field_scroll_bar_specs)
         read_control_enumeration(payload, spec, scroll_bars, payload_path, "InputField", true);
-    const auto type_link_index = integer_atom<std::int32_t>(info.items[7], child_path(info_path, 7));
-    if (type_link_index < 0 || type_link_index == std::numeric_limits<std::int32_t>::max())
-        fail("OOF1114", child_path(info_path, 7), "zero-based TypeLinkItem in 0..2147483646", {},
-            "InputField TypeLinkItem index is outside its supported range");
-    links.type_link = decode_input_field_link_collection(info.items[8], document, child_path(info_path, 8));
+    const auto type_link_item = read_input_field_type_link(info, links, document, info_path);
     const bool inactive_reference_pair = !input_extensions.empty() && list_choice_mode;
     const bool composite_reference = input_field_has_composite_reference(control_type, input_extensions);
     const auto input_field_flags = decode_input_field_flags(info, info_path,
@@ -15278,9 +15299,8 @@ DecodedControl decode_input_field(
     if (linked_attribute == nullptr || linked_attribute->type != control_type)
         control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), control_type);
     apply_common_control_base(control.properties(), common);
-    if (links.type_link && type_link_index != 0)
-        control.properties().set_explicit(model::PropertyId::from_name("TypeLinkItem"),
-            static_cast<std::int64_t>(type_link_index) + 1);
+    if (type_link_item != 1)
+        control.properties().set_explicit(model::PropertyId::from_name("TypeLinkItem"), type_link_item);
     for (std::size_t index = 0; index < input_bounds.size(); ++index) {
         if (input_bounds[index])
             control.properties().set_explicit(model::PropertyId::from_name(input_field_bound_names[index]), std::move(*input_bounds[index]));
@@ -15482,8 +15502,10 @@ model::TableColumn decode_table_column(
         if (editor_kind == model::ControlKind::input_field) {
             require_arity(editor_info, 10, editor_path);
             require_raw_constant(editor_info.items[0], "9", child_path(editor_path, 0));
-            column.control->links.type_link =
-                decode_input_field_link_collection(editor_info.items[8], document, child_path(editor_path, 8));
+            const auto type_link_item = read_input_field_type_link(editor_info, column.control->links, document, editor_path);
+            if (type_link_item != 1)
+                column.control->properties.set_explicit(model::PropertyId::from_name("TypeLinkItem"), type_link_item);
+            if (!column.control->links.type_link) editor_info.items[7] = raw("0");
             require_arity(editor_info.items[2], 1, child_path(editor_path, 2));
             const auto payload_path = editor_path + "/payload";
             const auto base_path = editor_path + "/base";
@@ -17239,17 +17261,7 @@ LV encode_input_field(
         InputFieldOwner::form, explicit_value_list_item_type(control.properties(), "$/InputField"), input.scalar_controller);
     for (const auto& spec : model::detail::input_field_scroll_bar_specs)
         input_info.items[2].items[0].items[spec.slot] = write_control_enumeration(control.properties(), spec, "InputField");
-    const auto type_link_item = explicit_integer(control.properties(), "TypeLinkItem", 1, "$/InputField/TypeLinkItem");
-    if (type_link_item < 1 || type_link_item > std::numeric_limits<std::int32_t>::max())
-        fail("OOF1122", "$/InputField/TypeLinkItem", "positive int32 item number", {},
-            "InputField TypeLinkItem is outside its supported range");
-    input_info.items[7] = raw(std::to_string(type_link_item - 1));
-    if (links.type_link) {
-        input_info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*links.type_link, document, "$/InputField/TypeLink")});
-    } else if (type_link_item != 1) {
-        fail("OOF1122", "$/InputField/TypeLink", "named source for nondefault TypeLinkItem", {},
-            "InputField TypeLinkItem cannot be reconstructed without its source");
-    }
+    write_input_field_type_link(input_info, links, control.properties(), &document, "$/InputField");
     write_input_field_bounds(input_info, control.properties(), *effective_type, list_choice_mode, "$/InputField");
     input_info.items.at(4) = encode_control_event_collection(document, control, "$/InputField/Events");
     encode_named_control_colors(input_info.items[2].items[0].items[0], model::ControlKind::input_field,
@@ -19206,9 +19218,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (!link) return true;
                 if (link->attribute())
                     return mode == FormReadMode::strict || document.find_attribute(link->attribute().id());
-                if (!link->table() || link->members.empty()) return true;
+                if (!link->table()) return true;
                 const auto table = tables.find(link->table().id().value());
-                if (!metadata_context) return mode == FormReadMode::strict || table != tables.end();
+                if (link->members.empty() || !metadata_context)
+                    return mode == FormReadMode::strict || table != tables.end();
                 if (table == tables.end() || !table->second->data_path->attribute()) return false;
                 const auto type = document.resolve_data_path_type(*table->second->data_path);
                 if (!type) return false;
@@ -19303,7 +19316,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                 }
                 else if (auto* table = std::get_if<model::TablePayload>(&item.control.payload)) {
                     for (auto& column : table->columns) {
-                        if (column.control) resolve_links(item.control.id, column.control->links);
+                        if (column.control && resolve_links(item.control.id, column.control->links))
+                            column.control->properties.unset(model::PropertyId::from_name("TypeLinkItem"));
                     }
                 }
             }

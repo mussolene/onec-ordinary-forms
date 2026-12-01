@@ -2035,6 +2035,7 @@
           <Property name="ButtonBackColor" apiName="ButtonBackColor" russianName="ЦветФонаКнопки" russianType="Цвет" valueCodec="color"/>
           <Property name="ButtonTextColor" apiName="ButtonTextColor" russianName="ЦветТекстаКнопки" russianType="Цвет" valueCodec="color"/>
           <Property name="ValueListItemType" apiName="ValueListItemType" russianName="Тип элементов списка значений" russianType="ОписаниеТипов" designerOnly="true" valueCodec="type-domain"/>
+          <Property name="TypeLinkItem" apiName="TypeLinkItem" russianName="ЭлементСвязиПоТипу" russianType="" valueCodec="integer32"/>
           <Property name="Mask" apiName="Mask" russianName="Маска" russianType="Строка" valueCodec="string"/>
           <Property name="MinValue" apiName="MinValue" russianName="МинимальноеЗначение" russianType="Произвольный" valueCodec="typed-value"/>
           <Property name="MaxValue" apiName="MaxValue" russianName="МаксимальноеЗначение" russianType="Произвольный" valueCodec="typed-value"/>

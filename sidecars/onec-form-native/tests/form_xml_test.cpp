@@ -3227,6 +3227,7 @@ void test_table_editor_links_roundtrip() {
           <Control type="InputField">
             <ValueType><Entry term="string" length="20"/></ValueType>
             <TypeLink attributeId="2"/>
+            <TypeLinkItem>2</TypeLinkItem>
           </Control>
         </Column>
         <Column name="CurrentData" id="1"><Source><MetadataField name="Description"/></Source><Header/>
@@ -3244,6 +3245,7 @@ void test_table_editor_links_roundtrip() {
             <CatalogInputFieldExtension>
               <ChoiceByOwner tableId="3"><Member uuid="44444444-4444-4444-8444-444444444444"/></ChoiceByOwner>
             </CatalogInputFieldExtension>
+            <TypeLinkItem>3</TypeLinkItem>
           </Control>
         </Column>
       </Columns>
@@ -3255,6 +3257,13 @@ void test_table_editor_links_roundtrip() {
     expect(parsed.ok(), parsed ? "both column links parse from XML" : parsed.diagnostics().front().message);
     const auto canonical = source::serialize_form_xml(parsed.value());
     expect(canonical.ok(), "column links serialize as named paths");
+    expect(canonical.value().find("<TypeLinkItem>2</TypeLinkItem>") != std::string::npos &&
+        canonical.value().find("<TypeLinkItem>3</TypeLinkItem>") != std::string::npos,
+        "column link indices are preserved independently of their path");
+    auto missing_source = xml;
+    constexpr std::string_view type_link_tag = R"(<TypeLink attributeId="2"/>)";
+    missing_source.erase(missing_source.find(type_link_tag), type_link_tag.size());
+    expect(!source::parse_form_xml(missing_source), "column TypeLinkItem requires its TypeLink source");
     const auto stream = oof::storage::form_stream::encode_document(parsed.value());
     expect(stream.ok(), stream ? "column links build without a base" : stream.diagnostics().front().message);
     const auto verify = [&](const auto& data) {
