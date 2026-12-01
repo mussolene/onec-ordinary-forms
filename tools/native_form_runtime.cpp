@@ -25,6 +25,7 @@ extern "C" int native_try(void (*action)(void*), void* context) {
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -151,6 +152,7 @@ static_assert(sizeof(NativeAttributeDescription) == 0x58);
 struct NativeAuthoringValue {
     alignas(16) std::array<unsigned char, 16> storage{};
     NativeAuthoringValue() { native_symbol<void(*)(void*)>("_ZN4core5ValueC1Ev")(storage.data()); }
+    explicit NativeAuthoringValue(int value) { native_symbol<void(*)(void*,int)>("_ZN4core5ValueC1Ei")(storage.data(), value); }
     ~NativeAuthoringValue() { native_symbol<void(*)(void*)>("_ZN4core5ValueD1Ev")(storage.data()); }
     NativeAuthoringValue(const NativeAuthoringValue&) = delete;
     NativeAuthoringValue& operator=(const NativeAuthoringValue&) = delete;
@@ -328,6 +330,27 @@ void serialize_snapshot_value(const void* value, NativeAttributeString& output) 
         "_ZNK4core12GenericValue8toStringERN3ale11BasicStringIDsLm0ELm0ESaEE");
     serialize(value, output.storage.data());
 }
+
+void print_snapshot_text(std::u16string_view text) {
+    for (const auto unit : text) std::fprintf(stderr, "%04x", static_cast<unsigned>(unit));
+}
+
+struct SnapshotContext {
+    NativeAuthoringObject::Properties reference;
+
+    explicit SnapshotContext(const NativeAuthoringValue& value) {
+        static constexpr NativeGuid context_iid{0xfd7b6cc2, 0xdc8e, 0x11d2, {0xb8, 0xd0, 0, 0x80, 0x48, 0xda, 0x03, 0x35}};
+        void* object = nullptr;
+        std::memcpy(&object, value.storage.data() + 8, sizeof object);
+        if (object) {
+            const auto query = reinterpret_cast<std::uintptr_t(*)(void*, const NativeGuid*, void**)>((*static_cast<void***>(object))[0]);
+            if (query(object, &context_iid, &reference.object)) native_failure();
+        }
+        if (!reference.object) native_failure();
+    }
+
+    void call(const char16_t* name, NativeAuthoringValue& value, std::initializer_list<void*> args) const;
+};
 }
 
 extern "C" unsigned native_snapshot_count(const void* value) {
@@ -344,6 +367,99 @@ extern "C" unsigned native_snapshot_count(const void* value) {
         count = count * 10 + (digit - u'0');
     }
     return count;
+}
+
+extern "C" int native_context_find(void*, const char16_t*, int);
+
+namespace {
+bool snapshot_is_undefined(const NativeAuthoringValue& value) {
+    const NativeAuthoringValue undefined;
+    const auto equals = native_symbol<bool(*)(const void*, const void*)>("_ZNK4core5Value8equalsToERKNS_12GenericValueE");
+    return equals(value.storage.data(), undefined.storage.data());
+}
+
+bool snapshot_get(void* context, const char16_t* name, NativeAuthoringValue& value) {
+    const auto table = *static_cast<void***>(context);
+    const auto id = native_context_find(context, name, 0);
+    if (id < 0 || !reinterpret_cast<unsigned char(*)(void*, int)>(table[5])(context, id)) return false;
+    reinterpret_cast<void(*)(void*, int, void*)>(table[17])(context, id, value.storage.data());
+    return true;
+}
+
+void SnapshotContext::call(const char16_t* name, NativeAuthoringValue& value, std::initializer_list<void*> args) const {
+    const auto context = reference.object;
+    const auto table = *static_cast<void***>(context);
+    const auto id = native_context_find(context, name, 1);
+    if (id < 0 || reinterpret_cast<int(*)(void*, int)>(table[10])(context, id) != static_cast<int>(args.size())) native_failure();
+    struct {void* const* begin; void* const* end; void* const* capacity;} arguments{args.begin(), args.end(), args.end()};
+    reinterpret_cast<void(*)(void*, int, void*, void*)>(table[19])(context, id, value.storage.data(), &arguments);
+}
+
+constexpr struct SnapshotField {
+    const char* label;
+    const char16_t* member;
+} snapshot_collections[]{{"Pages", u"Pages"}, {"Columns", u"Columns"}, {"Buttons", u"Buttons"}};
+
+void snapshot_context_field(void* context, const char* path, const SnapshotField& field) {
+    try {
+        NativeAuthoringValue value;
+        if (!snapshot_get(context, field.member, value)) return;
+        NativeAttributeString encoded;
+        serialize_snapshot_value(value.storage.data(), encoded);
+        if (encoded.view().size() > 32000) {
+            std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_FIELD %s %s oversize\n", path, field.label);
+            return;
+        }
+        std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_FIELD %s %s value ", path, field.label);
+        print_snapshot_text(encoded.view());
+        std::fputc('\n', stderr);
+    } catch (...) {
+        std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_FIELD %s %s unavailable\n", path, field.label);
+    }
+}
+
+void snapshot_context_graph(void* context, const char* path, unsigned depth) {
+    if (depth > 32) native_failure();
+    constexpr SnapshotField fields[]{
+        {"Name", u"Name"}, {"Data", u"Data"}, {"ValueType", u"ValueType"},
+        {"Caption", u"Caption"}, {"Text", u"Text"}, {"Visible", u"Visible"}, {"Enabled", u"Enabled"},
+        {"TitlePicture", u"TitlePicture"}, {"Picture", u"Picture"}, {"Action", u"Action"},
+        {"ActionSource", u"ActionSource"}
+    };
+    for (const auto& field : fields) snapshot_context_field(context, path, field);
+    for (const auto& field : snapshot_collections) {
+        const auto collection_path = std::string(path) + "/" + field.label;
+        try {
+            NativeAuthoringValue value;
+            if (!snapshot_get(context, field.member, value)) continue;
+            if (snapshot_is_undefined(value)) {
+                std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_COLLECTION %s undefined\n", collection_path.c_str());
+                continue;
+            }
+            const SnapshotContext collection(value);
+            NativeAuthoringValue count_value;
+            collection.call(u"Count", count_value, {});
+            const auto count = native_snapshot_count(count_value.storage.data());
+            std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_COLLECTION %s %u\n", collection_path.c_str(), count);
+            for (unsigned index = 0; index < count; ++index) {
+                NativeAuthoringValue ordinal(static_cast<int>(index));
+                NativeAuthoringValue item;
+                collection.call(u"Get", item, {ordinal.storage.data()});
+                const SnapshotContext child(item);
+                const auto child_path = collection_path + "/" + std::to_string(index);
+                std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_MEMBER %s\n", child_path.c_str());
+                snapshot_context_graph(child.reference.object, child_path.c_str(), depth + 1);
+            }
+        } catch (...) {
+            std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_COLLECTION %s unavailable\n", collection_path.c_str());
+        }
+    }
+}
+}
+
+extern "C" void native_snapshot_context(void* context, unsigned record) {
+    const auto path = std::to_string(record);
+    snapshot_context_graph(context, path.c_str(), 0);
 }
 
 extern "C" void native_snapshot_properties(void* persisted, void* context, unsigned record) {
@@ -366,7 +482,7 @@ extern "C" void native_snapshot_properties(void* persisted, void* context, unsig
             continue;
         }
         std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_PROPERTY %u %lld value ", record, static_cast<long long>(id));
-        for (const auto unit : text) std::fprintf(stderr, "%04x", static_cast<unsigned>(unit));
+        print_snapshot_text(text);
         std::fputc('\n', stderr);
     }
 }
@@ -466,9 +582,9 @@ extern "C" void native_form_type_value(std::FILE* input, void* value) {
 }
 
 // Поиск выполняет платформа с её правилами имён и приоритетом расширений.
-extern "C" int native_context_find(void* context, const std::uint16_t* name, int method) {
+extern "C" int native_context_find(void* context, const char16_t* name, int method) {
     NativeAttributeString text;
-    text.assign(std::u16string(reinterpret_cast<const char16_t*>(name)));
+    text.assign(name);
     auto table = *static_cast<void***>(context);
     return reinterpret_cast<int(*)(void*,const void*)>(table[method ? 15 : 7])(context, &text);
 }

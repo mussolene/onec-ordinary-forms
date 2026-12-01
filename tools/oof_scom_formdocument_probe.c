@@ -15,6 +15,7 @@ extern void native_form_type_value(FILE *,void *);
 extern void native_read_authoring_root(void *);
 extern unsigned native_snapshot_count(const void *);
 extern void native_snapshot_properties(void *, void *, unsigned);
+extern void native_snapshot_context(void *, unsigned);
 extern void native_form_authoring_property(void *,void *,const uint16_t *,const void *,int);
 extern void native_trace_function(const char *,const void *);
 extern int native_context_find(void *,const uint16_t *,int);
@@ -642,6 +643,8 @@ static void snapshot_native_form(void *persisted) {
     fprintf(stderr,"OOF_NATIVE_SNAPSHOT_BEGIN controls=%u\n",count);
     native_snapshot_properties(persisted,NULL,0);
     native_snapshot_properties(persisted,panel,1);
+    native_snapshot_context(root,0);
+    native_snapshot_context(panel,1);
     for (unsigned index = 0; index < count; ++index) {
         _Alignas(16) unsigned char ordinal[32], control_value[32];
         int_init(ordinal,(int)index);
@@ -650,6 +653,7 @@ static void snapshot_native_form(void *persisted) {
         native_collection_call(controls,u"Get",control_value,args,1);
         void *control = value_context(control_value);
         native_snapshot_properties(persisted,control,index+2);
+        native_snapshot_context(control,index+2);
         ((release_fn)(*(void ***)control)[2])(control);
         destroy(control_value);
         destroy(ordinal);
