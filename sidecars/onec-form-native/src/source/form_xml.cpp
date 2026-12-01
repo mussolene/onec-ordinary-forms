@@ -2786,6 +2786,15 @@ private:
         return chart;
     }
 
+    void parse_scalar_controller(xmlNodePtr node, std::string_view owner,
+        const model::InputFieldExtensions& extensions, std::optional<model::ScalarControllerPlacement>& placement) {
+        require_typed_container(node, owner);
+        if (placement || !element_children(node).empty())
+            fail("OOF2003", node, std::string(owner), std::string(mm::scalar_input_field_controller_xml_name),
+                "one empty scalar controller element", "duplicate or content", "Invalid scalar controller placement");
+        placement.emplace(extensions.empty() ? std::nullopt : std::optional{extensions.back().kind});
+    }
+
     void parse_input_field_extension(xmlNodePtr node, const std::string& owner,
         const mm::InputFieldExtensionDescriptor& descriptor,
         model::InputFieldLinks& links, model::InputFieldExtensions& extensions) {
@@ -3592,6 +3601,8 @@ private:
                 }
             } else if (name == "DataPath") {
                 control.data_path = parse_data_path(child, id_text);
+            } else if (input_field != nullptr && name == mm::scalar_input_field_controller_xml_name) {
+                parse_scalar_controller(child, id_text, input_field->extensions, input_field->scalar_controller);
             } else if (input_field != nullptr && std::ranges::any_of(mm::input_field_extensions,
                 [&](const auto& extension) { return extension.xml_name == name && !extension.column_only; })) {
                 const auto extension = std::ranges::find(mm::input_field_extensions, name,
@@ -3912,6 +3923,11 @@ private:
                         if (property_name == "TypeLink" && column.control->kind == model::ControlKind::input_field &&
                             !column.control->links.type_link) {
                             column.control->links.type_link = parse_data_path(property_node, owner);
+                            continue;
+                        }
+                        if (column.control->kind == model::ControlKind::input_field &&
+                            property_name == mm::scalar_input_field_controller_xml_name) {
+                            parse_scalar_controller(property_node, owner, column.control->extensions, column.control->scalar_controller);
                             continue;
                         }
                         const auto extension = std::ranges::find(mm::input_field_extensions, property_name,
@@ -6320,6 +6336,18 @@ private:
         writer_.close(descriptor->xml_name);
     }
 
+    void write_input_field_extensions(const model::InputFieldExtensions& extensions, const model::InputFieldLinks& links,
+        const std::optional<model::ScalarControllerPlacement>& placement, std::string_view owner) {
+        const bool write_scalar = placement && placement->after != model::default_scalar_controller_anchor(extensions);
+        if (write_scalar && !placement->after)
+            writer_.empty(mm::scalar_input_field_controller_xml_name);
+        for (const auto& extension : extensions) {
+            write_input_field_extension(extension, links, owner);
+            if (write_scalar && placement->after == extension.kind)
+                writer_.empty(mm::scalar_input_field_controller_xml_name);
+        }
+    }
+
     static XmlAttributes spreadsheet_range_attributes(const model::SpreadsheetRange& range) {
         XmlAttributes attributes;
         if (range.first_row) attributes.emplace_back("firstRow", std::to_string(range.first_row));
@@ -6596,8 +6624,7 @@ private:
             input_field != nullptr && input_field->links.type_link)
             write_data_path(*input_field->links.type_link, "TypeLink");
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload)) {
-            for (const auto& extension : input_field->extensions)
-                write_input_field_extension(extension, input_field->links, id);
+            write_input_field_extensions(input_field->extensions, input_field->links, input_field->scalar_controller, id);
         }
         const auto* extension_properties = &control.extension_properties;
         std::optional<model::PropertySet> persisted_editor_properties;
@@ -6893,8 +6920,7 @@ private:
                     writer_.text("DefaultStringLength", std::to_string(*column.control->default_string_length));
                 if (column.control->links.type_link)
                     write_data_path(*column.control->links.type_link, "TypeLink");
-                for (const auto& extension : column.control->extensions)
-                    write_input_field_extension(extension, column.control->links, owner);
+                write_input_field_extensions(column.control->extensions, column.control->links, column.control->scalar_controller, owner);
                 const auto write_editor_property = [&](std::string_view name) {
                     const auto* descriptor = metamodel_.property(column.control->kind, name);
                     if (descriptor == nullptr) return;

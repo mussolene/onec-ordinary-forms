@@ -1713,7 +1713,6 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      <xs:element name=\"DefaultStringLength\" type=\"xs:unsignedInt\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         ;
-    output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">\n";
     const auto append_input_field_extension = [&](const auto& extension) {
         output += "        <xs:element";
         append_attribute(output, "name", extension.xml_name);
@@ -1724,9 +1723,16 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             output += "/>\n";
         }
     };
-    for (const auto& extension : model::metamodel::input_field_extensions)
-        append_input_field_extension(extension);
-    output += "      </xs:choice>\n";
+    const auto append_input_field_controllers = [&](bool column) {
+        output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">\n";
+        for (const auto& extension : model::metamodel::input_field_extensions)
+            if (column || !extension.column_only) append_input_field_extension(extension);
+        output += "        <xs:element";
+        append_attribute(output, "name", model::metamodel::scalar_input_field_controller_xml_name);
+        output += "><xs:complexType/></xs:element>\n";
+        output += "      </xs:choice>\n";
+    };
+    append_input_field_controllers(true);
     for (const auto name : model::metamodel::table_column_input_properties) {
         if (name == "Font" || name == "ToolTip") continue;
         const auto* descriptor = metamodel.property(model::ControlKind::input_field, name);
@@ -1885,14 +1891,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             "      <xs:element name=\"DataPath\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         if (control.kind == model::ControlKind::input_field)
             output += "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
-        if (control.kind == model::ControlKind::input_field) {
-            output += "      <xs:choice minOccurs=\"0\" maxOccurs=\"unbounded\">\n";
-            for (const auto& extension : model::metamodel::input_field_extensions) {
-                if (extension.column_only) continue;
-                append_input_field_extension(extension);
-            }
-            output += "      </xs:choice>\n";
-        }
+        if (control.kind == model::ControlKind::input_field) append_input_field_controllers(false);
         append_control_extension_elements(
             output,
             metamodel.control_extension_properties(),
@@ -2131,6 +2130,10 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
             output += "/>\n";
         }
     }
+    output += "        <NamedConcept";
+    append_attribute(output, "name", model::metamodel::scalar_input_field_controller_xml_name);
+    append_attribute(output, "russianName", "Скалярный контроллер поля ввода");
+    output += "/>\n";
     for (const auto& extension : model::metamodel::table_source_extension_descriptors()) {
         output += "        <NamedConcept";
         append_attribute(output, "name", extension.xml_name);

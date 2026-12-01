@@ -1216,10 +1216,21 @@ struct InputFieldExtension {
     friend bool operator==(const InputFieldExtension&, const InputFieldExtension&) = default;
 };
 using InputFieldExtensions = std::vector<InputFieldExtension>;
+struct ScalarControllerPlacement {
+    std::optional<InputFieldExtensionKind> after;
+    friend bool operator==(const ScalarControllerPlacement&, const ScalarControllerPlacement&) = default;
+};
 [[nodiscard]] inline bool has_input_field_extension(
     const InputFieldExtensions& extensions, InputFieldExtensionKind kind) noexcept {
     return std::ranges::find(extensions, kind, &InputFieldExtension::kind) != extensions.end();
 }
+[[nodiscard]] inline std::optional<InputFieldExtensionKind> default_scalar_controller_anchor(
+    const InputFieldExtensions& extensions) noexcept {
+    if (has_input_field_extension(extensions, InputFieldExtensionKind::data_composition_field))
+        return InputFieldExtensionKind::data_composition_field;
+    return std::nullopt;
+}
+[[nodiscard]] bool input_field_type_has_scalar(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
     const InputFieldExtensions& extensions = {},
@@ -1231,6 +1242,7 @@ using InputFieldExtensions = std::vector<InputFieldExtension>;
 struct InputFieldPayload final : TypedControlPayload<ControlKind::input_field> {
     InputFieldExtensions extensions;
     InputFieldLinks links{};
+    std::optional<ScalarControllerPlacement> scalar_controller;
 };
 struct UsualGroupPayload final : TypedControlPayload<ControlKind::usual_group> {};
 struct SplitterPayload final : TypedControlPayload<ControlKind::splitter> {};
@@ -1582,6 +1594,7 @@ struct TableColumnControl {
     InputFieldExtensions extensions;
     InputFieldLinks links{};
     std::optional<std::uint32_t> default_string_length;
+    std::optional<ScalarControllerPlacement> scalar_controller;
 };
 
 enum class TableSourceExtensionKind : std::uint8_t {

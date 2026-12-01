@@ -30176,6 +30176,85 @@ void test_catalog_input_field_named_settings_batch() {
         "Nested Catalog InputField context state must remain rejected");
 }
 
+void test_scalar_input_controller_placement() {
+    const std::string domain = R"XML(<ValueType>
+        <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+        <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+        <Entry term="string" length="24"/>
+    </ValueType>)XML";
+    const std::string marker = "<ScalarInputFieldController/>";
+    const std::string catalog = "<CatalogInputFieldExtension><QuickChoice>true</QuickChoice></CatalogInputFieldExtension>";
+    const std::string characteristic = R"XML(<ChartOfCharacteristicTypesInputFieldExtension>
+        <ChoiceForm>33333333-3333-4333-8333-333333333333</ChoiceForm></ChartOfCharacteristicTypesInputFieldExtension>)XML";
+    const auto xml = [&](const std::string& field, const std::string& column, const std::string& editor_type) {
+        return std::string(R"XML(
+      <Form id="1" name="Placement" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+        <ChildItems><InputField id="3" name="Field">)XML") + field + editor_type +
+        R"XML(<Position/><PasswordMode>true</PasswordMode></InputField>
+          <Table id="4" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Item"><DataPath>Item</DataPath><Header/><Control type="InputField">)XML" +
+        editor_type + column + R"XML(<PasswordMode>true</PasswordMode></Control></Column>
+          </Columns></Table>
+        </ChildItems>
+      </Form>)XML";
+    };
+    const std::array positions{marker + catalog + characteristic, catalog + marker + characteristic,
+        catalog + characteristic + marker};
+    constexpr std::string_view scalar_guid = "9a7643d2-19e9-45e2-8893-280bc9195a97";
+    constexpr std::array kinds{
+        scalar_guid, std::string_view{"8585207b-9ca7-425b-9385-e8fd67c4e148"},
+        std::string_view{"5f656c99-ee3b-4bb7-92a1-e6f5a93c2c9d"}};
+    const auto verify_order = [&](const list_stream::ListValue& editor, std::size_t position) {
+        auto expected = kinds;
+        std::rotate(expected.begin(), expected.begin() + 1, expected.begin() + position + 1);
+        const auto& pairs = editor.items[3].items;
+        expect(pairs.size() == expected.size() + 1, "the native editor must have three controllers");
+        for (std::size_t i = 0; i < expected.size(); ++i)
+            expect(pairs[i + 1].items[0].atom == expected[i], "the writer must retain the named controller order");
+    };
+    for (std::size_t field = 0; field < positions.size(); ++field) {
+        const auto column = (field + 1) % positions.size();
+        const auto parsed = source::parse_form_xml(xml(positions[field], positions[column], domain));
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        auto encoded = form_stream::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+        auto* record = find_record_with_guid(encoded.value(),
+            model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+        expect(record != nullptr, "fixture must contain a standalone InputField");
+        verify_order(record->items[2], field);
+        verify_order(table_column_editor_info(encoded.value(), 0), column);
+        const auto reopened = form_stream::decode_document(encoded.value(), "Placement");
+        expect(reopened && reopened.value().reconstruction_complete(),
+            reopened ? "both owners must decode completely" : reopened.diagnostics().front().message);
+        const auto named = source::serialize_form_xml(reopened.value());
+        const auto before = source::serialize_form_xml(parsed.value());
+        expect(named && before && named.value() == before.value(),
+            "controller order, password mode and choice form must survive the named round trip");
+    }
+
+    expect(!source::parse_form_xml(xml(catalog + marker + marker + characteristic, positions[0], domain)),
+        "duplicate scalar controllers must be rejected");
+    auto reference_only = domain;
+    constexpr std::string_view string_entry = R"XML(<Entry term="string" length="24"/>)XML";
+    reference_only.erase(reference_only.find(string_entry), string_entry.size());
+    expect(!source::parse_form_xml(xml(positions[1], positions[2], reference_only)),
+        "the named scalar controller requires a scalar type");
+
+    auto with_value_list = xml(positions[1], positions[2], domain);
+    with_value_list.insert(with_value_list.find("</ValueType>"), R"XML(<Entry term="valueList"/>)XML");
+    const auto list_editor = source::parse_form_xml(with_value_list);
+    expect(list_editor.ok(), list_editor ? "" : list_editor.diagnostics().front().message);
+    const auto list_binary = oof::save_form_bin(list_editor.value());
+    expect(list_binary.ok(), list_binary ? "" : list_binary.diagnostics().front().message);
+    const auto list_reopened = oof::load_form_bin(list_binary.value(), "Placement");
+    expect(list_reopened && list_reopened.value().reconstruction_complete(),
+        list_reopened ? "the generated ValueList controller may coexist with a named scalar placement" :
+            list_reopened.diagnostics().front().message);
+    expect(source::serialize_form_xml(list_editor.value()).value() == source::serialize_form_xml(list_reopened.value()).value(),
+        "the generated ValueList controller must retain the named anchors alongside it");
+}
+
 void test_shared_input_field_reference_controllers_round_trip() {
     constexpr std::string_view source_xml = R"XML(
 <Form id="1" name="CompositeEditors" ordinaryFormVersion="2.1">
@@ -30471,8 +30550,15 @@ void test_input_field_value_list_contexts() {
         const auto reparsed = source::parse_form_xml(named.value());
         expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
         const auto rebuilt = form_stream::encode_document(reparsed.value());
-        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
-            "editor contexts must rebuild in canonical order after named XML round trip");
+        auto expected = encoded.value();
+        if (count == 3) {
+            auto& contexts = expected.items[1].items[2].items[2].items[1].items[2].items[3].items;
+            std::swap(contexts[1], contexts[2]);
+            expect(named.value().find("<ScalarInputFieldController/>") != std::string::npos,
+                "reversing the scalar and catalog controllers must retain their relative order in XML");
+        }
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(expected),
+            "ValueList is generated in its canonical position while named controller order survives the round trip");
     }
     const auto wrong_type = std::string(R"XML(<Form id="1" name="Invalid" ordinaryFormVersion="2.1"><ChildItems>
         <InputField id="2" name="Input"><ValueType><Entry term="string"/></ValueType><Position/>)XML") +
@@ -32000,6 +32086,7 @@ int main() {
         test_input_field_reference_extensions_round_trip_and_guards();
         test_catalog_input_field_named_settings_batch();
         test_document_input_context_for_fields_and_columns();
+        test_scalar_input_controller_placement();
         test_shared_input_field_reference_controllers_round_trip();
         test_input_field_composite_reference_domains_round_trip_and_guards();
         test_input_field_value_list_contexts();

@@ -364,6 +364,7 @@ struct InputFieldExtensionDescriptor {
     std::string_view nominal_type_prefix{};
     std::optional<unsigned> selection_generation{};
 };
+inline constexpr std::string_view scalar_input_field_controller_xml_name = "ScalarInputFieldController";
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
 inline constexpr std::string_view data_composition_appearance_fields_value_guid = "95a67d64-f655-4481-be98-d71154609507";

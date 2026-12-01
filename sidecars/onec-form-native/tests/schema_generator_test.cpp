@@ -844,8 +844,8 @@ void test_document_package_types(
         [](const auto& extension) { return !extension.column_only; });
     expect(input_choices.size() == 1 && attribute(input_choices[0], "maxOccurs") == "unbounded" &&
                direct_children(input_choices[0], "element").size() ==
-                   static_cast<std::size_t>(standalone_count),
-        "standalone InputField must expose its registered reference controller collection");
+                   static_cast<std::size_t>(standalone_count + 1),
+        "standalone InputField must expose its registered controllers and the scalar position");
     const auto catalog_input_properties = direct_children(
         sequence_for_type(schema, "CatalogInputFieldExtensionType"), "element");
     const auto characteristic_input_properties = direct_children(
@@ -858,6 +858,8 @@ void test_document_package_types(
     expect_element_shape(characteristic_input_properties[2], "ChoiceForm", "UuidValueType", "0", "1");
     expect_element_shape(catalog_input_properties[3], "ChoiceByOwner", "DataPathType", "0", "1");
     const auto input_extensions = direct_children(input_choices.front(), "element");
+    expect(attribute(input_extensions.back(), "name") == "ScalarInputFieldController",
+        "standalone InputField must expose a named scalar controller");
     expect(attribute(input_extensions.front(), "type") == "CatalogInputFieldExtensionType",
         "Standalone InputField must reuse the nested catalog extension type");
     constexpr std::array form_surface_names{
@@ -1323,11 +1325,13 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     expect(extension_choices.size() == 1 && attribute(extension_choices.front(), "maxOccurs") == "unbounded",
         "column editor must expose its reference controller collection");
     const auto extensions = direct_children(extension_choices.front(), "element");
-    expect(extensions.size() == std::size(oof::model::metamodel::input_field_extensions),
+    expect(extensions.size() == std::size(oof::model::metamodel::input_field_extensions) + 1,
         "column editor extension schema must reuse the shared descriptor registry");
-    for (std::size_t index = 0; index < extensions.size(); ++index)
+    for (std::size_t index = 0; index < std::size(oof::model::metamodel::input_field_extensions); ++index)
         expect(attribute(extensions[index], "name") == oof::model::metamodel::input_field_extensions[index].xml_name,
             "column editor extension names must match the shared registry");
+    expect(attribute(extensions.back(), "name") == "ScalarInputFieldController",
+        "column editor must expose the same named scalar controller");
     expect(attribute(extensions.front(), "type") == "CatalogInputFieldExtensionType",
         "Table Column InputField must reuse the same catalog extension settings schema");
     expect_type_attribute(schema, "TableColumnControlType", "type", "TableColumnEditorKindType", "required");

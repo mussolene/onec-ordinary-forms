@@ -162,6 +162,7 @@
         </Properties></NamedConcept>
         <NamedConcept name="TaskInputFieldExtension" russianName="Расширение поля ввода задачи"/>
         <NamedConcept name="BusinessProcessRoutePointInputFieldExtension" russianName="Расширение поля ввода точки маршрута"/>
+        <NamedConcept name="ScalarInputFieldController" russianName="Скалярный контроллер поля ввода"/>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
         </Properties><Events>

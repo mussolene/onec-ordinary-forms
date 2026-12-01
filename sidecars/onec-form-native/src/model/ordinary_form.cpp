@@ -1353,6 +1353,13 @@ bool ValidationReport::has(InvariantCode code) const noexcept {
     return false;
 }
 
+bool input_field_type_has_scalar(const TypeDomainPatternValue& type) noexcept {
+    return std::ranges::any_of(type.entries, [](const auto& entry) {
+        return entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||
+            entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
+    });
+}
+
 bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
     const InputFieldExtensions& extensions,
@@ -4190,6 +4197,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
     };
 
+    const auto validate_scalar_controller = [&](ObjectId owner, const std::optional<ScalarControllerPlacement>& placement,
+        const InputFieldExtensions& extensions, const std::optional<TypeDomainPatternValue>& type) {
+        if (placement && (extensions.empty() || !type || !input_field_type_has_scalar(*type) ||
+            (placement->after && !has_input_field_extension(extensions, *placement->after))))
+            add_violation(report, InvariantCode::invalid_property, owner, {},
+                "Scalar controller placement requires a scalar type and a valid named extension group");
+    };
+
     validate_property_set(
         form_.id,
         form_.properties,
@@ -4612,6 +4627,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const bool has_item_type = control.properties().contains(item_type);
             const auto type = has_item_type || !input->extensions.empty()
                 ? input_field_editor_type(control) : std::nullopt;
+            validate_scalar_controller(control.id, input->scalar_controller, input->extensions, type);
             if (has_item_type) {
                 if (!type || !list_item_type_applicable(*type, control.properties()))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
@@ -5310,6 +5326,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (links.type_link) validate_input_field_link(control.id, *links.type_link, true);
                     if (links.choice_by_owner) validate_input_field_link(control.id, *links.choice_by_owner, false);
                 }
+                validate_scalar_controller(control.id, column.control->scalar_controller,
+                    column.control->extensions, column.control->value_type);
                 if (!column.control->extensions.empty()) {
                     validate_input_extension_properties(control.id, column.control->extensions);
                     const auto& type = column.control->value_type;
