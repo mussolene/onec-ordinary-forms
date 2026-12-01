@@ -618,6 +618,8 @@ inline constexpr std::string_view frontend_standard_command_namespace = "6b7291b
 inline constexpr std::string_view list_standard_command_namespace = "55c7732c-0c33-4394-adca-9d15082552b6";
 inline constexpr std::string_view report_builder_standard_command_namespace = "214fd3fc-73e9-4a00-a5e3-96f01ee7607a";
 inline constexpr std::string_view report_standard_command_namespace = "c29f8840-2b63-11d6-a3c7-0050bae0a776";
+inline constexpr std::string_view composition_standard_command_namespace = "206a2abe-8e83-45dc-95d3-0d325b6339f5";
+inline constexpr std::string_view business_process_standard_command_namespace = "b42b6639-26cd-4f96-81cd-dc4f3e115ad1";
 inline constexpr std::string_view default_standard_command_namespace = "00000000-0000-0000-0000-000000000000";
 
 struct StandardMenuCommandDescriptor {
@@ -733,6 +735,38 @@ inline constexpr std::array standard_menu_commands{
     StandardMenuCommandDescriptor{StandardMenuCommand::copy_object, "CopyObject", u8"Создать новый копированием", 145},
     StandardMenuCommandDescriptor{StandardMenuCommand::reread_object, "RereadObject", u8"Перечитать", 146},
     StandardMenuCommandDescriptor{StandardMenuCommand::forward, "Forward", u8"Вперед", 321},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_grouping, "AddGrouping", u8"Новая группировка...", 2, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_report_table, "AddReportTable", u8"Новая таблица", 3, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_report_chart, "AddReportChart", u8"Новая диаграмма", 4, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_nested_report, "AddNestedReport", u8"Новый вложенный отчет...", 5, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::group_settings_items, "GroupSettingsItems", u8"Сгруппировать...", 6, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::ungroup_settings_items, "UngroupSettingsItems", u8"Разгруппировать", 7, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_selected_field, "AddSelectedField", u8"Новое поле", 9, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_selected_fields_group, "AddSelectedFieldsGroup", u8"Новая группа", 10, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::set_selected_field_title, "SetSelectedFieldTitle", u8"Установить заголовок...", 11, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_filter_item, "AddFilterItem", u8"Новый элемент", 12, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_filter_group, "AddFilterGroup", u8"Новая группа", 13, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_user_field_case, "AddUserFieldCase", u8"Новое поле выбор...", 14, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_user_field_expression, "AddUserFieldExpression", u8"Новое поле выражение...", 15, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::select_available_field, "SelectAvailableField", u8"Выбрать", 16, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_automatic_selected_field, "AddAutomaticSelectedField", u8"Новое авто поле", 17, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_order_item, "AddOrderItem", u8"Новый элемент порядка", 18, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_automatic_order_item, "AddAutomaticOrderItem", u8"Новый авто элемент порядка", 19, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::open_composition_settings_wizard, "OpenCompositionSettingsWizard", u8"Конструктор настроек...", 88, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_grouping_field, "AddGroupingField", u8"Новое поле", 100, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::add_automatic_grouping_field, "AddAutomaticGroupingField", u8"Новое авто поле", 101, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::select_all_available_fields, "SelectAllAvailableFields", u8"Выбрать все", 105, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::set_item_presentation, "SetItemPresentation", u8"Установить представление...", 106, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::toggle_named_item_representation, "ToggleNamedItemRepresentation", u8"Подробно", 107, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::edit_current_settings_item, "EditCurrentSettingsItem", u8"Текущий элемент структуры настроек", 109, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::edit_current_report_settings, "EditCurrentReportSettings", u8"Текущий отчет", 110, composition_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::execute_task_interactive, "ExecuteTaskInteractive", u8"Выполнена", 110, business_process_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::start_business_process, "StartBusinessProcess", u8"Старт", 111, business_process_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::start_business_process_in_list, "StartBusinessProcessInList", u8"Старт", 112, business_process_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::activate_business_process_interactive, "ActivateBusinessProcessInteractive", u8"Активировать", 113, business_process_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::set_business_process_time, "SetBusinessProcessTime", u8"Установить время бизнес-процесса", 115, business_process_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::set_task_time, "SetTaskTime", u8"Установить время задачи", 116, business_process_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::open_concerned_tasks, "OpenConcernedTasks", u8"Задачи", 117, business_process_standard_command_namespace},
 };
 inline constexpr StandardMenuCommandDescriptor standard_menu_close = standard_menu_commands[0];
 

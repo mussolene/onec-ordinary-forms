@@ -2447,7 +2447,7 @@ void test_command_bar_action_source_model() {
 void test_standard_menu_command_registry_and_runtime_contracts() {
     using namespace oof::model;
     using namespace oof::model::metamodel;
-    expect(standard_menu_commands.size() == 61 &&
+    expect(standard_menu_commands.size() == 93 &&
         find_standard_menu_command(StandardMenuCommand::close) == &standard_menu_commands[0] &&
         find_standard_menu_command("SaveValues") == &standard_menu_commands[1] &&
         find_standard_menu_command(144) == &standard_menu_commands[2] &&
@@ -2466,6 +2466,21 @@ void test_standard_menu_command_registry_and_runtime_contracts() {
         standard_menu_close.public_name == standard_menu_commands[0].public_name &&
         standard_menu_close.storage_id == standard_menu_commands[0].storage_id,
         "standard menu commands must share one registry for enum, public name, and storage ID lookup");
+
+    expect(find_standard_menu_command(110, composition_standard_command_namespace) ==
+               find_standard_menu_command("EditCurrentReportSettings") &&
+        find_standard_menu_command(110, business_process_standard_command_namespace) ==
+               find_standard_menu_command("ExecuteTaskInteractive") &&
+        find_standard_menu_command(110, composition_standard_command_namespace) !=
+               find_standard_menu_command(110, business_process_standard_command_namespace),
+        "the report and task commands with ID 110 must keep their distinct native namespaces");
+    const auto* process_time = find_standard_menu_command("SetBusinessProcessTime");
+    const auto* task_time = find_standard_menu_command("SetTaskTime");
+    expect(process_time && task_time &&
+        process_time->storage_namespace == business_process_standard_command_namespace &&
+        task_time->storage_namespace == business_process_standard_command_namespace &&
+        process_time->storage_id == 115 && task_time->storage_id == 116,
+        "the commands with the same time caption must keep their owner-specific identities");
 
     Form form; form.id = ObjectId{1}; form.name = "StandardCommandContracts";
     form.children = {ControlRef{ObjectId{42}}};

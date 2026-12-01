@@ -633,6 +633,16 @@ enum class StandardMenuCommand : std::uint8_t {
     level_down, level_up, check_all,
     uncheck_all, copy_object, reread_object,
     forward,
+    add_grouping, add_report_table, add_report_chart, add_nested_report, group_settings_items,
+    ungroup_settings_items, add_selected_field, add_selected_fields_group,
+    set_selected_field_title, add_filter_item, add_filter_group, add_user_field_case,
+    add_user_field_expression, select_available_field, add_automatic_selected_field,
+    add_order_item, add_automatic_order_item, open_composition_settings_wizard,
+    add_grouping_field, add_automatic_grouping_field, select_all_available_fields,
+    set_item_presentation, toggle_named_item_representation, edit_current_settings_item,
+    edit_current_report_settings, execute_task_interactive, start_business_process,
+    start_business_process_in_list, activate_business_process_interactive,
+    set_business_process_time, set_task_time, open_concerned_tasks,
 };
 enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control, missing_control };
 enum class StandardMenuActionContext : std::uint8_t {
