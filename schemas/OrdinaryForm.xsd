@@ -3383,6 +3383,10 @@
       <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="SplitterEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -3650,6 +3654,10 @@
       <xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="TextDocumentFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

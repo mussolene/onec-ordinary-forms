@@ -1618,16 +1618,6 @@ model::ColorValue explicit_control_color(const model::PropertySet& properties, s
     return std::get<model::ColorValue>(entry->value);
 }
 
-model::ColorValue explicit_splitter_color(const model::PropertySet& properties, std::string_view name) {
-    const auto* entry = properties.find(model::PropertyId::from_name(name));
-    if (entry == nullptr) return model::ColorValue{};
-    if (!std::holds_alternative<model::ColorValue>(entry->value)) {
-        fail("OOF1122", std::string("$/Splitter/") + std::string(name), "ColorValue",
-            "different value type", "Splitter color property has the wrong value type");
-    }
-    return std::get<model::ColorValue>(entry->value);
-}
-
 LV encode_control_font(const model::FontValue& font, std::string_view property_path) {
     try {
         return list_stream::parse(value_codec::encode_font(font));
@@ -1760,6 +1750,14 @@ struct ControlColorPropertySpec {
 };
 
 constexpr ControlColorPropertySpec base_color_properties[]{
+    {model::ControlKind::splitter, "BackColor", 2, ControlColorDefault::automatic},
+    {model::ControlKind::splitter, "TextColor", 3, ControlColorDefault::automatic},
+    {model::ControlKind::splitter, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::splitter, "FieldTextColor", 8, ControlColorDefault::automatic},
+    {model::ControlKind::text_document_field, "BackColor", 2, ControlColorDefault::automatic},
+    {model::ControlKind::text_document_field, "TextColor", 3, ControlColorDefault::automatic},
+    {model::ControlKind::text_document_field, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::text_document_field, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::button, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::button, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::button, "FieldBackColor", 7, ControlColorDefault::automatic},
@@ -2462,8 +2460,7 @@ LV canonical_picture_properties(bool enabled, model::PropertyValue tool_tip = st
     return properties;
 }
 
-LV canonical_splitter_properties(bool enabled, std::int32_t orientation, model::PropertyValue tool_tip,
-    const model::ColorValue& border_color, const model::ColorValue& back_color) {
+LV canonical_splitter_properties(std::int32_t orientation) {
     auto base = parse_constant(
         "{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},1,{4,4,{0},4},"
         "{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},"
@@ -2472,10 +2469,6 @@ LV canonical_splitter_properties(bool enabled, std::int32_t orientation, model::
     if (!base.is_list || base.items.size() != 21) {
         throw std::logic_error("canonical Splitter base record is malformed");
     }
-    encode_common_control_base(base,
-        CommonControlBaseFields{enabled, tool_tip, std::nullopt, border_color},
-        "$/Splitter");
-    base.items[2] = encode_control_color(back_color, "$/Splitter/BackColor");
     return list({std::move(base), raw("2"), raw(std::to_string(orientation)), raw("0")});
 }
 
@@ -2768,17 +2761,12 @@ LV canonical_calendar_field_info(bool enabled, std::string_view begin_period = "
     return list({raw("1"), std::move(properties), zero_record});
 }
 
-LV canonical_text_document_field_info(bool enabled, const model::ColorValue& border_color,
-                                      const model::FontValue& font, const model::BorderValue& border) {
+LV canonical_text_document_field_info() {
     auto base = parse_constant(
         "{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},"
         "{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},"
         "{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},"
         "{1,0},0,0,100,2,2,1,2,{4,4,{0},4}}");
-    base.items[1] = raw(enabled ? "1" : "0");
-    base.items[4] = encode_control_font(font, "$/TextDocumentField/Font");
-    base.items[6] = encode_control_color(border_color, "$/TextDocumentField/BorderColor");
-    base.items[11] = encode_control_border(border, "$/TextDocumentField/Border", model::ControlKind::text_document_field);
     return list({std::move(base), raw("6"), raw("1"),
         raw("00000000-0000-0000-0000-000000000000"), list({raw("0")}), raw("0"), raw("0")});
 }
@@ -4460,6 +4448,15 @@ void write_common_control_base_scalars(
             throw std::logic_error("Unexpected common control base scalar codec");
         }
     }
+}
+
+void normalize_named_control_base(LV& base, const LV& defaults, model::ControlKind kind,
+    const CommonControlBaseFields& decoded, std::string_view path) {
+    normalize_control_base_appearance(base, kind, path);
+    if (decoded.font) base.items[4] = defaults.items[4];
+    if (decoded.border_color) base.items[6] = defaults.items[6];
+    if (decoded.border) base.items[11] = defaults.items[11];
+    write_common_control_base_scalars(base, kind);
 }
 
 void require_allowed_properties(
@@ -10378,15 +10375,10 @@ DecodedControl decode_splitter(
     const auto& properties = info.items[1];
     const auto properties_path = child_path(info_path, 1);
     require_arity(properties, 4, properties_path);
-    auto base = properties.items[0];
+    auto normalized_properties = properties;
+    auto& base = normalized_properties.items[0];
     const auto base_path = child_path(properties_path, 0);
-    read_common_control_base(base, base_path, [&] {
-        return canonical_splitter_properties(true, 2, std::string{}, {}, {}).items[0];
-    }, {warnings, raw_id, "Splitter", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(base, base_path,
-        CommonControlBaseCapabilities{false, true, {}, model::ControlKind::splitter, model::ControlKind::splitter});
-    const auto back_color = decode_control_color(base.items[2], child_path(base_path, 2));
-    const auto& border_color = *common.border_color;
+    constexpr auto kind = model::ControlKind::splitter;
     const auto orientation_storage = integer_atom<std::int32_t>(properties.items[2], child_path(properties_path, 2));
     std::string orientation_member;
     if (orientation_storage == 2) orientation_member = "Auto";
@@ -10395,13 +10387,14 @@ DecodedControl decode_splitter(
     else fail("OOF1114", child_path(properties_path, 2), "Orientation Auto(2), Vertical(0), or Horizontal(1)",
         std::to_string(orientation_storage), "Splitter orientation value is unsupported");
 
-    auto normalized_properties = properties;
-    normalized_properties.items[0] = base;
-    write_common_control_base_scalars(normalized_properties.items[0], model::ControlKind::splitter);
-    normalize_named_control_border(normalized_properties.items[0], model::ControlKind::splitter, base_path);
-    if (list_stream::dump_compact(normalized_properties) != list_stream::dump_compact(
-        canonical_splitter_properties(true, orientation_storage, std::string{}, border_color, back_color)))
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "Splitter");
+    const auto defaults = canonical_splitter_properties(orientation_storage);
+    read_common_control_base(base, base_path, [&] {
+        return defaults.items[0];
+    }, {warnings, raw_id, "Splitter", CommonControlBaseStatePolicy::strict_default_layouts});
+    const auto common = decode_common_control_base(base, base_path, {true, true, kind, kind, kind});
+    normalize_named_control_base(base, defaults.items[0], kind, common, base_path);
+    report_unrepresented_fields(normalized_properties, defaults, properties_path, "Splitter", raw_id,
+        warnings, reconstruction_complete);
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
     const auto metadata_path = child_path(path, 4);
@@ -10418,8 +10411,6 @@ DecodedControl decode_splitter(
     apply_common_control_base(control.properties(), common);
     if (orientation_member != "Auto") control.properties().set_explicit(
         model::PropertyId::from_name("Orientation"), model::EnumerationValue{"Orientation", orientation_member});
-    if (back_color.kind != model::ColorKind::automatic) control.properties().set_explicit(
-        model::PropertyId::from_name("BackColor"), back_color);
     control.position = std::move(decoded_geometry);
     return {std::move(control), std::nullopt, std::nullopt, {}};
 }
@@ -13712,19 +13703,19 @@ DecodedControl decode_text_document_field(
     if (raw_id == 0 || raw_id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
         fail("OOF1122", child_path(path, 1), "positive int64 TextDocumentField ID", std::to_string(raw_id), "TextDocumentField ID is invalid");
     auto info = record.items[2];
-    require_arity(info, 7, child_path(path, 2));
+    const auto info_path = child_path(path, 2);
+    require_arity(info, 7, info_path);
     auto& base = info.items[0];
-    read_common_control_base(base, child_path(child_path(path, 2), 0), [] {
-        return canonical_text_document_field_info(true, {}, {},
-            control_border_default(model::ControlKind::text_document_field)).items[0];
+    const auto base_path = child_path(info_path, 0);
+    constexpr auto kind = model::ControlKind::text_document_field;
+    const auto defaults = canonical_text_document_field_info();
+    read_common_control_base(base, base_path, [&] {
+        return defaults.items[0];
     }, {warnings, raw_id, "TextDocumentField", CommonControlBaseStatePolicy::strict_default_layouts});
-    const bool enabled = bool_atom(base.items[1], child_path(child_path(path, 2), 0) + "/1");
-    const auto border_color = decode_control_color(base.items[6], child_path(child_path(path, 2), 0) + "/6");
-    const auto font = decode_control_font(base.items[4], child_path(child_path(path, 2), 0) + "/4");
-    const auto border = decode_control_border(base.items[11], child_path(child_path(path, 2), 0) + "/11", model::ControlKind::text_document_field);
-    report_unrepresented_fields(info,
-        canonical_text_document_field_info(enabled, border_color, font, border),
-        child_path(path, 2), "TextDocumentField", raw_id, warnings, reconstruction_complete);
+    const auto common = decode_common_control_base(base, base_path, {true, true, kind, kind, {}, false});
+    normalize_named_control_base(base, defaults.items[0], kind, common, base_path);
+    report_unrepresented_fields(info, defaults, info_path, "TextDocumentField", raw_id,
+        warnings, reconstruction_complete);
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
     require_arity(metadata, 6, child_path(path, 4));
@@ -13734,10 +13725,7 @@ DecodedControl decode_text_document_field(
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5), "TextDocumentField cannot contain storage children");
     model::ControlNode control{model::ObjectId{raw_id}, name, model::TextDocumentFieldPayload{}};
     decode_control_metadata(metadata, child_path(path, 4), control);
-    if (!enabled) control.properties().set_explicit(model::PropertyId::from_name("Enabled"), false);
-    if (border_color != model::ColorValue{}) control.properties().set_explicit(model::PropertyId::from_name("BorderColor"), border_color);
-    if (font != model::FontValue{}) control.properties().set_explicit(model::PropertyId::from_name("Font"), font);
-    if (border != control_border_default(model::ControlKind::text_document_field)) control.properties().set_explicit(model::PropertyId::from_name("Border"), border);
+    apply_common_control_base(control.properties(), common);
     control.position = std::move(decoded_geometry);
     return {std::move(control), std::nullopt, std::nullopt, {}};
 }
@@ -17058,6 +17046,17 @@ LV encode_picture_decoration(
     });
 }
 
+void write_named_control_base_appearance(LV& base, const model::ControlNode& control, std::string_view path) {
+    const auto font_path = std::string(path) + "/Font";
+    const auto name = model::metamodel::descriptor_for(control.kind()).public_name;
+    base.items[4] = encode_control_font(explicit_control_font(control.properties(), font_path), font_path);
+    base.items[6] = encode_control_color(explicit_control_color(control.properties(), "BorderColor", name),
+        std::string(path) + "/BorderColor");
+    encode_named_control_border(base, control.kind(), control.properties(), path);
+    encode_named_control_colors(base, control.kind(), control.properties(), path);
+    write_common_control_base_scalars(base, control.kind(), control.properties());
+}
+
 LV encode_splitter(const model::ControlNode& control, const GeometryContext& context) {
     if (control.kind() != model::ControlKind::splitter || control.id.value() == 0 ||
         control.id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
@@ -17071,18 +17070,15 @@ LV encode_splitter(const model::ControlNode& control, const GeometryContext& con
         fail("OOF1122", "$/Splitter", "named Splitter without events, DataPath, extensions, or children and plain Position",
             control.name, "Splitter uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Orientation", "BorderColor", "BackColor", "Border"},
+    require_allowed_properties(control.properties(), {"Orientation", "BorderColor", "Border", "Font"},
         "$/Splitter", control.kind());
     if (!std::holds_alternative<model::SplitterPayload>(control.payload)) {
         fail("OOF1122", "$/Splitter", "SplitterPayload", "different payload", "Splitter payload is invalid");
     }
     const std::int32_t orientation = explicit_enum_storage_value(control.properties(), "Splitter", "Orientation",
         "Orientation", 2, {{"Auto", 2}, {"Vertical", 0}, {"Horizontal", 1}});
-    const auto back_color = explicit_splitter_color(control.properties(), "BackColor");
-    const auto border_color = explicit_splitter_color(control.properties(), "BorderColor");
-    auto properties = canonical_splitter_properties(true, orientation, std::string{}, border_color, back_color);
-    write_common_control_base_scalars(properties.items[0], control.kind(), control.properties());
-    encode_named_control_border(properties.items[0], model::ControlKind::splitter, control.properties(), "$/Splitter");
+    auto properties = canonical_splitter_properties(orientation);
+    write_named_control_base_appearance(properties.items[0], control, "$/Splitter");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::splitter);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
         list({raw("0"), properties}), encode_geometry(control.position, context, IncomingAnchorLists{}),
@@ -17605,14 +17601,13 @@ LV encode_text_document_field(const model::ControlNode& control, const GeometryC
         control.position.z_order.is_explicit() ||
         control.position.collapse.is_explicit() || !control.position.bindings.dimensions.empty())
         fail("OOF1122", "$/TextDocumentField", "named unbound TextDocumentField with plain Position", control.name, "TextDocumentField uses an unsupported storage concept");
-    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "Font", "Border"}, "$/TextDocumentField");
-    const bool enabled = explicit_bool(control.properties(), "Enabled", true);
-    const auto border_color = explicit_control_color(control.properties(), "BorderColor");
-    const auto font = explicit_control_font(control.properties(), "$/TextDocumentField/Font");
-    const auto border = explicit_control_border(control.properties(), model::ControlKind::text_document_field, "$/TextDocumentField/Border");
+    require_allowed_properties(control.properties(), {"BorderColor", "Font", "Border"},
+        "$/TextDocumentField", control.kind());
+    auto info = canonical_text_document_field_info();
+    write_named_control_base_appearance(info.items[0], control, "$/TextDocumentField");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::text_document_field);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
-        canonical_text_document_field_info(enabled, border_color, font, border),
+        std::move(info),
         encode_geometry(control.position, context, IncomingAnchorLists{}),
         encode_control_metadata(control, "$/" + std::string(model::metamodel::descriptor_for(control.kind()).public_name)), list({raw("0")})});
 }

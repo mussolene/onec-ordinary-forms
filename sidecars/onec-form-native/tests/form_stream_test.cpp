@@ -12507,6 +12507,30 @@ void test_splitter_observed_record_and_named_codec() {
         model::ControlRef{model::ObjectId{2}}});
     expect(!form_stream::encode_document(event_document),
         "unimplemented Splitter events must be rejected before they are silently discarded");
+    auto legacy_appearance = defaults.value();
+    auto& appearance = mutable_splitter_record(legacy_appearance).items[2].items[1].items[0].items;
+    appearance[3] = list_stream::parse("{3,3,{-3}}");
+    appearance[4] = list_stream::parse("{6,2,0,{-20},1}");
+    appearance[7] = list_stream::parse("{3,3,{-10}}");
+    appearance[8] = list_stream::parse("{3,3,{-11}}");
+    const auto styled = form_stream::decode_document(legacy_appearance, "SplitterCodec");
+    expect(styled.ok() && styled.value().reconstruction_complete(), "Legacy Splitter appearance must decode completely");
+    const auto styled_xml = source::serialize_form_xml(styled.value());
+    expect(styled_xml.ok() && styled_xml.value().find("StyleColors.FormTextColor") != std::string::npos &&
+        styled_xml.value().find("StyleColors.FieldBackColor") != std::string::npos &&
+        styled_xml.value().find("StyleColors.FieldTextColor") != std::string::npos &&
+        styled_xml.value().find("<Font") != std::string::npos,
+        "All four inherited Splitter settings must appear as named properties");
+    const auto edited_source = source::parse_form_xml(styled_xml.value());
+    expect(edited_source.ok(), edited_source ? "" : edited_source.diagnostics().front().message);
+    const auto styled_stream = form_stream::encode_document(edited_source.value());
+    expect(styled_stream.ok(), styled_stream ? "" : styled_stream.diagnostics().front().message);
+    auto styled_stream_with_defaults = styled_stream.value();
+    const auto& written_base = mutable_splitter_record(styled_stream_with_defaults).items[2].items[1].items[0].items;
+    expect(list_stream::dump_compact(written_base[4]) == "{8,2,0,{-20},1,100}" &&
+        list_stream::dump_compact(written_base[8]) == "{4,3,{-11},3}",
+        "XML-only assembly must preserve font and field style in the modern base record");
+
     auto unsupported_storage = defaults.value();
     mutable_splitter_record(unsupported_storage).items[2].items[1].items[0].items[15] =
         list_stream::ListValue::raw_atom("80");
@@ -13847,10 +13871,25 @@ void test_text_document_field_persisted_profile_and_rejections() {
     find_text_document_record(runtime_default_border)->items[2].items[0].items[11] =
         list_stream::parse("{3,0,{0},0,0,3,48312c09-257f-4b29-b280-284dd89efc1e}");
     const auto runtime_default_decoded = form_stream::decode_document(runtime_default_border, "TextDocumentForm");
-    expect(runtime_default_decoded.ok() && !runtime_default_decoded.value().reconstruction_complete() &&
-               std::any_of(runtime_default_decoded.diagnostics().begin(), runtime_default_decoded.diagnostics().end(),
-                   [](const auto& diagnostic) { return diagnostic.code == "OOF1140"; }),
-        "runtime WithoutBorder state 3 must not be reported as completely reconstructed");
+    expect(runtime_default_decoded.ok() && runtime_default_decoded.value().reconstruction_complete(),
+        "Semantically default WithoutBorder must survive either observed state");
+    const auto runtime_rebuilt = form_stream::encode_document(runtime_default_decoded.value());
+    expect(runtime_rebuilt.ok(), "A read form with a native-equivalent Border must rebuild");
+    auto rebuilt_default_border = runtime_rebuilt.value();
+    expect(find_text_document_record(rebuilt_default_border)->items[2].items[0].items[11].items[5].atom == "0",
+        "Rebuilding uses the canonical state for a default Border");
+
+    auto same_custom_border = encoded.value();
+    auto& serialized_border = find_text_document_record(same_custom_border)->items[2].items[0].items[11].items;
+    serialized_border[5] = list_stream::ListValue::raw_atom("0");
+    serialized_border[6] = list_stream::ListValue::raw_atom("00000000-0000-0000-0000-000000000000");
+    const auto custom_decoded = form_stream::decode_document(same_custom_border, "TextDocumentForm");
+    expect(custom_decoded.ok() && custom_decoded.value().reconstruction_complete(),
+        "Native-equivalent state and factory forms must retain a custom Border");
+    const auto* custom_control = custom_decoded.value().find_control(model::ObjectId{2});
+    const auto* custom_border = custom_control->properties().find(model::PropertyId::from_name("Border"));
+    expect(custom_border && std::get<model::BorderValue>(custom_border->value) == border,
+        "Border normalization must keep the authored type and width");
     auto invalid_border = encoded.value();
     find_text_document_record(invalid_border)->items[2].items[0].items[11] = list_stream::parse("{3,0,{0},999,2,3,48312c09-257f-4b29-b280-284dd89efc1e}");
     expect(!form_stream::decode_document(invalid_border, "TextDocumentForm"), "unknown Border type must fail closed");
@@ -17854,6 +17893,15 @@ void test_list_box_value_list_data_path_and_supported_properties() {
     constexpr std::string_view xml = R"OOF(<Form id="1" name="ListBoxForm" ordinaryFormVersion="2.1"><Attributes><Attribute id="5" name="Values"><TypeDomain><Entry term="valueList"/></TypeDomain></Attribute></Attributes><ChildItems><ListBox id="7" name="Choices"><DataPath attributeId="5"/><Position><Top>12</Top><Visible>false</Visible><Height>45</Height><Left>23</Left><Width>234</Width></Position><Enabled>false</Enabled><ShowPicture>true</ShowPicture><ShowCheckBox>true</ShowCheckBox><ToolTip>Список проверки</ToolTip><ReadOnly>false</ReadOnly></ListBox></ChildItems></Form>)OOF";
     auto parsed = oof::source::parse_form_xml(xml);
     expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().path + ": " + parsed.diagnostics().front().message);
+    const auto owner = model::OrdinaryFormDocument::ObjectKey{model::ObjectCategory::control, model::ObjectId{7}};
+    model::ColorValue selection;
+    selection.kind = model::ColorKind::style_reference;
+    selection.style = model::QualifiedName{"StyleColors.FieldSelectionBackColor"};
+    expect(parsed.value().set_prop_val(owner, model::PropertyId::from_name("SelectionBackColor"), selection) ==
+        model::PropertyMutationStatus::applied, "ListBox Grid style must be editable through the named object");
+    expect(parsed.value().set_prop_val(owner, model::PropertyId::from_name("InitialListView"),
+        model::EnumerationValue{"InitialListView", "End"}) == model::PropertyMutationStatus::applied,
+        "ListBox initial view must be editable through the named object");
     const auto encoded = form_stream::encode_document(parsed.value());
     expect(encoded.ok(), "named ListBox with ValueList DataPath and proven properties must encode");
     const auto decoded = form_stream::decode_document(encoded.value(), "ListBoxRoundTrip");

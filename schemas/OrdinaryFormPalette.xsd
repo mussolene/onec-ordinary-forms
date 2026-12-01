@@ -883,6 +883,10 @@
               <Property name="BorderColor" apiName="BorderColor" russianName="ЦветРамки" russianType="Цвет" valueCodec="color"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="true" valueCodec="boolean"/>
+              <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" designerOnly="true" authoringId="18" authoringDefault="automatic" valueCodec="color"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" authoringId="19" authoringDefault="automatic" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" authoringId="20" authoringDefault="automatic" valueCodec="color"/>
+              <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" designerOnly="true" authoringId="25" authoringDefault="automatic" valueCodec="font"/>
             </Properties>
             <Events>
             </Events>
@@ -1094,16 +1098,16 @@
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="ЦветТекстаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="ЦветФонаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" valueCodec="boolean"/>
-              <Property name="HeaderBackColor" apiName="HeaderBackColor" russianName="ЦветФонаШапки" russianType="Цвет" valueCodec="color"/>
-              <Property name="HeaderTextColor" apiName="HeaderTextColor" russianName="ЦветТекстаШапки" russianType="Цвет" valueCodec="color"/>
-              <Property name="FooterBackColor" apiName="FooterBackColor" russianName="ЦветФонаПодвала" russianType="Цвет" valueCodec="color"/>
-              <Property name="FooterTextColor" apiName="FooterTextColor" russianName="ЦветТекстаПодвала" russianType="Цвет" valueCodec="color"/>
-              <Property name="SelectionBackColor" apiName="SelectionBackColor" russianName="ЦветФонаВыделения" russianType="Цвет" valueCodec="color"/>
-              <Property name="SelectionTextColor" apiName="SelectionTextColor" russianName="ЦветТекстаВыделения" russianType="Цвет" valueCodec="color"/>
-              <Property name="AlternationRowBackColor" apiName="AlternationRowBackColor" russianName="ЦветФонаЧередованияСтрок" russianType="Цвет" valueCodec="color"/>
-              <Property name="HeaderFont" apiName="HeaderFont" russianName="ШрифтШапки" russianType="Шрифт" valueCodec="font"/>
-              <Property name="FooterFont" apiName="FooterFont" russianName="ШрифтПодвала" russianType="Шрифт" valueCodec="font"/>
-              <Property name="InitialListView" apiName="InitialListView" russianName="НачальноеОтображениеСписка" russianType="НачальноеОтображениеСписка" valueCodec="enumeration"/>
+              <Property name="HeaderBackColor" apiName="HeaderBackColor" russianName="ЦветФонаШапки" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="HeaderTextColor" apiName="HeaderTextColor" russianName="ЦветТекстаШапки" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FooterBackColor" apiName="FooterBackColor" russianName="ЦветФонаПодвала" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FooterTextColor" apiName="FooterTextColor" russianName="ЦветТекстаПодвала" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="SelectionBackColor" apiName="SelectionBackColor" russianName="ЦветФонаВыделения" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="SelectionTextColor" apiName="SelectionTextColor" russianName="ЦветТекстаВыделения" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="AlternationRowBackColor" apiName="AlternationRowBackColor" russianName="ЦветФонаЧередованияСтрок" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="HeaderFont" apiName="HeaderFont" russianName="ШрифтШапки" russianType="Шрифт" designerOnly="true" valueCodec="font"/>
+              <Property name="FooterFont" apiName="FooterFont" russianName="ШрифтПодвала" russianType="Шрифт" designerOnly="true" valueCodec="font"/>
+              <Property name="InitialListView" apiName="InitialListView" russianName="НачальноеОтображениеСписка" russianType="НачальноеОтображениеСписка" designerOnly="true" valueCodec="enumeration"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
@@ -1195,6 +1199,10 @@
               <Property name="Border" apiName="Border" russianName="Рамка" russianType="Рамка" valueCodec="border"/>
               <Property name="BorderColor" apiName="BorderColor" russianName="ЦветРамки" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
             </Properties>
             <Events>
             </Events>

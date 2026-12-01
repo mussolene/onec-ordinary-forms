@@ -1562,10 +1562,29 @@ void apply_proven_storage_overrides(
         picture_decoration.push_back(property);
     }
 
+    const auto add_inherited_appearance = [&](ControlKind kind, std::string_view name,
+        std::optional<std::uint32_t> authoring_id = {}) {
+        const auto& common = properties[static_cast<std::size_t>(ControlKind::button)];
+        const auto source = std::ranges::find(common, name, &PropertyDescriptor::api_name);
+        if (source == common.end())
+            throw std::logic_error("missing shared appearance property " + std::string(name));
+        auto field = *source;
+        auto& control = properties[static_cast<std::size_t>(kind)];
+        field.order = control.back().order + 1;
+        field.control_kind = kind;
+        field.api_access = ApiAccess::unknown;
+        field.designer_only = true;
+        field.authoring_id = authoring_id;
+        control.push_back(field);
+    };
     auto& splitter = properties[static_cast<std::size_t>(ControlKind::splitter)];
     classify_property(splitter, "Orientation", StorageCodec::control_info, DefaultKind::enumeration, "Auto");
     std::ranges::find(splitter, "Orientation", &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
     classify_property(splitter, "BackColor", StorageCodec::control_base, DefaultKind::color, "automatic");
+    for (const auto& [name, authoring_id] : std::array{
+             std::pair{"TextColor", 18U}, std::pair{"FieldBackColor", 19U},
+             std::pair{"FieldTextColor", 20U}, std::pair{"Font", 25U}})
+        add_inherited_appearance(ControlKind::splitter, name, authoring_id);
 
     auto& panel = properties[static_cast<std::size_t>(ControlKind::panel)];
     classify_property(panel, "TabOrder", StorageCodec::position_record, DefaultKind::none, "");
@@ -1848,6 +1867,7 @@ void apply_proven_storage_overrides(
         property.control_kind = ControlKind::list_box;
         property.order = list_box.back().order + 1;
         property.api_access = ApiAccess::unknown;
+        property.designer_only = true;
         property.authoring_id.reset();
         return list_box.emplace_back(property);
     };
@@ -1902,6 +1922,8 @@ void apply_proven_storage_overrides(
         DefaultKind::enumeration, "Orientation.Auto");
     std::ranges::find(track_bar, "Orientation", &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
 
+    for (const auto name : {"BackColor", "TextColor", "FieldBackColor", "FieldTextColor"})
+        add_inherited_appearance(ControlKind::text_document_field, name);
     auto& text_document_field = properties[static_cast<std::size_t>(ControlKind::text_document_field)];
     if (const auto selected_text = std::ranges::find(text_document_field, "SelectedText", &PropertyDescriptor::api_name);
         selected_text != text_document_field.end()) {
