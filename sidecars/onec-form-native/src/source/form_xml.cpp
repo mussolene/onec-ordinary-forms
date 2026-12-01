@@ -1833,7 +1833,8 @@ std::string_view picture_format_name(model::PictureFormat format) {
 }
 
 constexpr std::string_view picture_path_contract =
-    "CaptionPicture.<format> or Items/<ElementName>[/Buttons/<ItemName>[/Occurrences/<Number>]]/Picture.<format> or "
+    "CaptionPicture.<format> or Panel/Picture.<format> or "
+    "Items/<ElementName>[/Buttons/<ItemName>[/Occurrences/<Number>]]/Picture.<format> or "
     "Items/<ElementName>/CommandSources/<SourceId>/Buttons/<ItemName>/Picture.<format> or "
     "Items/<ElementName>/ChoiceButtonPicture.<format> or Items/<ElementName>/Document/<PictureName>/Picture.<format> or "
     "Items/<Table>/Columns/<Column>/<PictureProperty>.<format>";
@@ -1852,13 +1853,18 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
         if (separator == std::string_view::npos) break;
         begin = separator + 1;
     }
-    if (parts.size() == 1) {
+    if (parts.size() == 1 || (parts.size() == 2 && parts[0] == "Panel")) {
+        const auto file = parts.back();
+        const auto dot = file.rfind('.');
+        if (dot == std::string_view::npos ||
+            file.substr(0, dot) != (parts.size() == 1 ? "CaptionPicture" : "Picture")) return false;
+        const auto ext = file.substr(dot + 1);
         switch (format) {
-            case model::PictureFormat::gif: return path == "CaptionPicture.gif";
-            case model::PictureFormat::png: return path == "CaptionPicture.png";
-            case model::PictureFormat::jpeg: return path == "CaptionPicture.jpg" || path == "CaptionPicture.jpeg";
-            case model::PictureFormat::bmp: return path == "CaptionPicture.bmp";
-            case model::PictureFormat::ico: return path == "CaptionPicture.ico";
+            case model::PictureFormat::gif: return ext == "gif";
+            case model::PictureFormat::png: return ext == "png";
+            case model::PictureFormat::jpeg: return ext == "jpg" || ext == "jpeg";
+            case model::PictureFormat::bmp: return ext == "bmp";
+            case model::PictureFormat::ico: return ext == "ico";
         }
     }
     if (parts.size() < 3 || parts.size() % 2 == 0 || parts[0] != "Items") return false;

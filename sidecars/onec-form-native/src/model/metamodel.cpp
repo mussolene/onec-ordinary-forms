@@ -2728,7 +2728,7 @@ struct Metamodel::Impl {
             std::string_view{"AutoTabOrder"}, std::string_view{"BorderColor"},
             std::string_view{"TextColor"}, std::string_view{"BackColor"},
             std::string_view{"SeparateByPage"}, std::string_view{"AutoLink"},
-            std::string_view{"UseOnlyVisibleArea"}, std::string_view{"PictureSize"},
+            std::string_view{"UseOnlyVisibleArea"}, std::string_view{"Picture"}, std::string_view{"PictureSize"},
             std::string_view{"Font"}, std::string_view{"Border"}, std::string_view{"FieldBackColor"},
             std::string_view{"FieldTextColor"}};
         for (const auto& descriptor : panel_properties) {

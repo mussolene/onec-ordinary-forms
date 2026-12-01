@@ -2361,6 +2361,7 @@
 
   <xs:complexType name="FormPanelType"><xs:sequence>
       <xs:element name="AutoTabOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="PictureSize" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="SeparateByPage" type="xs:boolean" minOccurs="0" maxOccurs="1"/>

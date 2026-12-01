@@ -22027,6 +22027,12 @@ void test_owned_panel_colors_and_repeated_background() {
     auto invalid = encoded.value();
     auto& owner = invalid.items[1].items[2].items[1].items[1];
     owner.items[owner.items.size() - 6] = list_stream::parse("{4,4,{0},4}");
+    const auto automatic_copy = form_stream::decode_document(invalid, "PanelColors");
+    expect(automatic_copy && automatic_copy.value().reconstruction_complete(), "root background accepts an automatic companion");
+    const auto automatic_xml = source::serialize_form_xml(automatic_copy.value());
+    expect(automatic_xml && automatic_xml.value() == current_xml.value(),
+        "the automatic companion does not override the root owner's explicit BackColor");
+    owner.items[owner.items.size() - 6] = list_stream::parse("{4,0,{1},0}");
     const auto inconsistent_background = form_stream::decode_document(invalid, "InconsistentBackground");
     expect(inconsistent_background.ok() && !inconsistent_background.value().reconstruction_complete() &&
                std::any_of(inconsistent_background.diagnostics().begin(), inconsistent_background.diagnostics().end(),
@@ -22054,6 +22060,49 @@ void test_owned_panel_colors_and_repeated_background() {
     for (const auto& page : parsed.value().collections().pages) invalid_document.add_page(page);
     for (const auto& control : parsed.value().collections().controls) invalid_document.add_control(control);
     expect(!form_stream::encode_document(invalid_document), "unsupported alpha must be rejected instead of losing transparency");
+}
+
+void test_root_owner_primary_picture() {
+    const auto parsed = oof::source::parse_form_xml(R"XML(
+      <Form id="1" name="RootPicture" ordinaryFormVersion="2.1">
+        <CaptionPicture standardName="PictureLib.Write"/>
+        <Panel><Picture standardName="PictureLib.CloneListItem" transparent="true" transparentX="1" transparentY="7"/></Panel>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto expected = source::serialize_form_xml(parsed.value());
+    const auto stream = form_stream::encode_document(parsed.value());
+    expect(expected && stream, "both Form picture owners serialize independently");
+    for (const auto version : {8U, 10U}) {
+        auto legacy = stream.value();
+        auto& style = legacy.items[1].items[2].items[1].items[1].items[8];
+        style.items[0] = list_stream::ListValue::raw_atom(std::to_string(version));
+        style.items.resize(version + 1);
+        const auto restored = form_stream::decode_document(legacy, "RootPicture");
+        expect(restored && restored.value().reconstruction_complete(), "root primary Picture survives owner-style upgrades");
+        const auto xml = source::serialize_form_xml(restored.value());
+        expect(xml && xml.value() == expected.value(), "root picture transparent point and CaptionPicture remain distinct");
+        style.items[2] = list_stream::parse("{4,0,{0},\"\",1,7,1,0,\"\"}");
+        const auto empty = form_stream::decode_document(legacy, "RootPicture");
+        expect(empty && empty.value().reconstruction_complete() &&
+            !empty.value().form().panel.properties.find(model::PropertyId::from_name("Picture")),
+            "an empty V8Picture with old transparency coordinates has no named asset");
+    }
+    auto file = oof::source::parse_form_xml(R"XML(
+      <Form id="1" name="RootPicture" ordinaryFormVersion="2.1">
+        <Panel><Picture>2</Picture></Panel>
+        <PictureAssets><PictureAsset id="2" relativePath="Panel/Picture.ico" format="ico"
+          transparent="true" transparentX="1" transparentY="7"/></PictureAssets>
+      </Form>)XML");
+    expect(file.ok(), file ? "" : file.diagnostics().front().message);
+    const auto bytes = synthetic_dib_icon();
+    file.value().set_asset_bytes(model::ObjectId{2}, bytes);
+    const auto encoded = form_stream::encode_document(file.value());
+    expect(encoded.ok(), encoded ? "root picture file is a referenced asset" : encoded.diagnostics().front().message);
+    const auto loaded = form_stream::decode_document(encoded.value(), "RootPicture");
+    expect(loaded && loaded.value().reconstruction_complete() && loaded.value().assets().size() == 1 &&
+        loaded.value().assets().front().relative_path == "Panel/Picture.ico" &&
+        loaded.value().assets().front().bytes == bytes && loaded.value().assets().front().transparent_y == 7,
+        "root picture bytes and transparency survive the standalone XML path");
 }
 
 void test_owned_panel_auto_tab_order_round_trip() {
@@ -31970,6 +32019,7 @@ int main() {
         test_six_reordered_controls_use_logical_geometry_ordinals();
         test_root_pages_round_trip_with_page_local_control_order();
         test_owned_panel_colors_and_repeated_background();
+        test_root_owner_primary_picture();
         test_owned_panel_auto_tab_order_round_trip();
         test_root_panel_shared_layout_and_context_defaults();
         test_owned_panel_common_properties_and_page_event();

@@ -4431,14 +4431,16 @@ DecodedOwnerPages decode_owner_pages(
         }
     } else {
         const auto picture_generation = picture_style_version(picture_wrapper);
-        if (picture_generation == 3 || picture_generation == 4 || picture_generation == 7 || picture_generation == 8) {
+        if (picture_generation == 3 || picture_generation == 4 || picture_generation == 7 ||
+            picture_generation == 8 || picture_generation == 10) {
             auto default_style = picture_generation == 3
                 ? parse_constant("{3,1,{3,0,{0},\"\",-1,-1,1,0}}")
                 : canonical_style_record(picture_generation);
             default_style.items[1] = at(picture_wrapper, 1, picture_path);
-            const auto stored_style = picture_generation == 8
-                ? picture_wrapper : normalize_empty_picture_style(picture_wrapper);
-            require_arity(stored_style, default_style.items.size(), picture_path);
+            require_arity(picture_wrapper, default_style.items.size(), picture_path);
+            auto stored_style = normalize_empty_picture_style(picture_wrapper);
+            panel_picture = std::move(stored_style.items[2]);
+            stored_style.items[2] = default_style.items[2];
             report_unrepresented_fields(stored_style, default_style, picture_path, "Form", owner_id,
                 warnings, reconstruction_complete);
             picture_wrapper = expected.items[1].items[2];
@@ -4528,11 +4530,10 @@ DecodedOwnerPages decode_owner_pages(
             expected.items[1].items[repeat_index] = canonical_mirror;
             if (!same_list_value(stored_mirror, canonical_mirror)) {
                 const auto mirror = decode_control_color(stored_mirror, repeat_path);
-                // Panels can carry an automatic mirror even when their common-base color is explicit.
+                // FrameBaseLayouter applies the common-base color when opening either owner.
                 if (mirror == model::ColorValue{}) {
-                    if ((!panel && mirror != color) ||
-                        (!same_list_value(stored_mirror, parse_constant("{3,4,{0}}")) &&
-                         !same_list_value(stored_mirror, parse_constant("{4,4,{0},4}")))) continue;
+                    if (!same_list_value(stored_mirror, parse_constant("{3,4,{0}}")) &&
+                        !same_list_value(stored_mirror, parse_constant("{4,4,{0},4}"))) continue;
                 } else if (mirror != color) {
                     continue;
                 }
@@ -4619,7 +4620,14 @@ LV encode_owner_pages(
         "FieldBackColor", "FieldTextColor", "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border",
         "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, path);
     else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
-        "FieldBackColor", "FieldTextColor", "Font", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "PictureSize"}, path);
+        "FieldBackColor", "FieldTextColor", "Font", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "Picture", "PictureSize"}, path);
+    if (const auto* picture = properties.find(model::PropertyId::from_name("Picture"))) {
+        const auto* reference = std::get_if<model::PictureRef>(&picture->value);
+        const auto picture_path = std::string(path) + "/Picture";
+        if (!reference)
+            fail("OOF1122", picture_path, "PictureRef", "different value type", "Owner picture has the wrong value type");
+        envelope.items[1].items[8].items[2] = encode_picture_value(*reference, &document, picture_path);
+    }
     encode_named_control_border(envelope.items[1].items[0], model::ControlKind::panel, properties, path);
     envelope.items[1].items[13] = raw(explicit_bool(properties, "AutoTabOrder", true) ? "1" : "0");
     envelope.items[1].items[12] = raw(explicit_bool(properties, "AutoLink", !panel) ? "1" : "0");
@@ -18431,6 +18439,19 @@ Result<model::OrdinaryFormDocument> decode_document(
         std::uint64_t next_page_id = declared_id_bound + 1;
         auto root_owner = decode_owner_pages(root_panel_envelope, layout.value(), next_page_id, std::nullopt, false,
             1, warnings, reconstruction_complete, "$/1/2/1", mode);
+        std::optional<DecodedPictureDescriptor> root_panel_picture;
+        if (root_owner.picture) {
+            try {
+                root_panel_picture = decode_button_picture(*root_owner.picture, "$/Form/Panel/Picture");
+            } catch (const DecodeFailure& error) {
+                reconstruction_complete = false;
+                auto issue = error.diagnostic();
+                issue.severity = DiagnosticSeverity::warning;
+                issue.object_id = "1";
+                issue.property = "Picture";
+                warnings.push_back(std::move(issue));
+            }
+        }
         auto root_pages = std::move(root_owner.pages);
         const model::LocalizedStringValue canonical_page_title{{{"ru", "Страница1"}}};
         bool implicit_default_page = root_pages.size() == 1 && root_pages[0].level_lines.empty() && root_pages[0].name == "Страница1" &&
@@ -18466,8 +18487,6 @@ Result<model::OrdinaryFormDocument> decode_document(
         if (grid_step_hor != 4) form.properties.set_explicit(model::PropertyId::from_name("GridStepHor"), grid_step_hor);
         if (grid_step_ver != 4) form.properties.set_explicit(model::PropertyId::from_name("GridStepVer"), grid_step_ver);
         if (configuration_style) form.properties.set_explicit(model::PropertyId::from_name("Style"), model::StyleValue{configuration_style});
-        if (caption_picture && caption_picture->reference) form.properties.set_explicit(model::PropertyId::from_name("CaptionPicture"),
-            *caption_picture->reference);
         if (appearance_mode != 1) form.properties.set_explicit(model::PropertyId::from_name("WindowAppearanceMode"),
             model::EnumerationValue{"WindowAppearanceModeVariant", appearance_mode == 0 ? "Minimized" : "Maximized"});
         if (connectable_window) form.properties.set_explicit(model::PropertyId::from_name("ConnectableWindow"), true);
@@ -19190,15 +19209,24 @@ Result<model::OrdinaryFormDocument> decode_document(
         std::uint64_t synthetic_event_offset = 0;
         const std::uint64_t event_id_base = std::max(actual_max_id, next_page_id - 1);
         std::vector<model::PictureAsset> decoded_picture_assets;
-        if (caption_picture && !caption_picture->reference) {
+        const auto materialize_form_picture = [&](const std::optional<DecodedPictureDescriptor>& picture,
+            model::PropertySet& properties, std::string_view name, std::string_view path, std::string_view file_stem) {
+            if (!picture) return;
+            const auto property = model::PropertyId::from_name(name);
+            if (picture->reference) {
+                properties.set_explicit(property, *picture->reference);
+                return;
+            }
             if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                fail("OOF1120", "$/13/2", "allocatable caption picture ID", "uint64 max", "Caption picture ID overflows");
+                fail("OOF1120", std::string(path), "allocatable picture ID", "uint64 max", "Form picture ID overflows");
             const model::ObjectId asset_id{event_id_base + ++synthetic_event_offset};
             decoded_picture_assets.push_back(model::PictureAsset{asset_id,
-                "CaptionPicture." + std::string(picture_format_extension(caption_picture->format)),
-                caption_picture->format, caption_picture->bytes, caption_picture->transparent, caption_picture->transparent_x, caption_picture->transparent_y, caption_picture->uuid});
-            form.properties.set_explicit(model::PropertyId::from_name("CaptionPicture"), model::PictureRef{model::PictureAssetRef{asset_id}});
-        }
+                std::string(file_stem) + "." + std::string(picture_format_extension(picture->format)),
+                picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid});
+            properties.set_explicit(property, model::PictureRef{model::PictureAssetRef{asset_id}});
+        };
+        materialize_form_picture(caption_picture, form.properties, "CaptionPicture", "$/13/2", "CaptionPicture");
+        materialize_form_picture(root_panel_picture, form.panel.properties, "Picture", "$/Form/Panel/Picture", "Panel/Picture");
         for (const auto& named_event : form_named_events) {
             if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
                 fail("OOF1120", "$/4", "allocatable Form event ID", "uint64 max", "Synthetic event ID overflows");
@@ -19558,10 +19586,14 @@ Result<list_stream::ListValue> encode_document(
             return false;
         });
         std::unordered_set<std::uint64_t> referenced_picture_ids;
-        if (const auto* entry = document.form().properties.find(model::PropertyId::from_name("CaptionPicture"))) {
-            const auto* picture = std::get_if<model::PictureRef>(&entry->value);
-            if (picture != nullptr && !picture->standard_name && !picture->common_picture && picture->asset.id())
-                referenced_picture_ids.insert(picture->asset.id().value());
+        for (const auto& [properties, name] : {
+                std::pair{&document.form().properties, "CaptionPicture"},
+                std::pair{&document.form().panel.properties, "Picture"}}) {
+            if (const auto* entry = properties->find(model::PropertyId::from_name(name))) {
+                const auto* picture = std::get_if<model::PictureRef>(&entry->value);
+                if (picture != nullptr && !picture->standard_name && !picture->common_picture && picture->asset.id())
+                    referenced_picture_ids.insert(picture->asset.id().value());
+            }
         }
         for (const auto& control : document.collections().controls) {
             if (const auto* table = std::get_if<model::TablePayload>(&control.payload)) {
@@ -19885,9 +19917,6 @@ Result<list_stream::ListValue> encode_document(
                         child_path(path, ordinal) + "/Panel/ChildItems");
                     auto panel_properties = encode_owner_pages(document, panel_owner.pages, panel_owner.incoming,
                         std::get<model::PanelPayload>(control->payload), child_path(path, ordinal) + "/Panel", true, panel_ref);
-                    std::size_t picture_cursor = 2;
-                    decode_incoming_anchor_lists(panel_properties.items[1], picture_cursor, child_path(path, ordinal));
-                    panel_properties.items[1].items[picture_cursor].items[2] = encode_named_control_picture(document, *control, "Picture", child_path(path, ordinal) + "/Panel/Picture");
                     panel_properties.items[2] = encode_control_event_collection(document, *control, child_path(path, ordinal) + "/Panel/Events");
                     const auto& panel_descriptor = model::metamodel::descriptor_for(model::ControlKind::panel);
                     const auto info = encode_control_metadata(*control, "$/" + std::string(model::metamodel::descriptor_for(control->kind()).public_name));
