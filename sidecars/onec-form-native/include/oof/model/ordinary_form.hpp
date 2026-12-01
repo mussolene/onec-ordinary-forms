@@ -1876,6 +1876,7 @@ struct Page {
     ObjectId id{};
     std::string name;
     Property<LocalizedStringValue> title{LocalizedStringValue{}};
+    std::optional<PictureRef> title_picture{};
     Property<bool> visible{true};
     Property<bool> enabled{true};
     Property<Position> position{Position{}};

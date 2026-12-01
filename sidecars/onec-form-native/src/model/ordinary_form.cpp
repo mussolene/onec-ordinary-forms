@@ -5911,6 +5911,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
     for (const auto& page : collections_.pages) {
         validate_position(page.id, page.position.value());
         validate_level_lines(page.id, page.level_lines);
+        if (page.title_picture) require_picture(page.id, *page.title_picture);
         for (const ChildItemRef& child : page.children) {
             require_child(page.id, child);
             if (std::holds_alternative<PageRef>(child)) {
@@ -6223,6 +6224,8 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
         has_picture(window_permissions_) || has_picture(runtime_form_values_)) return;
     for (const auto& command : collections_.commands)
         if (command.picture.value() && matches(*command.picture.value())) return;
+    for (const auto& page : collections_.pages)
+        if (page.title_picture && matches(*page.title_picture)) return;
     const auto menu_has_picture = [&](const auto& self, const std::vector<CommandBarButton>& buttons) -> bool {
         for (const auto& button : buttons)
             if ((button.picture && matches(*button.picture)) || self(self, button.buttons)) return true;

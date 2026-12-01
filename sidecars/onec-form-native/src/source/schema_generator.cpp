@@ -1626,6 +1626,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "  <xs:complexType name=\"PageType\">\n"
         "    <xs:sequence>\n"
         "      <xs:element name=\"Title\" type=\"LocalizedStringValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"TitlePicture\" type=\"PictureReferenceValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Visible\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
 
         "      <xs:element name=\"Enabled\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
@@ -2149,7 +2150,8 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         metamodel.panel_placement_properties(),
         "          ");
     output += "        </SharedProperties>\n        <NamedConcept name=\"MainAttribute\" russianName=\"Основной реквизит\"/>\n        <NamedConcept name=\"TypeLink\" russianName=\"СвязьПоТипу\"/>\n"
-        "        <NamedConcept name=\"ChoiceByOwner\" russianName=\"ВыборПоВладельцу\"/>\n";
+        "        <NamedConcept name=\"ChoiceByOwner\" russianName=\"ВыборПоВладельцу\"/>\n"
+        "        <NamedConcept name=\"TitlePicture\" russianName=\"КартинкаЗаголовка\"/>\n";
     for (const auto& extension : model::metamodel::form_extensions) {
         output += "        <NamedConcept";
         append_attribute(output, "name", extension.xml_name);

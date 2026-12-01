@@ -1085,6 +1085,25 @@ LV canonical_button_picture() {
     return parse_constant("{4,0,{0},\"\",-1,-1,1,0,\"\"}");
 }
 
+struct DecodedPictureDescriptor {
+    std::vector<std::uint8_t> bytes;
+    bool transparent = false;
+    model::PictureFormat format = model::PictureFormat::gif;
+    std::optional<model::PictureRef> reference;
+    std::int64_t transparent_x = -1;
+    std::int64_t transparent_y = -1;
+    std::optional<model::UuidValue> uuid;
+};
+
+std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, std::string_view path);
+std::string_view picture_format_extension(model::PictureFormat format);
+LV encode_picture_value(const model::PictureRef& reference, const model::OrdinaryFormDocument* document,
+    std::string_view path);
+
+using PendingPageAssets = std::unordered_map<std::uint64_t, model::PictureAsset>;
+Result<std::vector<model::Page>> decode_page_table_with_pictures(const LV& table, std::uint64_t starting_id,
+    std::string_view path, FormReadMode mode, PendingPageAssets* assets, std::string_view picture_owner);
+
 bool is_empty_picture_descriptor(const LV& value) {
     if (!value.is_list || (value.items.size() != 8 && value.items.size() != 9)) return false;
     const bool legacy = value.items.size() == 8;
@@ -1177,7 +1196,7 @@ void validate_localized_languages(
     }
 }
 
-LV encode_page_record(const model::Page& page, std::string_view path) {
+LV encode_page_record(const model::Page& page, std::string_view path, const model::OrdinaryFormDocument* document) {
     if (page.id.value() == 0) {
         fail("OOF1122", std::string(path), "Page with positive ID",
             "zero", "Page identity cannot be encoded");
@@ -1195,10 +1214,13 @@ LV encode_page_record(const model::Page& page, std::string_view path) {
         fail("OOF1108", child_path(path, 1), "encodable LocalizedString", error.what(),
             "Page title cannot be encoded");
     }
+    auto style = canonical_style_record(10);
+    if (page.title_picture)
+        style.items[2] = encode_picture_value(*page.title_picture, document, std::string(path) + "/TitlePicture");
     return list({
         raw("6"),
         std::move(encoded_title),
-        canonical_style_record(10),
+        std::move(style),
         raw("-1"),
         raw(page.visible.value() ? "1" : "0"),
         raw(page.enabled.value() ? "1" : "0"),
@@ -1211,7 +1233,8 @@ LV encode_page_record(const model::Page& page, std::string_view path) {
     });
 }
 
-model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_view path, Diagnostics* draft_warnings) {
+model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_view path, Diagnostics* draft_warnings,
+    std::optional<DecodedPictureDescriptor>& title_picture) {
     require_list(row, path);
     const auto version = !row.items.empty() &&
         !row.items[0].is_list &&
@@ -1255,13 +1278,24 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
         auto style = normalize_empty_picture_style(row.items[2], PictureStyleOwner::page_title);
         const auto style_version = picture_style_version(style);
         const auto style_path = child_path(path, 2);
+        const auto expected = style_version == 3
+            ? parse_constant("{3,0,{3,0,{0},\"\",-1,-1,1,0}}")
+            : canonical_style_record(style_version >= 4 ? style_version : 10);
+        require_arity(style, expected.items.size(), style_path);
+        const auto& picture = style.items[2];
+        if (style_version != 0 && picture.is_list && picture.items.size() >= 2 &&
+            (same_list_value(picture.items[1], raw("1")) || same_list_value(picture.items[1], raw("3")))) {
+            const auto picture_path = child_path(style_path, 2);
+            read_decoration("Page/TitlePicture", [&] {
+                title_picture = decode_button_picture(picture, picture_path);
+            });
+            style.items[2] = expected.items[2];
+        }
         if (style_version == 3) {
-            require_exact(style, parse_constant("{3,0,{3,0,{0},\"\",-1,-1,1,0}}"), style_path,
-                "Legacy Page style contains an unsupported variation");
+            require_exact(style, expected, style_path, "Legacy Page style contains an unsupported variation");
             return;
         }
-        const auto expected = canonical_style_record(style_version >= 4 ? style_version : 10);
-        if (style_version >= 5 && style.items.size() == expected.items.size() &&
+        if (!title_picture && style_version >= 5 &&
             std::ranges::all_of(std::span(style.items).subspan(2, 3), is_empty_picture_descriptor)) {
             // Designer resets the display scale of a title style with no pictures.
             const auto scale = integer_atom<std::int32_t>(style.items[5], child_path(style_path, 5));
@@ -1321,7 +1355,8 @@ LV canonical_root_panel_payload(
     std::int32_t height,
     const std::vector<model::Page>& pages = {},
     std::optional<model::ControlRef> page_owner = std::nullopt,
-    bool separate_by_page = true) {
+    bool separate_by_page = true,
+    const model::OrdinaryFormDocument* document = nullptr) {
     if (width < 8 || height < 8) {
         fail(
             "OOF1120",
@@ -1338,7 +1373,7 @@ LV canonical_root_panel_payload(
         throw std::logic_error("canonical root-panel codec template is malformed");
     }
     const auto effective_pages = pages.empty() ? std::vector<model::Page>{canonical_default_page()} : pages;
-    const auto page_table = encode_page_table(effective_pages);
+    const auto page_table = encode_page_table(effective_pages, document);
     if (!page_table) throw DecodeFailure(page_table.diagnostics().front());
     value.items[1].items[11] = page_table.value();
     value.items[1].items[10] = raw(separate_by_page ? "1" : "0");
@@ -1394,12 +1429,12 @@ LV canonical_root_panel_payload(
 }
 
 LV canonical_panel_payload(const std::vector<model::Page>& pages, model::ControlRef owner,
-    bool separate_by_page = true) {
+    bool separate_by_page = true, const model::OrdinaryFormDocument* document = nullptr) {
     if (pages.empty()) {
         fail("OOF1122", "$/Panel/Pages", "at least one named Panel Page", "empty",
             "Panel page storage requires explicit Pages");
     }
-    auto envelope = canonical_root_panel_payload(8, 8, pages, owner, separate_by_page);
+    auto envelope = canonical_root_panel_payload(8, 8, pages, owner, separate_by_page, document);
     envelope.items[1].items[9] = raw("1");
     envelope.items[1].items[12] = raw("0");
     return envelope;
@@ -4477,7 +4512,9 @@ DecodedOwnerPages decode_owner_pages(
     Diagnostics& warnings,
     bool& reconstruction_complete,
     std::string_view path,
-    FormReadMode mode) {
+    FormReadMode mode,
+    PendingPageAssets& assets,
+    std::string_view picture_owner) {
     const auto owner_loss = [&](Diagnostic diagnostic, std::string_view property) {
         if (mode == FormReadMode::strict) {
             diagnostic.severity = DiagnosticSeverity::error;
@@ -4500,7 +4537,9 @@ DecodedOwnerPages decode_owner_pages(
     auto normalized = payload;
     normalized.items.erase(normalized.items.begin() + 2,
         normalized.items.begin() + static_cast<std::ptrdiff_t>(incoming_end));
-    auto decoded_pages = decode_page_table(at(normalized, 5, path), next_page_id, child_path(path, 5), mode);
+    PendingPageAssets owner_assets;
+    auto decoded_pages = decode_page_table_with_pictures(at(normalized, 5, path), next_page_id,
+        child_path(path, 5), mode, &owner_assets, picture_owner);
     if (!decoded_pages) throw DecodeFailure(decoded_pages.diagnostics().front());
     if (!decoded_pages.diagnostics().empty()) {
         reconstruction_complete = false;
@@ -4598,8 +4637,10 @@ DecodedOwnerPages decode_owner_pages(
     normalized.items.insert(normalized.items.begin() + 10, std::make_move_iterator(canonical_rows.begin()),
         std::make_move_iterator(canonical_rows.end()));
     normalized.items[9] = raw(std::to_string(boundary_page_count * 4));
-    auto expected = panel ? canonical_panel_payload(pages, *owner, separate_by_page) :
-        canonical_root_panel_payload(8, 8, pages, owner, separate_by_page);
+    auto layout_pages = pages;
+    for (auto& page : layout_pages) page.title_picture.reset();
+    auto expected = panel ? canonical_panel_payload(layout_pages, *owner, separate_by_page) :
+        canonical_root_panel_payload(8, 8, layout_pages, owner, separate_by_page);
     expected.items[1].items.erase(expected.items[1].items.begin() + 2,
         expected.items[1].items.begin() + 8);
     // Page rows have already passed their complete typed decoder, including legacy style guards.
@@ -4905,6 +4946,7 @@ DecodedOwnerPages decode_owner_pages(
             "Page ID allocation overflows uint64");
     }
     next_page_id += pages.size();
+    assets.merge(owner_assets);
     return DecodedOwnerPages{std::move(pages), std::move(decoded_panel), std::move(panel_picture), std::move(default_controls)};
 }
 
@@ -4962,8 +5004,8 @@ LV encode_owner_pages(
     if (scroll && (!separate || properties.contains(model::PropertyId::from_name("ShowTabs"))))
         fail("OOF1122", "$/Panel/ScrollPageMode", "separate pages without explicit ShowTabs", "conflicting settings",
             "Scrolling pages cannot use shared page geometry or an explicit tab display mode");
-    auto envelope = panel ? canonical_panel_payload(pages, *owner, separate) :
-        canonical_root_panel_payload(width, height, pages, owner, separate);
+    auto envelope = panel ? canonical_panel_payload(pages, *owner, separate, &document) :
+        canonical_root_panel_payload(width, height, pages, owner, separate, &document);
     if (panel) require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
         "FieldBackColor", "FieldTextColor", "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border",
         "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, path);
@@ -5503,17 +5545,6 @@ std::vector<DecodedControlEvent> decode_form_events(const LV& value, std::string
     for (auto& entry : decoded) result.push_back(std::move(entry.second));
     return result;
 }
-
-struct DecodedPictureDescriptor {
-    std::vector<std::uint8_t> bytes;
-    bool transparent = false;
-    model::PictureFormat format = model::PictureFormat::gif;
-    std::optional<model::PictureRef> reference;
-    std::int64_t transparent_x = -1;
-    std::int64_t transparent_y = -1;
-    std::optional<model::UuidValue> uuid;
-};
-
 
 std::string_view picture_format_extension(model::PictureFormat format) {
     switch (format) {
@@ -18365,13 +18396,17 @@ Result<AttributesRecord> decode_attributes(
     return Result<AttributesRecord>::success(decoded.take_value(), std::move(warnings));
 }
 
-Result<std::vector<model::Page>> decode_page_table(
+namespace {
+
+Result<std::vector<model::Page>> decode_page_table_with_pictures(
     const list_stream::ListValue& table,
     std::uint64_t starting_id,
     std::string_view path,
-    FormReadMode mode) {
+    FormReadMode mode,
+    PendingPageAssets* assets,
+    std::string_view picture_owner) {
     Diagnostics warnings;
-    auto decoded = capture_decode_failure<std::vector<model::Page>>([&table, starting_id, path, mode, &warnings] {
+    auto decoded = capture_decode_failure<std::vector<model::Page>>([&] {
         require_list(table, path);
         if (starting_id == 0) {
             fail("OOF1122", std::string(path), "positive starting Page ID", "0",
@@ -18395,11 +18430,34 @@ Result<std::vector<model::Page>> decode_page_table(
         std::vector<model::Page> pages;
         pages.reserve(count);
         for (std::uint32_t index = 0; index < count; ++index) {
+            std::optional<DecodedPictureDescriptor> picture;
+            const auto page_path = child_path(path, static_cast<std::size_t>(index) + 2);
             auto page = decode_page_record(
                 table.items[static_cast<std::size_t>(index) + 2],
                 model::ObjectId{starting_id + index},
-                child_path(path, static_cast<std::size_t>(index) + 2),
-                mode == FormReadMode::draft ? &warnings : nullptr);
+                page_path,
+                mode == FormReadMode::draft ? &warnings : nullptr, picture);
+            if (picture) {
+                if (picture->reference) {
+                    page.title_picture = std::move(picture->reference);
+                } else if (assets) {
+                    // The provisional asset key belongs to the source page. It remains
+                    // stable if the draft later reallocates public page identities.
+                    const auto relative = std::string(picture_owner) + "/Pages/" +
+                        std::to_string(index + 1) + "/TitlePicture." + std::string(picture_format_extension(picture->format));
+                    assets->emplace(page.id.value(), model::PictureAsset{{}, relative, picture->format,
+                        std::move(picture->bytes), picture->transparent, picture->transparent_x, picture->transparent_y,
+                        std::move(picture->uuid)});
+                    page.title_picture = model::PictureRef{model::PictureAssetRef{page.id}};
+                } else if (mode == FormReadMode::strict) {
+                    fail("OOF1122", page_path + "/TitlePicture", "document picture asset collection", "missing",
+                        "Embedded Page title picture requires document context");
+                } else {
+                    warnings.push_back({"OOF1122", DiagnosticSeverity::warning, std::to_string(page.id.value()),
+                        page_path + "/TitlePicture", "Page/TitlePicture", "document picture asset collection", "missing",
+                        "Embedded Page title picture omitted from page-table inspection"});
+                }
+            }
             pages.push_back(std::move(page));
         }
         std::unordered_set<std::string> names;
@@ -18430,8 +18488,16 @@ Result<std::vector<model::Page>> decode_page_table(
     return Result<std::vector<model::Page>>::success(decoded.take_value(), std::move(warnings));
 }
 
-Result<list_stream::ListValue> encode_page_table(const std::vector<model::Page>& pages) {
-    return capture_decode_failure<list_stream::ListValue>([&pages] {
+}  // namespace
+
+Result<std::vector<model::Page>> decode_page_table(const LV& table, std::uint64_t starting_id,
+    std::string_view path, FormReadMode mode) {
+    return decode_page_table_with_pictures(table, starting_id, path, mode, nullptr, {});
+}
+
+Result<list_stream::ListValue> encode_page_table(const std::vector<model::Page>& pages,
+    const model::OrdinaryFormDocument* document) {
+    return capture_decode_failure<list_stream::ListValue>([&] {
         if (pages.size() > std::numeric_limits<std::uint32_t>::max()) {
             fail("OOF1112", "$/Pages", "page count within uint32 range", std::to_string(pages.size()),
                 "Page table is too large");
@@ -18450,7 +18516,7 @@ Result<list_stream::ListValue> encode_page_table(const std::vector<model::Page>&
                 fail("OOF1122", child_path("$/Pages", index), "unique Page Name within owner table",
                     page.name, "Page table contains a duplicate Name");
             }
-            table.push_back(encode_page_record(page, child_path("$/Pages", index)));
+            table.push_back(encode_page_record(page, child_path("$/Pages", index), document));
         }
         return list(std::move(table));
     });
@@ -19022,8 +19088,9 @@ Result<model::OrdinaryFormDocument> decode_document(
         // The stored allocation counter can lag behind existing objects or retain deleted IDs.
         // Synthetic pages are allocated after every declared identity, independently of that history.
         std::uint64_t next_page_id = declared_id_bound + 1;
+        PendingPageAssets pending_page_assets;
         auto root_owner = decode_owner_pages(root_panel_envelope, layout.value(), next_page_id, std::nullopt, false,
-            1, warnings, reconstruction_complete, "$/1/2/1", mode);
+            1, warnings, reconstruction_complete, "$/1/2/1", mode, pending_page_assets, "Panel");
         std::optional<DecodedPictureDescriptor> root_panel_picture;
         if (root_owner.picture) {
             try {
@@ -19041,7 +19108,7 @@ Result<model::OrdinaryFormDocument> decode_document(
         const model::LocalizedStringValue canonical_page_title{{{"ru", "Страница1"}}};
         bool implicit_default_page = root_pages.size() == 1 && root_pages[0].level_lines.empty() && root_pages[0].name == "Страница1" &&
             root_pages[0].title.value() == canonical_page_title && root_pages[0].visible.value() &&
-            root_pages[0].enabled.value();
+            root_pages[0].enabled.value() && !root_pages[0].title_picture;
         if (implicit_default_page) {
             const auto& position = root_pages[0].position.value();
             const auto& anchors = position.bindings.anchors;
@@ -19446,7 +19513,8 @@ Result<model::OrdinaryFormDocument> decode_document(
 
                     const model::ControlRef panel_ref{model::ObjectId{raw_id}};
                     auto panel_owner = decode_owner_pages(at(record, 2, record_path), layout.value(), next_page_id, panel_ref, true,
-                        raw_id, warnings, reconstruction_complete, child_path(record_path, 2), mode);
+                        raw_id, warnings, reconstruction_complete, child_path(record_path, 2), mode, pending_page_assets,
+                        "Items/" + name);
                     auto named_events = decode_control_event_collection(record.items[2].items[2],
                         child_path(child_path(record_path, 2), 2), model::ControlKind::panel);
                     model::ControlNode panel{panel_ref.id(), name, model::PanelPayload{}};
@@ -19795,14 +19863,24 @@ Result<model::OrdinaryFormDocument> decode_document(
         } else {
             for (const auto& page : root_pages) form.children.push_back(model::PageRef{page.id});
         }
-        if (!implicit_default_page) {
-            for (auto& page : root_pages) document.add_page(std::move(page));
-        }
-        for (auto& page : nested_pages) document.add_page(std::move(page));
-
         std::uint64_t synthetic_event_offset = 0;
         const std::uint64_t event_id_base = std::max(actual_max_id, next_page_id - 1);
         std::vector<model::PictureAsset> decoded_picture_assets;
+        const auto append_page = [&](model::Page& page) {
+            if (page.title_picture && page.title_picture->asset.id()) {
+                auto asset = pending_page_assets.extract(page.title_picture->asset.id().value());
+                if (asset.empty()) throw std::logic_error("Page title picture asset was not staged");
+                if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
+                    fail("OOF1120", "$/Page/TitlePicture", "allocatable picture ID", "uint64 max", "Page picture ID overflows");
+                asset.mapped().id = model::ObjectId{event_id_base + ++synthetic_event_offset};
+                page.title_picture->asset = model::PictureAssetRef{asset.mapped().id};
+                decoded_picture_assets.push_back(std::move(asset.mapped()));
+            }
+            document.add_page(std::move(page));
+        };
+        if (!implicit_default_page)
+            for (auto& page : root_pages) append_page(page);
+        for (auto& page : nested_pages) append_page(page);
         const auto materialize_form_picture = [&](const std::optional<DecodedPictureDescriptor>& picture,
             model::PropertySet& properties, std::string_view name, std::string_view path, std::string_view file_stem) {
             if (!picture) return;
@@ -20246,6 +20324,10 @@ Result<list_stream::ListValue> encode_document(
                         referenced_picture_ids.insert(drawing.picture->asset.id().value());
                 });
             }
+        }
+        for (const auto& page : document.collections().pages) {
+            if (page.title_picture && page.title_picture->asset.id())
+                referenced_picture_ids.insert(page.title_picture->asset.id().value());
         }
         if (referenced_picture_ids.size() != document.assets().size()) {
             fail("OOF1122", "$/PictureAssets", "one referenced asset per declared asset", "orphan or duplicate ID",

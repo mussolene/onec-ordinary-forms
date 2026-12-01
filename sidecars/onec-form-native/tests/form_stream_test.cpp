@@ -28970,6 +28970,18 @@ void test_page_table_codec() {
             "Page style flags other than the proven empty-picture aliases must be rejected");
     }
 
+    auto legacy_title_picture = legacy_v3;
+    legacy_title_picture.items[2].items[2].items[2] =
+        list_stream::parse("{3,1,{0,11111111-2222-4333-8444-555555555555},\"\",12,3,1,0}");
+    const auto decoded_title = form_stream::decode_page_table(legacy_title_picture, 40);
+    expect(decoded_title && decoded_title.value().front().title_picture &&
+        decoded_title.value().front().title_picture->common_picture ==
+            model::UuidValue{"11111111-2222-4333-8444-555555555555"} &&
+        decoded_title.value().front().title_picture->transparent_x == 12 &&
+        decoded_title.value().front().title_picture->transparent_y == 3 &&
+        decoded_title.value().front().title_picture->transparent,
+        "Legacy Page title picture must preserve its named reference and transparency");
+
     model::Form picture_form;
     picture_form.id = model::ObjectId{1};
     picture_form.name = "PagePictureProbe";
@@ -28996,6 +29008,43 @@ void test_page_table_codec() {
                 "$/Pages/2/2", "a nonempty image must not be dropped when style flag 2 is present");
         }
     }
+
+    model::Form embedded_form;
+    embedded_form.id = model::ObjectId{1};
+    embedded_form.name = "EmbeddedPagePicture";
+    embedded_form.properties.set_explicit(model::PropertyId::from_name("Width"), std::int64_t{400});
+    embedded_form.properties.set_explicit(model::PropertyId::from_name("Height"), std::int64_t{300});
+    embedded_form.children = {model::PageRef{model::ObjectId{2}}};
+    model::OrdinaryFormDocument embedded_document(std::move(embedded_form));
+    auto picture_page = page;
+    picture_page.id = model::ObjectId{2};
+    picture_page.title_picture = model::PictureRef{model::PictureAssetRef{model::ObjectId{20}}};
+    model::Position position;
+    position.left.set(8);
+    position.top.set(8);
+    position.width.set(384);
+    position.height.set(284);
+    for (const auto edge : {model::BindingCoordinate::right, model::BindingCoordinate::bottom}) {
+        model::AnchorBinding anchor;
+        anchor.coordinate = edge;
+        anchor.target_coordinate = edge;
+        anchor.offset.set(-8);
+        position.bindings.anchors.push_back(std::move(anchor));
+    }
+    picture_page.position.set(std::move(position));
+    embedded_document.add_page(std::move(picture_page));
+    const std::vector<std::uint8_t> image{'G','I','F','8','9','a',0,1,2};
+    embedded_document.add_asset(model::PictureAsset{model::ObjectId{20}, "Panel/Pages/1/TitlePicture.gif",
+        model::PictureFormat::gif, image, true, 12, 3});
+    const auto encoded_page = form_stream::encode_document(embedded_document);
+    expect(encoded_page.ok(), encoded_page ? "A Page title picture must use its owning document's assets"
+                                           : encoded_page.diagnostics().front().message);
+    const auto reopened_page = form_stream::decode_document(encoded_page.value(), "EmbeddedPagePicture");
+    expect(reopened_page.ok() && reopened_page.value().assets().size() == 1 &&
+        reopened_page.value().assets().front().bytes == image &&
+        oof::source::verify_form_xml_readback(embedded_document, reopened_page.value(),
+            oof::source::FormXmlMetadataAnnotations::omit).ok(),
+        "Page TitlePicture and image bytes must survive an independent document readback");
 
     auto unobserved_legacy_style = legacy_v3;
     unobserved_legacy_style.items[2].items[2] = list_stream::parse("{3,0,0}");

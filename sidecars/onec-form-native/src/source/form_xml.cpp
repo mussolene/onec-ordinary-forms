@@ -1842,7 +1842,8 @@ constexpr std::string_view picture_path_contract =
     "Items/<ElementName>[/Buttons/<ItemName>[/Occurrences/<Number>]]/Picture.<format> or "
     "Items/<ElementName>/CommandSources/<SourceId>/Buttons/<ItemName>/Picture.<format> or "
     "Items/<ElementName>/ChoiceButtonPicture.<format> or Items/<ElementName>/Document/<PictureName>/Picture.<format> or "
-    "Items/<Table>/Columns/<Column>/<PictureProperty>.<format>";
+    "Items/<Table>/Columns/<Column>/<PictureProperty>.<format> or "
+    "Panel/Pages/<Number>/TitlePicture.<format> or Items/<Panel>/Pages/<Number>/TitlePicture.<format>";
 
 bool valid_picture_path(std::string_view path, model::PictureFormat format) {
     if (path.empty() || path.front() == '/' || path.find('\\') != std::string_view::npos) {
@@ -1872,7 +1873,16 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
             case model::PictureFormat::ico: return ext == "ico";
         }
     }
-    if (parts.size() < 3 || parts.size() % 2 == 0 || parts[0] != "Items") return false;
+    const bool page_picture = (parts.size() == 4 && parts[0] == "Panel" && parts[1] == "Pages") ||
+        (parts.size() == 5 && parts[0] == "Items" && parts[2] == "Pages");
+    if (page_picture) {
+        const auto ordinal = parts[parts.size() - 2];
+        std::uint32_t page = 0;
+        const auto parsed = std::from_chars(ordinal.data(), ordinal.data() + ordinal.size(), page);
+        if (parsed.ec != std::errc{} || page == 0 || parsed.ptr != ordinal.data() + ordinal.size()) return false;
+    } else if (parts.size() < 3 || parts.size() % 2 == 0 || parts[0] != "Items") {
+        return false;
+    }
     std::size_t first_menu = 2;
     if (parts[2] == "CommandSources") {
         if (parts.size() < 7) return false;
@@ -1883,7 +1893,7 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
         first_menu = 4;
     }
     const bool column_picture = parts.size() == 5 && parts[2] == "Columns";
-    if (!(parts.size() == 5 && parts[2] == "Document") && !column_picture)
+    if (!page_picture && !(parts.size() == 5 && parts[2] == "Document") && !column_picture)
         for (std::size_t index = first_menu; index + 1 < parts.size(); index += 2) {
             if (parts[index] != "Buttons") return false;
             if (index + 2 < parts.size() - 1 && parts[index + 2] == "Occurrences") {
@@ -1898,7 +1908,9 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
     const auto dot = file.rfind('.');
     if (dot == std::string_view::npos) return false;
     const auto name = file.substr(0, dot);
-    if (column_picture) {
+    if (page_picture) {
+        if (name != "TitlePicture") return false;
+    } else if (column_picture) {
         const auto descriptors = mm::table_column_presentation_descriptors();
         const auto property = std::ranges::find(descriptors, name, &mm::TableColumnPresentationDescriptor::name);
         if (property == descriptors.end() || property->value_codec != mm::ValueCodec::picture) return false;
@@ -2554,6 +2566,8 @@ private:
             if (node_name(child) == "Title") {
                 model::LocalizedStringValue title = parse_localized_string(child);
                 if (!title.items.empty()) page.title.set(std::move(title));
+            } else if (node_name(child) == "TitlePicture") {
+                page.title_picture = parse_picture_reference(child, "TitlePicture", id);
             } else if (node_name(child) == "Visible") {
                 if (!parse_boolean(node_text(child), child, "Visible", id)) page.visible.set(false);
             } else if (node_name(child) == "Enabled") {
@@ -5962,6 +5976,7 @@ private:
         if (page.title.is_explicit() && !page.title.value().items.empty()) {
             write_localized("Title", page.title.value(), id);
         }
+        if (page.title_picture) write_picture_reference("TitlePicture", *page.title_picture, id);
         if (!page.visible.value()) writer_.text("Visible", "false");
         if (!page.enabled.value()) writer_.text("Enabled", "false");
         if (page.position.is_explicit()) write_position(page.position.value(), id);
