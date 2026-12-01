@@ -3561,10 +3561,10 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
 }
 
 bool input_field_has_composite_reference(const model::TypeDomainPatternValue& type,
-    const model::InputFieldExtensions& extensions) {
+    const model::InputFieldExtensions& extensions, bool explicit_scalar = false) {
     if (model::has_input_field_extension(extensions, model::InputFieldExtensionKind::data_composition_field))
         return false;
-    if (!extensions.empty()) return model::input_field_type_has_scalar(type);
+    if (!extensions.empty()) return explicit_scalar || model::input_field_type_has_scalar(type);
     return input_type_has_term(type, model::TypeDomainTerm::string) && model::input_field_reference_type_compatible(type);
 }
 
@@ -3708,7 +3708,7 @@ LV canonical_input_field_info(
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
             "Reference extension is inapplicable in list-choice mode");
     const bool data_composition_field = model::has_input_field_extension(extensions, model::InputFieldExtensionKind::data_composition_field);
-    const bool composite_reference = input_field_has_composite_reference(type, extensions);
+    const bool composite_reference = input_field_has_composite_reference(type, extensions, scalar_controller.has_value());
     if (composite_reference && list_choice_mode) {
         const auto string = std::ranges::find(type.entries, model::TypeDomainTerm::string, &model::TypeDomainEntry::term);
         if (string->string != model::LengthQualifiers{})
@@ -3737,7 +3737,8 @@ LV canonical_input_field_info(
             contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
         }
     } else {
-        if ((!type.entries.empty() && !has_extensions && !plain_reference && (!value_list_context || type.entries.size() > 1)) || composite_reference ||
+        if (scalar_controller || (!type.entries.empty() && !has_extensions && !plain_reference &&
+                (!value_list_context || type.entries.size() > 1)) || composite_reference ||
             (data_composition_field && type.entries.size() > 1))
             contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
         if (!data_composition_field)
@@ -6084,7 +6085,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
         write_input_field_type_link(info, control.links, control.properties, document, path);
-        if (!default_system_enum && !list_choice && control.extensions.empty() &&
+        if (!default_system_enum && !list_choice && !control.scalar_controller && control.extensions.empty() &&
             (value_type.entries.empty() || ((value_type.entries.front().term == model::TypeDomainTerm::object ||
               value_type.entries.front().term == model::TypeDomainTerm::reference) && value_type.entries.front().type_uuid)))
             info.items[3] = list({raw("0")});
@@ -15292,8 +15293,8 @@ DecodedControl decode_input_field(
             }
     });
     const bool scalar_pair_present = scalar_controller.has_value();
-    if (list_choice_mode || input_extensions.empty() ||
-        (scalar_controller && scalar_controller->after == model::default_scalar_controller_anchor(input_extensions)))
+    if (list_choice_mode || (scalar_controller && model::input_field_type_has_scalar(control_type) &&
+            (input_extensions.empty() || scalar_controller->after == model::default_scalar_controller_anchor(input_extensions))))
         scalar_controller.reset();
     if (value_list_pair_present) {
         const auto rank = [](const LV& pair) {
@@ -15310,6 +15311,9 @@ DecodedControl decode_input_field(
             document.metadata_context().get()))
         fail("OOF1122", child_path(info_path, 1), "supported InputField type for the active editor",
             describe(info.items[1]), "InputField editor cannot represent its ValueType");
+    if (scalar_controller && !model::input_field_type_has_scalar(control_type, document.metadata_context().get(), true))
+        fail("OOF1122", child_path(info_path, 3), "scalar context compatible with the named ValueType",
+            describe(info.items[3]), "InputField scalar controller requires a compatible ValueType");
     const auto& control_info = info.items[2];
     const auto control_info_path = child_path(info_path, 2);
     require_arity(control_info, 1, control_info_path);
@@ -15355,7 +15359,8 @@ DecodedControl decode_input_field(
     read_input_field_scroll_bars(payload, scroll_bars, payload_path);
     const auto type_link_item = read_input_field_type_link(info, links, document, info_path);
     const bool inactive_reference_pair = !input_extensions.empty() && list_choice_mode;
-    const bool composite_reference = input_field_has_composite_reference(control_type, input_extensions);
+    const bool composite_reference = input_field_has_composite_reference(control_type, input_extensions,
+        scalar_controller.has_value());
     const auto input_field_flags = decode_input_field_flags(info, info_path,
         composite_reference && scalar_pair_present && !list_choice_mode ? InputFieldPairMode::scalar_definition :
             scalar_pair_present ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only);
@@ -15371,7 +15376,8 @@ DecodedControl decode_input_field(
             "InputField contexts must match their named type and flags");
     } else {
         std::vector<LV> expected_contexts{raw("0")};
-        if ((!control_type.entries.empty() && input_extensions.empty() && !plain_reference && !list_choice_mode &&
+        if (scalar_controller ||
+            (!control_type.entries.empty() && input_extensions.empty() && !plain_reference && !list_choice_mode &&
              (!value_list_type || control_type.entries.size() > 1)) ||
             (!input_extensions.empty() && composite_reference)) {
             auto scalar_pair = canonical_input_field_scalar_pair(input_field_flags, mask);
@@ -15738,7 +15744,8 @@ model::TableColumn decode_table_column(
                     read_input_field_reference_context(pair, guid, pair_path, true, document, column.control->links,
                         column.control->extensions, catalog_owner_link);
                 });
-            if (column.control->scalar_controller &&
+            const bool direct_scalar = model::input_field_type_has_scalar(editor_type);
+            if (column.control->scalar_controller && (direct_scalar || editor_type.entries.empty()) &&
                 (column.control->extensions.empty() ||
                  column.control->scalar_controller->after == model::default_scalar_controller_anchor(column.control->extensions)))
                 column.control->scalar_controller.reset();
@@ -15747,13 +15754,15 @@ model::TableColumn decode_table_column(
                     document.metadata_context().get()))
                 fail("OOF1122", paired_path, "nominal ValueType compatible with the reference editors", "incompatible type",
                     "Table Column reference extensions require their named types");
-            if (input_field_scalar_pair && !editor_type.entries.empty() &&
-                !default_system_enum && !is_scalar_input_field_type_domain(editor_type) &&
-                (column.control->extensions.empty() || !model::input_field_type_has_scalar(editor_type)))
+            const bool scalar_supported = is_scalar_input_field_type_domain(editor_type) ||
+                (direct_scalar ? !column.control->extensions.empty()
+                    : model::input_field_type_has_scalar(editor_type, document.metadata_context().get(), true));
+            if (input_field_scalar_pair && !editor_type.entries.empty() && !default_system_enum && !scalar_supported)
                 fail("OOF1122", paired_path, "scalar context compatible with the named ValueType",
                     describe(editor_info.items[3]), "Table Column InputField paired metadata does not match its named ValueType");
             const bool composite_reference = !column.control->extensions.empty() &&
-                input_field_has_composite_reference(editor_type, column.control->extensions);
+                input_field_has_composite_reference(editor_type, column.control->extensions,
+                    column.control->scalar_controller.has_value());
             const auto flags = decode_input_field_flags(editor_info, editor_path,
                 composite_reference && input_field_scalar_pair ? InputFieldPairMode::scalar_definition :
                     input_field_scalar_pair ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only);

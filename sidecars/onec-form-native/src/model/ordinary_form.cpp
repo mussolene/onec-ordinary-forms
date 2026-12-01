@@ -1370,14 +1370,12 @@ bool ValidationReport::has(InvariantCode code) const noexcept {
     return false;
 }
 
-bool input_field_type_has_scalar(const TypeDomainPatternValue& type) noexcept {
-    return std::ranges::any_of(type.entries, [](const auto& entry) {
-        return entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||
-            entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
-    });
+namespace {
+bool is_input_field_scalar_term(TypeDomainTerm term) noexcept {
+    return term == TypeDomainTerm::string || term == TypeDomainTerm::boolean ||
+        term == TypeDomainTerm::numeric || term == TypeDomainTerm::date;
 }
 
-namespace {
 bool is_nominal_input_type(const TypeDomainEntry& entry) noexcept {
     return entry.term == TypeDomainTerm::object && entry.type_uuid &&
         canonical_nonzero_uuid(entry.type_uuid->canonical);
@@ -1404,6 +1402,23 @@ bool visit_input_field_types(const TypeDomainPatternValue& type, const ::oof::Me
     };
     return std::ranges::all_of(type.entries, [&](const auto& entry) { return resolve(resolve, entry, 0); });
 }
+}
+
+bool input_field_type_has_scalar(const TypeDomainPatternValue& type, const ::oof::MetadataContext* metadata,
+    bool allow_unresolved_nominal) noexcept {
+    if (std::ranges::any_of(type.entries, [](const auto& entry) { return is_input_field_scalar_term(entry.term); }))
+        return true;
+    if (!metadata && !allow_unresolved_nominal) return false;
+    bool has_scalar = false;
+    const auto resolved = visit_input_field_types(type, metadata, [&](const TypeDomainEntry& entry,
+        const metamodel::InputFieldExtensionDescriptor* family, std::string_view name) {
+        has_scalar |= is_input_field_scalar_term(entry.term) ||
+            (allow_unresolved_nominal && !family && is_nominal_input_type(entry) &&
+                ((name.empty() && type.entries.size() == 1) ||
+                 name.starts_with("Characteristic.") || name.starts_with("DefinedType.")));
+        return true;
+    });
+    return resolved && has_scalar;
 }
 
 bool input_field_reference_type_compatible(
@@ -2008,8 +2023,11 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
     if (!has_input_field_extension(extensions, InputFieldExtensionKind::catalog))
         editor.links.choice_by_owner.reset();
     if (!value_list) properties.unset(PropertyId::from_name("ValueListItemType"));
+    const bool retain_nominal_scalar = !list_choice && !input_field_type_has_scalar(type) &&
+        input_field_type_has_scalar(type, metadata);
+    editor.scalar_controller = retain_nominal_scalar
+        ? std::optional{ScalarControllerPlacement{default_scalar_controller_anchor(extensions)}} : std::nullopt;
     editor.extensions = std::move(extensions);
-    editor.scalar_controller.reset();
     return PropertyMutationStatus::applied;
 }
 
@@ -4404,11 +4422,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
     };
 
     const auto validate_scalar_controller = [&](ObjectId owner, const std::optional<ScalarControllerPlacement>& placement,
-        const InputFieldExtensions& extensions, const std::optional<TypeDomainPatternValue>& type) {
-        if (placement && (extensions.empty() || !type || !input_field_type_has_scalar(*type) ||
+        const InputFieldExtensions& extensions, const std::optional<TypeDomainPatternValue>& type,
+        const PropertySet& properties) {
+        const auto* list_choice = properties.find(PropertyId::from_name("ListChoiceMode"));
+        if (placement && (!type || !input_field_type_has_scalar(*type, metadata_context_.get(), true) ||
+            (list_choice && list_choice->value == PropertyValue{true}) ||
             (placement->after && !has_input_field_extension(extensions, *placement->after))))
             add_violation(report, InvariantCode::invalid_property, owner, {},
-                "Scalar controller placement requires a scalar type and a valid named extension group");
+                "Scalar controller requires a compatible ValueType and a valid placement");
     };
 
     validate_property_set(
@@ -4831,9 +4852,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
             const auto item_type = PropertyId::from_name("ValueListItemType");
             const bool has_item_type = control.properties().contains(item_type);
-            const auto type = has_item_type || !input->extensions.empty()
+            const auto type = has_item_type || !input->extensions.empty() || input->scalar_controller
                 ? input_field_editor_type(control) : std::nullopt;
-            validate_scalar_controller(control.id, input->scalar_controller, input->extensions, type);
+            validate_scalar_controller(control.id, input->scalar_controller, input->extensions, type, control.properties());
             if (has_item_type) {
                 if (!type || !list_item_type_applicable(*type, control.properties()))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
@@ -5544,7 +5565,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
                 validate_type_link(control.id, links, column.control->properties);
                 validate_scalar_controller(control.id, column.control->scalar_controller,
-                    column.control->extensions, column.control->value_type);
+                    column.control->extensions, column.control->value_type, column.control->properties);
                 if (!column.control->extensions.empty()) {
                     validate_input_extension_properties(control.id, column.control->extensions);
                     const auto& type = column.control->value_type;

@@ -6410,8 +6410,10 @@ private:
     }
 
     void write_input_field_extensions(const model::InputFieldExtensions& extensions, const model::InputFieldLinks& links,
-        const std::optional<model::ScalarControllerPlacement>& placement, std::string_view owner) {
-        const bool write_scalar = placement && placement->after != model::default_scalar_controller_anchor(extensions);
+        const std::optional<model::ScalarControllerPlacement>& placement,
+        const std::optional<model::TypeDomainPatternValue>& type, std::string_view owner) {
+        const bool write_scalar = placement && (!type || !model::input_field_type_has_scalar(*type) ||
+            placement->after != model::default_scalar_controller_anchor(extensions));
         if (write_scalar && !placement->after)
             writer_.empty(mm::scalar_input_field_controller_xml_name);
         for (const auto& extension : extensions) {
@@ -6704,7 +6706,8 @@ private:
             input_field != nullptr && input_field->links.type_link)
             write_data_path(*input_field->links.type_link, "TypeLink");
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload)) {
-            write_input_field_extensions(input_field->extensions, input_field->links, input_field->scalar_controller, id);
+            const auto type = input_field->scalar_controller ? document_.input_field_editor_type(control) : std::nullopt;
+            write_input_field_extensions(input_field->extensions, input_field->links, input_field->scalar_controller, type, id);
         }
         const auto* extension_properties = &control.extension_properties;
         std::optional<model::PropertySet> persisted_editor_properties;
@@ -7003,7 +7006,8 @@ private:
                     writer_.text("DefaultStringLength", std::to_string(*column.control->default_string_length));
                 if (column.control->links.type_link)
                     write_data_path(*column.control->links.type_link, "TypeLink");
-                write_input_field_extensions(column.control->extensions, column.control->links, column.control->scalar_controller, owner);
+                write_input_field_extensions(column.control->extensions, column.control->links,
+                    column.control->scalar_controller, column.control->value_type, owner);
                 const auto write_editor_property = [&](std::string_view name) {
                     const auto* descriptor = metamodel_.property(column.control->kind, name);
                     if (descriptor == nullptr) return;

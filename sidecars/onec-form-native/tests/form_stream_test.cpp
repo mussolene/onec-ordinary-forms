@@ -30491,6 +30491,64 @@ void test_scalar_input_controller_placement() {
             list_reopened.diagnostics().front().message);
     expect(source::serialize_form_xml(list_editor.value()).value() == source::serialize_form_xml(list_reopened.value()).value(),
         "the generated ValueList controller must retain the named anchors alongside it");
+
+    const model::UuidValue alias{"88888888-8888-4888-8888-888888888888"};
+    const model::UuidValue items{"11111111-1111-4111-8111-111111111111"};
+    const model::UuidValue kinds_id{"22222222-2222-4222-8222-222222222222"};
+    const auto alias_domain = "<ValueType><Entry term=\"object\" typeUuid=\"" + alias.canonical + "\"/></ValueType>";
+    for (const bool references : {false, true}) {
+        model::TypeDomainEntry string;
+        string.term = model::TypeDomainTerm::string;
+        model::TypeDomainPatternValue expansion{{string}};
+        if (references) {
+            for (const auto* id : {&items, &kinds_id}) {
+                model::TypeDomainEntry reference;
+                reference.term = model::TypeDomainTerm::object;
+                reference.type_uuid = *id;
+                expansion.entries.push_back(std::move(reference));
+            }
+        }
+        auto index = oof::MetadataContext::create({
+            {items, items, "CatalogRef.Items", "Ref"},
+            {kinds_id, kinds_id, "ChartOfCharacteristicTypesRef.Flags", "Ref"},
+            {alias, alias, "Characteristic.EditorChoices", "Characteristic", expansion}}, {});
+        expect(index.ok(), "the nominal scalar editor fixture must have valid metadata");
+        const auto context = std::make_shared<const oof::MetadataContext>(index.take_value());
+        const auto authored = source::parse_form_xml(
+            xml(references ? positions[0] : marker, references ? positions[1] : marker, alias_domain), context);
+        expect(authored.ok(), authored ? "" : authored.diagnostics().front().message);
+        const auto bin = oof::save_form_bin(authored.value());
+        expect(bin.ok(), bin ? "" : bin.diagnostics().front().message);
+        const auto indexed = oof::load_form_bin(bin.value(), "Placement", context);
+        expect(indexed && indexed.value().reconstruction_complete(), "an indexed nominal scalar editor must decode completely");
+        const auto named = source::serialize_form_xml(indexed.value(), nullptr, source::FormXmlMetadataAnnotations::omit);
+        expect(named && named.value().find(marker) != std::string::npos,
+            "the nominal editor must declare its scalar controller in XML even at the default position");
+        const auto detached = source::parse_form_xml(named.value());
+        expect(detached.ok(), "nominal editor XML must parse without the metadata index");
+        const auto rebuilt = oof::save_form_bin(detached.value());
+        expect(rebuilt && rebuilt.value() == bin.value(),
+            "a detached rebuild must retain nominal identity, authoring flags and controller order");
+
+        auto edited = indexed.value();
+        const auto assignment = edited.input_field_editor_type(*edited.find_control(model::ObjectId{3}));
+        const model::TableColumnControlRef owner{model::ControlRef{model::ObjectId{4}}, "Item"};
+        expect(edited.assign_input_field_type(owner, model::TypeDomainPatternValue{{string}}) ==
+            model::PropertyMutationStatus::applied, "the column must accept a direct string type");
+        expect(assignment && edited.assign_input_field_type(owner, *assignment) ==
+            model::PropertyMutationStatus::applied, "assigning a nominal type must instantiate its scalar controller");
+        const auto edited_bin = oof::save_form_bin(edited);
+        expect(edited_bin.ok(), edited_bin ? "" : edited_bin.diagnostics().front().message);
+        const auto edited_roundtrip = oof::load_form_bin(edited_bin.value(), "Placement");
+        expect(edited_roundtrip && edited_roundtrip.value().reconstruction_complete(),
+            "setting the nominal type in the object API must produce a detached editable form");
+
+        if (!references) {
+            const auto direct_reference = "<ValueType><Entry term=\"object\" typeUuid=\"" + items.canonical + "\"/></ValueType>";
+            expect(!source::parse_form_xml(xml(marker, marker, direct_reference), context),
+                "known reference-only types must reject an explicit scalar controller");
+        }
+    }
 }
 
 void test_shared_input_field_reference_controllers_round_trip() {

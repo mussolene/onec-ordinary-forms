@@ -1233,7 +1233,8 @@ struct ScalarControllerPlacement {
         return InputFieldExtensionKind::data_composition_field;
     return std::nullopt;
 }
-[[nodiscard]] bool input_field_type_has_scalar(const TypeDomainPatternValue& type) noexcept;
+[[nodiscard]] bool input_field_type_has_scalar(const TypeDomainPatternValue& type,
+    const ::oof::MetadataContext* metadata = nullptr, bool allow_unresolved_nominal = false) noexcept;
 [[nodiscard]] bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
     const InputFieldExtensions& extensions = {},
