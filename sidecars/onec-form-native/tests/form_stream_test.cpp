@@ -31756,6 +31756,79 @@ void test_input_field_controller_domains() {
         "an unknown controller generation must remain visible as an error");
 }
 
+void test_assign_input_field_controller_types() {
+    using Kind = model::InputFieldExtensionKind;
+    using Status = model::PropertyMutationStatus;
+    auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="FactoryTypes" ordinaryFormVersion="2.1">
+        <Attributes>
+          <Attribute id="2" name="Value"><TypeDomain><Entry term="string"/></TypeDomain></Attribute>
+          <Attribute id="3" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute>
+        </Attributes>
+        <ChildItems>
+          <InputField id="4" name="Bound"><DataPath attributeId="2"/><Position/><ChoiceButton>true</ChoiceButton></InputField>
+          <Table id="5" name="Rows"><DataPath attributeId="3"/><Position/><Columns>
+            <Column name="Editor"><DataPath>Value</DataPath><Header/><Control type="InputField">
+              <DefaultStringLength>31</DefaultStringLength>
+            </Control></Column>
+          </Columns></Table>
+        </ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto document = parsed.take_value();
+    const auto nominal = [](std::string_view guid) {
+        model::TypeDomainEntry entry;
+        entry.term = model::TypeDomainTerm::object;
+        entry.type_uuid = model::UuidValue{std::string(guid)};
+        return entry;
+    };
+    const auto filter_entry = nominal(model::metamodel::data_composition_filter_editor_types.front());
+    const auto& parameter_types = model::metamodel::data_composition_parameters_editor_types;
+    // TypeDomainPatternValue uses the codec's canonical type order.
+    const auto combined = value_codec::decode_type_domain(value_codec::encode_type_domain(
+        model::TypeDomainPatternValue{{filter_entry, nominal(parameter_types[0]), nominal(parameter_types[1])}}));
+    const model::ControlRef field{model::ObjectId{4}};
+    const model::TableColumnControlRef column{model::ControlRef{model::ObjectId{5}}, "Editor"};
+    expect(document.assign_input_field_type(field, combined) == Status::applied &&
+        document.assign_input_field_type(column, combined) == Status::applied,
+        "both owners must construct their controllers from the new domain");
+    const auto valid_classes = [](const auto& extensions) {
+        return extensions.size() == 2 && extensions[0].kind == Kind::data_composition_parameters &&
+            extensions[1].kind == Kind::data_composition_filter;
+    };
+    const auto& control = *document.find_control(field.id());
+    const auto& editor = *std::get<model::TablePayload>(document.find_control(column.table.id())->payload)
+        .columns.front().control;
+    expect(valid_classes(std::get<model::InputFieldPayload>(control.payload).extensions) &&
+        valid_classes(editor.extensions) && editor.default_string_length == 31,
+        "use native class ordering, deduplicate domains, and preserve independent column width mode");
+    expect(control.data_path && control.data_path->attribute() == model::AttributeRef{model::ObjectId{2}} &&
+        document.resolve_data_path_type(*control.data_path)->entries.front().term == model::TypeDomainTerm::string,
+        "the generated editor domain must not modify the runtime data binding");
+    const auto xml = source::serialize_form_xml(document);
+    expect(xml.ok(), xml ? "" : xml.diagnostics().front().message);
+    const model::TypeDomainPatternValue unsupported{{nominal("a0e6200b-9141-4f4f-96f2-e2b82ef81ed2")}};
+    expect(document.assign_input_field_type(field, unsupported) == Status::unsupported_surface &&
+        document.assign_input_field_type(column, unsupported) == Status::unsupported_surface &&
+        source::serialize_form_xml(document).value() == xml.value(),
+        "a provider miss must leave both owners unchanged");
+    const auto source = source::parse_form_xml(xml.value());
+    expect(source.ok(), source ? "" : source.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(source.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto decoded = form_stream::decode_document(encoded.value(), "FactoryTypes");
+    expect(decoded && decoded.value().reconstruction_complete(), "generated controllers must rebuild autonomously");
+    expect(source::serialize_form_xml(decoded.value()).value() == xml.value(),
+        "generated named controllers and their order must survive a strict cycle");
+    const model::TypeDomainPatternValue filter{{filter_entry}};
+    expect(decoded.value().assign_input_field_type(field, filter) == Status::applied &&
+        decoded.value().assign_input_field_type(column, filter) == Status::applied,
+        "a new domain must select a replacement controller on each owner");
+    const auto reedited = source::serialize_form_xml(decoded.value());
+    expect(reedited && reedited.value().find("<DataCompositionParametersInputFieldExtension/>") == std::string::npos,
+        "obsolete controller must leave the named graph");
+}
+
 void test_table_check_data_index() {
     struct Source {
         std::string_view type_id;
@@ -32435,6 +32508,7 @@ int main() {
         test_composite_editor_active_types_and_column_length();
         test_data_composition_field_column_editor();
         test_input_field_controller_domains();
+        test_assign_input_field_controller_types();
         test_table_check_data_index();
         test_draft_table_column_source_fields();
         test_metadata_member_binding_shared_round_trip();

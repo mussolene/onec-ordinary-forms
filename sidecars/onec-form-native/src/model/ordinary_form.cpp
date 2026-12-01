@@ -1367,16 +1367,41 @@ bool input_field_type_has_scalar(const TypeDomainPatternValue& type) noexcept {
     });
 }
 
+namespace {
+bool is_nominal_input_type(const TypeDomainEntry& entry) noexcept {
+    return entry.term == TypeDomainTerm::object && entry.type_uuid &&
+        canonical_nonzero_uuid(entry.type_uuid->canonical);
+}
+
+template <typename Visitor>
+bool visit_input_field_types(const TypeDomainPatternValue& type, const ::oof::MetadataContext* metadata,
+    const Visitor& visit) {
+    std::size_t visited = 0;
+    const auto resolve = [&](const auto& self, const TypeDomainEntry& entry, std::size_t depth) -> bool {
+        if (depth > ::oof::MetadataContext::max_type_set_depth ||
+            ++visited > ::oof::MetadataContext::max_type_domain_entries) return false;
+        if (!is_nominal_input_type(entry)) return visit(entry, nullptr, std::string_view{});
+        const auto* known = metadata ? metadata->lookup_type(*entry.type_uuid) : nullptr;
+        const std::string_view name = known ? known->name :
+            entry.type_name ? std::string_view(entry.type_name->value) : std::string_view{};
+        if (const auto* family = metamodel::input_field_controller_for_type(entry.type_uuid->canonical, name))
+            return visit(entry, family, name);
+        if (known && known->type_set)
+            return std::ranges::all_of(known->type_set->entries, [&](const auto& member) {
+                return self(self, member, depth + 1);
+            });
+        return visit(entry, nullptr, name);
+    };
+    return std::ranges::all_of(type.entries, [&](const auto& entry) { return resolve(resolve, entry, 0); });
+}
+}
+
 bool input_field_reference_type_compatible(
     const TypeDomainPatternValue& type,
     const InputFieldExtensions& extensions,
     bool allow_string_context,
     const ::oof::MetadataContext* metadata
 ) noexcept {
-    const auto is_nominal = [](const TypeDomainEntry& entry) {
-        return entry.term == TypeDomainTerm::object && entry.type_uuid &&
-            canonical_nonzero_uuid(entry.type_uuid->canonical);
-    };
     if (type.entries.empty()) return false;
     if (extensions.size() == 1) {
         const auto extension = extensions.front().kind;
@@ -1385,13 +1410,13 @@ bool input_field_reference_type_compatible(
             if (!extensions.front().properties.empty()) return false;
             const auto guid = extension == InputFieldExtensionKind::type_description
                 ? metamodel::type_description_value_guid : metamodel::data_composition_appearance_fields_value_guid;
-            return type.entries.size() == 1 && is_nominal(type.entries.front()) &&
+            return type.entries.size() == 1 && is_nominal_input_type(type.entries.front()) &&
                 type.entries.front().type_uuid->canonical == guid;
         }
         if (extension == InputFieldExtensionKind::data_composition_field) {
             if (!extensions.front().properties.empty()) return false;
             const auto is_field = [&](const TypeDomainEntry& entry) {
-                return is_nominal(entry) && entry.type_uuid->canonical == metamodel::data_composition_field_value_guid;
+                return is_nominal_input_type(entry) && entry.type_uuid->canonical == metamodel::data_composition_field_value_guid;
             };
             return std::ranges::count_if(type.entries, is_field) == 1 &&
                 std::ranges::all_of(type.entries, [&](const TypeDomainEntry& entry) {
@@ -1405,7 +1430,7 @@ bool input_field_reference_type_compatible(
     });
     if (extensions.empty()) {
         if (std::ranges::distance(editor_entries) > (allow_string_context ? 2 : 1)) return false;
-        const auto object = std::ranges::find_if(editor_entries, is_nominal);
+        const auto object = std::ranges::find_if(editor_entries, is_nominal_input_type);
         return object != editor_entries.end() && std::ranges::all_of(editor_entries, [&](const auto& entry) {
             return &entry == &*object || entry.term == TypeDomainTerm::string;
         });
@@ -1418,32 +1443,22 @@ bool input_field_reference_type_compatible(
     std::array<bool, families.size()> declared{};
     for (const auto& extension : extensions) {
         const auto family = std::ranges::find(families, extension.kind, &InputFieldExtensionDescriptor::kind);
-        if (family == families.end() || (family->nominal_type_prefix.empty() && family->nominal_type_guids.empty()) ||
+        if (family == families.end() || family->column_only ||
             declared[family - families.begin()]) return false;
         declared[family - families.begin()] = true;
     }
     std::array<bool, families.size()> matched{};
     bool unresolved_type_set = false;
-    std::size_t visited = 0;
-    const auto match_entry = [&](const auto& match, const TypeDomainEntry& entry, std::size_t depth) -> bool {
-        if (depth > ::oof::MetadataContext::max_type_set_depth ||
-            ++visited > ::oof::MetadataContext::max_type_domain_entries) return false;
+    const auto match_entry = [&](const TypeDomainEntry& entry, const InputFieldExtensionDescriptor* family,
+                                 std::string_view name) {
         if (allow_string_context && entry.term == TypeDomainTerm::value_list) return true;
-        if (is_nominal(entry)) {
-            const auto* known = metadata ? metadata->lookup_type(*entry.type_uuid) : nullptr;
-            if (known && known->type_set) {
-                return std::ranges::all_of(known->type_set->entries, [&](const auto& member) {
-                    return match(match, member, depth + 1);
-                });
-            }
-            const std::string_view name = known ? known->name :
-                entry.type_name ? std::string_view(entry.type_name->value) : std::string_view{};
-            if (const auto* family = metamodel::input_field_controller_for_type(entry.type_uuid->canonical, name)) {
-                const auto index = static_cast<std::size_t>(family - families.data());
-                if (!declared[index]) return false;
-                matched[index] = true;
-                return true;
-            }
+        if (family) {
+            const auto index = static_cast<std::size_t>(family - families.data());
+            if (!declared[index]) return false;
+            matched[index] = true;
+            return true;
+        }
+        if (is_nominal_input_type(entry)) {
             if (name.empty() || name.starts_with("Characteristic.") || name.starts_with("DefinedType.")) {
                 // A portable stream carries the nominal UUID and the actual
                 // controllers. An unresolved nominal type can stand for a set.
@@ -1456,8 +1471,7 @@ bool input_field_reference_type_compatible(
         return entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||
             entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
     };
-    if (!std::ranges::all_of(editor_entries, [&](const auto& entry) { return match_entry(match_entry, entry, 0); }))
-        return false;
+    if (!visit_input_field_types(type, metadata, match_entry)) return false;
     return unresolved_type_set || matched == declared;
 }
 
@@ -1916,6 +1930,79 @@ bool list_item_type_applicable(const TypeDomainPatternValue& type, const Propert
     const auto* list_mode = properties.find(PropertyId::from_name("ListChoiceMode"));
     return (!list_mode || list_mode->value != PropertyValue{true}) &&
         std::ranges::find(type.entries, TypeDomainTerm::value_list, &TypeDomainEntry::term) != type.entries.end();
+}
+
+template <typename Editor>
+PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySet& properties,
+    const TypeDomainPatternValue& type, const ::oof::MetadataContext* metadata, bool table_column) {
+    using Descriptor = metamodel::InputFieldExtensionDescriptor;
+    TypedValueBudget budget;
+    if (!validate_typed_value(PropertyValue{type}, budget)) return PropertyMutationStatus::invalid_value;
+
+    const auto* list_mode = properties.find(PropertyId::from_name("ListChoiceMode"));
+    const bool list_choice = list_mode && list_mode->value == PropertyValue{true};
+    const auto has_type = [&](TypeDomainTerm term) {
+        return std::ranges::find(type.entries, term, &TypeDomainEntry::term) != type.entries.end();
+    };
+    const bool value_list = has_type(TypeDomainTerm::value_list);
+    const bool system_enum = !list_choice && input_field_has_default_system_enum(type);
+    std::vector<const Descriptor*> selected;
+    const auto accept_type = [&](const TypeDomainEntry& entry, const Descriptor* descriptor, std::string_view) {
+        if (descriptor && !list_choice) {
+            if (descriptor->column_only && !table_column) return false;
+            selected.push_back(descriptor);
+            return true;
+        }
+        if (is_nominal_input_type(entry)) {
+            if (list_choice) return input_field_reference_type_compatible(type);
+            return system_enum && input_field_has_default_system_enum(TypeDomainPatternValue{{entry}});
+        }
+        switch (entry.term) {
+            case TypeDomainTerm::string:
+            case TypeDomainTerm::boolean:
+                return true;
+            case TypeDomainTerm::numeric:
+                return entry.numeric.length <= 64;
+            case TypeDomainTerm::date:
+                return entry.date.date || entry.date.time;
+            case TypeDomainTerm::value_list:
+                return !list_choice && (!table_column || type.entries.size() == 1 || system_enum);
+            default:
+                return false;
+        }
+    };
+    if (!visit_input_field_types(type, metadata, accept_type))
+        return PropertyMutationStatus::unsupported_surface;
+    std::ranges::sort(selected, {}, &Descriptor::guid);
+    selected.erase(std::ranges::unique(selected).begin(), selected.end());
+    if (!selected.empty() && (system_enum || (table_column && value_list)))
+        return PropertyMutationStatus::unsupported_surface;
+    if (!table_column) {
+        if (const auto* mask = properties.find(PropertyId::from_name("Mask"));
+            mask && mask->value != PropertyValue{std::string{}} &&
+            (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
+            return PropertyMutationStatus::unsupported_surface;
+        if ((properties.contains(PropertyId::from_name("MinValue")) ||
+             properties.contains(PropertyId::from_name("MaxValue"))) &&
+            (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::numeric)))
+            return PropertyMutationStatus::unsupported_surface;
+    }
+
+    InputFieldExtensions extensions;
+    extensions.reserve(selected.size());
+    for (const auto* descriptor : selected) {
+        const auto previous = std::ranges::find(editor.extensions, descriptor->kind, &InputFieldExtension::kind);
+        if (previous != editor.extensions.end()) extensions.push_back(*previous);
+        else extensions.emplace_back(descriptor->kind);
+    }
+    if (!extensions.empty() && !input_field_reference_type_compatible(type, extensions, !table_column, metadata))
+        return PropertyMutationStatus::unsupported_surface;
+    if (!has_input_field_extension(extensions, InputFieldExtensionKind::catalog))
+        editor.links.choice_by_owner.reset();
+    if (!value_list) properties.unset(PropertyId::from_name("ValueListItemType"));
+    editor.extensions = std::move(extensions);
+    editor.scalar_controller.reset();
+    return PropertyMutationStatus::applied;
 }
 
 bool valid_input_extension_scope(const OrdinaryFormDocument::ObjectKey& owner) {
@@ -2612,6 +2699,49 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
         return {PropertyReadStatus::unknown_default, std::nullopt};
     }
     return {PropertyReadStatus::proven_default, value};
+}
+
+PropertyMutationStatus OrdinaryFormDocument::assign_input_field_type(ControlRef owner, TypeDomainPatternValue type) {
+    const auto location = find_location(ObjectCategory::control, owner.id());
+    if (!location) return PropertyMutationStatus::unknown_owner;
+    auto& control = collections_.controls[location->index];
+    if (control.kind() != ControlKind::input_field) return PropertyMutationStatus::unsupported_surface;
+    if (input_field_editor_type(control) == type) return PropertyMutationStatus::applied;
+
+    auto candidate = control;
+    const auto status = select_input_field_controllers(std::get<InputFieldPayload>(candidate.payload),
+        candidate.properties(), type, metadata_context_.get(), false);
+    if (status != PropertyMutationStatus::applied) return status;
+    const auto value_type = PropertyId::from_name("ValueType");
+    if (candidate.data_path && resolve_data_path_type(*candidate.data_path) == type)
+        candidate.extension_properties.unset(value_type);
+    else
+        candidate.extension_properties.set_explicit(value_type, std::move(type));
+    control = std::move(candidate);
+    return PropertyMutationStatus::applied;
+}
+
+PropertyMutationStatus OrdinaryFormDocument::assign_input_field_type(
+    TableColumnControlRef owner, TypeDomainPatternValue type) {
+    const auto location = find_location(ObjectCategory::control, owner.table.id());
+    if (!location) return PropertyMutationStatus::unknown_owner;
+    auto* table = std::get_if<TablePayload>(&collections_.controls[location->index].payload);
+    if (!table) return PropertyMutationStatus::unknown_owner;
+    auto column = std::ranges::find(table->columns, owner.column, &TableColumn::name);
+    if (column == table->columns.end() || !column->control) return PropertyMutationStatus::unknown_owner;
+    if (column->control->kind != ControlKind::input_field) return PropertyMutationStatus::unsupported_surface;
+    if (column->control->value_type == type ||
+        (!column->control->value_type && type.entries.empty())) return PropertyMutationStatus::applied;
+
+    auto candidate = *column;
+    auto& editor = *candidate.control;
+    const auto status = select_input_field_controllers(editor, editor.properties, type, metadata_context_.get(), true);
+    if (status != PropertyMutationStatus::applied) return status;
+    if (!candidate.source) candidate.value_type.reset();
+    if (type.entries.empty()) editor.value_type.reset();
+    else editor.value_type = std::move(type);
+    *column = std::move(candidate);
+    return PropertyMutationStatus::applied;
 }
 
 PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
