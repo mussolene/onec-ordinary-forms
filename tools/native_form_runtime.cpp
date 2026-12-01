@@ -27,6 +27,7 @@ extern "C" int native_try(void (*action)(void*), void* context) {
 #include <dlfcn.h>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 extern "C" void native_trace_function(const char* operation, const void* address) {
@@ -111,6 +112,11 @@ struct NativeAttributeString {
     NativeAttributeString& operator=(const NativeAttributeString&) = delete;
     void assign(const std::u16string& text) {
         native_symbol<void(*)(void*,const char16_t*)>("_ZN3ale11BasicStringIDsLm0ELm0ESaEaSEPKDs")(this, text.c_str());
+    }
+    std::u16string_view view() const {
+        static const auto size = native_symbol<std::size_t(*)(const void*)>("_ZNK3ale11BasicStringIDsLm0ELm0ESaE4sizeEv");
+        static const auto data = native_symbol<const char16_t*(*)(const void*)>("_ZNK3ale11BasicStringIDsLm0ELm0ESaE4dataEv");
+        return {data(this), size(this)};
     }
     bool equals(const NativeAttributeString& other) const {
         auto size = native_symbol<std::size_t(*)(const void*)>("_ZNK3ale11BasicStringIDsLm0ELm0ESaE4sizeEv");
@@ -314,6 +320,55 @@ extern "C" void native_read_authoring_root(void* persisted) {
         if (text_size(descriptor.storage.data()) || text_size(descriptor.storage.data() + 0x18)) ++named;
     }
     std::fprintf(stderr, "OOF_NATIVE_AUTHORING_ROOT before=%d read=%d named=%d\n", root.before, root.total, named);
+}
+
+namespace {
+void serialize_snapshot_value(const void* value, NativeAttributeString& output) {
+    static const auto serialize = native_symbol<void(*)(const void*,void*)>(
+        "_ZNK4core12GenericValue8toStringERN3ale11BasicStringIDsLm0ELm0ESaEE");
+    serialize(value, output.storage.data());
+}
+}
+
+extern "C" unsigned native_snapshot_count(const void* value) {
+    NativeAttributeString encoded;
+    serialize_snapshot_value(value, encoded);
+    auto text = encoded.view();
+    if (text.size() < 7 || text.substr(0, 5) != u"{\"N\"," || text.back() != u'}') native_failure();
+    text.remove_prefix(5);
+    text.remove_suffix(1);
+    if (text.empty() || text.size() > 5) native_failure();
+    unsigned count = 0;
+    for (const auto digit : text) {
+        if (digit < u'0' || digit > u'9') native_failure();
+        count = count * 10 + (digit - u'0');
+    }
+    return count;
+}
+
+extern "C" void native_snapshot_properties(void* persisted, void* context, unsigned record) {
+    const NativeAuthoringObject object(persisted, context);
+    std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_OBJECT %u %d\n", record, object.total);
+    for (int ordinal = 0; ordinal < object.total; ++ordinal) {
+        const auto id = object.id_at(ordinal);
+        NativeAuthoringValue value;
+        NativeAttributeString encoded;
+        try {
+            object.get(id, value);
+            serialize_snapshot_value(value.storage.data(), encoded);
+        } catch (...) {
+            std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_PROPERTY %u %lld unavailable\n", record, static_cast<long long>(id));
+            continue;
+        }
+        const auto text = encoded.view();
+        if (text.size() > 32000) {
+            std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_PROPERTY %u %lld oversize\n", record, static_cast<long long>(id));
+            continue;
+        }
+        std::fprintf(stderr, "OOF_NATIVE_SNAPSHOT_PROPERTY %u %lld value ", record, static_cast<long long>(id));
+        for (const auto unit : text) std::fprintf(stderr, "%04x", static_cast<unsigned>(unit));
+        std::fputc('\n', stderr);
+    }
 }
 
 extern "C" void native_form_authoring_property(void* persisted, void* context, const std::uint16_t* key, const void* expected, int edit) {

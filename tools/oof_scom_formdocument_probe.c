@@ -13,6 +13,8 @@ extern int native_try(void (*)(void *),void *);
 extern void native_form_attributes(FILE *,void *,void *,int);
 extern void native_form_type_value(FILE *,void *);
 extern void native_read_authoring_root(void *);
+extern unsigned native_snapshot_count(const void *);
+extern void native_snapshot_properties(void *, void *, unsigned);
 extern void native_form_authoring_property(void *,void *,const uint16_t *,const void *,int);
 extern void native_trace_function(const char *,const void *);
 extern int native_context_find(void *,const uint16_t *,int);
@@ -35,6 +37,7 @@ static int inside_dsgnfrm = 0;
 static int create_formdocument = 0;
 static int proxy_formdocument_factory = 0;
 static int read_authoring_root = 0;
+static int snapshot_authoring_graph = 0;
 static void *native_customform_factory = 0;
 static void *native_authoring_factory = 0;
 static void *native_authoring_create = 0;
@@ -91,7 +94,9 @@ static void load_readable_ranges(void) {
     const char *proxy_env = getenv("OOF_PROXY_FORMDOCUMENT_FACTORY");
     proxy_formdocument_factory = proxy_env && proxy_env[0] && proxy_env[0] != '0';
     const char *authoring = getenv("OOF_NATIVE_AUTHORING");
-    read_authoring_root = authoring && strcmp(authoring, "1") == 0;
+    const char *snapshot = getenv("OOF_NATIVE_SNAPSHOT");
+    snapshot_authoring_graph = snapshot && strcmp(snapshot, "1") == 0;
+    read_authoring_root = snapshot_authoring_graph || (authoring && strcmp(authoring, "1") == 0);
 }
 
 static uintptr_t readable_span_end(uintptr_t value) {
@@ -615,6 +620,49 @@ static void native_collection_call(void *object, const uint16_t *name, void *res
     ((void(*)(void *,int,void *,void *))table[19])(object, id, result, &arguments);
 }
 
+static void snapshot_native_form(void *persisted) {
+    void(*init)(void *) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ev");
+    void(*destroy)(void *) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
+    void(*int_init)(void *,int) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ei");
+    if (!init || !destroy || !int_init) native_failure();
+    void *root = NULL;
+    if (((query_fn)(*(void ***)persisted)[0])(persisted,&native_context_iid,&root) || !root) native_failure();
+
+    _Alignas(16) unsigned char collection[32], panel_value[32], count_value[32];
+    init(collection);
+    init(panel_value);
+    init(count_value);
+    native_page_property(root,u"Controls",collection,0);
+    native_page_property(root,u"Panel",panel_value,0);
+    void *controls = value_context(collection);
+    void *panel = value_context(panel_value);
+    void *args[1] = {NULL};
+    native_collection_call(controls,u"Count",count_value,args,0);
+    const unsigned count = native_snapshot_count(count_value);
+    fprintf(stderr,"OOF_NATIVE_SNAPSHOT_BEGIN controls=%u\n",count);
+    native_snapshot_properties(persisted,NULL,0);
+    native_snapshot_properties(persisted,panel,1);
+    for (unsigned index = 0; index < count; ++index) {
+        _Alignas(16) unsigned char ordinal[32], control_value[32];
+        int_init(ordinal,(int)index);
+        init(control_value);
+        args[0] = ordinal;
+        native_collection_call(controls,u"Get",control_value,args,1);
+        void *control = value_context(control_value);
+        native_snapshot_properties(persisted,control,index+2);
+        ((release_fn)(*(void ***)control)[2])(control);
+        destroy(control_value);
+        destroy(ordinal);
+    }
+    fprintf(stderr,"OOF_NATIVE_SNAPSHOT_END controls=%u\n",count);
+    ((release_fn)(*(void ***)panel)[2])(panel);
+    ((release_fn)(*(void ***)controls)[2])(controls);
+    ((release_fn)(*(void ***)root)[2])(root);
+    destroy(count_value);
+    destroy(panel_value);
+    destroy(collection);
+}
+
 static void native_panel_page(void *panel, unsigned index, int create, void *value) {
     void(*init)(void *) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ev");
     void(*destroy)(void *) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
@@ -966,7 +1014,8 @@ static uintptr_t persist_call(int is_load,void *self,uintptr_t a,uintptr_t b,uin
     uintptr_t result;
     native_trace_function(is_load?"IPersist.Load":"IPersist.Save",(const void *)(is_load?p->load:p->save));
     result=(is_load?p->load:p->save)(self,a,b,c,d,e);
-    if(is_load && read_authoring_root && native_try(native_read_authoring_root,self))_exit(1);
+    if(is_load && read_authoring_root &&
+       native_try(snapshot_authoring_graph ? snapshot_native_form : native_read_authoring_root,self))_exit(1);
     if(is_load && getenv("OOF_NATIVE_COLD") && native_try(verify_native_xml,self))_exit(1);
     return result;
 }

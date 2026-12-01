@@ -2,7 +2,7 @@
 # Run an in-process SCOM/FormDocument probe inside the 1C platform process.
 set -euo pipefail
 if [[ $# -lt 1 || $# -gt 2 || -z "${OOF_PLATFORM_CONTAINER:-}" ]]; then
-  echo "Usage: OOF_PLATFORM_CONTAINER=<running-container> [OOF_NATIVE_TRACE=1] [OOF_NATIVE_AUTHORING=1] $0 <Form.xml|input.epf|input.erf> [out-dir]" >&2
+  echo "Usage: OOF_PLATFORM_CONTAINER=<running-container> [OOF_NATIVE_TRACE=1] [OOF_NATIVE_AUTHORING=1] [OOF_NATIVE_SNAPSHOT=1] $0 <Form.xml|input.epf|input.erf> [out-dir]" >&2
   exit 2
 fi
 if [[ "$(docker inspect -f '{{.State.Running}}' "$OOF_PLATFORM_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
@@ -88,13 +88,15 @@ else
   docker cp "$input_abs" "$OOF_PLATFORM_CONTAINER:$base/input/input.$extension" >/dev/null
 fi
 set +e
-docker exec -e "OOF_NATIVE_TRACE=${OOF_NATIVE_TRACE:-0}" -e "OOF_NATIVE_AUTHORING=${OOF_NATIVE_AUTHORING:-0}" -i "$OOF_PLATFORM_CONTAINER" sh -s -- "$base" "$extension" "$native_mode" <<'REMOTE'
+docker exec -e "OOF_NATIVE_TRACE=${OOF_NATIVE_TRACE:-0}" -e "OOF_NATIVE_AUTHORING=${OOF_NATIVE_AUTHORING:-0}" \
+  -e "OOF_NATIVE_SNAPSHOT=${OOF_NATIVE_SNAPSHOT:-0}" -i "$OOF_PLATFORM_CONTAINER" sh -s -- "$base" "$extension" "$native_mode" <<'REMOTE'
 set -eu
 base=$1
 extension=$2
 native_mode=$3
 platform=/opt/1cv8/x86_64/8.5.1.1343
-if [ "$native_mode" -eq 1 ] || [ "$OOF_NATIVE_TRACE" = 1 ] || [ "$OOF_NATIVE_AUTHORING" = 1 ]; then
+if [ "$native_mode" -eq 1 ] || [ "$OOF_NATIVE_TRACE" = 1 ] || [ "$OOF_NATIVE_AUTHORING" = 1 ] ||
+   [ "$OOF_NATIVE_SNAPSHOT" = 1 ]; then
   printf '%s  %s\n' \
     d696135e088a25bf1c88ba9179b4d5673cb4bb072e55f5fc062f4cd1b652aae7 "$platform/frame.so" \
     38a37bf3f00e983ceea91e71d126b92985918df632a8f4bf17b335f3daaf59a1 "$platform/core85.so" \
@@ -111,15 +113,18 @@ g++ -shared -fPIC -O2 "$@" "$base/native_form_runtime.cpp" "$base/probe.o" -ldl 
 if [ "$native_mode" -eq 0 ]; then
   set +e
   create_document=1
-  if [ "$OOF_NATIVE_AUTHORING" = 1 ]; then create_document=0; fi
+  if [ "$OOF_NATIVE_AUTHORING" = 1 ] || [ "$OOF_NATIVE_SNAPSHOT" = 1 ]; then create_document=0; fi
   OOF_PROXY_FORMDOCUMENT_FACTORY=1 OOF_CREATE_FORMDOCUMENT="$create_document" LD_PRELOAD="$base/probe.so" \
     xvfb-run -a timeout 120 "$platform/1cv8" DESIGNER /F "$base/dbroot/db" \
     /DumpExternalDataProcessorOrReportToFiles "$base/out/dump/root.xml" "$base/input/input.$extension" \
     -Format Hierarchical /Out "$base/out/platform-dump.log" -NoTruncate /DisableStartupDialogs \
     >"$base/out/stdout.log" 2>"$base/out/stderr.log"
   code=$?
-  if [ "$code" -eq 0 ] && [ "$OOF_NATIVE_AUTHORING" = 1 ]; then
+  if [ "$code" -eq 0 ] && [ "$OOF_NATIVE_AUTHORING" = 1 ] && [ "$OOF_NATIVE_SNAPSHOT" != 1 ]; then
     grep -q '^OOF_NATIVE_AUTHORING_ROOT ' "$base/out/stderr.log" || code=1
+  fi
+  if [ "$code" -eq 0 ] && [ "$OOF_NATIVE_SNAPSHOT" = 1 ]; then
+    grep -q '^OOF_NATIVE_SNAPSHOT_END ' "$base/out/stderr.log" || code=1
   fi
   printf '%s\n' "$code" >"$base/out/code.txt"
   exit "$code"
@@ -158,8 +163,11 @@ printf '%s\n' "$code" >"$base/out/native-cold-code.txt"
 if [ "$code" -eq 0 ]; then
   if ! grep -q 'OOF_NATIVE_XML mode=cold .*verified=yes' "$base/out/native-cold-stderr.log"; then code=1; fi
 fi
-if [ "$code" -eq 0 ] && [ "$OOF_NATIVE_AUTHORING" = 1 ]; then
+if [ "$code" -eq 0 ] && [ "$OOF_NATIVE_AUTHORING" = 1 ] && [ "$OOF_NATIVE_SNAPSHOT" != 1 ]; then
   grep -q '^OOF_NATIVE_AUTHORING_ROOT ' "$base/out/native-cold-stderr.log" || code=1
+fi
+if [ "$code" -eq 0 ] && [ "$OOF_NATIVE_SNAPSHOT" = 1 ]; then
+  grep -q '^OOF_NATIVE_SNAPSHOT_END ' "$base/out/native-cold-stderr.log" || code=1
 fi
 if [ "$code" -eq 0 ]; then
   "$base/pack" --verify-module "$base/out/cold/root/Forms/NativeForm/Ext/Form.bin" "$base/Module.bsl" >"$base/out/module-check.txt" || code=1
