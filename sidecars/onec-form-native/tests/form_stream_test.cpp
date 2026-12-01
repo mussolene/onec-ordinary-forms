@@ -17962,12 +17962,22 @@ void test_list_box_captured_runtime_record_roundtrip() {
             grid[0] = list_stream::ListValue::raw_atom(std::string(layout.version));
             const auto code = (layout.version == "10" ? 80416 : 100743712) + (read_only ? 0 : 1024);
             grid[1] = list_stream::ListValue::raw_atom(std::to_string(code));
+            grid[6] = list_stream::parse("{3,3,{-14}}");
+            grid[20] = list_stream::ListValue::raw_atom("2");
             const auto migrated = form_stream::decode_document(legacy, "CapturedListBox");
             expect(migrated && migrated.value().reconstruction_complete(),
                 "all confirmed ListBox grid generations must load with their owner defaults");
             const auto result = migrated.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{201}},
                 model::PropertyId::from_name("ReadOnly"));
             expect(result.value == model::PropertyValue{read_only}, "ReadOnly must be independent of the ListBox generation");
+            model::ColorValue selection;
+            selection.kind = model::ColorKind::style_reference;
+            selection.style = model::QualifiedName{"StyleColors.FieldSelectionBackColor"};
+            const auto owner = model::OrdinaryFormDocument::ObjectKey{model::ObjectCategory::control, model::ObjectId{201}};
+            expect(migrated.value().get_prop_val(owner, model::PropertyId::from_name("SelectionBackColor")).value ==
+                model::PropertyValue{selection}, "ListBox must read the persisted style reference from Grid");
+            expect(migrated.value().get_prop_val(owner, model::PropertyId::from_name("InitialListView")).value ==
+                model::PropertyValue{model::EnumerationValue{"InitialListView", "Auto"}}, "ListBox must retain the saved initial view");
             const auto named = source::serialize_form_xml(migrated.value());
             expect(named.ok(), named ? "" : named.diagnostics().front().message);
             const auto rebuilt = source::parse_form_xml(named.value());
@@ -17976,7 +17986,8 @@ void test_list_box_captured_runtime_record_roundtrip() {
             expect(modern.ok(), modern ? "" : modern.diagnostics().front().message);
             const auto& migrated_grid = modern.value().items[1].items[2].items[2].items[5].items[2].items[1].items[1].items;
             expect(migrated_grid.size() == 38 && migrated_grid[0].atom == "23" &&
-                migrated_grid[1].atom == (read_only ? "100743712" : "100744736"),
+                migrated_grid[1].atom == (read_only ? "100743712" : "100744736") &&
+                list_stream::dump_compact(migrated_grid[6]) == "{4,3,{-14},3}" && migrated_grid[20].atom == "2",
                 "named legacy values must build a current ListBox record");
         }
     }
@@ -17985,7 +17996,7 @@ void test_list_box_captured_runtime_record_roundtrip() {
     auto& grid = legacy_with_other_settings.items[1].items[2].items[2].items[5].items[2].items[1].items[1].items;
     grid.resize(24);
     grid[0] = list_stream::ListValue::raw_atom("12");
-    grid[20] = list_stream::ListValue::raw_atom("1");
+    grid[20] = list_stream::ListValue::raw_atom("3");
     const auto draft = form_stream::decode_document(legacy_with_other_settings, "CapturedListBox", {}, oof::FormReadMode::draft);
     expect(draft && !draft.value().reconstruction_complete() && draft.value().find_control(model::ObjectId{201}) &&
         std::ranges::any_of(draft.diagnostics(), [](const auto& d) {

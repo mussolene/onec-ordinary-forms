@@ -1094,6 +1094,16 @@
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="ЦветТекстаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="ЦветФонаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" valueCodec="boolean"/>
+              <Property name="HeaderBackColor" apiName="HeaderBackColor" russianName="ЦветФонаШапки" russianType="Цвет" valueCodec="color"/>
+              <Property name="HeaderTextColor" apiName="HeaderTextColor" russianName="ЦветТекстаШапки" russianType="Цвет" valueCodec="color"/>
+              <Property name="FooterBackColor" apiName="FooterBackColor" russianName="ЦветФонаПодвала" russianType="Цвет" valueCodec="color"/>
+              <Property name="FooterTextColor" apiName="FooterTextColor" russianName="ЦветТекстаПодвала" russianType="Цвет" valueCodec="color"/>
+              <Property name="SelectionBackColor" apiName="SelectionBackColor" russianName="ЦветФонаВыделения" russianType="Цвет" valueCodec="color"/>
+              <Property name="SelectionTextColor" apiName="SelectionTextColor" russianName="ЦветТекстаВыделения" russianType="Цвет" valueCodec="color"/>
+              <Property name="AlternationRowBackColor" apiName="AlternationRowBackColor" russianName="ЦветФонаЧередованияСтрок" russianType="Цвет" valueCodec="color"/>
+              <Property name="HeaderFont" apiName="HeaderFont" russianName="ШрифтШапки" russianType="Шрифт" valueCodec="font"/>
+              <Property name="FooterFont" apiName="FooterFont" russianName="ШрифтПодвала" russianType="Шрифт" valueCodec="font"/>
+              <Property name="InitialListView" apiName="InitialListView" russianName="НачальноеОтображениеСписка" russianType="НачальноеОтображениеСписка" valueCodec="enumeration"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>

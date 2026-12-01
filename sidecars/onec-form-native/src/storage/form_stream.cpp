@@ -6520,17 +6520,44 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
             raw(column.show_totals_in_footer ? "1" : "0")})});
 }
 
-struct TableAppearanceProperty {
-    std::string_view name;
-    std::size_t slot;
-    bool font;
-};
-constexpr std::array<TableAppearanceProperty, 9> table_appearance_properties{{
-    TableAppearanceProperty{"HeaderBackColor", 2, false}, {"HeaderTextColor", 3, false},
-    {"FooterBackColor", 4, false}, {"FooterTextColor", 5, false},
-    {"SelectionBackColor", 6, false}, {"SelectionTextColor", 7, false},
-    {"AlternationRowBackColor", 8, false}, {"HeaderFont", 18, true}, {"FooterFont", 19, true},
-}};
+void read_grid_appearance(LV& normalized, const LV& defaults, model::PropertySet& properties,
+    std::string_view path, bool allow_unrepresented = false) {
+    for (const auto& spec : model::detail::grid_appearance_properties) {
+        const auto slot_path = child_path(path, spec.slot);
+        const auto decode = [&](const LV& raw_value) -> model::PropertyValue {
+            if (spec.font) return decode_control_font(raw_value, slot_path);
+            return decode_control_color(raw_value, slot_path);
+        };
+        auto& stored = normalized.items.at(spec.slot);
+        const auto& default_stored = defaults.items.at(spec.slot);
+        try {
+            auto value = decode(stored);
+            if (value != decode(default_stored))
+                properties.set_explicit(model::PropertyId::from_name(spec.name), std::move(value));
+            stored = default_stored;
+        } catch (const DecodeFailure&) {
+            if (!allow_unrepresented) throw;
+            // Keep the unresolved setting available for the residual comparison.
+        }
+    }
+}
+
+void write_grid_appearance(LV& grid, const model::PropertySet& properties, std::string_view path) {
+    for (const auto& spec : model::detail::grid_appearance_properties) {
+        const auto* entry = properties.find(model::PropertyId::from_name(spec.name));
+        if (!entry) continue;
+        const auto property_path = std::string(path) + "/" + std::string(spec.name);
+        if (spec.font) {
+            const auto* value = std::get_if<model::FontValue>(&entry->value);
+            if (!value) fail("OOF1122", property_path, "FontValue", "different value type", "Grid font property has the wrong type");
+            grid.items.at(spec.slot) = encode_control_font(*value, property_path);
+        } else {
+            const auto* value = std::get_if<model::ColorValue>(&entry->value);
+            if (!value) fail("OOF1122", property_path, "ColorValue", "different value type", "Grid color property has the wrong type");
+            grid.items.at(spec.slot) = encode_control_color(*value, property_path);
+        }
+    }
+}
 
 struct TableBooleanFlag {
     std::string_view name;
@@ -13396,19 +13423,20 @@ DecodedControl decode_list_box(
     auto flags = integer_atom<std::uint32_t>(stored_grid.items[1], child_path(flags_path, 1));
     auto normalized_info = info;
     auto& grid = normalized_info.items[1].items[1];
+    const auto canonical_info = canonical_list_box_info(true, false, false, true, "", *common.border_color);
+    const auto& default_grid = canonical_info.items[1].items[1];
     if (generation != descriptor.property_generations.back().version) {
-        grid = canonical_list_box_grid_properties();
+        grid = default_grid;
         std::copy(stored_grid.items.begin() + 1, stored_grid.items.end(), grid.items.begin() + 1);
         // The native Load of generation 10 enables these two grid flags.
         if (generation == "10") flags |= 0x06000000U;
-        // Table and ListBox store these grid colors and fonts at the same offsets.
-        for (const auto& spec : table_appearance_properties) {
-            auto& field = grid.items[spec.slot];
-            const auto field_path = child_path(flags_path, spec.slot);
-            field = spec.font ? encode_control_font(decode_control_font(field, field_path), field_path)
-                              : encode_control_color(decode_control_color(field, field_path), field_path);
-        }
     }
+    model::PropertySet grid_properties;
+    read_grid_appearance(grid, default_grid, grid_properties, flags_path, true);
+    const auto& initial_list_view = model::detail::grid_initial_list_view;
+    read_control_enumeration(grid, initial_list_view, grid_properties, flags_path, "ListBox", true);
+    if (grid_properties.contains(model::PropertyId::from_name(initial_list_view.property)))
+        grid.items[initial_list_view.slot] = default_grid.items[initial_list_view.slot];
     const bool read_only = (flags & list_box_editable_bit) == 0;
     grid.items[1] = raw(std::to_string(flags & ~list_box_editable_bit));
     require_raw_constant(properties.items[2], "6", child_path(properties_path, 2));
@@ -13425,9 +13453,8 @@ DecodedControl decode_list_box(
     write_common_control_base_scalars(normalized_info.items[1].items[0], model::ControlKind::list_box);
     normalized_info.items[1].items[4] = raw("0");
     normalized_info.items[1].items[5] = raw("0");
-    report_unrepresented_fields(normalized_info,
-        canonical_list_box_info(true, false, false, true, "", *common.border_color),
-        info_path, "ListBox", raw_id, warnings, reconstruction_complete);
+    report_unrepresented_fields(normalized_info, canonical_info, info_path, "ListBox", raw_id,
+        warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -13442,6 +13469,7 @@ DecodedControl decode_list_box(
 
     model::ControlNode control{model::ObjectId{raw_id}, name, model::ListBoxPayload{}};
     decode_control_metadata(metadata, metadata_path, control);
+    control.properties() = std::move(grid_properties);
     apply_common_control_base(control.properties(), common);
     if (show_picture) control.properties().set_explicit(model::PropertyId::from_name("ShowPicture"), true);
     if (show_check_box) control.properties().set_explicit(model::PropertyId::from_name("ShowCheckBox"), true);
@@ -16694,21 +16722,8 @@ DecodedControl decode_table(
         if (value != 1) control.properties().set_explicit(model::PropertyId::from_name(name), static_cast<std::int64_t>(value));
         normalized_table_properties.items.at(slot) = raw("1");
     }
-    for (const auto& spec : table_appearance_properties) {
-        const auto slot_path = child_path(table_properties_path, spec.slot);
-        const auto& stored = properties.items.at(spec.slot);
-        const auto& default_stored = canonical_info.items[2].items[1].items.at(spec.slot);
-        if (spec.font) {
-            const auto value = decode_control_font(stored, slot_path);
-            if (value != decode_control_font(default_stored, slot_path))
-                control.properties().set_explicit(model::PropertyId::from_name(spec.name), value);
-        } else {
-            const auto value = decode_control_color(stored, slot_path);
-            if (value != decode_control_color(default_stored, slot_path))
-                control.properties().set_explicit(model::PropertyId::from_name(spec.name), value);
-        }
-        normalized_table_properties.items.at(spec.slot) = default_stored;
-    }
+    read_grid_appearance(normalized_table_properties, canonical_info.items[2].items[1],
+        control.properties(), table_properties_path);
     auto& normalized_base = normalized_info.items[2].items[0];
     const auto& canonical_base = canonical_info.items[2].items[0];
     for (const auto slot : {4U, 6U, 11U}) normalized_base.items.at(slot) = canonical_base.items.at(slot);
@@ -17310,7 +17325,9 @@ LV encode_list_box(
             control.name, "ListBox uses a storage concept outside the supported profile");
     }
     require_allowed_properties(control.properties(),
-        {"ShowPicture", "ShowCheckBox", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border"},
+        {"ShowPicture", "ShowCheckBox", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border",
+            "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
+            "SelectionTextColor", "AlternationRowBackColor", "HeaderFont", "FooterFont", "InitialListView"},
         "$/ListBox", control.kind());
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
     if (control.data_path && !attribute) {
@@ -17329,6 +17346,10 @@ LV encode_list_box(
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ListBox");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::list_box);
     auto list_info = canonical_list_box_info(true, show_picture, show_check_box, read_only, std::string{}, border_color);
+    auto& grid = list_info.items[1].items[1];
+    write_grid_appearance(grid, control.properties(), "$/ListBox");
+    const auto& initial_list_view = model::detail::grid_initial_list_view;
+    grid.items[initial_list_view.slot] = write_control_enumeration(control.properties(), initial_list_view, "ListBox");
     write_common_control_base_scalars(list_info.items[1].items[0], control.kind(), control.properties());
     list_info.items.at(2) = encode_control_event_collection(document, control, "$/ListBox/Events");
     encode_named_control_colors(list_info.items[1].items[0], model::ControlKind::list_box,
@@ -18045,20 +18066,7 @@ LV encode_table(
             fail("OOF1120", path, "int16 property", std::to_string(value), "Table height is out of range");
         table_properties.items.at(slot) = raw(std::to_string(value));
     }
-    for (const auto& spec : table_appearance_properties) {
-        const auto* property = control.properties().find(model::PropertyId::from_name(spec.name));
-        if (property == nullptr) continue;
-        const auto property_path = std::string("$/Table/") + std::string(spec.name);
-        if (spec.font) {
-            const auto* value = std::get_if<model::FontValue>(&property->value);
-            if (!value) fail("OOF1122", property_path, "FontValue", "different value type", "Table font property has the wrong type");
-            table_properties.items.at(spec.slot) = encode_control_font(*value, property_path);
-        } else {
-            const auto* value = std::get_if<model::ColorValue>(&property->value);
-            if (!value) fail("OOF1122", property_path, "ColorValue", "different value type", "Table color property has the wrong type");
-            table_properties.items.at(spec.slot) = encode_control_color(*value, property_path);
-        }
-    }
+    write_grid_appearance(table_properties, control.properties(), "$/Table");
     auto& base = info.items.at(2).items.at(0);
     CommonControlBaseFields common{
         true,

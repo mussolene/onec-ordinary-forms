@@ -1842,6 +1842,21 @@ void apply_proven_storage_overrides(
     classify_property(table, "AlternationRowBackColor", StorageCodec::control_info, DefaultKind::color, "StyleColors.FieldAlternativeBackColor");
     for (const auto name : {"HeaderFont", "FooterFont"})
         classify_property(table, name, StorageCodec::control_info, DefaultKind::font, "StyleFonts.TextFont");
+    // The ListBox owns the same persisted Grid settings without exposing Table's API.
+    const auto add_list_box_grid_property = [&](std::string_view name) -> PropertyDescriptor& {
+        auto property = *std::ranges::find(table, name, &PropertyDescriptor::api_name);
+        property.control_kind = ControlKind::list_box;
+        property.order = list_box.back().order + 1;
+        property.api_access = ApiAccess::unknown;
+        property.authoring_id.reset();
+        return list_box.emplace_back(property);
+    };
+    for (const auto& property : detail::grid_appearance_properties)
+        add_list_box_grid_property(property.name);
+    const auto& initial_list_view = detail::grid_initial_list_view;
+    auto& list_box_initial_view = add_list_box_grid_property(initial_list_view.property);
+    list_box_initial_view.enumeration_type = initial_list_view.type_name;
+    list_box_initial_view.enumeration_members = initial_list_view.members;
     for (const auto name : {"AutoInsertNewRow", "Footer", "EnableStartDrag", "EnableDrag", "UseAlternationRowColor"})
         classify_property(table, name, StorageCodec::control_info, DefaultKind::boolean, "false");
     for (const auto name : {"Header", "ChangeSettingOfColumns", "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines"})

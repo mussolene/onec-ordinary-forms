@@ -57,13 +57,29 @@ inline constexpr std::array<ControlEnumSpec, 2> input_field_scroll_bar_specs{{
     {"VerticalScrollBar", "ScrollBarUse", scroll_bar_use, 3, 0, "ScrollBarUse.DontUse"},
 }};
 
+struct GridAppearanceProperty {
+    std::string_view name;
+    std::size_t slot;
+    bool font;
+};
+
+inline constexpr std::array<GridAppearanceProperty, 9> grid_appearance_properties{{
+    {"HeaderBackColor", 2, false}, {"HeaderTextColor", 3, false},
+    {"FooterBackColor", 4, false}, {"FooterTextColor", 5, false},
+    {"SelectionBackColor", 6, false}, {"SelectionTextColor", 7, false},
+    {"AlternationRowBackColor", 8, false}, {"HeaderFont", 18, true}, {"FooterFont", 19, true},
+}};
+
+inline constexpr ControlEnumSpec grid_initial_list_view{
+    "InitialListView", "InitialListView", table_initial_list_view, 20, 0, "InitialListView.Beginning", true};
+
 inline constexpr std::array<ControlEnumSpec, 8> table_enum_specs{{
     {"HorizontalScrollBar", "ScrollBarUse", scroll_bar_use, 9, 2, "ScrollBarUse.AutoUse"},
     {"VerticalScrollBar", "ScrollBarUse", scroll_bar_use, 10, 2, "ScrollBarUse.AutoUse"},
     {"RowInputMode", "TableBoxRowInputMode", table_row_input_mode, 13, 0, "TableBoxRowInputMode.EndOfList"},
     {"RowSelectionMode", "TableBoxRowSelectionMode", table_row_selection_mode, 14, 0, "TableBoxRowSelectionMode.Cell"},
     {"SelectionMode", "TableBoxSelectionMode", table_selection_mode, 15, 0, "TableBoxSelectionMode.SingleLine"},
-    {"InitialListView", "InitialListView", table_initial_list_view, 20, 0, "InitialListView.Beginning", true},
+    grid_initial_list_view,
     {"InitialTreeView", "InitialTreeView", table_initial_tree_view, 21, 0, "InitialTreeView.NoExpand"},
     {"Output", "Output", table_output, 24, 0, "Output.Auto"},
 }};
