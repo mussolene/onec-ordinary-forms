@@ -972,10 +972,15 @@ void test_data_path_position_and_bindings(
     const Metamodel& metamodel,
     xmlNodePtr schema
 ) {
-    const auto members =
-        direct_children(sequence_for_type(schema, "DataPathType"), "element");
-    expect(members.size() == 1, "DataPath member sequence drift");
-    expect_element_shape(members[0], "Member", "DataPathMemberType", "0", "128");
+    const auto alternatives = direct_children(schema_component(schema, "complexType", "DataPathType"), "choice");
+    expect(alternatives.size() == 1 && attribute(alternatives.front(), "minOccurs") == "0",
+        "DataPath must allow a whole row or one named path alternative");
+    const auto members = direct_children(alternatives.front(), "element");
+    expect(members.size() == 2, "DataPath must allow members and column data references");
+    expect_element_shape(members[0], "Member", "DataPathMemberType", "", "128");
+    expect(attribute(members[1], "name") == "Column", "DataPath must expose a named collection column");
+    expect(enumeration_values(schema, "TableColumnDataRoleType") ==
+        std::vector<std::string>{"DataPath", "CheckData", "PictureData"}, "Column data roles must match the metamodel");
     const auto member_fields = direct_children(sequence_for_type(schema, "DataPathMemberType"), "element");
     expect(member_fields.size() == 1, "DataPath member must contain only its named type descriptor");
     expect_element_shape(member_fields[0], "TypeDomain", "TypeDomainValueType", "0", "1");

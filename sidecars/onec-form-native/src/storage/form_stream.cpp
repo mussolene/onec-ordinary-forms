@@ -114,6 +114,9 @@ void require_arity(
 constexpr std::string_view null_uuid = "00000000-0000-0000-0000-000000000000";
 constexpr std::int64_t form_controls_path_root = -2;
 constexpr std::int64_t table_current_data_member = 0;
+constexpr std::string_view value_table_source_guid = "342cf854-134c-42bb-8af9-a2103d5d9723";
+constexpr std::string_view value_tree_source_guid = "9ab3fa70-d2e0-4e44-baac-730682272ed2";
+constexpr std::string_view collection_column_guid = "737535a4-21e6-4971-8513-3e3173a9fedd";
 
 // Bindings keep the real local root identity. A metadata leaf domain is optional
 // when its control stores only member identity rather than a value type.
@@ -381,7 +384,7 @@ std::optional<ResolvedBinding> resolve_binding(
     if (const auto table_ref = path.table()) {
         const auto* table = document.find_control(table_ref.id());
         if (!table || table->kind() != model::ControlKind::table) return std::nullopt;
-        if (const auto& context = document.metadata_context(); context &&
+        if (const auto& context = document.metadata_context(); context && !path.column &&
             std::ranges::all_of(path.members, [](const auto& member) { return member.uuid.has_value(); })) {
             const auto type = table->data_path && table->data_path->attribute()
                 ? document.resolve_data_path_type(*table->data_path) : std::nullopt;
@@ -2751,12 +2754,73 @@ enum class InputFieldFlagScope { payload, base_info, root_info };
 
 constexpr std::string_view input_type_link_data_source_guid = "c866d8e7-76ff-4334-9d02-144f1efe5e1d";
 
-model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, std::string_view path) {
+struct TableRowProvider {
+    struct ColumnKey {
+        std::string name;
+        std::uint32_t id;
+    };
+
+    std::optional<model::TableSourceExtensionKind> source;
+    std::vector<ColumnKey> columns;
+};
+
+using TableRowProviders = std::unordered_map<std::uint64_t, TableRowProvider>;
+
+std::optional<TableRowProvider> read_table_row_provider(const LV& record, std::string_view path) {
+    const auto& info = at(record, 2, path);
+    const auto& source = at(info, 3, path);
+    const auto& guid = raw_atom(at(source, 0, path), path);
+    const auto descriptors = model::metamodel::table_source_extension_descriptors();
+    const auto descriptor = std::ranges::find(descriptors, guid, &model::metamodel::TableSourceExtensionDescriptor::guid);
+    if (descriptor != descriptors.end()) return TableRowProvider{descriptor->kind, {}};
+    if (guid != value_table_source_guid && guid != value_tree_source_guid) return std::nullopt;
+    TableRowProvider provider;
+    const auto& columns = at(at(at(info, 2, path), 1, path), 23, path);
+    for (std::size_t i = 1; i < columns.items.size(); ++i) {
+        try {
+            const auto& column = columns.items[i];
+            if (raw_atom(at(column, 0, path), path) != collection_column_guid) continue;
+            const auto& properties = at(at(at(column, 1, path), 1, path), 1, path);
+            provider.columns.push_back({string_atom(at(properties, 30, path), path),
+                integer_atom<std::uint32_t>(at(properties, 5, path), path)});
+        } catch (const DecodeFailure&) {
+            // Column decoding reports the damaged record with its exact path.
+        }
+    }
+    return provider;
+}
+
+model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, std::string_view path,
+    const TableRowProviders& providers) {
     const auto* table_id = keys.empty() ? nullptr : std::get_if<std::int64_t>(&keys.front());
     if (!table_id || *table_id <= 0 || keys.size() < 2 || keys[1] != MetadataMemberKey{table_current_data_member} ||
         keys.size() - 2 > MetadataContext::max_path_depth)
         fail("OOF1122", std::string(path), "Table control and CurrentData", {}, "Table data path is unsupported");
     model::DataPath result{model::ControlRef{model::ObjectId{static_cast<std::uint64_t>(*table_id)}}, {}};
+    if (keys.size() == 3) {
+        if (const auto* key = std::get_if<std::int64_t>(&keys[2])) {
+            const auto owner = providers.find(static_cast<std::uint64_t>(*table_id));
+            if (owner != providers.end()) {
+                const auto& provider = owner->second;
+                if (provider.source) {
+                    if (auto member = table_field_member(*key, provider.source)) {
+                        result.members.push_back(std::move(*member));
+                        return result;
+                    }
+                } else if (*key >= 0 && *key / 3 <= std::numeric_limits<std::uint32_t>::max()) {
+                    const auto id = static_cast<std::uint32_t>(*key / 3);
+                    const auto& columns = provider.columns;
+                    const auto column = std::ranges::find(columns, id, &TableRowProvider::ColumnKey::id);
+                    if (column != columns.end() && !column->name.empty() &&
+                        std::ranges::count(columns, id, &TableRowProvider::ColumnKey::id) == 1) {
+                        result.column = model::TableColumnDataRef{column->name,
+                            static_cast<model::TableColumnDataRole>(*key % 3)};
+                        return result;
+                    }
+                }
+            }
+        }
+    }
     for (const auto& key : keys.subspan(2)) {
         const auto* uuid = std::get_if<model::UuidValue>(&key);
         if (!uuid)
@@ -2772,16 +2836,37 @@ struct StoredDataPath {
 };
 
 StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
-    const model::DataPath& value, std::string_view path) {
+    const model::DataPath& value, std::string_view path, const TableRowProviders* providers = nullptr) {
     if (const auto attribute = value.attribute())
         return {static_cast<std::int64_t>(attribute.id().value()), encode_binding_members(document, value)};
     const auto table = value.table();
     if (!table || table.id().value() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
         fail("OOF1122", std::string(path), "positive Table control ID representable in int64", {}, "Table data path is invalid");
     StoredDataPath encoded{form_controls_path_root, {static_cast<std::int64_t>(table.id().value()), table_current_data_member}};
-    const auto* control = document.find_control(table.id());
+    const auto stored = providers ? providers->find(table.id().value()) : TableRowProviders::const_iterator{};
+    const auto* provider = providers && stored != providers->end() ? &stored->second : nullptr;
+    const auto* control = providers ? nullptr : document.find_control(table.id());
     const auto* table_payload = control ? std::get_if<model::TablePayload>(&control->payload) : nullptr;
-    const auto source = table_payload ? table_payload->source_extension : std::nullopt;
+    if (value.column) {
+        std::optional<std::uint32_t> id;
+        if (provider && !provider->source) {
+            const auto& columns = provider->columns;
+            const auto column = std::ranges::find(columns, value.column->name, &TableRowProvider::ColumnKey::name);
+            if (column != columns.end() && std::ranges::count(columns, column->id, &TableRowProvider::ColumnKey::id) == 1)
+                id = column->id;
+        } else if (control) {
+            if (const auto column = document.find_current_data_column(*control, value.column->name))
+                id = column->local_key;
+        }
+        const auto role = static_cast<std::int64_t>(value.column->role);
+        if (!id || !value.members.empty() ||
+            role >= static_cast<std::int64_t>(model::metamodel::table_column_data_role_names.size()))
+            fail("OOF1123", std::string(path), "unique collection column and one named role", {},
+                "Table column data path is unresolved");
+        encoded.members.emplace_back(3 * static_cast<std::int64_t>(*id) + role);
+        return encoded;
+    }
+    const auto source = provider ? provider->source : table_payload ? table_payload->source_extension : std::nullopt;
     for (const auto& member : value.members) {
         auto key = table_field_key(member, source);
         if (!key)
@@ -2793,7 +2878,7 @@ StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
 }
 
 model::DataPath decode_input_field_link(const LV& record,
-    const model::OrdinaryFormDocument& document, std::string_view path) {
+    const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers) {
     require_arity(record, 3, path);
     require_raw_constant(record.items[0], "0", child_path(path, 0));
     require_raw_constant(record.items[1], input_type_link_data_source_guid, child_path(path, 1));
@@ -2814,7 +2899,7 @@ model::DataPath decode_input_field_link(const LV& record,
         else if (key.object_id == 0 && key.uuid.canonical != null_uuid) keys.emplace_back(key.uuid);
         else fail("OOF1123", std::string(path), "known member or metadata UUID", {}, "InputField link member is unsupported");
     }
-    if (root.object_id == form_controls_path_root) return decode_table_data_path(keys, path);
+    if (root.object_id == form_controls_path_root) return decode_table_data_path(keys, path, providers);
     if (keys.size() > MetadataContext::max_path_depth)
         fail("OOF1122", std::string(path), "bounded link members", {}, "InputField link path depth is unsupported");
     const auto attr = model::AttributeRef{model::ObjectId{static_cast<std::uint64_t>(root.object_id)}};
@@ -2825,8 +2910,9 @@ model::DataPath decode_input_field_link(const LV& record,
     return result;
 }
 
-LV encode_input_field_link(const model::DataPath& link, const model::OrdinaryFormDocument& document, std::string_view path) {
-    const auto encoded = encode_data_path(document, link, path);
+LV encode_input_field_link(const model::DataPath& link, const model::OrdinaryFormDocument& document, std::string_view path,
+    const TableRowProviders* providers = nullptr) {
+    const auto encoded = encode_data_path(document, link, path, providers);
     std::vector<LV> parts{raw("2"), raw(std::to_string(encoded.members.size() + 1)), list({raw(std::to_string(encoded.root))})};
     for (const auto& member : encoded.members) {
         if (const auto* uuid = std::get_if<model::UuidValue>(&member))
@@ -2837,22 +2923,22 @@ LV encode_input_field_link(const model::DataPath& link, const model::OrdinaryFor
 }
 
 std::optional<model::DataPath> decode_input_field_link_collection(const LV& collection,
-    const model::OrdinaryFormDocument& document, std::string_view path) {
+    const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers) {
     require_raw_constant(at(collection, 0, path), "1", path);
     const bool has_link = bool_atom(at(collection, 1, path), path);
     require_arity(collection, has_link ? 3 : 2, path);
     if (!has_link) return std::nullopt;
-    return decode_input_field_link(collection.items[2], document, child_path(path, 2));
+    return decode_input_field_link(collection.items[2], document, child_path(path, 2), providers);
 }
 
 std::int64_t read_input_field_type_link(const LV& info, model::InputFieldLinks& links,
-    const model::OrdinaryFormDocument& document, std::string_view path) {
+    const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers) {
     const auto index_path = child_path(path, 7);
     const auto index = integer_atom<std::int32_t>(at(info, 7, path), index_path);
     if (index < 0 || index == std::numeric_limits<std::int32_t>::max())
         fail("OOF1114", index_path, "zero-based TypeLinkItem in 0..2147483646", {},
             "InputField TypeLinkItem index is outside its supported range");
-    links.type_link = decode_input_field_link_collection(at(info, 8, path), document, child_path(path, 8));
+    links.type_link = decode_input_field_link_collection(at(info, 8, path), document, child_path(path, 8), providers);
     return links.type_link ? static_cast<std::int64_t>(index) + 1 : 1;
 }
 
@@ -3106,7 +3192,7 @@ LV input_field_reference_pair(const model::InputFieldExtension& extension,
 
 void read_input_field_reference_context(const LV& pair, std::string_view guid, std::string_view path,
     bool table_column, const model::OrdinaryFormDocument& document, model::InputFieldLinks& links,
-    model::InputFieldExtensions& extensions, std::optional<LV>& catalog_owner_link) {
+    model::InputFieldExtensions& extensions, std::optional<LV>& catalog_owner_link, const TableRowProviders& providers) {
     const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, guid,
         &model::metamodel::InputFieldExtensionDescriptor::guid);
     if (descriptor == std::end(model::metamodel::input_field_extensions) ||
@@ -3150,9 +3236,9 @@ void read_input_field_reference_context(const LV& pair, std::string_view guid, s
     }
     if (extension.kind == model::InputFieldExtensionKind::catalog) {
         const auto link_path = child_path(settings_path, 4);
-        links.choice_by_owner = decode_input_field_link_collection(stored.items[4], document, link_path);
+        links.choice_by_owner = decode_input_field_link_collection(stored.items[4], document, link_path, providers);
         if (links.choice_by_owner)
-            catalog_owner_link = encode_input_field_link(*links.choice_by_owner, document, link_path);
+            catalog_owner_link = encode_input_field_link(*links.choice_by_owner, document, link_path, &providers);
     }
     require_exact(pair, input_field_reference_pair(extension, catalog_owner_link), path,
         "Reference InputField extension settings are not represented by the named model");
@@ -4801,7 +4887,8 @@ std::int32_t explicit_integer(const model::PropertySet& properties, std::string_
     std::int32_t default_value, std::string_view property_path);
 
 void write_input_field_type_link(LV& info, const model::InputFieldLinks& links,
-    const model::PropertySet& properties, const model::OrdinaryFormDocument* document, std::string_view path) {
+    const model::PropertySet& properties, const model::OrdinaryFormDocument* document, std::string_view path,
+    const TableRowProviders* providers = nullptr) {
     const auto item = explicit_integer(properties, "TypeLinkItem", 1, std::string(path) + "/TypeLinkItem");
     if (item < 1)
         fail("OOF1122", std::string(path) + "/TypeLinkItem", "positive int32 item number", {},
@@ -4809,7 +4896,7 @@ void write_input_field_type_link(LV& info, const model::InputFieldLinks& links,
     if (links.type_link) {
         const auto link_path = std::string(path) + "/TypeLink";
         if (!document) fail("OOF1123", link_path, "document for TypeLink", {}, "Editor link context is missing");
-        info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*links.type_link, *document, link_path)});
+        info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*links.type_link, *document, link_path, providers)});
     } else if (item != 1) {
         fail("OOF1122", std::string(path) + "/TypeLink", "named source for nondefault TypeLinkItem", {},
             "InputField TypeLinkItem cannot be reconstructed without its source");
@@ -6045,7 +6132,8 @@ std::string_view read_editor_properties(LV& payload, model::ControlKind kind, st
 }
 
 LV canonical_table_column_editor_info(const model::TableColumnControl& control,
-    const model::OrdinaryFormDocument* document = nullptr, model::TableColumnControlRef owner = {}) {
+    const model::OrdinaryFormDocument* document, model::TableColumnControlRef owner,
+    const TableRowProviders* providers = nullptr) {
     constexpr std::string_view path = "$/Table/Columns/Column/Control";
     if (!document && !control.events.empty())
         fail("OOF1123", std::string(path), "document context for editor events", "missing", "Editor event references require their document");
@@ -6055,7 +6143,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         std::optional<LV> catalog_owner_link;
         if (control.links.choice_by_owner) {
             if (!document) fail("OOF1123", std::string(path), "document for ChoiceByOwner", {}, "Editor link context is missing");
-            catalog_owner_link = encode_input_field_link(*control.links.choice_by_owner, *document, path);
+            catalog_owner_link = encode_input_field_link(*control.links.choice_by_owner, *document, path, providers);
         }
         InputFieldFlagValues flags{};
         for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
@@ -6101,7 +6189,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         if (control.default_string_length)
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
-        write_input_field_type_link(info, control.links, control.properties, document, path);
+        write_input_field_type_link(info, control.links, control.properties, document, path, providers);
         if (!default_system_enum && !list_choice && !control.scalar_controller && control.extensions.empty() &&
             (value_type.entries.empty() || ((value_type.entries.front().term == model::TypeDomainTerm::object ||
               value_type.entries.front().term == model::TypeDomainTerm::reference) && value_type.entries.front().type_uuid)))
@@ -6194,7 +6282,7 @@ struct TableColumnRecordDescriptor {
 };
 
 constexpr TableColumnRecordDescriptor collection_column_record{
-    "737535a4-21e6-4971-8513-3e3173a9fedd", {"8", 6}, false};
+    collection_column_guid, {"8", 6}, false};
 constexpr TableColumnRecordDescriptor list_column_record{
     "48a6ebc3-fcc8-4f8f-b399-459fb32aa46b", {"4", 3}, true};
 constexpr TableColumnRecordDescriptor value_list_column_record{
@@ -6230,7 +6318,8 @@ model::DataPathMember decode_table_column_field(const LV& value, std::string_vie
 
 LV canonical_table_column_record(const model::TableColumn& column, std::string_view path, bool tree_source = false, std::size_t ordinal = 0,
     const model::OrdinaryFormDocument* document = nullptr, model::ObjectId table_id = {},
-    std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt) {
+    std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt,
+    const TableRowProviders* providers = nullptr) {
     const bool has_editor = column.control.has_value();
     auto properties = canonical_table_column_properties(has_editor);
     properties.items[1] = encoded_localized(column.header);
@@ -6258,10 +6347,9 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
                 raw(std::to_string(std::min(member->storage_value, property.legacy_projection->maximum_value)));
     }
     if (tree_source || column.source) {
-        properties.items[5] = raw(std::to_string(ordinal));
         properties.items[6] = raw("-1");
     }
-    if (column.local_id) properties.items[5] = raw(std::to_string(*column.local_id));
+    properties.items[5] = raw(std::to_string(column.local_key(ordinal, tree_source)));
     if (column.layout_width) {
         std::string width;
         try { width = value_codec::canonical_decimal(column.layout_width->canonical); }
@@ -6308,7 +6396,7 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
     if (has_editor) {
         properties.items[38] = raw(std::string(model::metamodel::descriptor_for(column.control->kind).guid));
         properties.items[39] = encode_table_column_editor_packet(
-            canonical_table_column_editor_info(*column.control, document, {model::ControlRef{table_id}, column.name}),
+            canonical_table_column_editor_info(*column.control, document, {model::ControlRef{table_id}, column.name}, providers),
             column.control->kind, std::string(path) + "/Control");
     }
     if (column.source) {
@@ -6882,9 +6970,9 @@ LV canonical_table_control_info(
     const auto change_row_order = raw(!source_properties ||
         explicit_bool(*source_properties, model::detail::table_change_row_order, true) ? "1" : "0");
     LV source = tree_source
-        ? list({raw("9ab3fa70-d2e0-4e44-baac-730682272ed2"),
+        ? list({raw(std::string(value_tree_source_guid)),
             list({raw("4"), raw(tree_mode ? "1" : "0"), change_row_order, list({raw("0")})})})
-        : list({raw("342cf854-134c-42bb-8af9-a2103d5d9723"), list({raw("5"), raw("0"), raw("0"), change_row_order})});
+        : list({raw(std::string(value_table_source_guid)), list({raw("5"), raw("0"), raw("0"), change_row_order})});
     if (source_extension) {
         if (extension && extension->property_layout) {
             const model::PropertySet defaults;
@@ -8731,7 +8819,7 @@ struct DecodedControl {
     std::string menu_root_key{};
     std::vector<PendingTableSourceBinding> table_source_bindings{};
     std::vector<model::PictureAsset> format_assets{};
-    std::optional<std::int64_t> pending_standard_row_field{};
+    std::optional<Diagnostic> unresolved_data_path{};
     std::vector<DecodedTableColumnPicture> column_pictures{};
     std::optional<model::TypeDomainPatternValue> input_value_type{};
 };
@@ -15249,6 +15337,7 @@ DecodedControl decode_input_field(
     const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     const model::OrdinaryFormDocument& document,
+    const TableRowProviders& providers,
     Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(record, 6, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::input_field);
@@ -15309,7 +15398,7 @@ DecodedControl decode_input_field(
                     "InputField TypeDescription context has independent settings");
             } else {
                 read_input_field_reference_context(pair, guid, pair_path, false, document, links, input_extensions,
-                    catalog_owner_link);
+                    catalog_owner_link, providers);
             }
     });
     const bool scalar_pair_present = scalar_controller.has_value();
@@ -15377,7 +15466,7 @@ DecodedControl decode_input_field(
     const auto layout_values = decode_input_field_layout(payload, payload_path);
     model::PropertySet scroll_bars;
     read_input_field_scroll_bars(payload, scroll_bars, payload_path);
-    const auto type_link_item = read_input_field_type_link(info, links, document, info_path);
+    const auto type_link_item = read_input_field_type_link(info, links, document, info_path, providers);
     const bool inactive_reference_pair = !input_extensions.empty() && list_choice_mode;
     const bool composite_reference = input_field_has_composite_reference(control_type, input_extensions,
         scalar_controller.has_value());
@@ -15524,7 +15613,7 @@ model::TableColumn decode_table_column(
     FormReadMode mode, Diagnostics& warnings, bool& reconstruction_complete, bool tree_source, std::size_t ordinal,
     std::vector<DecodedTableColumnEvent>& column_events, std::vector<DecodedTableColumnPicture>& column_pictures,
     const model::OrdinaryFormDocument& document,
-    std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt) {
+    const TableRowProviders& providers, std::optional<model::TableSourceExtensionKind> source_extension) {
     require_arity(value, 2, path);
     const auto* source_descriptor = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
     const bool row_fields_column = source_descriptor && source_descriptor->column_layout == model::metamodel::TableSourceColumnLayout::row_fields;
@@ -15682,7 +15771,7 @@ model::TableColumn decode_table_column(
         if (editor_kind == model::ControlKind::input_field) {
             require_arity(editor_info, 10, editor_path);
             require_raw_constant(editor_info.items[0], "9", child_path(editor_path, 0));
-            const auto type_link_item = read_input_field_type_link(editor_info, column.control->links, document, editor_path);
+            const auto type_link_item = read_input_field_type_link(editor_info, column.control->links, document, editor_path, providers);
             if (type_link_item != 1)
                 column.control->properties.set_explicit(model::PropertyId::from_name("TypeLinkItem"), type_link_item);
             if (!column.control->links.type_link) editor_info.items[7] = raw("0");
@@ -15764,7 +15853,7 @@ model::TableColumn decode_table_column(
                         return;
                     }
                     read_input_field_reference_context(pair, guid, pair_path, true, document, column.control->links,
-                        column.control->extensions, catalog_owner_link);
+                        column.control->extensions, catalog_owner_link, providers);
                 });
             const bool direct_scalar = model::input_field_type_has_scalar(editor_type);
             if (column.control->scalar_controller && (direct_scalar || editor_type.entries.empty()) &&
@@ -15854,7 +15943,7 @@ model::TableColumn decode_table_column(
             column_events.push_back({column.name, std::move(event)});
         editor_info.items[event_slot] = list({raw("0")});
         LV canonical_editor = canonical_table_column_editor_info(*column.control, &document,
-            {model::ControlRef{model::ObjectId{table_id}}, column.name});
+            {model::ControlRef{model::ObjectId{table_id}}, column.name}, &providers);
         if (default_system_enum && column.control->extensions.empty())
             normalize_input_field_system_enum_contexts(editor_info.items[3], canonical_editor.items[3]);
         if (packet.items.size() > 2) {
@@ -15904,7 +15993,8 @@ model::TableColumn decode_table_column(
         report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
     }
     LV normalized = value;
-    const LV canonical = canonical_table_column_record(column, path, tree_source, ordinal, &document, model::ObjectId{table_id}, source_extension);
+    const LV canonical = canonical_table_column_record(column, path, tree_source, ordinal, &document,
+        model::ObjectId{table_id}, source_extension, &providers);
     auto& normalized_info = value_list_column ? normalized.items[1] : normalized.items[1].items[1];
     const auto& canonical_info = value_list_column ? canonical.items[1] : canonical.items[1].items[1];
     normalized_info.items[1] = properties;
@@ -15975,6 +16065,7 @@ DecodedControl decode_table(
     const ResolvedBinding& linked_attribute,
     const GeometryContext& context,
     const model::OrdinaryFormDocument& document,
+    const TableRowProviders& providers,
     FormReadMode mode,
     Diagnostics& warnings,
     Diagnostics& control_errors,
@@ -16057,7 +16148,7 @@ DecodedControl decode_table(
     } else if (tree_source) {
         const auto mode_path = child_path(info_path, 3);
         require_arity(info.items[3], 2, mode_path);
-        require_raw_constant(info.items[3].items[0], "9ab3fa70-d2e0-4e44-baac-730682272ed2", child_path(mode_path, 0));
+        require_raw_constant(info.items[3].items[0], value_tree_source_guid, child_path(mode_path, 0));
         const auto& mode = info.items[3].items[1];
         require_arity(mode, 4, child_path(mode_path, 1));
         require_raw_constant(mode.items[0], "4", child_path(mode_path, 1));
@@ -16070,7 +16161,7 @@ DecodedControl decode_table(
         const auto source_path = child_path(info_path, 3);
         const auto& source = info.items[3];
         require_arity(source, 2, source_path);
-        require_raw_constant(source.items[0], "342cf854-134c-42bb-8af9-a2103d5d9723", child_path(source_path, 0));
+        require_raw_constant(source.items[0], value_table_source_guid, child_path(source_path, 0));
         const auto settings_path = child_path(source_path, 1);
         const auto& settings = source.items[1];
         require_arity(settings, 4, settings_path);
@@ -16130,7 +16221,7 @@ DecodedControl decode_table(
         auto read = capture_decode_failure<model::TableColumn>([&] {
             auto column = decode_table_column(stored_columns.items[index], column_path, raw_id,
                 mode, warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
-                document, source_extension);
+                document, providers, source_extension);
             if (column.name.empty() || !column_names.insert(column.name).second)
                 fail("OOF1122", column_path, "non-empty unique Table Column name", column.name,
                     "Table Column name is blank or duplicated");
@@ -18855,6 +18946,7 @@ Result<model::OrdinaryFormDocument> decode_document(
 
         std::uint64_t declared_id_bound = 1;
         std::unordered_set<std::uint64_t> declared_control_ids;
+        TableRowProviders row_providers;
         for (const auto& attribute : attributes.attributes)
             if (attribute.id.object_id >= 0)
                 declared_id_bound = std::max(declared_id_bound, static_cast<std::uint64_t>(attribute.id.object_id));
@@ -18871,6 +18963,14 @@ Result<model::OrdinaryFormDocument> decode_document(
                 const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
                 declared_id_bound = std::max(declared_id_bound, id);
                 declared_control_ids.insert(id);
+                if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
+                    try {
+                        if (auto provider = read_table_row_provider(record, record_path))
+                            row_providers.try_emplace(id, std::move(*provider));
+                    } catch (const DecodeFailure&) {
+                        // The control reader owns diagnostics for the malformed table.
+                    }
+                }
                 if (guid == model::metamodel::descriptor_for(model::ControlKind::panel).guid) {
                     require_arity(record, 6, record_path);
                     self(self, record.items[5], child_path(record_path, 5));
@@ -19185,7 +19285,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                         "DataPath link for each required linked control", std::to_string(candidate_id),
                         "Linked control has no attribute link");
                     std::optional<ResolvedBinding> binding;
-                    std::optional<std::int64_t> standard_row_field;
+                    std::optional<Diagnostic> unresolved_data_path;
                     const ResolvedBinding* linked_attribute = nullptr;
                     if (link_it != links_by_control.end()) {
                         if (!consumed_link_ids.insert(candidate_key).second) fail("OOF1122", "$/2/3",
@@ -19208,16 +19308,19 @@ Result<model::OrdinaryFormDocument> decode_document(
                         std::optional<model::TypeDomainPatternValue> resolved_type;
                         bool platform_path = false;
                         if (link.attribute_id.object_id == form_controls_path_root) {
-                            std::span<const MetadataMemberKey> keys(link.member_keys);
-                            if (keys.size() == 3) {
-                                if (const auto* key = std::get_if<std::int64_t>(&keys.back())) {
-                                    standard_row_field = *key;
-                                    keys = keys.first(2);
-                                }
+                            model::DataPath path;
+                            try {
+                                path = decode_table_data_path(link.member_keys, "$/2/3", row_providers);
+                            } catch (const DecodeFailure& error) {
+                                const auto* table = link.member_keys.size() == 3 &&
+                                    std::holds_alternative<std::int64_t>(link.member_keys[2])
+                                    ? std::get_if<std::int64_t>(&link.member_keys[0]) : nullptr;
+                                if (mode != FormReadMode::draft || !table || *table <= 0 ||
+                                    link.member_keys[1] != MetadataMemberKey{table_current_data_member}) throw;
+                                path.source = model::ControlRef{model::ObjectId{static_cast<std::uint64_t>(*table)}};
+                                unresolved_data_path = error.diagnostic();
                             }
-                            auto path = decode_table_data_path(keys, "$/2/3");
-                            if (standard_row_field) path.members.emplace_back();
-                            if (path.members.empty())
+                            if (path.members.empty() && !path.column && !unresolved_data_path)
                                 fail("OOF1122", "$/2/3", "field of Table current data", "no member",
                                     "Control DataPath must name a field of the current row");
                             binding.emplace(ResolvedBinding{"", std::nullopt, std::move(path)});
@@ -19235,7 +19338,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                                 stored_type ? &*stored_type : nullptr);
                             platform_path = platform_binding_context(root.type) != nullptr;
                         }
-                        if (!binding->data_path.members.empty()) {
+                        if (!binding->data_path.members.empty() || binding->data_path.column || unresolved_data_path) {
                             for (const auto& member : binding->data_path.members)
                                 if (!member.name.empty()) binding->name += "." + member.name;
                             binding->type = std::move(stored_type);
@@ -19258,8 +19361,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                                         "Stored control type disagrees with the supplied metadata descriptor");
                                 binding->type = resolved_type;
                             }
-                            if (!platform_path)
+                            if (!platform_path && !binding->data_path.members.empty())
                                 binding->data_path.members.back().type = binding->type;
+                            if (binding->data_path.column)
+                                binding->data_path.column->type = binding->type;
                         }
                         linked_attribute = &*binding;
                     }
@@ -19274,19 +19379,20 @@ Result<model::OrdinaryFormDocument> decode_document(
                     } else if (radio_button_guid) {
                         child = decode_radio_button(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == input_descriptor.guid) {
-                        child = decode_input_field(record, record_path, linked_attribute, context, document, warnings, reconstruction_complete);
+                        child = decode_input_field(record, record_path, linked_attribute, context, document, row_providers,
+                            warnings, reconstruction_complete);
                     } else if (guid == checkbox_descriptor.guid) {
                         child = decode_check_box(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == list_box_descriptor.guid) {
                         child = decode_list_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
-                        child = decode_table(record, record_path, *linked_attribute, context, document, mode,
+                        child = decode_table(record, record_path, *linked_attribute, context, document, row_providers, mode,
                             warnings, control_errors, reconstruction_complete);
                     } else {
                         child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
                     }
                     if (binding) child.control.data_path = binding->data_path;
-                    child.pending_standard_row_field = standard_row_field;
+                    child.unresolved_data_path = std::move(unresolved_data_path);
                 } else if (guid == model::metamodel::descriptor_for(model::ControlKind::gantt_chart).guid) {
                     child = decode_gantt_chart(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
                 } else if (guid == panel_descriptor.guid) {
@@ -19399,9 +19505,7 @@ Result<model::OrdinaryFormDocument> decode_document(
         decode_child_table(root_panel.items[2], root_pages, GeometryOwner{FormGeometryOwner{}}, root_owner.default_controls, "$/1/2/2");
         if (!control_errors.empty()) throw DecodeFailure(control_errors.front());
 
-        if (metadata_context || std::ranges::any_of(pending_controls, [](const auto& item) {
-                return item.pending_standard_row_field.has_value();
-            }) || mode == FormReadMode::draft) {
+        if (metadata_context || mode == FormReadMode::draft) {
             std::unordered_map<std::uint64_t, const model::ControlNode*> tables;
             std::unordered_map<std::uint64_t, std::vector<DecodedControl*>> dependent_controls;
             std::unordered_set<std::uint64_t> omitted_controls;
@@ -19423,6 +19527,15 @@ Result<model::OrdinaryFormDocument> decode_document(
                     return mode == FormReadMode::strict || document.find_attribute(link->attribute().id());
                 if (!link->table()) return true;
                 const auto table = tables.find(link->table().id().value());
+                if (link->column) {
+                    if (table == tables.end()) return false;
+                    return document.find_current_data_column(*table->second, link->column->name).has_value();
+                }
+                if (link->members.size() == 1 && !link->members.front().uuid) {
+                    if (table == tables.end()) return false;
+                    const auto source = std::get<model::TablePayload>(table->second->payload).source_extension;
+                    return table_field_key(link->members.front(), source).has_value();
+                }
                 if (link->members.empty() || !metadata_context)
                     return mode == FormReadMode::strict || table != tables.end();
                 if (table == tables.end() || !table->second->data_path->attribute()) return false;
@@ -19479,21 +19592,14 @@ Result<model::OrdinaryFormDocument> decode_document(
                 control_errors.push_back(std::move(issue));
             };
             for (auto& item : pending_controls) {
-                if (item.pending_standard_row_field) {
-                    auto& path = *item.control.data_path;
-                    const auto table = tables.find(path.table().id().value());
-                    const auto source = table == tables.end() ? std::nullopt :
-                        std::get<model::TablePayload>(table->second->payload).source_extension;
-                    const auto member = table_field_member(*item.pending_standard_row_field, source);
-                    if (member) path.members.front().name = member->name;
-                    else report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
-                        std::to_string(item.control.id.value()), "$/2/3", {}, "standard field of Table source",
-                        std::to_string(*item.pending_standard_row_field), "Table DataPath standard field is unresolved"});
+                if (item.unresolved_data_path) {
+                    item.unresolved_data_path->object_id = std::to_string(item.control.id.value());
+                    report_data_path(item, std::move(*item.unresolved_data_path));
                 } else if (!resolve_table_link(item.control.data_path, item.input_value_type.has_value())) {
                     report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
-                } else if (item.input_value_type && item.control.data_path->table() &&
+                } else if (item.input_value_type && item.control.data_path->table() && !item.control.data_path->members.empty() &&
                            item.control.data_path->members.back().type == item.input_value_type) {
                     item.control.extension_properties.unset(model::PropertyId::from_name("ValueType"));
                 }

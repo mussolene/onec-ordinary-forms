@@ -3671,6 +3671,70 @@ void test_input_type_link_item_storage() {
         "removal of an unreachable whole-row TypeLink must also clear the item");
 }
 
+void test_table_current_data_column_roles() {
+    const std::string xml = R"XML(<Form id="1" name="CurrentDataRoles" ordinaryFormVersion="2.1">
+      <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTree"/></TypeDomain></Attribute></Attributes>
+      <ChildItems>
+        <InputField id="4" name="PictureReader">
+          <TypeLink tableId="3"><Column name="Second" role="PictureData"/></TypeLink>
+          <ValueType><Entry term="string" length="20"/></ValueType><Position/>
+        </InputField>
+        <InputField id="5" name="MainReader">
+          <DataPath tableId="3"><Column name="First" role="DataPath"/></DataPath>
+          <ValueType><Entry term="string" length="20"/></ValueType><Position/>
+        </InputField>
+        <ListBox id="6" name="ListReader">
+          <DataPath tableId="3"><Column name="First" role="DataPath">
+            <TypeDomain><Entry term="valueList"/></TypeDomain>
+          </Column></DataPath><Position/>
+        </ListBox>
+        <Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Second" id="41"><DataPath>Shared</DataPath><PictureData>SecondPicture</PictureData><Header/></Column>
+          <Column name="First"><DataPath>Shared</DataPath><CheckData>FirstFlag</CheckData><Header/></Column>
+          <Column name="Editor" id="70"><DataPath>Selection</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/></ValueType>
+            <TypeLink tableId="3"><Column name="First" role="CheckData"/></TypeLink>
+            <CatalogInputFieldExtension>
+              <ChoiceByOwner tableId="3"><Column name="Second" role="DataPath"/></ChoiceByOwner>
+            </CatalogInputFieldExtension>
+          </Control></Column>
+        </Columns></Table>
+      </ChildItems>
+    </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto* field = find_record_with_guid(encoded.value(),
+        model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+    expect(field && field->items[2].items[8].items[2].items[2].items.back().items.front().atom == "125",
+        "the forward PictureData reference uses the second column's local key and picture role");
+    const auto editor = table_column_editor_info(encoded.value(), 2);
+    expect(editor.items[8].items[2].items[2].items.back().items.front().atom == "4",
+        "the CheckData reference uses the second ValueTree column's generated local key");
+
+    const auto reloaded = form_stream::decode_document(encoded.value(), "CurrentDataRoles");
+    expect(reloaded.ok() && reloaded.value().reconstruction_complete(),
+        reloaded ? "both column links must roundtrip" : reloaded.diagnostics().front().message);
+    const auto named = source::serialize_form_xml(reloaded.value());
+    expect(named && named.value().find("<Column name=\"Second\" role=\"PictureData\"/>") != std::string::npos &&
+        named.value().find("<Column name=\"First\" role=\"CheckData\"/>") != std::string::npos &&
+        named.value().find("<Column name=\"Second\" role=\"DataPath\"/>") != std::string::npos,
+        "all named roles must retain their column identity when two columns share a source field");
+    auto invalid = xml;
+    invalid.replace(invalid.find("id=\"41\""), 7, "id=\"1\"");
+    expect(!source::parse_form_xml(invalid), "a reference must reject a duplicate local key");
+
+    auto* damaged_table = find_record_with_guid(encoded.value(),
+        model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(damaged_table != nullptr, "fixture must contain a source table");
+    damaged_table->items[2].items[3].items[0].atom = "00000000-0000-0000-0000-000000000000";
+    const auto draft = form_stream::decode_document(encoded.value(), "CurrentDataRoles", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete(), "unknown row provider must produce a draft");
+    const auto* reader = draft.value().find_control(model::ObjectId{5});
+    expect(reader && !reader->data_path, "an unknown row provider must remove only the main DataPath");
+}
+
 void test_geographical_schema_runtime_scale() {
     constexpr std::array<std::string_view, 3> modes{"AllData", "ScaleDefined", "SpecifiedArea"};
     for (std::size_t i = 0; i < 12; ++i) {
@@ -32820,6 +32884,7 @@ int main() {
         test_usual_group_named_record_round_trip_and_rejections();
         test_geographical_schema_runtime_scale();
         test_input_type_link_item_storage();
+        test_table_current_data_column_roles();
         test_gantt_periodic_properties();
         test_chart_allocator_history();
         test_chart_data_mode();

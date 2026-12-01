@@ -666,6 +666,21 @@ ValueList, DocumentList, CatalogList, TabularSection, списки регист�
 свойство `ShowTotalsInFooter` управляет показом итогов в подвале
 колонки и по умолчанию выключено.
 
+Ссылки на текущую строку коллекции хранят имя колонки и её роль.
+Выбор колонки сохраняется, даже если несколько колонок привязаны
+к одному полю. Например, ссылка редактора на данные флажка выглядит так.
+
+```xml
+<TypeLink tableId="3">
+  <Column name="PartnerColumn" role="CheckData"/>
+</TypeLink>
+```
+
+Этот формат также используется в `ChoiceByOwner` и в основном
+`DataPath` контрола. Основной путь может содержать `TypeDomain` внутри
+`Column`, если тип значения задан самим контролом. Для стандартного
+поля набора записей сохраняется именованный `Member`.
+
 `ValueListTableExtension` хранит `ValueListItemType` и `ChangeRowOrder`.
 У колонки есть три независимые привязки в `Source`: `MetadataField`,
 `CheckData` и `PictureData`. Их имена задаются словарём `Value`,

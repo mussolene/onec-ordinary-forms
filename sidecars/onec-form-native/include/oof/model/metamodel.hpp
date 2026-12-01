@@ -407,6 +407,7 @@ struct TableSourceFieldDescriptor {
     std::u8string_view russian_name{};
     std::optional<std::uint32_t> check_data_index{};
 };
+inline constexpr std::array<std::string_view, 3> table_column_data_role_names{"DataPath", "CheckData", "PictureData"};
 struct PropertyDescriptor;
 struct TableSourcePropertyLayout {
     std::array<std::string_view, 2> type_ids;

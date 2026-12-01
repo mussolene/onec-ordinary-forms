@@ -1125,10 +1125,26 @@ void append_document_types(std::string& output) {
     <xs:attribute name="name" type="NonEmptyTokenType" use="optional"/>
   </xs:complexType>
 
+  <xs:simpleType name="TableColumnDataRoleType"><xs:restriction base="xs:string">
+)XSD";
+    for (const auto name : model::metamodel::table_column_data_role_names) {
+        output += "    <xs:enumeration";
+        append_attribute(output, "value", name);
+        output += "/>\n";
+    }
+    output += R"XSD(  </xs:restriction></xs:simpleType>
+
   <xs:complexType name="DataPathType">
-    <xs:sequence>
-      <xs:element name="Member" type="DataPathMemberType" minOccurs="0" maxOccurs="128"/>
-    </xs:sequence>
+    <xs:choice minOccurs="0">
+      <xs:element name="Member" type="DataPathMemberType" maxOccurs="128"/>
+      <xs:element name="Column"><xs:complexType>
+        <xs:sequence>
+          <xs:element name="TypeDomain" type="TypeDomainValueType" minOccurs="0"/>
+        </xs:sequence>
+        <xs:attribute name="name" type="NonEmptyTokenType" use="required"/>
+        <xs:attribute name="role" type="TableColumnDataRoleType" use="required"/>
+      </xs:complexType></xs:element>
+    </xs:choice>
     <xs:attribute name="attributeId" type="AttributeIdType" use="optional"/>
     <xs:attribute name="tableId" type="ObjectIdType" use="optional"/>
   </xs:complexType>

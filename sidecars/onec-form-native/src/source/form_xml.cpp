@@ -2418,8 +2418,23 @@ private:
         const auto table_id = optional_attribute(node, "tableId");
         if (table_id) {
             require_typed_container(node, owner_id, "tableId");
-            return {model::ControlRef{parse_object_id(*table_id, node, "tableId", owner_id)},
-                parse_data_path_members(node, owner_id)};
+            const model::ControlRef table{parse_object_id(*table_id, node, "tableId", owner_id)};
+            const auto children = element_children(node);
+            if (children.size() == 1 && node_name(children.front()) == "Column") {
+                auto* field = children.front();
+                const auto role = required_attribute(field, "role", owner_id);
+                const auto& names = mm::table_column_data_role_names;
+                const auto slot = std::ranges::find(names, role);
+                if (slot == names.end())
+                    fail("OOF2003", field, std::string(owner_id), "role", "known column data role", role,
+                        "Column data role is invalid");
+                model::TableColumnDataRef column{required_attribute(field, "name", owner_id),
+                    static_cast<model::TableColumnDataRole>(slot - names.begin())};
+                const auto type = element_children(field);
+                if (!type.empty()) column.type = parse_type_domain(type.front());
+                return {table, {}, std::move(column)};
+            }
+            return {table, parse_data_path_members(node, owner_id)};
         }
         require_typed_container(node, owner_id, "attributeId");
         return {model::AttributeRef{parse_attribute_id(required_attribute(node, "attributeId", owner_id),
@@ -5836,9 +5851,20 @@ private:
 
     void write_data_path(const model::DataPath& path, std::string_view name = "DataPath",
         bool leaf_type_from_metadata = false) {
-        if (const auto table = path.table())
-            write_data_path(name, {{"tableId", object_id_text(table.id())}}, path.members, leaf_type_from_metadata);
-        else
+        if (const auto table = path.table()) {
+            const XmlAttributes attributes{{"tableId", object_id_text(table.id())}};
+            if (path.column) {
+                writer_.open(name, attributes);
+                const XmlAttributes column_attributes{{"name", path.column->name},
+                    {"role", std::string(mm::table_column_data_role_names.at(static_cast<std::size_t>(path.column->role)))}};
+                if (path.column->type) {
+                    writer_.open("Column", column_attributes);
+                    write_type_domain("TypeDomain", *path.column->type, {});
+                    writer_.close("Column");
+                } else writer_.empty("Column", column_attributes);
+                writer_.close(name);
+            } else write_data_path(name, attributes, path.members, leaf_type_from_metadata);
+        } else
             write_data_path(name, {{"attributeId", object_id_text(path.attribute().id())}}, path.members, leaf_type_from_metadata);
     }
 

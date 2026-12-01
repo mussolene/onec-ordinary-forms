@@ -536,9 +536,20 @@ struct DataPathMember {
     friend bool operator==(const DataPathMember&, const DataPathMember&) = default;
 };
 
+enum class TableColumnDataRole : std::uint8_t { data_path, check_data, picture_data };
+
+struct TableColumnDataRef {
+    std::string name;
+    TableColumnDataRole role = TableColumnDataRole::data_path;
+    std::optional<TypeDomainPatternValue> type{};
+
+    friend bool operator==(const TableColumnDataRef&, const TableColumnDataRef&) = default;
+};
+
 struct DataPath {
     std::variant<AttributeRef, ControlRef> source;
     std::vector<DataPathMember> members;
+    std::optional<TableColumnDataRef> column{};
 
     [[nodiscard]] AttributeRef attribute() const noexcept {
         if (const auto* attribute = std::get_if<AttributeRef>(&source)) return *attribute;
@@ -1663,6 +1674,9 @@ struct TableColumn {
     std::string check_data;
     std::string picture_data;
     std::optional<TableColumnSource> source;
+    [[nodiscard]] std::uint32_t local_key(std::size_t ordinal, bool tree_source) const noexcept {
+        return local_id.value_or(tree_source || source ? static_cast<std::uint32_t>(ordinal) : 0);
+    }
     LocalizedStringValue header;
     LocalizedStringValue header_tool_tip;
     LocalizedStringValue format;
@@ -1730,6 +1744,12 @@ struct TablePayload final : TypedControlPayload<ControlKind::table> {
     std::vector<TableColumn> columns;
     std::optional<TableSourceExtensionKind> source_extension;
     std::vector<TableSourceBinding> source_bindings;
+
+};
+
+struct TableColumnDataTarget {
+    const TableColumn* column;
+    std::uint32_t local_key;
 };
 enum class SpreadsheetDocumentFieldSerializationVersion : std::uint8_t {
     v14 = 14,
@@ -2063,6 +2083,8 @@ public:
     [[nodiscard]] const ControlNode* find_control(ObjectId id) const noexcept;
     [[nodiscard]] const Page* find_page(ObjectId id) const noexcept;
     [[nodiscard]] const Attribute* find_attribute(ObjectId id) const noexcept;
+    [[nodiscard]] std::optional<TableColumnDataTarget> find_current_data_column(
+        const ControlNode& owner, std::string_view name) const;
     [[nodiscard]] const Command* find_command(ObjectId id) const noexcept;
     [[nodiscard]] const Event* find_event(ObjectId id) const noexcept;
     [[nodiscard]] const PictureAsset* find_asset(ObjectId id) const noexcept;

@@ -1540,12 +1540,44 @@ OrdinaryFormDocument::OrdinaryFormDocument(
     rebuild_index();
 }
 
+std::optional<TableColumnDataTarget> OrdinaryFormDocument::find_current_data_column(
+    const ControlNode& owner, std::string_view name) const {
+    const auto* table = std::get_if<TablePayload>(&owner.payload);
+    if (!table || table->source_extension || name.empty() || !owner.data_path || !owner.data_path->attribute())
+        return std::nullopt;
+    const auto source = resolve_data_path_type(*owner.data_path);
+    if (!source || source->entries.size() != 1) return std::nullopt;
+    const auto term = source->entries.front().term;
+    if (term != TypeDomainTerm::value_table && term != TypeDomainTerm::value_tree) return std::nullopt;
+    const bool tree_source = term == TypeDomainTerm::value_tree;
+    const auto& columns = table->columns;
+    const auto column = std::ranges::find(columns, name, &TableColumn::name);
+    if (column == columns.end()) return std::nullopt;
+    const auto key = column->local_key(static_cast<std::size_t>(column - columns.begin()), tree_source);
+    std::size_t matched = 0;
+    for (std::size_t ordinal = 0; ordinal < columns.size(); ++ordinal)
+        if (columns[ordinal].local_key(ordinal, tree_source) == key) ++matched;
+    if (matched != 1) return std::nullopt;
+    return TableColumnDataTarget{&*column, key};
+}
+
 std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_type(const DataPath& path) const {
     const auto attribute_ref = path.attribute();
     const auto* attribute = attribute_ref ? find_attribute(attribute_ref.id()) : nullptr;
     std::optional<TypeDomainPatternValue> table_source;
     if (const auto table_ref = path.table()) {
         const auto* table = find_control(table_ref.id());
+        if (path.column) {
+            const auto target = table ? find_current_data_column(*table, path.column->name) : std::nullopt;
+            if (!target || !path.members.empty()) return std::nullopt;
+            if (path.column->type) return path.column->type;
+            const auto* column = target->column;
+            if (path.column->role == TableColumnDataRole::check_data)
+                return TypeDomainPatternValue{{TypeDomainEntry{.term = TypeDomainTerm::boolean}}};
+            if (path.column->role == TableColumnDataRole::data_path)
+                return column->value_type ? column->value_type : column->control ? column->control->value_type : std::nullopt;
+            return std::nullopt;
+        }
         if (!table || table->kind() != ControlKind::table || path.members.empty()) return std::nullopt;
         if (path.members.back().type) return path.members.back().type;
         if (!table->data_path || !table->data_path->attribute()) return std::nullopt;
@@ -4160,19 +4192,42 @@ ValidationReport OrdinaryFormDocument::validate() const {
     };
 
     const auto validate_data_path_target = [&](ObjectId source, const DataPath& path) {
+        const ControlNode* table = nullptr;
         if (const auto* table_ref = std::get_if<ControlRef>(&path.source)) {
-            const auto* table = find_control(table_ref->id());
+            table = find_control(table_ref->id());
             if (!*table_ref || !table || table->kind() != ControlKind::table)
                 add_violation(report, InvariantCode::dangling_reference, source, table_ref->id(),
                     "DataPath must resolve to a Table");
         } else require_attribute(source, path.attribute());
+        if (path.column && (!path.members.empty() ||
+            static_cast<std::size_t>(path.column->role) >= metamodel::table_column_data_role_names.size() ||
+            !table || !find_current_data_column(*table, path.column->name))) {
+            add_violation(report, InvariantCode::invalid_property, source, path.table().id(),
+                "Column data path requires a unique collection column and one named role");
+        }
+        if (path.column && path.column->type) {
+            try { (void)storage::value_codec::encode_type_domain(*path.column->type); }
+            catch (const std::exception&) {
+                add_violation(report, InvariantCode::invalid_property, source, path.table().id(),
+                    "Column data path has an invalid TypeDomain");
+            }
+        }
     };
     const auto validate_input_field_link = [&](ObjectId source, const DataPath& link, bool type_link) {
         validate_data_path_target(source, link);
-        if (link.members.size() > MetadataContext::max_path_depth ||
+        if (link.table() && std::ranges::any_of(link.members, [](const auto& member) { return !member.uuid; })) {
+            const auto* owner = find_control(link.table().id());
+            const auto* payload = owner ? std::get_if<TablePayload>(&owner->payload) : nullptr;
+            const auto* descriptor = payload && payload->source_extension
+                ? metamodel::find_table_source_extension(*payload->source_extension) : nullptr;
+            if (link.members.size() != 1 || !descriptor || std::ranges::none_of(descriptor->standard_fields,
+                    [&](const auto& field) { return field.name == link.members.front().name; }))
+                add_violation(report, InvariantCode::invalid_property, source, link.table().id(),
+                    "Table link requires a named standard field of its source");
+        }
+        if ((link.column && link.column->type) || link.members.size() > MetadataContext::max_path_depth ||
             std::ranges::any_of(link.members, [&](const auto& member) {
-                return member.type || (member.uuid ? !canonical_nonzero_uuid(member.uuid->canonical) :
-                    link.table() || member.name.empty());
+                return member.type || (member.uuid ? !canonical_nonzero_uuid(member.uuid->canonical) : member.name.empty());
             })) {
             add_violation(report, InvariantCode::invalid_property, source, {},
                 "InputField link members require a named identity within the supported path");
@@ -5259,7 +5314,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (control.data_path->table()) {
                 const auto& members = control.data_path->members;
                 const bool standard_field = members.size() == 1 && !members.front().name.empty();
-                if (!standard_field && (members.empty() || std::ranges::any_of(members, [](const auto& member) {
+                if (!control.data_path->column && !standard_field && (members.empty() || std::ranges::any_of(members, [](const auto& member) {
                         return !member.uuid;
                     })))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
