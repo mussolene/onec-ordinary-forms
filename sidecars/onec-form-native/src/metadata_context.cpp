@@ -72,6 +72,19 @@ std::optional<model::UuidValue> singular_object_uuid(const model::TypeDomainPatt
     return entry.type_uuid;
 }
 
+const MetadataMemberDescriptor* platform_object_member(const MetadataTypeDescriptor& owner,
+    std::string_view name, const MetadataMemberKey* key) {
+    // ReportObjInfo exposes this member on the object, independently of the
+    // configuration's ChildObjects and of the ordinary form extension.
+    static const MetadataMemberDescriptor composer{
+        {}, "SettingsComposer", model::UuidValue{"b9754f01-29e9-11d6-a3c7-0050bae0a776"},
+        model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::object,
+            .type_uuid = model::UuidValue{std::string(settings_composer_type_id)}}}}, {}};
+    if (owner.category == "Object" && owner.name.starts_with("ReportObject.") &&
+        (key ? *key == composer.key : name == composer.name)) return &composer;
+    return nullptr;
+}
+
 Result<MetadataPath> path_failure(std::string path, std::string expected, std::string actual, std::string message) {
     return Result<MetadataPath>::failure({error(std::move(path), std::move(expected), std::move(actual), std::move(message))});
 }
@@ -140,7 +153,7 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
 
 const MetadataContext& MetadataContext::platform_bindings() {
     static const auto context = [] {
-        constexpr std::string_view composer = "cab0d12b-3c88-4993-8edc-8c3827cadc7d";
+        constexpr auto composer = settings_composer_type_id;
         constexpr std::string_view settings = "3c72ff56-7e04-4385-bc03-92d4bd6c351c";
         constexpr std::string_view composition_filter = "f6841c6b-6c71-4c82-ae9e-d08b49db326c";
         constexpr std::string_view selection = "a549d202-3b0a-420b-ab2b-6b396fd38da2";
@@ -413,7 +426,9 @@ Result<MetadataPath> MetadataContext::resolve(
             result.leaf_type = std::move(filter.value().leaf_type);
             return Result<MetadataPath>::success(std::move(result));
         }
-        const MetadataMemberDescriptor* member = by_name
+        const auto* member = platform_object_member(*owner,
+            by_name ? std::string_view{names[index]} : std::string_view{}, by_name ? nullptr : &keys[index]);
+        if (!member) member = by_name
             ? context.lookup_member(owner->owner_id, names[index]) : context.lookup_member(owner->owner_id, keys[index]);
         const std::string path = "$/Path/" + std::to_string(index);
         if (member == nullptr)

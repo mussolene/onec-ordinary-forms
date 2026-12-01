@@ -20,6 +20,7 @@ constexpr std::string_view md_uri = "http://v8.1c.ru/8.3/MDClasses";
 constexpr std::string_view xr_uri = "http://v8.1c.ru/8.3/xcf/readable";
 constexpr std::string_view core_uri = "http://v8.1c.ru/8.1/data/core";
 constexpr std::string_view cfg_uri = "http://v8.1c.ru/8.1/data/enterprise/current-config";
+constexpr std::string_view dcs_settings_uri = "http://v8.1c.ru/8.1/data-composition-system/settings";
 constexpr std::string_view xs_uri = "http://www.w3.org/2001/XMLSchema";
 constexpr std::size_t max_xml_nodes = 1000000;
 constexpr std::size_t max_xml_depth = 128;
@@ -302,6 +303,12 @@ struct TypeParser {
                 else if (local == "ValueTable") entry.term = model::TypeDomainTerm::value_table;
                 else if (local == "ValueTree") entry.term = model::TypeDomainTerm::value_tree;
                 else { unresolved = model::QualifiedName{name}; continue; }
+                append_entry(domain, std::move(entry), path);
+                continue;
+            }
+            if (qname_uri == dcs_settings_uri && local == "SettingsComposer") {
+                entry.term = model::TypeDomainTerm::object;
+                entry.type_uuid = model::UuidValue{std::string(settings_composer_type_id)};
                 append_entry(domain, std::move(entry), path);
                 continue;
             }

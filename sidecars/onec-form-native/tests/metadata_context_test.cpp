@@ -240,6 +240,42 @@ bool test_xml_cross_document_and_shared_owner() {
         "RecordSet direct Attribute was not indexed by its metadata object UUID");
 }
 
+bool test_report_settings_composer_path() {
+    constexpr std::string_view report_type = "11111111-1111-4111-8111-111111111111";
+    constexpr std::string_view catalog_type = "22222222-2222-4222-8222-222222222222";
+    const UuidValue composer_member{"b9754f01-29e9-11d6-a3c7-0050bae0a776"};
+    const UuidValue declared_member{"33333333-3333-4333-8333-333333333333"};
+    const std::array xml{
+        metadata_document("Report", "Probe", "99999999-9999-4999-8999-999999999999",
+            "ReportObject.Probe", report_type, ""),
+        metadata_document("Catalog", "Probe", "88888888-8888-4888-8888-888888888888",
+            "CatalogObject.Probe", catalog_type, "<ChildObjects>" +
+                attribute_xml("Composer", declared_member.canonical,
+                    "<v8:Type xmlns:settings=\"http://v8.1c.ru/8.1/data-composition-system/settings\">"
+                    "settings:SettingsComposer</v8:Type>") + "</ChildObjects>"),
+    };
+    auto parsed = oof::source::parse_metadata_context(xml);
+    if (!expect(parsed.ok(), "configuration containing a report and a DCS composer type must load")) return false;
+    const auto& context = parsed.value();
+    const std::array report_keys{MetadataMemberKey{composer_member}, MetadataMemberKey{std::int64_t{0}},
+        MetadataMemberKey{std::int64_t{1}}};
+    const std::array report_names{std::string{"SettingsComposer"}, std::string{"Settings"}, std::string{"Filter"}};
+    const auto report = context.resolve_keys(object_type(std::string(report_type)), report_keys);
+    if (!expect(report && report.value().members == std::vector<std::string>(report_names.begin(), report_names.end()) &&
+        report.value().member_types.front() == object_type(std::string(oof::settings_composer_type_id)) &&
+        report.value().leaf_type == object_type("f6841c6b-6c71-4c82-ae9e-d08b49db326c"),
+        "ReportObjInfo member must resolve through the platform settings graph")) return false;
+    const auto by_name = context.resolve_names(object_type(std::string(report_type)), report_names);
+    if (!expect(by_name && by_name.value() == report.value(), "report names must map back to the same native keys"))
+        return false;
+    const auto catalog = object_type(std::string(catalog_type));
+    const std::array declared_keys{MetadataMemberKey{declared_member}, report_keys[1], report_keys[2]};
+    const auto declared = context.resolve_keys(catalog, declared_keys);
+    return expect(declared && declared.value().member_types == report.value().member_types &&
+        !context.resolve_keys(catalog, report_keys),
+        "the DCS type QName must share the same domain without adding ReportObject members to CatalogObject");
+}
+
 bool test_tabular_section_path_and_field_owner() {
     const std::string section = R"XML(
       <ChildObjects><TabularSection uuid="33333333-3333-4333-8333-333333333333">
@@ -577,7 +613,7 @@ bool test_configuration_type_schema_rejections() {
 int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
         test_context_lookup_and_path() && test_list_filter_paths() && test_platform_binding_owners() &&
-        test_xml_cross_document_and_shared_owner() &&
+        test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&
         test_tabular_section_path_and_field_owner() && test_constants_share_configuration_owner() &&
         test_generated_type_categories_use_nominal_identity() &&
         test_characteristic_type_set_alias() &&
