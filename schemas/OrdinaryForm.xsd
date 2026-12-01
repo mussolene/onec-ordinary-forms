@@ -1756,6 +1756,8 @@
     <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ButtonBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="HorizontalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="VerticalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
@@ -2563,6 +2565,8 @@
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="HorizontalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="VerticalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TypeLinkItem" type="TypeLinkItemValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Mask" type="xs:string" minOccurs="0" maxOccurs="1"/>

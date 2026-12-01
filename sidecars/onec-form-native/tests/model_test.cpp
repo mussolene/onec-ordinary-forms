@@ -3406,8 +3406,9 @@ void test_help_metamodel() {
     for (const auto& spec : detail::input_field_scroll_bar_specs) {
         const auto* property = find_property(ControlKind::input_field, spec.property);
         expect(property && property->enumeration_type == spec.type_name &&
-            property->default_value.canonical == spec.default_qualified && property->designer_only,
-            "each InputField scrollbar must expose its own persisted default without a runtime API member");
+            property->default_value.canonical == spec.default_qualified &&
+            property->api_access == ApiAccess::read_write && !property->designer_only,
+            "each InputField scrollbar must expose its own persisted default and writable runtime property");
     }
     for (const auto kind : {ControlKind::button, ControlKind::input_field})
         for (const auto name : {"BackColor", "TextColor"}) {

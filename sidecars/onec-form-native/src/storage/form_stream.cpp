@@ -3367,6 +3367,17 @@ LV write_control_enumeration(const model::PropertySet& properties, const model::
     return raw(std::to_string(std::distance(spec.members.begin(), member)));
 }
 
+void read_input_field_scroll_bars(const LV& payload, model::PropertySet& properties, std::string_view path) {
+    for (const auto& spec : model::detail::input_field_scroll_bar_specs)
+        read_control_enumeration(payload, spec, properties, path, "InputField", true);
+}
+
+void write_input_field_scroll_bars(LV& info, const model::PropertySet& properties) {
+    auto& payload = info.items[2].items[0];
+    for (const auto& spec : model::detail::input_field_scroll_bar_specs)
+        payload.items[spec.slot] = write_control_enumeration(properties, spec, "InputField");
+}
+
 constexpr std::size_t input_field_length_slot = 14;
 constexpr std::size_t input_field_precision_slot = 15;
 constexpr std::size_t input_field_sign_slot = 16;
@@ -5654,6 +5665,7 @@ LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
     auto& editor = info.items[2].items[0];
     if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
         editor.items[34] = encoded_localized_text(format->value, path);
+    write_input_field_scroll_bars(info, properties);
     encode_embedded_editor_appearance(editor.items[0], model::ControlKind::input_field, properties, path);
     return info;
 }
@@ -5852,6 +5864,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     }, {warnings, owner_id, "Cell.InputField", CommonControlBaseStatePolicy::strict_default_layouts});
     decode_embedded_editor_base(base, kind, control.properties, path);
     apply_input_field_layout(control.properties, decode_input_field_layout(payload, path));
+    read_input_field_scroll_bars(payload, control.properties, path);
     control.properties.set_explicit(model::PropertyId::from_name("ReadOnly"), bool_atom(payload.items[13], path));
     const auto format = decoded_localized_text(payload.items[34], path);
     if (format != model::PropertyValue{std::string{}})
@@ -6052,6 +6065,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             value_type, enabled, read_only, flags, text,
             layout, &font, &border_color, {}, control.extensions, catalog_owner_link,
             InputFieldOwner::table_column, item_type, control.scalar_controller);
+        write_input_field_scroll_bars(info, control.properties);
         write_input_field_bounds(info, control.properties, value_type, list_choice, path);
         if (control.default_string_length)
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
@@ -15198,8 +15212,7 @@ DecodedControl decode_input_field(
         payload.items[34], child_path(payload_path, 34));
     const auto layout_values = decode_input_field_layout(payload, payload_path);
     model::PropertySet scroll_bars;
-    for (const auto& spec : model::detail::input_field_scroll_bar_specs)
-        read_control_enumeration(payload, spec, scroll_bars, payload_path, "InputField", true);
+    read_input_field_scroll_bars(payload, scroll_bars, payload_path);
     const auto type_link_item = read_input_field_type_link(info, links, document, info_path);
     const bool inactive_reference_pair = !input_extensions.empty() && list_choice_mode;
     const bool composite_reference = input_field_has_composite_reference(control_type, input_extensions);
@@ -15265,8 +15278,7 @@ DecodedControl decode_input_field(
     auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
         input_extensions, catalog_owner_link, InputFieldOwner::form, value_list_item_type, scalar_controller);
-    for (const auto& spec : model::detail::input_field_scroll_bar_specs)
-        expected_info.items[2].items[0].items[spec.slot] = write_control_enumeration(scroll_bars, spec, "InputField");
+    write_input_field_scroll_bars(expected_info, scroll_bars);
     auto& normalized_payload = normalized_info.items[2].items[0];
     const auto& expected_payload = expected_info.items[2].items[0];
     // Both localized properties have already been decoded with canonical line endings.
@@ -15512,6 +15524,7 @@ model::TableColumn decode_table_column(
             auto& payload = editor_info.items[2].items[0];
             read_editor_properties(payload, model::ControlKind::input_field, payload_path);
             apply_input_field_layout(column.control->properties, decode_input_field_layout(payload, payload_path));
+            read_input_field_scroll_bars(payload, column.control->properties, payload_path);
             auto& base = payload.items[0];
             read_common_control_base(base, base_path, [&] {
                 return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
@@ -17259,8 +17272,7 @@ LV encode_input_field(
     auto input_info = canonical_input_field_info(*effective_type, enabled, read_only, input_field_flags,
         text_values, layout_values, &font, &border_color, shortcut, input_extensions, catalog_owner_link,
         InputFieldOwner::form, explicit_value_list_item_type(control.properties(), "$/InputField"), input.scalar_controller);
-    for (const auto& spec : model::detail::input_field_scroll_bar_specs)
-        input_info.items[2].items[0].items[spec.slot] = write_control_enumeration(control.properties(), spec, "InputField");
+    write_input_field_scroll_bars(input_info, control.properties());
     write_input_field_type_link(input_info, links, control.properties(), &document, "$/InputField");
     write_input_field_bounds(input_info, control.properties(), *effective_type, list_choice_mode, "$/InputField");
     input_info.items.at(4) = encode_control_event_collection(document, control, "$/InputField/Events");

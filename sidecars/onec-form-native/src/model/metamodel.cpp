@@ -1967,11 +1967,11 @@ void apply_proven_storage_overrides(
         auto property = *std::ranges::find(table, spec.property, &PropertyDescriptor::api_name);
         property.control_kind = ControlKind::input_field;
         property.order = scroll_bar_order++;
-        property.api_access = ApiAccess::unknown;
+        property.api_access = ApiAccess::read_write;
         property.default_value = {DefaultKind::enumeration, spec.default_qualified};
         property.enumeration_type = spec.type_name;
         property.enumeration_members = spec.members;
-        property.designer_only = true;
+        property.designer_only = false;
         input_field.push_back(property);
     }
     auto list_item_type = value_list_item_type;

@@ -19949,6 +19949,10 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     independent_type.entries.front().numeric = {15, 3, true};
     qualified_cells[1].control->properties.set_explicit(editor_value_type, independent_type);
     editor.properties.set_explicit(model::PropertyId::from_name("ChoiceButton"), true);
+    editor.properties.set_explicit(model::PropertyId::from_name("HorizontalScrollBar"),
+        model::EnumerationValue{"ScrollBarUse", "UseAlways"});
+    editor.properties.set_explicit(model::PropertyId::from_name("VerticalScrollBar"),
+        model::EnumerationValue{"ScrollBarUse", "AutoUse"});
     editor.properties.set_explicit(model::PropertyId::from_name("Format"),
         model::LocalizedStringValue{{{"#", "ЧДЦ=2"}}});
     editor.events.push_back({"OnChange", "ИзменениеЯчейки", std::nullopt});
@@ -31929,6 +31933,8 @@ void test_table_column_scalar_settings() {
         <ChildItems><Table id="3" name="RowsGrid"><DataPath attributeId="2"/><Position/><Columns>
           <Column name="Amount"><DataPath>Amount</DataPath><Header/><Control type="InputField">
             <ValueType><Entry term="numeric" length="12" precision="2"/></ValueType>
+            <HorizontalScrollBar type="ScrollBarUse" member="UseAlways"/>
+            <VerticalScrollBar type="ScrollBarUse" member="AutoUse"/>
             <MinValue><Number>-1.25</Number></MinValue><MaxValue><Number>42.5</Number></MaxValue>
             <ToolTip>Amount range</ToolTip>
           </Control></Column>
@@ -31942,6 +31948,8 @@ void test_table_column_scalar_settings() {
     expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
     auto bounds = table_column_editor_info(encoded.value(), 0);
     auto mask = table_column_editor_info(encoded.value(), 1);
+    expect(bounds.items[2].items[0].items[2].atom == "1" && bounds.items[2].items[0].items[3].atom == "2",
+        "column editors use the same scroll bar ordinals and axis order as standalone fields");
     for (std::size_t index = 0; index < 2; ++index)
         expect(list_stream::dump_compact(bounds.items[2].items[0].items[19 + index]) ==
             list_stream::dump_compact(bounds.items[3].items[1].items[1].items[1 + index]),
@@ -31953,6 +31961,16 @@ void test_table_column_scalar_settings() {
     expect(decoded && decoded.value().reconstruction_complete(), "column settings must read completely");
     expect(source::serialize_form_xml(decoded.value()).value() == source::serialize_form_xml(parsed.value()).value(),
         "numeric and string editor properties must survive the named XML cycle");
+
+    auto unknown_scroll_bar = encoded.value();
+    auto unknown_editor = bounds;
+    unknown_editor.items[2].items[0].items[3].atom = "9";
+    replace_table_column_editor_info(unknown_scroll_bar, 0, unknown_editor);
+    const auto scroll_draft = form_stream::decode_document(
+        unknown_scroll_bar, "ColumnScalarProperties", {}, oof::FormReadMode::draft);
+    expect(scroll_draft && !scroll_draft.value().reconstruction_complete() &&
+        source::serialize_form_xml(scroll_draft.value()).value().find("<VerticalScrollBar") == std::string::npos,
+        "a value outside the proven scroll bar enumeration must remain a draft diagnostic");
 
     bounds.items[3].items[1].items[1].items[2] = list_stream::parse("{\"N\",0}");
     replace_table_column_editor_info(encoded.value(), 0, bounds);
