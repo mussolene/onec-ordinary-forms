@@ -2132,7 +2132,8 @@ private:
         for (xmlAttrPtr attr = child->properties; attr != nullptr; attr = attr->next) {
             const std::string_view attr_name(reinterpret_cast<const char*>(attr->name));
             if (attr_name != "command" && attr_name != "context" && attr_name != "commandBarId" &&
-                attr_name != "contextSourceId" && attr_name != "source" && attr_name != "sourceControlId") {
+                attr_name != "contextSourceId" && attr_name != "contextGroup" &&
+                attr_name != "source" && attr_name != "sourceControlId") {
                 fail("OOF2003", child, std::string(owner), std::string(attr_name),
                     "registered StandardAction attribute", std::string(attr_name), "Unsupported StandardAction attribute");
             }
@@ -2146,9 +2147,13 @@ private:
         const auto context = required_attribute(child, "context", owner);
         const auto command_bar_id = optional_attribute(child, "commandBarId");
         const auto context_source_id = optional_attribute(child, "contextSourceId");
+        const auto context_group = optional_attribute(child, "contextGroup");
         if (context_source_id.has_value() != (context == "CommandSource"))
             fail("OOF2003", child, std::string(owner), "contextSourceId",
                 "required for CommandSource context", context, "StandardAction context attributes are inconsistent");
+        if (context_group.has_value() != (context == "CommandGroup"))
+            fail("OOF2003", child, std::string(owner), "contextGroup",
+                "required for CommandGroup context", context, "StandardAction context attributes are inconsistent");
         auto submenu_path = parse_submenu_path(child, "StandardAction", owner);
         if (context == "Submenu" || context == "CommandSource") {
             if (submenu_path.empty() && !context_source_id)
@@ -2164,6 +2169,13 @@ private:
         } else if (!submenu_path.empty()) {
             fail("OOF2003", child, std::string(owner), "context",
                 "Submenu or CommandSource", context, "StandardAction button path requires a collection context");
+        } else if (context == "CommandGroup") {
+            const auto* group = mm::find_platform_command_group(*context_group);
+            if (!group || command_bar_id)
+                fail("OOF2003", child, std::string(owner), "contextGroup",
+                    "registered platform group without commandBarId", *context_group, "StandardAction context is invalid");
+            action.context = model::StandardMenuActionContext::platform_group;
+            action.context_group = group->kind;
         } else if (context == "CommandBar") {
             action.context = model::StandardMenuActionContext::command_bar;
             action.command_bar = model::ControlRef{parse_object_id(required_attribute(child, "commandBarId", owner), child, "commandBarId", owner)};
@@ -2173,7 +2185,8 @@ private:
             if (command_bar_id)
                 fail("OOF2003", child, std::string(owner), "commandBarId", "absent without a menu reference", *command_bar_id,
                     "StandardAction context cannot have commandBarId");
-        } else fail("OOF2003", child, std::string(owner), "context", "Default, CommandBar, Form, Submenu, CommandSource, or Unassigned", context, "Unknown standard menu action context");
+        } else fail("OOF2003", child, std::string(owner), "context",
+            "registered standard action context", context, "Unknown standard menu action context");
         const auto source = required_attribute(child, "source", owner);
         const auto source_control_id = optional_attribute(child, "sourceControlId");
         if (source == "Form") action.source = model::StandardMenuActionSource::form;
@@ -5696,6 +5709,7 @@ private:
             action.context == model::StandardMenuActionContext::command_bar ? "CommandBar" :
             action.context == model::StandardMenuActionContext::submenu ? "Submenu" :
             action.context == model::StandardMenuActionContext::command_source ? "CommandSource" :
+            action.context == model::StandardMenuActionContext::platform_group ? "CommandGroup" :
             action.context == model::StandardMenuActionContext::form ? "Form" : nullptr;
         if (command == nullptr || source == nullptr || context == nullptr)
             throw std::invalid_argument("Unknown StandardAction command, context, or source");
@@ -5706,6 +5720,8 @@ private:
             attributes.emplace_back("commandBarId", object_id_text(action.submenu->owner.id()));
         if (action.context_source)
             attributes.emplace_back("contextSourceId", object_id_text(*action.context_source));
+        if (action.context_group)
+            attributes.emplace_back("contextGroup", mm::find_platform_command_group(*action.context_group)->public_name);
         attributes.emplace_back("source", source);
         if (action.source == model::StandardMenuActionSource::control)
             attributes.emplace_back("sourceControlId", object_id_text(action.source_control.id()));

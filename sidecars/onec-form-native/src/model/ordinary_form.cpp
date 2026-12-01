@@ -3426,8 +3426,7 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         }, *position_property);
         return applied ? PropertyMutationStatus::applied : PropertyMutationStatus::invalid_value;
     }
-    if (descriptor->api_name == "ActionSource" &&
-        descriptor->control_kind == ControlKind::command_bar) {
+    if (descriptor->value_codec == metamodel::ValueCodec::action_source_reference) {
         if (const auto* target = std::get_if<ControlRef>(&value)) {
             const ControlNode* source_control = find_control(target->id());
             if (source_control != nullptr && source_control->kind() != ControlKind::table &&
@@ -3436,10 +3435,6 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
             }
         }
     }
-    if (descriptor->api_name == "ActionSource" && descriptor->control_kind == ControlKind::button &&
-        !std::holds_alternative<FormRef>(value) && !std::holds_alternative<UndefinedValue>(value))
-        return PropertyMutationStatus::invalid_value;
-
     if (owner.category == ObjectCategory::control && descriptor->control_kind == ControlKind::input_field &&
         descriptor->api_name == "Mask" && !std::get<std::string>(value).empty())
         properties->set_explicit(PropertyId::from_name("Wrap"), false);
@@ -4342,12 +4337,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 }
             }
-            if (descriptor != nullptr && descriptor->api_name == "ActionSource" &&
-                descriptor->control_kind == ControlKind::button &&
-                !std::holds_alternative<FormRef>(property.value) &&
-                !std::holds_alternative<UndefinedValue>(property.value))
-                add_violation(report, InvariantCode::invalid_property, source, {},
-                    "Button ActionSource supports only Form or Undefined");
             if (descriptor != nullptr && descriptor->value_codec == metamodel::ValueCodec::context_menu_reference) {
                 if (const auto* target = std::get_if<ControlRef>(&property.value)) {
                     const auto* control = find_control(target->id());
@@ -4548,6 +4537,59 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
     }
 
+    const auto validate_standard_action = [&](const StandardMenuAction& standard, const ControlNode& control, const auto& invalid) {
+        if (metamodel::find_standard_menu_command(standard.command) == nullptr) {
+            invalid("unknown StandardAction command");
+        }
+        if (standard.context_source.has_value() != (standard.context == StandardMenuActionContext::command_source))
+            invalid("StandardAction contextSourceId requires CommandSource context");
+        if (standard.context_group.has_value() != (standard.context == StandardMenuActionContext::platform_group))
+            invalid("StandardAction contextGroup requires CommandGroup context");
+        switch (standard.context) {
+            case StandardMenuActionContext::platform_group:
+                if (!standard.context_group || !metamodel::find_platform_command_group(*standard.context_group) ||
+                    standard.command == StandardMenuCommand::close ||
+                    standard.command_bar.id() || standard.submenu)
+                    invalid("StandardAction requires a supported platform command group");
+                break;
+            case StandardMenuActionContext::command_bar: {
+                const auto* command_bar = find_control(standard.command_bar.id());
+                if (!command_bar || command_bar->kind() != ControlKind::command_bar || standard.submenu)
+                    invalid("StandardAction commandBarId must resolve to a CommandBar control");
+                break;
+            }
+            case StandardMenuActionContext::submenu:
+            case StandardMenuActionContext::command_source:
+                if (!standard.submenu || standard.submenu->owner.id() != control.id ||
+                    standard.command_bar.id().value() != 0 ||
+                    !submenu_reference_resolves(*this, *standard.submenu, standard.context_source))
+                    invalid("StandardAction collection must resolve in the same CommandBar");
+                break;
+            case StandardMenuActionContext::default_context:
+            case StandardMenuActionContext::form:
+            case StandardMenuActionContext::unassigned:
+                if (standard.command_bar.id().value() != 0 || standard.submenu)
+                    invalid("StandardAction context cannot have a menu reference");
+                break;
+            default: invalid("unknown StandardAction context");
+        }
+        if (standard.source == StandardMenuActionSource::control) {
+            const auto id = standard.source_control.id();
+            if (id.value() == 0 || id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
+                find_control(id) == nullptr)
+                invalid("StandardAction sourceControlId must be a positive int32 reference to an existing control");
+        } else {
+            if (standard.source == StandardMenuActionSource::missing_control) {
+                if (standard.context != StandardMenuActionContext::default_context)
+                    invalid("StandardAction MissingControl requires Default context");
+            } else if (standard.source != StandardMenuActionSource::form && standard.source != StandardMenuActionSource::all_sources) {
+                invalid("unknown StandardAction source");
+            }
+            if (standard.source_control.id().value() != 0)
+                invalid("StandardAction sourceControlId requires source Control");
+        }
+    };
+
     for (const auto& event : collections_.events) {
         if (event.handler.empty() && !event.standard_action) {
             add_violation(
@@ -4561,14 +4603,18 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const auto& action = *event.standard_action;
             const auto* owner = std::get_if<ControlRef>(&event.owner);
             const auto* control = owner ? find_control(owner->id()) : nullptr;
+            const auto invalid = [&](std::string message) {
+                add_violation(report, InvariantCode::invalid_property, event.id, event.id, std::move(message));
+            };
             if (!event.handler.empty() || event.action_metadata || !control ||
-                control->kind() != ControlKind::button || event.name != "Click" ||
-                action.command != StandardMenuCommand::close || action.context != StandardMenuActionContext::form ||
-                action.command_bar.id().value() != 0 || action.submenu || action.context_source ||
-                action.source != StandardMenuActionSource::all_sources ||
-                action.source_control.id().value() != 0)
-                add_violation(report, InvariantCode::invalid_property, event.id, event.id,
-                    "standard Button.Click requires only Close with Form context and AllSources source");
+                control->kind() != ControlKind::button || event.name != "Click") {
+                invalid("Standard actions for events require an owned Button.Click");
+            } else if (action.context == StandardMenuActionContext::submenu ||
+                       action.context == StandardMenuActionContext::command_source) {
+                invalid("Button.Click requires a context resolvable outside its menu collections");
+            } else {
+                validate_standard_action(action, *control, invalid);
+            }
         }
         std::visit(
             [&](const auto& owner) {
@@ -4760,51 +4806,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (item.action && item.standard_action) invalid("Action menu item cannot combine Action and StandardAction");
                     if (item.action && item.action->handler.empty()) invalid("Action menu item requires a handler");
                     if (item.type != CommandBarButtonKind::action && (item.action || item.standard_action)) invalid("only Action menu items may have an Action or StandardAction value");
-                    if (item.standard_action) {
-                        const auto& standard = *item.standard_action;
-                        if (metamodel::find_standard_menu_command(standard.command) == nullptr) {
-                            invalid("unknown StandardAction command");
-                        }
-                        if (standard.context_source.has_value() != (standard.context == StandardMenuActionContext::command_source))
-                            invalid("StandardAction contextSourceId requires CommandSource context");
-                        switch (standard.context) {
-                            case StandardMenuActionContext::command_bar: {
-                                const auto* command_bar = find_control(standard.command_bar.id());
-                                if (!command_bar || command_bar->kind() != ControlKind::command_bar || standard.submenu)
-                                    invalid("StandardAction commandBarId must resolve to a CommandBar control");
-                                break;
-                            }
-                            case StandardMenuActionContext::submenu:
-                            case StandardMenuActionContext::command_source:
-                                if (!standard.submenu || standard.submenu->owner.id() != control.id ||
-                                    standard.command_bar.id().value() != 0 ||
-                                    !submenu_reference_resolves(*this, *standard.submenu, standard.context_source))
-                                    invalid("StandardAction collection must resolve in the same CommandBar");
-                                break;
-                            case StandardMenuActionContext::default_context:
-                            case StandardMenuActionContext::form:
-                            case StandardMenuActionContext::unassigned:
-                                if (standard.command_bar.id().value() != 0 || standard.submenu)
-                                    invalid("StandardAction context cannot have a menu reference");
-                                break;
-                            default: invalid("unknown StandardAction context");
-                        }
-                        if (standard.source == StandardMenuActionSource::control) {
-                            const auto id = standard.source_control.id();
-                            if (id.value() == 0 || id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
-                                find_control(id) == nullptr)
-                                invalid("StandardAction sourceControlId must be a positive int32 reference to an existing control");
-                        } else {
-                            if (standard.source == StandardMenuActionSource::missing_control) {
-                                if (standard.context != StandardMenuActionContext::default_context)
-                                    invalid("StandardAction MissingControl requires Default context");
-                            } else if (standard.source != StandardMenuActionSource::form && standard.source != StandardMenuActionSource::all_sources) {
-                                invalid("unknown StandardAction source");
-                            }
-                            if (standard.source_control.id().value() != 0)
-                                invalid("StandardAction sourceControlId requires source Control");
-                        }
-                    }
+                    if (item.standard_action) validate_standard_action(*item.standard_action, control, invalid);
                     if (item.order != CommandBarButtonOrder::none && item.order != CommandBarButtonOrder::ascending && item.order != CommandBarButtonOrder::descending) invalid("unknown menu order");
                     if (item.type != CommandBarButtonKind::submenu && item.order != CommandBarButtonOrder::none) invalid("only Submenu menu items may have an order");
                     if (item.type != CommandBarButtonKind::submenu && (!item.buttons.empty() || item.buttons_state != CommandBarButtonsState{})) invalid("only Submenu items may contain buttons or automatic collection state");

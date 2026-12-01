@@ -2438,8 +2438,10 @@ void test_command_bar_action_source_model() {
     };
     expect(validate_button(UndefinedValue{}).ok() && validate_button(FormRef{ObjectId{1}}).ok(),
         "Button ActionSource must accept the platform-observed Undefined and Form states");
-    expect(validate_button(ControlRef{ObjectId{2}}).has(InvariantCode::invalid_property),
-        "Button ActionSource must reject an unverified control source");
+    expect(validate_button(ControlRef{ObjectId{2}}).ok(),
+        "Button must retain an existing control reference loaded from storage");
+    expect(validate_button(ControlRef{ObjectId{99}}).has(InvariantCode::dangling_reference),
+        "Button ActionSource must reject an unresolved control reference");
 }
 
 void test_standard_menu_command_registry_and_runtime_contracts() {

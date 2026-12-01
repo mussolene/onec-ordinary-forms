@@ -5473,10 +5473,12 @@ void test_command_bar_action_source_xml_contract() {
         "OOF2004", "ActionSource must reject a dangling control reference");
     expect_code(source::parse_form_xml(replace_once(std::string(xml), "controlId=\"6\"", "controlId=\"8\"")),
         "OOF2004", "ActionSource must reject an unsupported control source kind");
-    expect_code(source::parse_form_xml(replace_once(std::string(xml),
+    const auto button_reference = source::parse_form_xml(replace_once(std::string(xml),
         "<Button id=\"9\" name=\"ButtonSource\"><ActionSource formId=\"1\"/>",
-        "<Button id=\"9\" name=\"ButtonSource\"><ActionSource controlId=\"6\"/>")),
-        "OOF2004", "Button ActionSource must reject an unverified control source");
+        "<Button id=\"9\" name=\"ButtonSource\"><ActionSource controlId=\"6\"/>"));
+    expect(button_reference.ok() && std::get<model::ControlRef>(
+        button_reference.value().find_control(model::ObjectId{9})->extension_properties.find(action_source_id)->value)
+        == model::ControlRef{model::ObjectId{6}}, "Button ActionSource must retain a typed control reference");
     expect_code(source::parse_form_xml(replace_once(std::string(xml), "formId=\"1\"", "formId=\"1\" controlId=\"6\"")),
         "OOF2003", "ActionSource must reject two reference attributes");
     expect_code(source::parse_form_xml(replace_once(std::string(xml), "<ActionSource/>", "<ActionSource>text</ActionSource>")),

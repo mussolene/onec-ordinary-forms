@@ -4490,11 +4490,19 @@ void report_unrepresented_fields(const LV& actual, const LV& expected, std::stri
     }
 }
 
-void decode_control_metadata(const LV& metadata, std::string_view path, model::ControlNode& control, bool action_source = false) {
+void decode_control_metadata(const LV& metadata, std::string_view path, model::ControlNode& control,
+    model::ObjectId action_source_form = {}) {
     require_arity(metadata, 6, path);
     require_raw_constant(metadata.items[0], "14", child_path(path, 0));
-    if (!action_source) require_raw_constant(metadata.items[2], "4294967295", child_path(path, 2));
-    else static_cast<void>(integer_atom<std::uint32_t>(metadata.items[2], child_path(path, 2)));
+    if (!action_source_form) {
+        require_raw_constant(metadata.items[2], "4294967295", child_path(path, 2));
+    } else {
+        const auto source = integer_atom<std::uint32_t>(metadata.items[2], child_path(path, 2));
+        const auto property = model::PropertyId::from_name("ActionSource");
+        if (source == 0) control.extension_properties.set_explicit(property, model::FormRef{action_source_form});
+        else if (source != std::numeric_limits<std::uint32_t>::max())
+            control.extension_properties.set_explicit(property, model::ControlRef{model::ObjectId{source}});
+    }
     constexpr std::array<std::string_view, 3> properties{"ModifiesData", "SkipOnInput", "FirstInGroup"};
     for (std::size_t index = 0; index < properties.size(); ++index) {
         if (bool_atom(metadata.items[index + 3], child_path(path, index + 3)))
@@ -4502,7 +4510,8 @@ void decode_control_metadata(const LV& metadata, std::string_view path, model::C
     }
 }
 
-LV encode_control_metadata(const model::ControlNode& control, std::string_view path, std::uint32_t action_source = std::numeric_limits<std::uint32_t>::max()) {
+LV encode_control_metadata(const model::ControlNode& control, std::string_view path,
+    const model::OrdinaryFormDocument* document = nullptr) {
     if (control.kind() == model::ControlKind::command_bar)
         require_allowed_properties(control.extension_properties, {"ModifiesData", "SkipOnInput", "FirstInGroup", "AutoContextMenu", "ContextMenu", "ActionSource"}, path);
     else if (control.kind() == model::ControlKind::radio_button || control.kind() == model::ControlKind::input_field)
@@ -4511,6 +4520,24 @@ LV encode_control_metadata(const model::ControlNode& control, std::string_view p
         require_allowed_properties(control.extension_properties, {"ModifiesData", "SkipOnInput", "FirstInGroup", "AutoContextMenu", "ContextMenu", "DefaultButton", "ActionSource"}, path);
     else
         require_allowed_properties(control.extension_properties, {"ModifiesData", "SkipOnInput", "FirstInGroup", "AutoContextMenu", "ContextMenu"}, path);
+    auto action_source = std::numeric_limits<std::uint32_t>::max();
+    if (const auto* entry = control.extension_properties.find(model::PropertyId::from_name("ActionSource"))) {
+        const auto source_path = std::string(path) + "/ActionSource";
+        if (const auto* form = std::get_if<model::FormRef>(&entry->value)) {
+            if (!document || form->id() != document->form().id)
+                fail("OOF1123", source_path, "reference to this Form", {}, "Invalid ActionSource form");
+            action_source = 0;
+        } else if (const auto* source = std::get_if<model::ControlRef>(&entry->value)) {
+            const auto id = source->id().value();
+            if (!document || id == 0 || id >= std::numeric_limits<std::uint32_t>::max() ||
+                !document->find_control(source->id()))
+                fail("OOF1123", source_path, "available control with positive uint32 identity",
+                    std::to_string(id), "Invalid ActionSource control");
+            action_source = static_cast<std::uint32_t>(id);
+        } else if (!std::holds_alternative<model::UndefinedValue>(entry->value)) {
+            fail("OOF1122", source_path, "Undefined, FormRef or ControlRef", {}, "Invalid ActionSource value");
+        }
+    }
     return list({raw("14"), string_value(control.name), raw(std::to_string(action_source)),
         raw(explicit_bool(control.extension_properties, "ModifiesData", false) ? "1" : "0"),
         raw(explicit_bool(control.extension_properties, "SkipOnInput", false) ? "1" : "0"),
@@ -5159,7 +5186,7 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
     const model::OrdinaryFormDocument& document, std::string_view path,
     std::optional<MenuCollectionIdentity> submenu = std::nullopt);
 model::StandardMenuAction decode_standard_menu_action(const LV& value, std::string_view path,
-    bool& save_values_alias, const std::unordered_map<std::string, std::uint64_t>* local_submenus = nullptr);
+    const std::unordered_map<std::string, std::uint64_t>* local_submenus = nullptr);
 
 struct DecodedControlEvent {
     std::string name;
@@ -5422,8 +5449,7 @@ std::optional<DecodedControlEvent> decode_button_event(
         throw std::logic_error("Button.Click has no executable storage tag");
     }
     if (raw_atom(event_record.items[1], child_path(event_path, 1)) == standard_menu_action_guid) {
-        bool alias = false;
-        auto action = decode_standard_menu_action(event_record.items[2], child_path(event_path, 2), alias);
+        auto action = decode_standard_menu_action(event_record.items[2], child_path(event_path, 2));
         return DecodedControlEvent{"Click", {}, {}, std::move(action)};
     }
     require_raw_constant(
@@ -7581,6 +7607,14 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
                 fail("OOF1123", std::string(path), "owned submenu", "missing", "Standard command submenu is unresolved");
             context = encode_automatic_menu_context(submenu->id, true, submenu->marker);
             break;
+        case model::StandardMenuActionContext::platform_group: {
+            const auto* group = action.context_group
+                ? model::metamodel::find_platform_command_group(*action.context_group) : nullptr;
+            if (!group || action.command == model::StandardMenuCommand::close)
+                fail("OOF1123", std::string(path), "supported platform command group", {}, "Standard command group is invalid");
+            context = encode_automatic_menu_context(group->storage_id, true, group->storage_namespace);
+            break;
+        }
         default: fail("OOF1122", std::string(path), "Default or CommandBar", "unknown", "Standard command context is unsupported");
     }
     return list({raw("6"), raw(std::to_string(source)), raw(std::string(descriptor->storage_namespace)), raw(std::to_string(descriptor->storage_id)),
@@ -7588,8 +7622,7 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
 }
 
 model::StandardMenuAction decode_standard_menu_action(const LV& value, std::string_view path,
-    bool& save_values_alias, const std::unordered_map<std::string, std::uint64_t>* local_submenus) {
-    save_values_alias = false;
+    const std::unordered_map<std::string, std::uint64_t>* local_submenus) {
     require_arity(value, 7, path);
     require_raw_constant(value.items[0], "6", child_path(path, 0));
     const auto source = integer_atom<std::uint32_t>(value.items[1], child_path(path, 1));
@@ -7613,71 +7646,50 @@ model::StandardMenuAction decode_standard_menu_action(const LV& value, std::stri
         action.source = model::StandardMenuActionSource::control;
         action.source_control = model::ControlRef{model::ObjectId{source}};
     } else fail("OOF1114", child_path(path, 1), "Form, AllSources, or positive int32 control reference", std::to_string(source), "Standard command source is unsupported");
-    if (local_submenus && !local_submenus->empty() &&
-        raw_atom(context.items[1], child_path(context_path, 1)) == "99" &&
-        raw_atom(context.items[4], child_path(context_path, 4)) == "1") {
-        const auto marker = uuid_atom(context.items[2], child_path(context_path, 2)).canonical;
-        const auto id = integer_atom<std::uint64_t>(context.items[3], child_path(context_path, 3));
-        const auto submenu = local_submenus->find(menu_group_key(marker, id));
-        if (submenu != local_submenus->end()) {
-            action.context = model::StandardMenuActionContext::submenu;
-            // The local index is resolved to a named button path after reading the menu.
-            action.command_bar = model::ControlRef{model::ObjectId{submenu->second}};
-            return action;
+    const auto kind = integer_atom<std::uint64_t>(context.items[1], child_path(context_path, 1));
+    const auto marker = uuid_atom(context.items[2], child_path(context_path, 2)).canonical;
+    const auto id = integer_atom<std::uint64_t>(context.items[3], child_path(context_path, 3));
+    const bool automatic = bool_atom(context.items[4], child_path(context_path, 4));
+    if (automatic && kind == 99) {
+        if (local_submenus) {
+            const auto submenu = local_submenus->find(menu_group_key(marker, id));
+            if (submenu != local_submenus->end()) {
+                action.context = model::StandardMenuActionContext::submenu;
+                // The local index is resolved to a named button path after reading the menu.
+                action.command_bar = model::ControlRef{model::ObjectId{submenu->second}};
+                return action;
+            }
+        }
+        if (descriptor->kind != model::StandardMenuCommand::close) {
+            if (marker == command_bar_root_marker && id == 4) {
+                action.context = model::StandardMenuActionContext::default_context;
+                return action;
+            }
+            if (const auto* group = model::metamodel::find_platform_command_group(marker, id)) {
+                action.context = model::StandardMenuActionContext::platform_group;
+                action.context_group = group->kind;
+                return action;
+            }
+            fail("OOF1123", context_path, "recognized standard command group or Default context", describe(context),
+                "Standard command context is unsupported");
         }
     }
-    if (descriptor->kind == model::StandardMenuCommand::close &&
-        raw_atom(context.items[4], child_path(context_path, 4)) == "1") {
-        require_raw_constant(context.items[1], "99", child_path(context_path, 1));
-        require_raw_constant(context.items[2], command_bar_root_marker, child_path(context_path, 2));
-        const auto context_id = integer_atom<std::uint64_t>(context.items[3], child_path(context_path, 3));
-        if (context_id == 0)
-            fail("OOF1123", child_path(context_path, 3), "nonzero Form or CommandBar context",
-                "zero", "Standard command context is invalid");
-        if (context_id == 4) action.context = model::StandardMenuActionContext::form;
+    if (!automatic && marker == standard_menu_default_context_marker &&
+        id == static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) &&
+        (kind == 0 || kind == 99)) {
+        action.context = kind == 0 ? model::StandardMenuActionContext::default_context :
+            model::StandardMenuActionContext::unassigned;
+    } else if (kind == 99 && marker == command_bar_root_marker && id > 0) {
+        if (id == 4) action.context = model::StandardMenuActionContext::form;
         else {
             action.context = model::StandardMenuActionContext::command_bar;
-            action.command_bar = model::ControlRef{model::ObjectId{context_id}};
-        }
-        return action;
-    }
-    if (descriptor->kind != model::StandardMenuCommand::close &&
-        raw_atom(context.items[4], child_path(context_path, 4)) != "0") {
-        require_raw_constant(context.items[1], "99", child_path(context_path, 1));
-        require_raw_constant(context.items[2], command_bar_root_marker, child_path(context_path, 2));
-        const auto target = raw_atom(context.items[3], child_path(context_path, 3));
-        const auto flag = raw_atom(context.items[4], child_path(context_path, 4));
-        const bool canonical = target == "4" && flag == "1";
-        const bool save_alias = descriptor->kind == model::StandardMenuCommand::save_values &&
-            target == "55" && flag == "1";
-        if (!canonical && !save_alias)
-            fail("OOF1123", context_path, "canonical Default factory tuple", describe(context), "Standard command context is unsupported");
-        save_values_alias = save_alias;
-        action.context = model::StandardMenuActionContext::default_context;
-        return action;
-    }
-    require_raw_constant(context.items[4], "0", child_path(context_path, 4));
-    const auto kind = integer_atom<std::uint64_t>(context.items[1], child_path(context_path, 1));
-    if (kind == 0) {
-        require_raw_constant(context.items[2], standard_menu_default_context_marker, child_path(context_path, 2));
-        require_raw_constant(context.items[3], std::to_string(std::numeric_limits<std::int32_t>::max()), child_path(context_path, 3));
-        action.context = model::StandardMenuActionContext::default_context;
-    } else if (kind == 99 && same_list_value(context.items[2], raw(std::string(standard_menu_default_context_marker)))) {
-        require_raw_constant(context.items[3], std::to_string(std::numeric_limits<std::int32_t>::max()), child_path(context_path, 3));
-        action.context = model::StandardMenuActionContext::unassigned;
-    } else if (kind == 99) {
-        require_raw_constant(context.items[2], command_bar_root_marker, child_path(context_path, 2));
-        const auto context_id = integer_atom<std::uint64_t>(context.items[3], child_path(context_path, 3));
-        if (context_id == 0)
-            fail("OOF1123", child_path(context_path, 3), "nonzero CommandBar collection identity", "zero", "Standard command context is invalid");
-        if (context_id == 4) {
-            action.context = model::StandardMenuActionContext::form;
-        } else {
-            action.context = model::StandardMenuActionContext::command_bar;
             // Resolved after all CommandBar collection identities are known.
-            action.command_bar = model::ControlRef{model::ObjectId{context_id}};
+            action.command_bar = model::ControlRef{model::ObjectId{id}};
         }
-    } else fail("OOF1114", child_path(context_path, 1), "Default or CommandBar context", std::to_string(kind), "Standard command context is unsupported");
+    } else {
+        fail("OOF1114", context_path, "supported named command context", describe(context),
+            "Standard command context is unsupported");
+    }
     return action;
 }
 
@@ -8498,15 +8510,8 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 if (type == 0) {
                     try {
                         if (raw_atom(action.items[3], child_path(action_path, 3)) == standard_menu_action_guid) {
-                            bool save_values_alias = false;
                             entry.standard_action = decode_standard_menu_action(
-                                action.items[4], child_path(action_path, 4), save_values_alias, &local_submenus);
-                            if (save_values_alias) {
-                                reconstruction_complete = false;
-                                warnings.push_back({"OOF1145", DiagnosticSeverity::warning, std::to_string(id),
-                                    child_path(action_path, 4), "StandardAction", "canonical SaveValues tuple",
-                                    "verified SaveValues tuple alias", "SaveValues tuple alias is named but its general storage equivalence is not established; it is canonicalized on write."});
-                            }
+                                action.items[4], child_path(action_path, 4), &local_submenus);
                         } else if (raw_atom(action.items[3], child_path(action_path, 3)) == menu_reference_guid) {
                             require_exact(action.items[4], list({raw("1"), raw(std::string(standard_menu_default_context_marker)),
                                 raw(std::to_string(std::numeric_limits<std::int32_t>::max()))}),
@@ -9752,15 +9757,10 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
         raw_id, warnings, reconstruction_complete);
 
     auto geometry = decode_geometry(record.items[3], child_path(path, 3), context);
-    const auto action_source = integer_atom<std::uint32_t>(metadata.items[2], child_path(metadata_path, 2));
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5), "CommandBar cannot contain storage children");
 
     model::ControlNode control{model::ObjectId{raw_id}, name, model::CommandBarPayload{}};
-    decode_control_metadata(metadata, metadata_path, control, true);
-    if (action_source == 0)
-        control.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"), model::FormRef{form_id});
-    else if (action_source != std::numeric_limits<std::uint32_t>::max())
-        control.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"), model::ControlRef{model::ObjectId{action_source}});
+    decode_control_metadata(metadata, metadata_path, control, form_id);
     if (auto_fill) control.properties().set_explicit(model::PropertyId::from_name("AutoFill"), true);
     if (orientation != 2) {
         constexpr std::array<std::string_view, 3> members{"Vertical", "Horizontal", "Auto"};
@@ -9982,14 +9982,6 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     const auto click_path = child_path(info_path, 2);
     try {
         click_handler = decode_button_event(info.items[2], click_path);
-        if (mode == FormReadMode::draft && click_handler && click_handler->standard_action) {
-            const auto& action = *click_handler->standard_action;
-            if (action.command != model::StandardMenuCommand::close ||
-                action.context != model::StandardMenuActionContext::form ||
-                action.source != model::StandardMenuActionSource::all_sources)
-                fail("OOF1123", click_path, "supported standard Button.Click action", {},
-                    "standard Button.Click requires Close with Form context and AllSources source");
-        }
     } catch (const DecodeFailure& error) {
         if (mode == FormReadMode::strict) throw;
         auto issue = error.diagnostic();
@@ -10029,13 +10021,7 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
         name,
         model::ButtonPayload{},
     };
-    decode_control_metadata(metadata, metadata_path, control, true);
-    const auto action_source = integer_atom<std::uint32_t>(metadata.items[2], child_path(metadata_path, 2));
-    if (action_source == 0)
-        control.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"), model::FormRef{form_id});
-    else if (action_source != std::numeric_limits<std::uint32_t>::max())
-        fail("OOF1122", child_path(metadata_path, 2), "Button Form or Undefined ActionSource",
-            std::to_string(action_source), "Button ActionSource control reference is unsupported");
+    decode_control_metadata(metadata, metadata_path, control, form_id);
     if (default_button)
         control.extension_properties.set_explicit(model::PropertyId::from_name("DefaultButton"), true);
     if (caption != model::PropertyValue{std::string{}}) {
@@ -16630,17 +16616,6 @@ LV encode_button(
         button_properties.items[12] = encode_button_menu(menu_entries, document, control.id.value(), menu_owner_guid, 0, menu_state);
     }
 
-    std::uint32_t action_source = std::numeric_limits<std::uint32_t>::max();
-    if (const auto* entry = control.extension_properties.find(model::PropertyId::from_name("ActionSource"))) {
-        if (const auto* form = std::get_if<model::FormRef>(&entry->value)) {
-            if (form->id() != document.form().id)
-                fail("OOF1122", "$/Button/ActionSource", "reference to this Form", "unknown Form", "Button ActionSource is invalid");
-            action_source = 0;
-        } else if (!std::holds_alternative<model::UndefinedValue>(entry->value)) {
-            fail("OOF1122", "$/Button/ActionSource", "Form or Undefined", "different value type", "Button ActionSource is unsupported");
-        }
-    }
-
     return list({
         raw(std::string(descriptor.guid)),
         raw(std::to_string(control.id.value())),
@@ -16650,7 +16625,7 @@ LV encode_button(
             canonical_event_table(handler, document),
         }),
         encode_geometry(control.position, context, IncomingAnchorLists{}),
-        encode_control_metadata(control, "$/Button", action_source),
+        encode_control_metadata(control, "$/Button", &document),
         list({raw("0")}),
     });
 }
@@ -16667,24 +16642,6 @@ LV encode_command_bar(const model::OrdinaryFormDocument& document, const model::
     require_allowed_properties(control.properties(), {"Enabled", "ToolTip", "Secondary", "BorderColor", "ButtonTextColor",
         "BackColor", "Border", "AutoFill", "Transparent", "ButtonBackColor", "Orientation", "ButtonsAlignment", "Font",
         "TextColor", "FieldBackColor", "FieldTextColor", "PictureColor"}, "$/CommandBar");
-    std::uint32_t action_source = std::numeric_limits<std::uint32_t>::max();
-    if (const auto* entry = control.extension_properties.find(model::PropertyId::from_name("ActionSource"))) {
-        if (const auto* form = std::get_if<model::FormRef>(&entry->value)) {
-            if (form->id() != document.form().id)
-                fail("OOF1122", "$/CommandBar/ActionSource", "reference to this Form", "unknown Form", "ActionSource Form reference is invalid");
-            action_source = 0;
-        } else if (const auto* source = std::get_if<model::ControlRef>(&entry->value)) {
-            if (source->id().value() == 0 || source->id().value() >= std::numeric_limits<std::uint32_t>::max() ||
-                document.find_control(source->id()) == nullptr)
-                fail("OOF1122", "$/CommandBar/ActionSource", "existing control with ID below UINT32_MAX", "invalid reference", "ActionSource control reference is invalid");
-            const auto kind = document.find_control(source->id())->kind();
-            if (kind != model::ControlKind::table && kind != model::ControlKind::html_document_field)
-                fail("OOF1122", "$/CommandBar/ActionSource", "Table or HTMLDocumentField source", "unsupported control kind", "Control is not a command source");
-            action_source = static_cast<std::uint32_t>(source->id().value());
-        } else if (!std::holds_alternative<model::UndefinedValue>(entry->value)) {
-            fail("OOF1122", "$/CommandBar/ActionSource", "Undefined, FormRef, or ControlRef", "different value type", "ActionSource has the wrong value type");
-        }
-    }
     const auto* payload = std::get_if<model::CommandBarPayload>(&control.payload);
     if (payload == nullptr) fail("OOF1122", "$/CommandBar", "CommandBarPayload", "different payload", "CommandBar payload is invalid");
     constexpr auto kind = model::ControlKind::command_bar;
@@ -16708,7 +16665,7 @@ LV encode_command_bar(const model::OrdinaryFormDocument& document, const model::
         explicit_bool(control.properties(), "Secondary", true), auto_fill, orientation, buttons_alignment, payload->buttons_state, payload, contexts);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::command_bar);
     const auto info = list({raw("2"), std::move(properties)});
-    const auto metadata = encode_control_metadata(control, "$/CommandBar", action_source);
+    const auto metadata = encode_control_metadata(control, "$/CommandBar", &document);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())), info,
         encode_geometry(control.position, context, IncomingAnchorLists{}), metadata, list({raw("0")})});
 }
@@ -19818,8 +19775,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (target != controls.end()) {
                         const auto kind = target->second->control.kind();
                         if ((name != "ReportResult" || kind == model::ControlKind::spreadsheet_document_field) &&
-                            (name != "ActionSource" || kind == model::ControlKind::table ||
-                                kind == model::ControlKind::html_document_field)) return;
+                            (name != "ActionSource" || descriptor->control_kind != model::ControlKind::command_bar ||
+                                kind == model::ControlKind::table || kind == model::ControlKind::html_document_field)) return;
                     }
                     report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
                         "$/References", std::string(name), "available control of the required kind",
@@ -19998,6 +19955,35 @@ Result<model::OrdinaryFormDocument> decode_document(
             }
         }
 
+        const auto resolve_standard_action = [&](std::optional<model::StandardMenuAction>& standard,
+                model::ObjectId owner, std::string_view path, std::string_view property) {
+            if (!standard) return;
+            if (standard->context == model::StandardMenuActionContext::command_bar) {
+                const auto key = menu_group_key(command_bar_root_marker, standard->command_bar.id().value());
+                const auto found = command_bar_contexts.find(key);
+                if (found == command_bar_contexts.end() || found->second.size() != 1) {
+                    report_draft_loss({"OOF1123", DiagnosticSeverity::error,
+                        std::to_string(owner.value()), std::string(path), std::string(property),
+                        "unique CommandBar collection context", "missing or ambiguous",
+                        "Standard command context cannot be resolved"});
+                    standard.reset();
+                    return;
+                }
+                standard->command_bar = model::ControlRef{found->second.front()};
+            }
+            if (standard->source != model::StandardMenuActionSource::control) return;
+            const auto id = standard->source_control.id().value();
+            if (standard->context == model::StandardMenuActionContext::default_context &&
+                id <= std::max(stored_max_id, declared_id_bound) && !declared_control_ids.contains(id)) {
+                standard->source = model::StandardMenuActionSource::missing_control;
+                standard->source_control = {};
+            } else if (!controls.contains(id)) {
+                report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
+                    std::string(path), std::string(property), "available source control", std::to_string(id),
+                    "Standard action with an unavailable source omitted from draft"});
+                standard.reset();
+            }
+        };
         std::vector<std::pair<model::ControlRef, std::vector<PendingTableSourceBinding>>> pending_table_bindings;
         for (auto& decoded_control : pending_controls) {
             if (!decoded_control.table_source_bindings.empty())
@@ -20017,6 +20003,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                     model::ControlRef{decoded_control.control.id},
                     named_event.action_metadata,
                 });
+            }
+            if (auto& click = decoded_control.click_handler; click && click->standard_action) {
+                resolve_standard_action(click->standard_action, decoded_control.control.id, "$/Button/Events/Click", "Click");
+                if (!click->standard_action) click.reset();
             }
             if (decoded_control.click_handler) {
                 if (synthetic_event_offset >=
@@ -20126,33 +20116,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             }
             const auto resolve_standard_actions = [&](const auto& self, auto& entries) -> void {
                 for (auto& entry : entries) {
-                    if (auto& standard = entry.standard_action; standard && standard->context == model::StandardMenuActionContext::command_bar) {
-                        const auto target = menu_group_key(command_bar_root_marker, standard->command_bar.id().value());
-                        const auto found = command_bar_contexts.find(target);
-                        if (found == command_bar_contexts.end() || found->second.size() != 1) {
-                            report_draft_loss({"OOF1123", DiagnosticSeverity::error,
-                                std::to_string(decoded_control.control.id.value()), "$/Buttons/StandardAction", entry.name,
-                                "unique CommandBar collection context", "missing or ambiguous",
-                                "Standard command context cannot be resolved"});
-                            standard.reset();
-                        } else standard->command_bar = model::ControlRef{found->second.front()};
-                    } else if (standard && standard->context == model::StandardMenuActionContext::default_context &&
-                        standard->source == model::StandardMenuActionSource::control) {
-                        const auto id = standard->source_control.id().value();
-                        if (id <= std::max(stored_max_id, declared_id_bound) && !declared_control_ids.contains(id)) {
-                            standard->source = model::StandardMenuActionSource::missing_control;
-                            standard->source_control = {};
-                        }
-                    }
-                    if (mode == FormReadMode::draft && entry.standard_action &&
-                        entry.standard_action->source == model::StandardMenuActionSource::control &&
-                        !controls.contains(entry.standard_action->source_control.id().value())) {
-                        report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(decoded_control.control.id.value()),
-                            "$/Buttons/StandardAction", entry.name, "available source control",
-                            std::to_string(entry.standard_action->source_control.id().value()),
-                            "Standard menu action with an unavailable source omitted from draft"});
-                        entry.standard_action.reset();
-                    }
+                    resolve_standard_action(entry.standard_action, decoded_control.control.id, "$/Buttons/StandardAction", entry.name);
                     self(self, entry.buttons);
                 }
             };

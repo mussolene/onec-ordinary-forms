@@ -4700,6 +4700,38 @@ void test_button_standard_close_event_round_trip() {
     auto mixed = xml.value();
     mixed.insert(mixed.find("<StandardAction"), "UnexpectedHandler");
     expect(!oof::source::parse_form_xml(mixed).ok(), "standard action and handler text must be mutually exclusive");
+
+    constexpr std::string_view contexts = R"XML(
+      <Form id="1" name="ActionContexts" ordinaryFormVersion="2.1"><ChildItems>
+        <Button id="2" name="Help"><Position/><Events><Click id="30">
+          <StandardAction command="Help" context="CommandBar" commandBarId="55" source="Control" sourceControlId="4"/>
+        </Click></Events></Button>
+        <Button id="3" name="Close"><Position/><Events><Click id="31">
+          <StandardAction command="Close" context="Default" source="Form"/>
+        </Click></Events></Button>
+        <Button id="4" name="Up"><Position/><Events><Click id="32">
+          <StandardAction command="MoveUp" context="Unassigned" source="AllSources"/>
+        </Click></Events></Button>
+        <CommandBar id="55" name="Tools"><Position/><Buttons><CommandBarButton name="Refresh" type="Action">
+          <StandardAction command="Refresh" context="CommandGroup" contextGroup="Actions" source="Form"/>
+        </CommandBarButton></Buttons></CommandBar>
+      </ChildItems></Form>)XML";
+    const auto source_document = source::parse_form_xml(contexts);
+    expect(source_document.ok(), source_document ? "" : source_document.diagnostics().front().message);
+    const auto stream = form_stream::encode_document(source_document.value());
+    expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+    const auto restored = form_stream::decode_document(stream.value(), "ActionContexts", {}, oof::FormReadMode::draft);
+    expect(restored && restored.value().reconstruction_complete(), "registered Click variants must remain available in draft and strict");
+    const auto* help = restored.value().find_control(model::ObjectId{2});
+    const auto* help_click = restored.value().find_event(help->events.front().id());
+    expect(help_click->standard_action->command_bar == model::ControlRef{model::ObjectId{55}} &&
+        help_click->standard_action->source_control == model::ControlRef{model::ObjectId{4}},
+        "Click must resolve the CommandBar collection and source through the complete graph");
+    const auto named = source::serialize_form_xml(restored.value());
+    const auto read_named = source::parse_form_xml(named.value());
+    const auto rewritten = form_stream::encode_document(read_named.value());
+    expect(rewritten && list_stream::dump_compact(rewritten.value()) == list_stream::dump_compact(stream.value()),
+        "Click and menu contexts must rebuild through the same command codec");
 }
 
 void test_button_click_action_metadata_warning_round_trip() {
@@ -7754,6 +7786,9 @@ void test_button_form_action_source_batch() {
         if (id == 2)
             button.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"),
                 model::FormRef{model::ObjectId{1}});
+        if (id == 3)
+            button.extension_properties.set_explicit(model::PropertyId::from_name("ActionSource"),
+                model::ControlRef{model::ObjectId{4}});
         document.add_control(std::move(button));
     }
     const auto xml = source::serialize_form_xml(document);
@@ -7775,6 +7810,16 @@ void test_button_form_action_source_batch() {
     const auto rebuilt = form_stream::encode_document(decoded.value());
     expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "Button Form ActionSource must rebuild the canonical 8.5 stream");
+    auto missing = encoded.value();
+    auto* button = const_cast<list_stream::ListValue*>(find_control_record(missing, 3));
+    button->items[4].items[2] = list_stream::ListValue::raw_atom("999");
+    expect(!form_stream::decode_document(missing, "ButtonActionSources"),
+        "an unresolved Button ActionSource is diagnosed by strict reading");
+    const auto draft = form_stream::decode_document(missing, "ButtonActionSources", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete() &&
+        draft.value().find_control(model::ObjectId{3}) &&
+        !draft.value().find_control(model::ObjectId{3})->extension_properties.find(model::PropertyId::from_name("ActionSource")),
+        "an unresolved ActionSource must keep the original Button in a draft");
 }
 
 void test_command_bar_standard_menu_action_round_trip_and_guards() {
@@ -8499,18 +8544,21 @@ void test_save_restore_standard_actions_batch_aliases_and_guards() {
         return changed;
     };
     {
-        const auto alias = mutate_first_action([&](auto& payload) {
+        const auto group_stream = mutate_first_action([&](auto& payload) {
             payload.items.at(4).items.at(3) = list_stream::ListValue::raw_atom("55");
             payload.items.at(4).items.at(4) = list_stream::ListValue::raw_atom("1");
         });
-        const auto alias_decoded = form_stream::decode_document(alias, "SaveValuesAlias");
-        expect(alias_decoded.ok() && !alias_decoded.value().reconstruction_complete() &&
-            std::ranges::any_of(alias_decoded.diagnostics(), [](const auto& diagnostic) {
-                return diagnostic.code == "OOF1145" && diagnostic.severity == oof::DiagnosticSeverity::warning;
-            }), "verified SaveValues alias must report an explicit warning and remain partial");
-        const auto alias_rebuilt = alias_decoded ? form_stream::encode_document(alias_decoded.value()) : oof::Result<list_stream::ListValue>::failure({});
-        expect(!alias_rebuilt.ok() && alias_rebuilt.diagnostics().front().code == "OOF1140",
-            "Неполную модель SaveValues нельзя молча заменить каноническим вариантом");
+        const auto group_decoded = form_stream::decode_document(group_stream, "SaveValuesGroup");
+        expect(group_decoded.ok() && group_decoded.value().reconstruction_complete(),
+            "registered Actions group must be restored independently of its command");
+        const auto group_xml = source::serialize_form_xml(group_decoded.value());
+        expect(group_xml && group_xml.value().find(
+            "command=\"SaveValues\" context=\"CommandGroup\" contextGroup=\"Actions\"") != std::string::npos,
+            "the Actions group must be named explicitly");
+        const auto group_source = source::parse_form_xml(group_xml.value());
+        const auto group_rebuilt = form_stream::encode_document(group_source.value());
+        expect(group_rebuilt && list_stream::dump_compact(group_rebuilt.value()) == list_stream::dump_compact(group_stream),
+            "the Actions group must rebuild without reducing it to Default");
     }
     const auto rejects = [&](auto mutate, std::string_view message) {
         const auto invalid = mutate_first_action(mutate);
@@ -8540,8 +8588,11 @@ void test_save_restore_standard_actions_batch_aliases_and_guards() {
         "RestoreValues context 4/0 must preserve the explicit Form context");
     restore_payload.items.at(4).items.at(4) = list_stream::ListValue::raw_atom("1");
     restore_payload.items.at(4).items.at(3) = list_stream::ListValue::raw_atom("55");
-    expect(!form_stream::decode_document(restore_alias, "InvalidRestoreValuesAlias"),
-        "RestoreValues must reject the SaveValues-only 55/1 alias");
+    const auto restore_group = form_stream::decode_document(restore_alias, "RestoreValuesGroup");
+    expect(restore_group && restore_group.value().reconstruction_complete() &&
+        std::get<model::CommandBarPayload>(restore_group.value().find_control(model::ObjectId{102})->payload)
+            .buttons.front().standard_action->context_group == model::PlatformCommandGroup::actions,
+        "the same Actions group applies to RestoreValues");
     const auto old_default = mutate_first_action([](auto& payload) {
         payload.items.at(4) = list_stream::parse("{1,0,357c6a54-357d-425d-a2bd-22f4f6e86c87,2147483647,0}");
     });
