@@ -32695,6 +32695,14 @@ void test_metadata_member_binding_shared_round_trip() {
         control.position.top.set(static_cast<std::int32_t>((index / 3) * 24));
         control.position.width.set(70);
         control.position.height.set(20);
+        if (index == 1) {
+            model::AnchorBinding anchor;
+            anchor.coordinate = model::BindingCoordinate::left;
+            anchor.target_coordinate = model::BindingCoordinate::right;
+            anchor.target = model::ControlRef{model::ObjectId{20}};
+            anchor.offset.set(10);
+            control.position.bindings.anchors.push_back(std::move(anchor));
+        }
         document.add_control(std::move(control));
     }
     expect(document.validate().ok(), "self-contained metadata and local bindings must satisfy model invariants");
@@ -32807,6 +32815,55 @@ void test_metadata_member_binding_shared_round_trip() {
     unsupported_numeric.items[2].items[3].items[1].items[1].items[2] = list_stream::ListValue::list({list_stream::ListValue::raw_atom("-42")});
     expect(!form_stream::decode_document(unsupported_numeric, "MetadataBindings"),
         "an unknown numeric member must not use an alternate metadata resolver");
+    auto unknown_members = stream.value();
+    for (auto& row : unknown_members.items[2].items[3].items) {
+        if (row.is_list && (row.items[0].atom == "20" || row.items[0].atom == "24" || row.items[0].atom == "28"))
+            row.items[1].items[2] = list_stream::ListValue::list({list_stream::ListValue::raw_atom("-42")});
+    }
+    const auto draft = form_stream::decode_document(unknown_members, "MetadataBindings", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete() && draft.value().collections().controls.size() == paths.size(),
+        "a common binding failure must preserve controls whose own records remain readable");
+    for (const auto id : {20U, 24U, 28U}) {
+        const auto* control = draft.value().find_control(model::ObjectId{id});
+        expect(control && !control->data_path &&
+            std::ranges::any_of(draft.diagnostics(), [&](const auto& issue) {
+                return issue.object_id == std::to_string(id) && issue.property.ends_with("/DataPath") &&
+                    issue.severity == oof::DiagnosticSeverity::warning;
+            }), "each missing link must be diagnosed on its actual owner");
+    }
+    const auto* retained_input = draft.value().find_control(model::ObjectId{20});
+    const auto* sibling = draft.value().find_control(model::ObjectId{21});
+    expect(draft.value().input_field_editor_type(*retained_input) == string_type &&
+        sibling->data_path && sibling->position.bindings.anchors.size() == 1 &&
+        sibling->position.bindings.anchors.front().target == model::ControlRef{model::ObjectId{20}} &&
+        draft.value().validate().ok(),
+        "independent editor type, sibling DataPath, and anchor to the retained control must survive");
+    const auto draft_xml = source::serialize_form_xml(draft.value());
+    expect(draft_xml && draft_xml.value().find("reconstructionComplete=\"false\"") != std::string::npos,
+        "an incomplete but readable graph must remain available as named XML");
+    auto unknown_member_and_name = unknown_members;
+    for (auto& row : unknown_member_and_name.items[1].items[2].items[2].items) {
+        if (row.is_list && row.items[1].atom == "20")
+            row.items[4].items[1] = list_stream::ListValue::string_atom("");
+    }
+    const auto both_failures = form_stream::decode_document(unknown_member_and_name, "MetadataBindings", {}, oof::FormReadMode::draft);
+    expect(both_failures && !both_failures.value().find_control(model::ObjectId{20}) &&
+        std::ranges::any_of(both_failures.diagnostics(), [](const auto& issue) {
+            return issue.object_id == "20" && issue.property == "InputField/DataPath";
+        }) && std::ranges::any_of(both_failures.diagnostics(), [](const auto& issue) {
+            return issue.object_id == "20" && issue.property == "InputField";
+        }), "independent binding and control failures must both be reported");
+    auto malformed_editor = unknown_members;
+    for (auto& row : malformed_editor.items[1].items[2].items[2].items) {
+        if (row.is_list && row.items[1].atom == "20")
+            row.items[2].items[1] = list_stream::ListValue::raw_atom("broken");
+    }
+    const auto editor_draft = form_stream::decode_document(malformed_editor, "MetadataBindings", {}, oof::FormReadMode::draft);
+    expect(editor_draft && !editor_draft.value().find_control(model::ObjectId{20}) &&
+        std::ranges::any_of(editor_draft.diagnostics(), [](const auto& issue) {
+            return issue.object_id == "20" && issue.property == "InputField" &&
+                issue.message.starts_with("Control omitted from draft");
+        }), "a malformed editor record must still be diagnosed as a control error");
     auto name_only_xml = xml.value();
     const std::string member_uuid_attribute = " uuid=\"" + text_key.canonical + "\"";
     const auto member_uuid_position = name_only_xml.find(member_uuid_attribute);

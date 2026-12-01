@@ -8881,7 +8881,6 @@ struct DecodedControl {
     std::string menu_root_key{};
     std::vector<PendingTableSourceBinding> table_source_bindings{};
     std::vector<model::PictureAsset> format_assets{};
-    std::optional<Diagnostic> unresolved_data_path{};
     std::vector<DecodedTableColumnPicture> column_pictures{};
     std::optional<model::TypeDomainPatternValue> input_value_type{};
 };
@@ -19235,6 +19234,27 @@ Result<model::OrdinaryFormDocument> decode_document(
                 fail("OOF1122", "$/2/3", "one DataPath link per control ID", std::to_string(link.control_id), "Attribute links contain an ambiguous control ID");
             }
         }
+        const auto can_read_without_data_path = [](model::ControlKind kind) {
+            switch (kind) {
+                case model::ControlKind::input_field:
+                case model::ControlKind::choice_field:
+                case model::ControlKind::label_decoration:
+                case model::ControlKind::check_box:
+                case model::ControlKind::progress_bar:
+                case model::ControlKind::calendar_field:
+                case model::ControlKind::track_bar:
+                case model::ControlKind::radio_button:
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        const auto report_unresolved_data_path = [&](Diagnostic issue, model::ControlKind kind, model::ObjectId owner) {
+            issue.object_id = std::to_string(owner.value());
+            issue.property = std::string(model::metamodel::descriptor_for(kind).public_name) + "/DataPath";
+            issue.message = "Control DataPath omitted from draft: " + issue.message;
+            report_draft_loss(std::move(issue));
+        };
         std::unordered_set<std::int64_t> consumed_link_ids;
         std::vector<DecodedControl> pending_controls;
         std::vector<model::Page> nested_pages;
@@ -19371,6 +19391,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                          guid == model::metamodel::descriptor_for(model::ControlKind::table).guid ||
                          guid == calendar_descriptor.guid || guid == track_bar_descriptor.guid ||
                          guid == label_descriptor.guid) {
+                    const auto kind = model::metamodel::find_by_guid(guid)->kind;
                     const auto candidate_id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
                     if (candidate_id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
                         fail("OOF1122", child_path(record_path, 1), "linked control ID representable in int64", std::to_string(candidate_id),
@@ -19390,17 +19411,11 @@ Result<model::OrdinaryFormDocument> decode_document(
                         "DataPath link for each required linked control", std::to_string(candidate_id),
                         "Linked control has no attribute link");
                     std::optional<ResolvedBinding> binding;
-                    std::optional<Diagnostic> unresolved_data_path;
-                    const ResolvedBinding* linked_attribute = nullptr;
                     if (link_it != links_by_control.end()) {
                         if (!consumed_link_ids.insert(candidate_key).second) fail("OOF1122", "$/2/3",
                             "one DataPath link per linked control", std::to_string(candidate_id),
                             "Attribute link was consumed more than once");
                         const auto& link = *link_it->second;
-                        if (!link.attribute_id.is_null || link.attribute_id.uuid.canonical != null_uuid) {
-                            fail("OOF1122", "$/2/3", "null-UUID attribute link", describe(record),
-                                "Control DataPath link uses an unsupported target");
-                        }
                         const bool editor_bound_to_metadata_field = guid == input_descriptor.guid &&
                             !link.member_keys.empty() && std::holds_alternative<model::UuidValue>(link.member_keys.back());
                         std::optional<model::TypeDomainPatternValue> stored_type;
@@ -19410,69 +19425,71 @@ Result<model::OrdinaryFormDocument> decode_document(
                             stored_type = type_domain(at(at(record, 2, record_path), 1, info_path),
                                 child_path(info_path, 1));
                         }
-                        std::optional<model::TypeDomainPatternValue> resolved_type;
-                        bool platform_path = false;
-                        if (link.attribute_id.object_id == form_controls_path_root) {
-                            model::DataPath path;
-                            try {
-                                path = decode_table_data_path(link.member_keys, "$/2/3", row_providers);
-                            } catch (const DecodeFailure& error) {
-                                const auto* table = link.member_keys.size() == 3 &&
-                                    std::holds_alternative<std::int64_t>(link.member_keys[2])
-                                    ? std::get_if<std::int64_t>(&link.member_keys[0]) : nullptr;
-                                if (mode != FormReadMode::draft || !table || *table <= 0 ||
-                                    link.member_keys[1] != MetadataMemberKey{table_current_data_member}) throw;
-                                path.source = model::ControlRef{model::ObjectId{static_cast<std::uint64_t>(*table)}};
-                                unresolved_data_path = error.diagnostic();
+                        const auto resolve_link = [&]() -> ResolvedBinding {
+                            if (!link.attribute_id.is_null || link.attribute_id.uuid.canonical != null_uuid) {
+                                fail("OOF1122", "$/2/3", "null-UUID attribute link", describe(record),
+                                    "Control DataPath link uses an unsupported target");
                             }
-                            if (path.members.empty() && !path.column && !unresolved_data_path)
-                                fail("OOF1122", "$/2/3", "field of Table current data", "no member",
-                                    "Control DataPath must name a field of the current row");
-                            binding.emplace(ResolvedBinding{"", std::nullopt, std::move(path)});
-                        } else {
-                            const auto attribute_it = attributes_by_id.find(link.attribute_id.object_id);
-                            if (attribute_it == attributes_by_id.end()) fail("OOF1122", "$/2/3",
-                                "link to an existing Attribute", std::to_string(link.attribute_id.object_id),
-                                "DataPath target is unresolved");
-                            const auto& root = *attribute_it->second;
-                            binding.emplace(ResolvedBinding{root.name, root.type,
-                                model::DataPath{model::AttributeRef{model::ObjectId{
-                                    static_cast<std::uint64_t>(root.id.object_id)}}, {}}});
-                            resolved_type = decode_binding_members(
-                                document, root.type, link.member_keys, binding->data_path, "$/2/3", true,
-                                stored_type ? &*stored_type : nullptr);
-                            platform_path = platform_binding_context(root.type) != nullptr;
+                            std::optional<model::TypeDomainPatternValue> resolved_type;
+                            bool platform_path = false;
+                            auto resolved = [&]() -> ResolvedBinding {
+                                if (link.attribute_id.object_id == form_controls_path_root) {
+                                    auto path = decode_table_data_path(link.member_keys, "$/2/3", row_providers);
+                                    if (path.members.empty() && !path.column)
+                                        fail("OOF1122", "$/2/3", "field of Table current data", "no member",
+                                            "Control DataPath must name a field of the current row");
+                                    return {"", std::nullopt, std::move(path)};
+                                }
+                                const auto attribute_it = attributes_by_id.find(link.attribute_id.object_id);
+                                if (attribute_it == attributes_by_id.end())
+                                    fail("OOF1122", "$/2/3", "link to an existing Attribute",
+                                        std::to_string(link.attribute_id.object_id), "DataPath target is unresolved");
+                                const auto& root = *attribute_it->second;
+                                ResolvedBinding target{root.name, root.type, model::DataPath{
+                                    model::AttributeRef{model::ObjectId{static_cast<std::uint64_t>(root.id.object_id)}}, {}}};
+                                resolved_type = decode_binding_members(document, root.type, link.member_keys,
+                                    target.data_path, "$/2/3", true, stored_type ? &*stored_type : nullptr);
+                                platform_path = platform_binding_context(root.type) != nullptr;
+                                return target;
+                            }();
+                            if (!resolved.data_path.members.empty() || resolved.data_path.column) {
+                                for (const auto& member : resolved.data_path.members)
+                                    if (!member.name.empty()) resolved.name += "." + member.name;
+                                resolved.type = std::move(stored_type);
+                                if (guid == checkbox_descriptor.guid || calendar_field_guid ||
+                                    track_bar_guid || guid == list_box_descriptor.guid) {
+                                    model::TypeDomainEntry entry;
+                                    if (guid == checkbox_descriptor.guid) entry.term = model::TypeDomainTerm::boolean;
+                                    else if (calendar_field_guid) {
+                                        entry.term = model::TypeDomainTerm::date;
+                                        entry.date = model::DateQualifiers{true, true};
+                                    } else if (track_bar_guid) {
+                                        entry.term = model::TypeDomainTerm::numeric;
+                                        entry.numeric = model::NumericQualifiers{10, 0, true};
+                                    } else entry.term = model::TypeDomainTerm::value_list;
+                                    resolved.type = model::TypeDomainPatternValue{{entry}};
+                                }
+                                if (resolved_type) {
+                                    if (guid != input_descriptor.guid && resolved.type && *resolved.type != *resolved_type)
+                                        fail("OOF1123", "$/2/3", "member type matching metadata context", "type mismatch",
+                                            "Stored control type disagrees with the supplied metadata descriptor");
+                                    resolved.type = resolved_type;
+                                }
+                                if (!platform_path && !resolved.data_path.members.empty())
+                                    resolved.data_path.members.back().type = resolved.type;
+                                if (resolved.data_path.column)
+                                    resolved.data_path.column->type = resolved.type;
+                            }
+                            return resolved;
+                        };
+                        try {
+                            binding = resolve_link();
+                        } catch (const DecodeFailure& error) {
+                            if (mode == FormReadMode::strict || !can_read_without_data_path(kind)) throw;
+                            report_unresolved_data_path(error.diagnostic(), kind, model::ObjectId{candidate_id});
                         }
-                        if (!binding->data_path.members.empty() || binding->data_path.column || unresolved_data_path) {
-                            for (const auto& member : binding->data_path.members)
-                                if (!member.name.empty()) binding->name += "." + member.name;
-                            binding->type = std::move(stored_type);
-                            if (guid == checkbox_descriptor.guid || calendar_field_guid ||
-                                track_bar_guid || guid == list_box_descriptor.guid) {
-                                model::TypeDomainEntry entry;
-                                if (guid == checkbox_descriptor.guid) entry.term = model::TypeDomainTerm::boolean;
-                                else if (calendar_field_guid) {
-                                    entry.term = model::TypeDomainTerm::date;
-                                    entry.date = model::DateQualifiers{true, true};
-                                } else if (track_bar_guid) {
-                                    entry.term = model::TypeDomainTerm::numeric;
-                                    entry.numeric = model::NumericQualifiers{10, 0, true};
-                                } else entry.term = model::TypeDomainTerm::value_list;
-                                binding->type = model::TypeDomainPatternValue{{entry}};
-                            }
-                            if (resolved_type) {
-                                if (guid != input_descriptor.guid && binding->type && *binding->type != *resolved_type)
-                                    fail("OOF1123", "$/2/3", "member type matching metadata context", "type mismatch",
-                                        "Stored control type disagrees with the supplied metadata descriptor");
-                                binding->type = resolved_type;
-                            }
-                            if (!platform_path && !binding->data_path.members.empty())
-                                binding->data_path.members.back().type = binding->type;
-                            if (binding->data_path.column)
-                                binding->data_path.column->type = binding->type;
-                        }
-                        linked_attribute = &*binding;
                     }
+                    const auto* linked_attribute = binding ? &*binding : nullptr;
                     if (guid == label_descriptor.guid) {
                         child = decode_label(record, record_path, context, warnings, reconstruction_complete);
                     } else if (calendar_field_guid) {
@@ -19497,7 +19514,6 @@ Result<model::OrdinaryFormDocument> decode_document(
                         child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
                     }
                     if (binding) child.control.data_path = binding->data_path;
-                    child.unresolved_data_path = std::move(unresolved_data_path);
                 } else if (guid == model::metamodel::descriptor_for(model::ControlKind::gantt_chart).guid) {
                     child = decode_gantt_chart(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
                 } else if (guid == panel_descriptor.guid) {
@@ -19669,39 +19685,27 @@ Result<model::OrdinaryFormDocument> decode_document(
             };
             const auto report_data_path = [&](DecodedControl& item, Diagnostic issue) {
                 const auto kind = item.control.kind();
+                if (mode == FormReadMode::draft && can_read_without_data_path(kind)) {
+                    report_unresolved_data_path(std::move(issue), kind, item.control.id);
+                    item.control.data_path.reset();
+                    if (item.input_value_type)
+                        item.control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"),
+                            std::move(*item.input_value_type));
+                    return;
+                }
                 issue.property = std::string(model::metamodel::descriptor_for(kind).public_name) + "/DataPath";
                 if (mode == FormReadMode::draft) {
-                    switch (kind) {
-                        case model::ControlKind::input_field:
-                        case model::ControlKind::choice_field:
-                        case model::ControlKind::label_decoration:
-                        case model::ControlKind::progress_bar:
-                        case model::ControlKind::calendar_field:
-                        case model::ControlKind::track_bar:
-                        case model::ControlKind::radio_button:
-                            issue.message = "Control DataPath omitted from draft: " + issue.message;
-                            report_draft_loss(std::move(issue));
-                            item.control.data_path.reset();
-                            if (item.input_value_type)
-                                item.control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"),
-                                    std::move(*item.input_value_type));
-                            return;
-                        default:
-                            if (omitted_controls.insert(item.control.id.value()).second) {
-                                omitted_order.push_back(item.control.id.value());
-                                issue.message = "Control omitted from draft: " + issue.message;
-                                report_draft_loss(std::move(issue));
-                            }
-                            return;
+                    if (omitted_controls.insert(item.control.id.value()).second) {
+                        omitted_order.push_back(item.control.id.value());
+                        issue.message = "Control omitted from draft: " + issue.message;
+                        report_draft_loss(std::move(issue));
                     }
+                    return;
                 }
                 control_errors.push_back(std::move(issue));
             };
             for (auto& item : pending_controls) {
-                if (item.unresolved_data_path) {
-                    item.unresolved_data_path->object_id = std::to_string(item.control.id.value());
-                    report_data_path(item, std::move(*item.unresolved_data_path));
-                } else if (!resolve_table_link(item.control.data_path, item.input_value_type.has_value())) {
+                if (!resolve_table_link(item.control.data_path, item.input_value_type.has_value())) {
                     report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
