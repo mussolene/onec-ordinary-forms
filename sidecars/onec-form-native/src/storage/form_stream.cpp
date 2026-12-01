@@ -3401,8 +3401,12 @@ void normalize_editor_window_context(LV& payload, const LV& canonical, model::Co
     const auto base_zero = [&](std::size_t slot) {
         return same_list_value(base.items[slot], raw("0"));
     };
-    auto& mirror = payload.items[editor_interface_variant_slot];
-    const auto& default_mirror = canonical.items[editor_interface_variant_slot];
+    const auto mirror_slot = [&](const LV& properties) {
+        return editor_interface_variant_slot +
+            (kind == model::ControlKind::choice_field && same_list_value(properties.items[25], raw("1")));
+    };
+    auto& mirror = payload.items[mirror_slot(payload)];
+    const auto& default_mirror = canonical.items[mirror_slot(canonical)];
     const bool classic_variant = same_list_value(base.items[variant], raw("1"));
     const bool known_context = kind == model::ControlKind::choice_field
         ? ((classic_variant || base_zero(variant) || base_matches(variant)) && base_zero(os)) ||
@@ -5618,6 +5622,23 @@ bool spreadsheet_editor_flag_default(const InputFieldFlagMapping& mapping, model
         (term != model::TypeDomainTerm::numeric && term != model::TypeDomainTerm::date));
 }
 
+std::optional<model::ChoiceFieldList> read_choice_field_properties(LV& properties, std::string_view path);
+void write_choice_field_list(LV& properties, const model::ChoiceFieldList& choices, std::string_view path);
+
+void read_embedded_choice_options(const LV& properties, model::PropertySet& named, std::string_view path) {
+    if (!choice_field_text_edit(properties, path))
+        named.set_explicit(model::PropertyId::from_name("TextEdit"), false);
+    for (const auto& [name, slot] : std::array<std::pair<std::string_view, unsigned>, 5>{{
+        {"ChoiceButton", 7U}, {"ClearButton", 8U}, {"SpinButton", 9U}, {"OpenButton", 10U}, {"ReadOnly", 13U}}})
+        if (bool_atom(properties.items[slot], child_path(path, slot)))
+            named.set_explicit(model::PropertyId::from_name(name), true);
+    for (const auto& [name, slot] : std::array<std::pair<std::string_view, unsigned>, 2>{{
+        {"ChoiceListHeight", 31U}, {"ChoiceListWidth", 32U}}}) {
+        const auto value = integer_atom<std::int32_t>(properties.items[slot], child_path(path, slot));
+        if (value != 0) named.set_explicit(model::PropertyId::from_name(name), static_cast<std::int64_t>(value));
+    }
+}
+
 LV named_small_editor_info(model::ControlKind kind, const model::PropertySet& properties, std::string_view path) {
     const bool enabled = explicit_bool(properties, "Enabled", true);
     const auto tool_tip = explicit_localized_text(properties, "ToolTip", path);
@@ -5781,17 +5802,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
             require_raw_constant(info.items[0], "2", path);
             read_editor_properties(payload, kind, path);
             base = &payload.items[0];
-            if (!choice_field_text_edit(payload, path))
-                control.properties.set_explicit(model::PropertyId::from_name("TextEdit"), false);
-            for (const auto& [name, slot] : std::array<std::pair<std::string_view, unsigned>, 5>{{
-                {"ChoiceButton", 7U}, {"ClearButton", 8U}, {"SpinButton", 9U}, {"OpenButton", 10U},
-                {"ReadOnly", 13U}}})
-                set_boolean(name, payload.items[slot]);
-            for (const auto& [name, slot] : std::array<std::pair<std::string_view, unsigned>, 2>{{
-                {"ChoiceListHeight", 31U}, {"ChoiceListWidth", 32U}}}) {
-                const auto value = integer_atom<std::int32_t>(payload.items[slot], path);
-                if (value != 0) control.properties.set_explicit(model::PropertyId::from_name(name), static_cast<std::int64_t>(value));
-            }
+            read_embedded_choice_options(payload, control.properties, path);
         } else {
             read_check_box_info(info, path);
             auto& fields = payload.items[0];
@@ -6083,7 +6094,10 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
     }
     if (control.kind == model::ControlKind::choice_field || control.kind == model::ControlKind::check_box) {
         require_allowed_properties(control.properties, model::metamodel::table_column_editor_property_names(control.kind), path);
-        return named_small_editor_info(control.kind, control.properties, path);
+        auto info = named_small_editor_info(control.kind, control.properties, path);
+        if (control.choices)
+            write_choice_field_list(info.items[1], *control.choices, path);
+        return info;
     }
     fail("OOF1122", std::string(path), "InputField, ChoiceField, or CheckBox", "unsupported kind",
         "Table Column editor kind is unsupported");
@@ -7292,6 +7306,22 @@ LV encode_choice_list(const model::ChoiceFieldList& value, std::string_view path
     return list({raw("9"), choice_list_columns(value.value_column_width, value.presentation_column_width),
         list({raw("2"), raw("2"), raw("0"), raw("0"), raw("1"), raw("1"), list(std::move(rows)),
             raw("-1"), raw(std::to_string(last_id))}), list({raw("0"), raw("0")})});
+}
+
+std::optional<model::ChoiceFieldList> read_choice_field_properties(LV& properties, std::string_view path) {
+    std::optional<model::ChoiceFieldList> choices;
+    if (bool_atom(at(properties, 25, path), child_path(path, 25))) {
+        choices = decode_choice_list(at(properties, 26, path), child_path(path, 26));
+        properties.items.erase(properties.items.begin() + 26);
+        properties.items[25] = raw("0");
+    }
+    read_editor_properties(properties, model::ControlKind::choice_field, path);
+    return choices;
+}
+
+void write_choice_field_list(LV& properties, const model::ChoiceFieldList& choices, std::string_view path) {
+    properties.items[25] = raw("1");
+    properties.items.insert(properties.items.begin() + 26, encode_choice_list(choices, path));
 }
 
 LV encode_picture_value(const model::PictureRef& reference, const model::OrdinaryFormDocument* document,
@@ -13113,14 +13143,7 @@ DecodedControl decode_choice_field(
     require_raw_constant(info.items[0], "2", child_path(info_path, 0));
     auto& info_properties = info.items[1];
     const auto info_properties_path = child_path(info_path, 1);
-    std::optional<model::ChoiceFieldList> choices;
-    const auto list_flag_path = child_path(info_properties_path, 25);
-    if (bool_atom(at(info_properties, 25, info_properties_path), list_flag_path)) {
-        choices = decode_choice_list(at(info_properties, 26, info_properties_path), child_path(info_properties_path, 26));
-        info_properties.items.erase(info_properties.items.begin() + 26);
-        info_properties.items[25] = raw("0");
-    }
-    read_editor_properties(info_properties, model::ControlKind::choice_field, info_properties_path);
+    auto choices = read_choice_field_properties(info_properties, info_properties_path);
     auto base_properties = info_properties.items[0];
     const auto base_path = child_path(info_properties_path, 0);
     read_common_control_base(base_properties, base_path, [&] {
@@ -15776,14 +15799,15 @@ model::TableColumn decode_table_column(
             auto& payload = editor_info.items[1];
             if (editor_kind == model::ControlKind::choice_field) {
                 require_raw_constant(editor_info.items[0], "2", child_path(editor_path, 0));
-                read_editor_properties(payload, editor_kind, embedded_payload_path);
-                if (!choice_field_text_edit(payload, embedded_payload_path))
-                    column.control->properties.set_explicit(model::PropertyId::from_name("TextEdit"), false);
+                column.control->choices = read_choice_field_properties(payload, embedded_payload_path);
+                read_embedded_choice_options(payload, column.control->properties, embedded_payload_path);
                 const auto base_path = child_path(embedded_payload_path, 0);
                 read_common_control_base(payload.items[0], base_path, [&] {
                     return canonical_choice_field_info(true, std::string{}, {}).items[1].items[0];
                 }, {warnings, table_id, "TableColumn.ChoiceField", CommonControlBaseStatePolicy::choice_editor_window});
                 decode_embedded_editor_base(payload.items[0], editor_kind, column.control->properties, base_path);
+                if (bool_atom(payload.items[0].items[control_base_transparent.slot], base_path))
+                    column.control->properties.set_explicit(model::PropertyId::from_name("Transparent"), true);
             } else {
                 auto& properties = payload.items[0];
                 const auto properties_path = child_path(embedded_payload_path, 0);
@@ -15839,8 +15863,14 @@ model::TableColumn decode_table_column(
                 generated_length = actual_length;
             }
         }
-        if (editor_kind == model::ControlKind::choice_field)
+        if (editor_kind == model::ControlKind::choice_field) {
+            if (column.control->choices) {
+                auto& props = editor_info.items[1].items;
+                props[25] = canonical_editor.items[1].items[25];
+                props.insert(props.begin() + 26, canonical_editor.items[1].items[26]);
+            }
             normalize_editor_window_context(editor_info.items[1], canonical_editor.items[1], editor_kind);
+        }
         report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
     }
     LV normalized = value;
@@ -16989,11 +17019,7 @@ LV encode_choice_field(
     choice_info.items[1].items[28] = encode_named_control_picture(document, control, "Picture", "$/ChoiceField/Picture");
     choice_info.items[1].items[29] = encode_named_control_picture(
         document, control, "ChoiceButtonPicture", "$/ChoiceField/ChoiceButtonPicture");
-    if (choices) {
-        auto& properties = choice_info.items[1].items;
-        properties[25] = raw("1");
-        properties.insert(properties.begin() + 26, encode_choice_list(*choices, "$/ChoiceField/ChoiceList"));
-    }
+    if (choices) write_choice_field_list(choice_info.items[1], *choices, "$/ChoiceField/ChoiceList");
     return list({
         raw(std::string(descriptor.guid)),
         raw(std::to_string(control.id.value())),

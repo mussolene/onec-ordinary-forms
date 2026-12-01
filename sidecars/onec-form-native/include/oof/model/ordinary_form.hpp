@@ -1627,6 +1627,7 @@ struct TableColumnControl {
     InputFieldLinks links{};
     std::optional<std::uint32_t> default_string_length;
     std::optional<ScalarControllerPlacement> scalar_controller;
+    std::optional<ChoiceFieldList> choices{};
 };
 
 enum class TableSourceExtensionKind : std::uint8_t {

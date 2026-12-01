@@ -1303,7 +1303,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     xmlNodePtr type = schema_component(schema, "complexType", "TableColumnControlType");
     expect(type != nullptr, "Table Column Control must have its named type");
     const auto elements = direct_children(direct_child(type, "sequence"), "element");
-    const std::array<std::pair<std::string_view, std::string_view>, 46> expected{{
+    const std::array<std::pair<std::string_view, std::string_view>, 47> expected{{
         {"ValueType", "TypeDomainValueType"}, {"DefaultStringLength", "xs:unsignedInt"},
         {"TypeLink", "DataPathType"}, {"Enabled", "xs:boolean"},
         {"ReadOnly", "xs:boolean"}, {"Wrap", "xs:boolean"}, {"ChooseType", "xs:boolean"},
@@ -1322,7 +1322,8 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         {"ValueListItemType", "TypeDomainValueType"}, {"TypeLinkItem", "TypeLinkItemValueType"},
         {"Mask", "xs:string"}, {"MinValue", "TypedValueType"}, {"MaxValue", "TypedValueType"},
         {"Caption", "LocalizedTextValueType"},
-        {"ToolTip", "LocalizedTextValueType"}, {"Font", "FontValueType"}, {"Events", "InputFieldEventsType"},
+        {"ToolTip", "LocalizedTextValueType"}, {"Font", "FontValueType"}, {"ChoiceList", "ChoiceFieldListType"},
+        {"Events", "InputFieldEventsType"},
     }};
     expect(elements.size() == expected.size(), "Table Column Control must expose only named properties");
     for (std::size_t index = 0; index < expected.size(); ++index) {

@@ -2069,7 +2069,7 @@ void test_table_column_choice_and_check_box_profiles() {
         add_column("ChoiceCode", model::ControlKind::choice_field);
         add_column("CheckCode", model::ControlKind::check_box);
         if (mismatched_property) {
-            columns[1].control->properties.set_explicit(model::PropertyId::from_name("ReadOnly"), false);
+            columns[1].control->properties.set_explicit(model::PropertyId::from_name("ListChoiceMode"), false);
         }
         if (invalid_kind != model::ControlKind::input_field) columns[0].control->kind = invalid_kind;
         document.add_control(std::move(table));
@@ -2081,8 +2081,8 @@ void test_table_column_choice_and_check_box_profiles() {
         auto* owner = const_cast<model::ControlNode*>(with_width.find_control(model::ObjectId{3}));
         std::get<model::TablePayload>(owner->payload).columns[column_index].control->properties.set_explicit(
             model::PropertyId::from_name("ChoiceListWidth"), std::int64_t{17});
-        expect(form_stream::encode_document(with_width).ok() == (column_index == 0),
-            "ChoiceListWidth must use the shared InputField codec only on the InputField column editor");
+        expect(form_stream::encode_document(with_width).ok(),
+            "ChoiceListWidth must encode for both choice-capable column editors");
     }
     auto localized_editor_tooltip = make_document();
     auto* localized_editor_table = const_cast<model::ControlNode*>(
@@ -2092,14 +2092,30 @@ void test_table_column_choice_and_check_box_profiles() {
         model::LocalizedStringValue{{{"ru", "Подсказка"}, {"en", "Hint"}}});
     std::get<model::TablePayload>(localized_editor_table->payload).columns[1].control->properties.set_explicit(
         model::PropertyId::from_name("TextEdit"), false);
+    auto& choice_editor = *std::get<model::TablePayload>(localized_editor_table->payload).columns[1].control;
+    choice_editor.choices.emplace();
+    choice_editor.choices->presentation_column_width = 28;
+    choice_editor.choices->last_assigned_id = 9;
+    choice_editor.choices->items = {{4, std::string("Second"), {{{"ru", "Второй"}}}},
+        {1, std::string("First"), {{{"en", "First"}}}}};
+    choice_editor.properties.set_explicit(model::PropertyId::from_name("ClearButton"), true);
+    choice_editor.properties.set_explicit(model::PropertyId::from_name("ChoiceListWidth"), std::int64_t{17});
     const auto tooltip_encoded = form_stream::encode_document(localized_editor_tooltip);
     expect(tooltip_encoded.ok(), "Table ChoiceField must encode localized ToolTip");
     const auto tooltip_decoded = form_stream::decode_document(tooltip_encoded.value(), "Rows");
     expect(tooltip_decoded.ok() && tooltip_decoded.value().reconstruction_complete(),
         "Table ChoiceField must decode localized ToolTip completely");
     const auto editor_xml = source::serialize_form_xml(tooltip_decoded.value());
-    expect(editor_xml.ok() && editor_xml.value().find("<TextEdit>false</TextEdit>") != std::string::npos,
-        "Table ChoiceField TextEdit must survive the shared embedded editor codec");
+    expect(editor_xml.ok() && editor_xml.value().find("<TextEdit>false</TextEdit>") != std::string::npos &&
+        editor_xml.value().find("<ChoiceListWidth>17</ChoiceListWidth>") != std::string::npos &&
+        editor_xml.value().find("<ChoiceList presentationColumnWidth=\"28\" lastAssignedId=\"9\">") != std::string::npos,
+        "Table ChoiceField properties and the whole ChoiceList must use the shared embedded editor codec");
+    const auto editor_from_xml = source::parse_form_xml(editor_xml.value());
+    expect(editor_from_xml.ok(), "named Table ChoiceField choices parse from standalone XML");
+    const auto editor_from_xml_wire = form_stream::encode_document(editor_from_xml.value());
+    expect(editor_from_xml_wire.ok() &&
+        list_stream::dump_compact(editor_from_xml_wire.value()) == list_stream::dump_compact(tooltip_encoded.value()),
+        "Table ChoiceField choice ordering, values and properties must rebuild without a baseline");
     auto three_state_editor = make_document();
     auto* three_state_table = const_cast<model::ControlNode*>(
         three_state_editor.find_control(model::ObjectId{3}));

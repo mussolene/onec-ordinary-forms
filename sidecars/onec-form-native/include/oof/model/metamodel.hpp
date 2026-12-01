@@ -1259,8 +1259,9 @@ inline constexpr auto table_column_input_properties = [] {
 inline constexpr std::array<std::string_view, 12> table_column_check_box_properties{
     "Enabled", "BorderColor", "Border", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
     "ButtonBackColor", "ButtonTextColor", "Caption", "ToolTip", "Font"};
-inline constexpr std::array<std::string_view, 12> table_column_choice_field_properties{
-    "Enabled", "TextEdit", "BorderColor", "Border", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
+inline constexpr std::array<std::string_view, 20> table_column_choice_field_properties{
+    "Enabled", "ReadOnly", "ChoiceButton", "OpenButton", "ClearButton", "SpinButton", "Transparent",
+    "TextEdit", "BorderColor", "Border", "ChoiceListHeight", "ChoiceListWidth", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
     "ButtonBackColor", "ButtonTextColor", "ToolTip", "Font"};
 
 [[nodiscard]] constexpr std::span<const std::string_view> table_column_editor_property_names(ControlKind kind) noexcept {

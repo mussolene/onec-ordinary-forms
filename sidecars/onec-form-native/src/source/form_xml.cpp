@@ -3459,6 +3459,23 @@ private:
         return spreadsheet;
     }
 
+    model::ChoiceFieldList parse_choice_field_list(xmlNodePtr child, std::string_view id_text) {
+        model::ChoiceFieldList list;
+        if (const auto width = optional_attribute(child, "valueColumnWidth"))
+            list.value_column_width = parse_integer<std::int32_t>(*width, child, "valueColumnWidth", id_text);
+        if (const auto width = optional_attribute(child, "presentationColumnWidth"))
+            list.presentation_column_width = parse_integer<std::int32_t>(*width, child, "presentationColumnWidth", id_text);
+        if (const auto id = optional_attribute(child, "lastAssignedId"))
+            list.last_assigned_id = parse_integer<std::uint32_t>(*id, child, "lastAssignedId", id_text);
+        for (auto* item : element_children(child)) {
+            const auto fields = element_children(item);
+            const auto item_id = parse_integer<std::uint32_t>(required_attribute(item, "id", id_text), item, "id", id_text);
+            list.items.push_back({item_id, parse_typed_value(fields.at(0), id_text, typed_budget_),
+                fields.size() > 1 ? parse_localized_string(fields[1]) : model::LocalizedStringValue{}});
+        }
+        return list;
+    }
+
     model::ControlRef parse_control(xmlNodePtr node) {
         const std::string type_name = node_name(node);
         const mm::ControlDescriptor* descriptor =
@@ -3500,20 +3517,7 @@ private:
         for (xmlNodePtr child : element_children(node)) {
             const std::string name = node_name(child);
             if (name == "ChoiceList" && choice_field) {
-                model::ChoiceFieldList list;
-                if (const auto width = optional_attribute(child, "valueColumnWidth"))
-                    list.value_column_width = parse_integer<std::int32_t>(*width, child, "valueColumnWidth", id_text);
-                if (const auto width = optional_attribute(child, "presentationColumnWidth"))
-                    list.presentation_column_width = parse_integer<std::int32_t>(*width, child, "presentationColumnWidth", id_text);
-                if (const auto id = optional_attribute(child, "lastAssignedId"))
-                    list.last_assigned_id = parse_integer<std::uint32_t>(*id, child, "lastAssignedId", id_text);
-                for (auto* item : element_children(child)) {
-                    const auto fields = element_children(item);
-                    const auto item_id = parse_integer<std::uint32_t>(required_attribute(item, "id", id_text), item, "id", id_text);
-                    list.items.push_back({item_id, parse_typed_value(fields.at(0), id_text, typed_budget_),
-                        fields.size() > 1 ? parse_localized_string(fields[1]) : model::LocalizedStringValue{}});
-                }
-                choice_field->choices = std::move(list);
+                choice_field->choices = parse_choice_field_list(child, id_text);
                 continue;
             }
             if (name == "LevelLines" && descriptor->kind == model::ControlKind::panel) {
@@ -3985,6 +3989,13 @@ private:
                                     "Invalid Table Column editor extension");
                             parse_input_field_extension(property_node, std::string(owner), *extension,
                                 column.control->links, column.control->extensions);
+                            continue;
+                        }
+                        if (property_name == "ChoiceList") {
+                            if (column.control->kind != model::ControlKind::choice_field || column.control->choices)
+                                fail("OOF2003", property_node, std::string(owner), property_name,
+                                    "one ChoiceField ChoiceList", "invalid owner or duplicate", "Invalid editor ChoiceList");
+                            column.control->choices = parse_choice_field_list(property_node, owner);
                             continue;
                         }
                         if (property_name == "Events") {
@@ -6724,24 +6735,7 @@ private:
         }
         write_position(control.position, id);
         if (const auto* field = std::get_if<model::ChoiceFieldPayload>(&control.payload); field && field->choices) {
-            const auto& choices = *field->choices;
-            XmlAttributes attributes;
-            if (choices.value_column_width != 10) attributes.emplace_back("valueColumnWidth", std::to_string(choices.value_column_width));
-            if (choices.presentation_column_width != 10)
-                attributes.emplace_back("presentationColumnWidth", std::to_string(choices.presentation_column_width));
-            if (choices.last_assigned_id && (choices.items.empty() ||
-                std::ranges::max_element(choices.items, {}, &model::ChoiceFieldItem::id)->id != *choices.last_assigned_id))
-                attributes.emplace_back("lastAssignedId", std::to_string(*choices.last_assigned_id));
-            writer_.open("ChoiceList", attributes);
-            for (const auto& item : choices.items) {
-                writer_.open("Item", {{"id", std::to_string(item.id)}});
-                writer_.open("Value");
-                write_typed_value_node(item.value, id);
-                writer_.close("Value");
-                if (!item.presentation.items.empty()) write_localized("Presentation", item.presentation, id);
-                writer_.close("Item");
-            }
-            writer_.close("ChoiceList");
+            write_choice_field_list(*field->choices, id);
         }
         if (const auto* spreadsheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload)) {
             write_spreadsheet_document(spreadsheet->document, id);
@@ -6879,6 +6873,26 @@ private:
         writer_.close(descriptor.public_name);
     }
 
+    void write_choice_field_list(const model::ChoiceFieldList& choices, std::string_view id) {
+        XmlAttributes attributes;
+        if (choices.value_column_width != 10) attributes.emplace_back("valueColumnWidth", std::to_string(choices.value_column_width));
+        if (choices.presentation_column_width != 10)
+            attributes.emplace_back("presentationColumnWidth", std::to_string(choices.presentation_column_width));
+        if (choices.last_assigned_id && (choices.items.empty() ||
+            std::ranges::max_element(choices.items, {}, &model::ChoiceFieldItem::id)->id != *choices.last_assigned_id))
+            attributes.emplace_back("lastAssignedId", std::to_string(*choices.last_assigned_id));
+        writer_.open("ChoiceList", attributes);
+        for (const auto& item : choices.items) {
+            writer_.open("Item", {{"id", std::to_string(item.id)}});
+            writer_.open("Value");
+            write_typed_value_node(item.value, id);
+            writer_.close("Value");
+            if (!item.presentation.items.empty()) write_localized("Presentation", item.presentation, id);
+            writer_.close("Item");
+        }
+        writer_.close("ChoiceList");
+    }
+
     void write_table_columns(const std::vector<model::TableColumn>& columns, std::string_view owner) {
         writer_.open("Columns");
         for (const auto& column : columns) {
@@ -6999,6 +7013,7 @@ private:
                 };
                 for (const auto name : mm::table_column_editor_property_names(column.control->kind))
                     write_editor_property(name);
+                if (column.control->choices) write_choice_field_list(*column.control->choices, owner);
                 write_events("Events", column.control->events, mm::event_descriptors(column.control->kind), owner);
                 writer_.close("Control");
             }

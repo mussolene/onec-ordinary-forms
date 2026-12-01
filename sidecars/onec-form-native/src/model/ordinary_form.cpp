@@ -3782,23 +3782,24 @@ ValidationReport OrdinaryFormDocument::validate() const {
         [&](PropertyId id) { return form_.extension
             ? metamodel::find_form_extension_property(*form_.extension, id) : nullptr; });
     check_property_values(form_.panel.properties, [](PropertyId id) { return metamodel::find_property(ControlKind::panel, id); });
+    const auto check_choice_list = [&](ObjectId owner, const ChoiceFieldList& choices) {
+        std::set<std::uint32_t> ids;
+        bool valid = choices.value_column_width >= 0 && choices.presentation_column_width >= 0;
+        for (const auto& item : choices.items) {
+            check_typed_value(item.value);
+            valid = valid && ids.insert(item.id).second && valid_localized_string(item.presentation) &&
+                (!choices.last_assigned_id || *choices.last_assigned_id >= item.id);
+        }
+        if (!valid)
+            add_violation(report, InvariantCode::invalid_property, owner, {},
+                "ChoiceList has invalid column widths, item IDs or presentations");
+    };
     for (const auto& control : collections_.controls) {
         const auto resolve = [&](PropertyId id) { return metamodel::find_property(control, id); };
         check_property_values(control.properties(), resolve);
         check_property_values(control.extension_properties, resolve);
-        if (const auto* field = std::get_if<ChoiceFieldPayload>(&control.payload); field && field->choices) {
-            const auto& choices = *field->choices;
-            std::set<std::uint32_t> ids;
-            bool valid = choices.value_column_width >= 0 && choices.presentation_column_width >= 0;
-            for (const auto& item : choices.items) {
-                check_typed_value(item.value);
-                valid = valid && ids.insert(item.id).second && valid_localized_string(item.presentation) &&
-                    (!choices.last_assigned_id || *choices.last_assigned_id >= item.id);
-            }
-            if (!valid)
-                add_violation(report, InvariantCode::invalid_property, control.id, {},
-                    "ChoiceList has invalid column widths, item IDs or presentations");
-        }
+        if (const auto* field = std::get_if<ChoiceFieldPayload>(&control.payload); field && field->choices)
+            check_choice_list(control.id, *field->choices);
         if (const auto* chart = persisted_chart(control)) {
             if (control.kind() != ControlKind::chart)
                 check_property_values(chart->properties, [](PropertyId id) {
@@ -3902,8 +3903,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
             }
         } else if (const auto* table = std::get_if<TablePayload>(&control.payload)) {
             for (const auto& column : table->columns) {
-                if (column.control) check_property_values(column.control->properties,
+                if (!column.control) continue;
+                check_property_values(column.control->properties,
                     [&](PropertyId id) { return metamodel::find_property(column.control->kind, id); });
+                if (column.control->choices) {
+                    if (column.control->kind != ControlKind::choice_field)
+                        add_violation(report, InvariantCode::invalid_property, control.id, {},
+                            "Table Column ChoiceList requires a ChoiceField editor");
+                    check_choice_list(control.id, *column.control->choices);
+                }
             }
         }
     }
