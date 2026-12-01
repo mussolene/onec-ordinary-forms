@@ -177,7 +177,9 @@
         </Properties><Fields>
           <Field name="Number" russianName="Номер"/>
           <Field name="Date" russianName="Дата"/>
+          <Field name="DeletionMark" russianName="ПометкаУдаления"/>
           <Field name="Posted" russianName="Проведен"/>
+          <Field name="JournalDate" russianName="Дата журнала документов"/>
           <Field name="DocumentKind" russianName="ВидДокумента"/>
         </Fields><Events>
           <Event name="BeforeSetDeletionMark" apiName="BeforeSetDeletionMark" russianName="ПередУстановкойПометкиУдаления"/>
@@ -234,6 +236,7 @@
           <Field name="Recorder" russianName="Регистратор"/>
           <Field name="LineNumber" russianName="НомерСтроки"/>
           <Field name="Active" russianName="Активность"/>
+          <Field name="RecordType" russianName="ВидДвижения"/>
         </Fields><Events>
         </Events></NamedConcept>
         <NamedConcept name="CharacteristicTypeListTableExtension" russianName="Расширение табличного поля списка видов характеристик"><Properties>

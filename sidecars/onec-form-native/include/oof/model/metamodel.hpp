@@ -473,7 +473,8 @@ struct TableSourceExtensionDescriptor {
 };
 inline constexpr std::array document_list_fields{
     TableSourceFieldDescriptor{"Number", -2, u8"Номер"}, TableSourceFieldDescriptor{"Date", -3, u8"Дата"},
-    TableSourceFieldDescriptor{"Posted", -7, u8"Проведен"},
+    TableSourceFieldDescriptor{"DeletionMark", -4, u8"ПометкаУдаления"}, TableSourceFieldDescriptor{"Posted", -7, u8"Проведен"},
+    TableSourceFieldDescriptor{"JournalDate", -100, u8"Дата журнала документов"},
     TableSourceFieldDescriptor{"DocumentKind", -60002, u8"ВидДокумента"},
 };
 inline constexpr std::array catalog_list_fields{
@@ -489,6 +490,10 @@ inline constexpr std::array tabular_section_fields{TableSourceFieldDescriptor{"L
 inline constexpr std::array register_list_fields{
     TableSourceFieldDescriptor{"Period", -2, u8"Период"}, TableSourceFieldDescriptor{"Recorder", -3, u8"Регистратор"},
     TableSourceFieldDescriptor{"LineNumber", -4, u8"НомерСтроки"}, TableSourceFieldDescriptor{"Active", -5, u8"Активность"},
+};
+inline constexpr std::array accumulation_register_list_fields{
+    register_list_fields[0], register_list_fields[1], register_list_fields[2], register_list_fields[3],
+    TableSourceFieldDescriptor{"RecordType", -9, u8"ВидДвижения"},
 };
 inline constexpr std::array information_register_list_generations{
     StorageRecordLayout{"5", 5}, StorageRecordLayout{"6", 6},
@@ -548,7 +553,7 @@ inline constexpr TableSourceExtensionDescriptor accumulation_register_list_table
     "9b4b78c0-21ff-11d6-a3c7-0050bae0a776",
     "AccumulationRegisterListTableExtension",
     u8"Расширение табличного поля списка записей регистра накопления",
-    register_list_fields, "AccumulationRegisterList.", {}, {}, TypeDomainTerm::object,
+    accumulation_register_list_fields, "AccumulationRegisterList.", {}, {}, TypeDomainTerm::object,
     TableSourceColumnLayout::list, {}, TableListSourceLayout{accumulation_register_list_generations,
         register_list_fields_layout, register_list_binding_roles},
 };

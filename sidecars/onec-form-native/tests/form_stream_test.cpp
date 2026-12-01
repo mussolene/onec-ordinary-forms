@@ -1367,15 +1367,23 @@ void test_catalog_table_source_metadata_context() {
     }
 }
 
-void test_document_list_standard_fields() {
+void test_list_source_standard_fields() {
     const auto parsed = source::parse_form_xml(R"XML(
-      <Form id="1" name="DocumentListFields" ordinaryFormVersion="2.1">
-        <Attributes><Attribute id="2" name="Rows"><TypeDomain>
-          <Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/>
-        </TypeDomain></Attribute></Attributes>
-        <ChildItems><Table id="3" name="Rows"><DataPath attributeId="2"/><Position/><Columns>
-          <Column name="Kind" id="0"><Source><MetadataField name="DocumentKind"/><CheckData name="Posted"/></Source><Header/></Column>
-        </Columns><DocumentListTableExtension/></Table></ChildItems>
+      <Form id="1" name="ListSourceFields" ordinaryFormVersion="2.1">
+        <Attributes>
+          <Attribute id="2" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute>
+          <Attribute id="4" name="Moves"><TypeDomain><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/></TypeDomain></Attribute>
+        </Attributes>
+        <ChildItems>
+          <Table id="3" name="Rows"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Kind" id="0"><Source><MetadataField name="DocumentKind"/><CheckData name="Posted"/></Source><Header/></Column>
+            <Column name="Date" id="1"><Source><MetadataField name="Date"/></Source><Header/></Column>
+            <Column name="JournalDate" id="2"><Source><MetadataField name="JournalDate"/><CheckData name="DeletionMark"/></Source><Header/></Column>
+          </Columns><DocumentListTableExtension/></Table>
+          <Table id="5" name="Moves"><DataPath attributeId="4"/><Position/><Columns>
+            <Column name="Movement" id="0"><Source><MetadataField name="RecordType"/><CheckData name="Active"/></Source><Header/></Column>
+          </Columns><AccumulationRegisterListTableExtension/></Table>
+        </ChildItems>
       </Form>)XML");
     expect(parsed.ok(), parsed ? "parse DocumentList fields" : parsed.diagnostics().front().message);
     const auto encoded = form_stream::encode_document(parsed.value());
@@ -1387,8 +1395,19 @@ void test_document_list_standard_fields() {
     const auto& info = columns.items.at(1).items.at(1).items.at(1).items;
     expect(list_stream::dump_compact(info.at(2)) == "{-60002}" &&
         list_stream::dump_compact(info.at(3)) == "{-7}", "source fields retain independent platform bindings");
-    const auto restored = form_stream::decode_document(encoded.value(), "DocumentListFields");
-    expect(restored && restored.value().reconstruction_complete(), "DocumentList fields must round-trip");
+    const auto& date = columns.items.at(2).items.at(1).items.at(1).items;
+    const auto& journal_date = columns.items.at(3).items.at(1).items.at(1).items;
+    expect(list_stream::dump_compact(date.at(2)) == "{-3}" &&
+        list_stream::dump_compact(journal_date.at(2)) == "{-100}" &&
+        list_stream::dump_compact(journal_date.at(3)) == "{-4}",
+        "document and journal dates must keep distinct identities without a metadata index");
+    const auto* moves = find_control_record(encoded.value(), 5);
+    expect(moves != nullptr, "fixture must include its accumulation register Table");
+    const auto& movement = moves->items[2].items[2].items[1].items[23].items[1].items[1].items[1].items;
+    expect(list_stream::dump_compact(movement.at(2)) == "{-9}" &&
+        list_stream::dump_compact(movement.at(3)) == "{-5}", "accumulation register field identities stay source-specific");
+    const auto restored = form_stream::decode_document(encoded.value(), "ListSourceFields");
+    expect(restored && restored.value().reconstruction_complete(), "named list source fields must round-trip");
     expect(source::serialize_form_xml(restored.value()).value() == source::serialize_form_xml(parsed.value()).value(),
         "the named source and check field are stable across an autonomous round trip");
 }
@@ -32694,7 +32713,7 @@ int main() {
         test_table_named_common_properties();
         test_table_boolean_properties();
         test_catalog_table_source_metadata_context();
-        test_document_list_standard_fields();
+        test_list_source_standard_fields();
         test_table_enumeration_properties();
         test_table_appearance_properties();
         test_table_header_footer_heights();
