@@ -1232,17 +1232,17 @@ void test_table_read_only_runtime_flags() {
                 "explicit and omitted ReadOnly=true must have identical Table records");
         }
     }
-    auto unknown_flag = captured_table_payload();
-    auto* record = find_record_with_guid(unknown_flag,
+    auto alternative = captured_table_payload();
+    const auto original = form_stream::decode_document(alternative, "CollectionGrid");
+    auto* record = find_record_with_guid(alternative,
         model::metamodel::descriptor_for(model::ControlKind::table).guid);
     auto& flags = record->items[2].items[2].items[1].items[1].atom;
     flags = std::to_string(std::stoul(flags) | 0x80U);
-    const auto partial_flag = form_stream::decode_document(unknown_flag, "UnknownTableFlag");
-    expect(partial_flag.ok() && !partial_flag.value().reconstruction_complete() &&
-               std::ranges::any_of(partial_flag.diagnostics(), [](const auto& diagnostic) {
-                   return diagnostic.code == "OOF1140" && diagnostic.severity == oof::DiagnosticSeverity::warning;
-               }),
-        "valid unmodelled Table flag bits must warn and mark reconstruction incomplete");
+    const auto restored = form_stream::decode_document(alternative, "CollectionGrid");
+    expect(original && restored && restored.value().reconstruction_complete(),
+        "both proven native states must decode completely for a collection Grid");
+    expect(source::serialize_form_xml(original.value()).value() == source::serialize_form_xml(restored.value()).value(),
+        "equivalent collection Grid states must yield the same named XML");
 }
 
 void test_table_boolean_properties() {
@@ -1365,6 +1365,15 @@ void test_catalog_table_source_metadata_context() {
                 "both types and the editor controller must survive an autonomous rebuild");
         }
     }
+    auto alternative = encoded.value();
+    auto* table = find_record_with_guid(alternative,
+        model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(table != nullptr, "Catalog source fixture must contain its Table");
+    auto& flags = table->items[2].items[2].items[1].items[1].atom;
+    flags = std::to_string(std::stoul(flags) | 0x80U);
+    const auto decoded = form_stream::decode_document(alternative, "Catalog");
+    expect(decoded && !decoded.value().reconstruction_complete(),
+        "an unverified flag state on a CatalogList must remain a draft");
 }
 
 void test_list_source_standard_fields() {
@@ -2047,17 +2056,21 @@ void test_tabular_section_column_resolves_check_data_by_uuid() {
     auto& cache = table->items[2].items[2].items[1].items[23].items[1].items[1].items[1].items[1].items[7];
     expect(cache.atom == "-1", "An unattached CheckData must encode with a detached index");
     cache = list_stream::ListValue::raw_atom("3");
+    auto& flags = table->items[2].items[2].items[1].items[1].atom;
+    const auto canonical_flags = flags;
+    flags = std::to_string(std::stoul(flags) | 0x80U);
     auto decoded = form_stream::decode_document(stored.value(), "TabularCheck");
     expect(decoded && decoded.value().reconstruction_complete(),
-        "A saved tabular index is derived when the source has a CheckData field UUID");
+        "a tabular Grid with an equivalent flag state must retain its CheckData field UUID");
     const auto named = source::serialize_form_xml(decoded.value());
     expect(named && named.value().find("<Column name=\"Checked\" id=\"47\">") != std::string::npos,
         "The metadata-bound column must retain its own id independently of the field UUID");
     auto rebuilt = form_stream::encode_document(decoded.value());
     expect(rebuilt.ok(), "The loaded tabular CheckData must re-encode");
     cache = list_stream::ListValue::raw_atom("-1");
+    flags = canonical_flags;
     expect(list_stream::dump_compact(stored.value()) == list_stream::dump_compact(rebuilt.value()),
-        "Only the derived index may change after rebuilding the tabular CheckData field");
+        "the tabular CheckData and its owner must survive canonicalizing the index and Grid flag");
 }
 
 void test_table_column_choice_and_check_box_profiles() {
