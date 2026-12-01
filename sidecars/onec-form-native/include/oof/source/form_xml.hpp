@@ -23,4 +23,9 @@ enum class FormXmlMetadataAnnotations { include, omit };
     const ConfigurationTypeSchema* types = nullptr,
     FormXmlMetadataAnnotations metadata_annotations = FormXmlMetadataAnnotations::include);
 
+[[nodiscard]] Result<void> verify_form_xml_readback(
+    const model::OrdinaryFormDocument& source,
+    const model::OrdinaryFormDocument& reopened,
+    FormXmlMetadataAnnotations metadata_annotations);
+
 }  // namespace oof::source

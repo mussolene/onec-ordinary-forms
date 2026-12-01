@@ -500,6 +500,27 @@ run_cli(0 "Button.Picture rebuilt load" dump "${picture_rebuild}" "${test_root}/
 require_file_equals("${test_root}/picture-rebuilt/Form/Items/Logo/Picture.bmp" "BM-test-picture-bytes"
   "picture bytes must survive dump and rebuild")
 
+set(draft_picture "${test_root}/draft-picture")
+file(MAKE_DIRECTORY "${draft_picture}/Form/Panel")
+string(ASCII 255 216 255 217 draft_jpeg)
+file(WRITE "${draft_picture}/Form/Panel/Picture.jpg" "${draft_jpeg}")
+file(WRITE "${draft_picture}/Form/Module.bsl" "${module_text}")
+file(WRITE "${draft_picture}/Form.xml" [=[
+<Form id="1" name="DraftPicture" ordinaryFormVersion="2.1" reconstructionComplete="false">
+  <CaptionPicture>42</CaptionPicture><Panel><Picture>42</Picture></Panel>
+  <Events><OnOpen id="5">OpenForm</OnOpen></Events>
+  <PictureAssets><PictureAsset id="42" relativePath="Panel/Picture.jpg" format="jpeg"
+    transparent="true" transparentX="1" transparentY="2"/></PictureAssets>
+</Form>
+]=])
+run_cli(0 "draft build compares shared picture contents by owner" build "${draft_picture}/Form.xml"
+  "${draft_picture}/Form.bin" --draft --json)
+require_contains("${CLI_STDOUT}" "OOF1140" "draft picture build retains incomplete source warning")
+run_cli(0 "dump rebuilt draft with shared picture" dump "${draft_picture}/Form.bin" "${draft_picture}/Restored.xml")
+require_file_equals("${draft_picture}/Restored/CaptionPicture.jpeg" "${draft_jpeg}" "caption picture retains the shared bytes")
+require_file_equals("${draft_picture}/Restored/Panel/Picture.jpeg" "${draft_jpeg}" "panel picture retains the shared bytes")
+require_file_equals("${draft_picture}/Restored/Module.bsl" "${module_text}" "draft picture build preserves the module")
+
 set(outside_picture_dir "${test_root}/outside-picture-dir")
 file(MAKE_DIRECTORY "${outside_picture_dir}")
 set(directory_escape_root "${test_root}/directory-escape/Form")

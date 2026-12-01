@@ -4645,8 +4645,10 @@ public:
     DocumentSerializer(
         const model::OrdinaryFormDocument& document,
         const mm::Metamodel& metamodel,
-        FormXmlMetadataAnnotations metadata_annotations
-    ) : document_(document), metamodel_(metamodel), metadata_annotations_(metadata_annotations) {}
+        FormXmlMetadataAnnotations metadata_annotations,
+        std::vector<const model::PictureAsset*>* picture_occurrences
+    ) : document_(document), metamodel_(metamodel), metadata_annotations_(metadata_annotations),
+        picture_occurrences_(picture_occurrences) {}
 
     std::string serialize() {
         const model::Form& form = document_.form();
@@ -4656,7 +4658,7 @@ public:
             {"name", form.name},
             {"ordinaryFormVersion", std::string(ordinary_form_xml_version)},
         };
-        if (!document_.reconstruction_complete()) {
+        if (!picture_occurrences_ && !document_.reconstruction_complete()) {
             attributes.emplace_back("reconstructionComplete", "false");
         }
         writer_.open("Form", attributes);
@@ -5067,7 +5069,16 @@ private:
             serialization_fail(std::string(object_id), std::string(element_name),
                 "positive picture asset ID", "0", "Picture asset reference is empty");
         }
-        writer_.text(element_name, object_id_text(reference.asset.id()));
+        if (picture_occurrences_) {
+            const auto* asset = document_.find_asset(reference.asset.id());
+            if (!asset)
+                serialization_fail(std::string(object_id), std::string(element_name),
+                    "existing picture asset", object_id_text(reference.asset.id()), "Picture asset reference is dangling");
+            picture_occurrences_->push_back(asset);
+            writer_.text(element_name, std::to_string(picture_occurrences_->size()));
+        } else {
+            writer_.text(element_name, object_id_text(reference.asset.id()));
+        }
     }
 
     void write_formatted_string(std::string_view name, const model::FormattedStringValue& value, std::string_view owner) {
@@ -5686,7 +5697,7 @@ private:
 
     void write_assets() {
         if (document_.assets().empty()) return;
-        writer_.open("PictureAssets");
+        if (!picture_occurrences_) writer_.open("PictureAssets");
         for (const auto& asset : document_.assets()) {
             const std::string id = object_id_text(asset.id);
             if (!valid_picture_path(asset.relative_path, asset.format)) {
@@ -5695,6 +5706,8 @@ private:
             }
             if (asset.transparent_x < -1 || asset.transparent_y < -1)
                 serialization_fail(id, "transparentX/transparentY", "coordinates at least -1", {}, "Invalid picture transparency coordinates");
+            const auto uuid = asset.uuid ? canonical_uuid(asset.uuid->canonical) : std::string{};
+            if (picture_occurrences_) continue;
             XmlAttributes attributes{
                 {"id", id},
                 {"relativePath", asset.relative_path},
@@ -5703,10 +5716,10 @@ private:
             };
             if (asset.transparent_x != -1) attributes.emplace_back("transparentX", std::to_string(asset.transparent_x));
             if (asset.transparent_y != -1) attributes.emplace_back("transparentY", std::to_string(asset.transparent_y));
-            if (asset.uuid) attributes.emplace_back("uuid", canonical_uuid(asset.uuid->canonical));
+            if (asset.uuid) attributes.emplace_back("uuid", uuid);
             writer_.empty("PictureAsset", attributes);
         }
-        writer_.close("PictureAssets");
+        if (!picture_occurrences_) writer_.close("PictureAssets");
     }
 
     void write_data_path(std::string_view name, const XmlAttributes& attributes,
@@ -6972,6 +6985,7 @@ private:
     const model::OrdinaryFormDocument& document_;
     const mm::Metamodel& metamodel_;
     const FormXmlMetadataAnnotations metadata_annotations_;
+    std::vector<const model::PictureAsset*>* const picture_occurrences_;
     CanonicalXmlWriter writer_;
 };
 
@@ -7038,14 +7052,17 @@ Result<model::OrdinaryFormDocument> parse_form_xml(
     }
 }
 
-Result<std::string> serialize_form_xml(const model::OrdinaryFormDocument& document,
-    const ConfigurationTypeSchema* types, FormXmlMetadataAnnotations metadata_annotations) {
+namespace {
+
+Result<std::string> serialize_document(const model::OrdinaryFormDocument& document,
+    const ConfigurationTypeSchema* types, FormXmlMetadataAnnotations metadata_annotations,
+    std::vector<const model::PictureAsset*>* picture_occurrences) {
     const model::ValidationReport report = document.validate();
     if (!report.ok()) {
         return Result<std::string>::failure(invariant_diagnostics(report));
     }
     try {
-        DocumentSerializer serializer(document, mm::Metamodel::instance(), metadata_annotations);
+        DocumentSerializer serializer(document, mm::Metamodel::instance(), metadata_annotations, picture_occurrences);
         std::string xml = serializer.serialize();
         Diagnostics diagnostics;
         try {
@@ -7080,6 +7097,43 @@ Result<std::string> serialize_form_xml(const model::OrdinaryFormDocument& docume
         return Result<std::string>::failure(
             Diagnostics{internal_diagnostic(error.what())});
     }
+}
+
+}  // namespace
+
+Result<std::string> serialize_form_xml(const model::OrdinaryFormDocument& document,
+    const ConfigurationTypeSchema* types, FormXmlMetadataAnnotations metadata_annotations) {
+    return serialize_document(document, types, metadata_annotations, nullptr);
+}
+
+Result<void> verify_form_xml_readback(const model::OrdinaryFormDocument& source,
+    const model::OrdinaryFormDocument& reopened, FormXmlMetadataAnnotations metadata_annotations) {
+    std::vector<const model::PictureAsset*> source_pictures, reopened_pictures;
+    const auto before = serialize_document(source, nullptr, metadata_annotations, &source_pictures);
+    if (!before) return Result<void>::failure(before.diagnostics());
+    const auto after = serialize_document(reopened, nullptr, metadata_annotations, &reopened_pictures);
+    if (!after) return Result<void>::failure(after.diagnostics());
+    if (before.value() != after.value())
+        return Result<void>::failure({{"OOF1140", DiagnosticSeverity::error, {}, "$", {},
+            "unchanged named model", "changed named model",
+            "Draft readback changed the available named model. No binary was written."}});
+
+    const auto all_assets_referenced = [](const auto& occurrences, const auto& document) {
+        const std::set<const model::PictureAsset*> referenced(occurrences.begin(), occurrences.end());
+        return referenced.size() == document.assets().size();
+    };
+    const auto matching_asset = [](const auto* left, const auto* right) {
+        return left->format == right->format && left->bytes == right->bytes &&
+            left->transparent == right->transparent && left->transparent_x == right->transparent_x &&
+            left->transparent_y == right->transparent_y && left->uuid == right->uuid;
+    };
+    if (!all_assets_referenced(source_pictures, source) || !all_assets_referenced(reopened_pictures, reopened) ||
+        !std::ranges::equal(source_pictures, reopened_pictures, matching_asset)) {
+        return Result<void>::failure({{"OOF1140", DiagnosticSeverity::error, {}, "$/Assets", {},
+            "unchanged assets", "changed assets",
+            "Draft readback changed available picture assets. No binary was written."}});
+    }
+    return Result<void>::success();
 }
 
 }  // namespace oof::source

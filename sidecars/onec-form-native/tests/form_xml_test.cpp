@@ -4021,6 +4021,42 @@ void test_label_enabled_tooltip_xml_roundtrip() {
         "explicit LabelDecoration Enabled=true and empty ToolTip must be omitted from public XML");
 }
 
+void test_readback_compares_picture_values_at_each_owner() {
+    auto shared = source::parse_form_xml(R"XML(
+      <Form id="1" name="PictureReadback" ordinaryFormVersion="2.1" reconstructionComplete="false">
+        <CaptionPicture>9</CaptionPicture><Panel><Picture>9</Picture></Panel>
+        <Events><OnOpen id="5">OpenForm</OnOpen></Events>
+        <PictureAssets><PictureAsset id="9" relativePath="Panel/Picture.jpg" format="jpeg"
+          transparent="true" transparentX="1" transparentY="2"/></PictureAssets>
+      </Form>)XML");
+    auto separate = source::parse_form_xml(R"XML(
+      <Form id="1" name="PictureReadback" ordinaryFormVersion="2.1">
+        <CaptionPicture>3</CaptionPicture><Panel><Picture>4</Picture></Panel>
+        <Events><OnOpen id="5">OpenForm</OnOpen></Events>
+        <PictureAssets>
+          <PictureAsset id="3" relativePath="CaptionPicture.jpeg" format="jpeg" transparent="true" transparentX="1" transparentY="2"/>
+          <PictureAsset id="4" relativePath="Panel/Picture.jpeg" format="jpeg" transparent="true" transparentX="1" transparentY="2"/>
+        </PictureAssets>
+      </Form>)XML");
+    expect(shared && separate, "shared and per-owner picture assets are valid XML");
+    const std::vector<std::uint8_t> first{0xff, 0xd8, 0xff, 0x11};
+    const std::vector<std::uint8_t> second{0xff, 0xd8, 0xff, 0x22};
+    shared.value().set_asset_bytes(model::ObjectId{9}, first);
+    separate.value().set_asset_bytes(model::ObjectId{3}, first);
+    separate.value().set_asset_bytes(model::ObjectId{4}, first);
+    constexpr auto annotations = source::FormXmlMetadataAnnotations::include;
+    expect(source::verify_form_xml_readback(shared.value(), separate.value(), annotations).ok(),
+        "readback permits file path and ID changes with equal picture values and intact events");
+    auto wrong = separate.value();
+    separate.value().set_asset_bytes(model::ObjectId{4}, second);
+    wrong.set_asset_bytes(model::ObjectId{3}, second);
+    const auto changed = source::verify_form_xml_readback(shared.value(), separate.value(), annotations);
+    expect(!changed && changed.diagnostics().front().path == "$/Assets", "readback detects changed picture bytes");
+    const auto swapped = source::verify_form_xml_readback(separate.value(), wrong, annotations);
+    expect(!swapped && swapped.diagnostics().front().path == "$/Assets",
+        "readback detects pictures swapped between their owners");
+}
+
 void test_picture_decoration_enabled_tooltip_xml_roundtrip() {
     constexpr std::string_view xml = R"XML(
 <Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems>
@@ -6400,6 +6436,7 @@ int main() {
         test_command_bar_default_button_xml_contract();
         test_command_bar_border_xml_contract();
         test_main_panel_typed_xml_contract();
+        test_readback_compares_picture_values_at_each_owner();
         test_picture_decoration_enabled_tooltip_xml_roundtrip();
         test_picture_decoration_standard_picture_xml_roundtrip();
     } catch (const std::exception& error) {
