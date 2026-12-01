@@ -5478,8 +5478,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const bool row_fields = source_descriptor && source_descriptor->column_layout == metamodel::TableSourceColumnLayout::row_fields;
             std::set<std::string> column_names;
             for (const auto& column : table->columns) {
-                if (column.show_totals_in_footer && !row_fields)
-                    invalid_table("ShowTotalsInFooter requires a Table source with editable row fields");
+                if (column.show_totals_in_footer && has_source_extension && !row_fields)
+                    invalid_table("ShowTotalsInFooter requires a collection or a Table source with editable row fields");
                 for (const auto& property : metamodel::table_column_presentation_descriptors()) {
                     const auto member = std::get_if<metamodel::TableColumnPictureMember>(&property.member);
                     if (member && column.*(*member)) require_picture(control.id, *(column.*(*member)));
@@ -5507,7 +5507,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
                 if (has_source_extension && !column.source) invalid_table("Table columns require the selected source's named bindings");
                 if (!has_source_extension && column.source) invalid_table("Table column source requires a named Table extension");
-                if (column.source && (!column.data_path.empty() || !column.check_data.empty()))
+                if (column.source && (!column.data_path.empty() || !column.check_data.empty() || !column.picture_data.empty()))
                     invalid_table("Table Column collection paths must be empty when a named source is present");
                 if (column.source) {
                     const bool value_list_column = source_descriptor &&

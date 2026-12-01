@@ -3863,6 +3863,8 @@ private:
                     data_path_seen = true;
                 } else if (field_name == "CheckData") {
                     column.check_data = node_text(field);
+                } else if (field_name == "PictureData") {
+                    column.picture_data = node_text(field);
                 } else if (field_name == "Source") {
                     require_typed_container(field, owner);
                     model::TableMetadataColumnField source;
@@ -6946,6 +6948,7 @@ private:
             } else {
                 writer_.text("DataPath", column.data_path);
                 if (!column.check_data.empty()) writer_.text("CheckData", column.check_data);
+                if (!column.picture_data.empty()) writer_.text("PictureData", column.picture_data);
             }
             write_localized("Header", column.header, owner);
             if (!column.header_tool_tip.items.empty())

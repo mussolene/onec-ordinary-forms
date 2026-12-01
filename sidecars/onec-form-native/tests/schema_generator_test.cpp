@@ -1381,9 +1381,10 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     expect(source_fields.size() == 1 && attribute(source_fields.front(), "name") == "Source" &&
         collection_sources.size() == 1, "Column must have separate collection and metadata source branches");
     const auto collection_fields = direct_children(collection_sources.front(), "element");
-    expect(collection_fields.size() == 2, "Collection sources must expose DataPath and CheckData");
+    expect(collection_fields.size() == 3, "Collection sources must expose DataPath, CheckData, and PictureData");
     expect_element_shape(collection_fields[0], "DataPath", "xs:string", "", "");
     expect_element_shape(collection_fields[1], "CheckData", "xs:string", "0", "");
+    expect_element_shape(collection_fields[2], "PictureData", "xs:string", "0", "");
     const auto xml = [](std::string_view owner) {
         return std::string(R"XML(<Form id="1" name="Column" ordinaryFormVersion="2.1"><ChildItems><Table id="2" name="Rows"><Position/><Columns><Column name="Code"><DataPath>Code</DataPath><Header><Item language="en">Code</Item></Header><Width unit="form">140</Width><TextFont kind="automatic"/><Visible>false</Visible>)XML") +
             std::string(owner) + "</Column></Columns></Table></ChildItems></Form>";

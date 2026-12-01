@@ -2008,6 +2008,7 @@
         <NamedConcept name="TableColumn" russianName="КолонкаТабличногоПоля"><Properties>
           <Property name="Name" russianName="Имя"/><Property name="DataPath" russianName="Данные"/>
           <Property name="CheckData" apiName="CheckData" russianName="ДанныеФлажка" russianType="Строка"/>
+          <Property name="PictureData" apiName="PictureData" russianName="ДанныеКартинки" russianType="Строка"/>
           <Property name="Header" russianName="ТекстШапки"/>
           <Property name="HeaderToolTip" russianName="ПодсказкаВШапке"/>
           <Property name="Format" russianName="Формат"/>

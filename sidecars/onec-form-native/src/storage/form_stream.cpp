@@ -6350,7 +6350,8 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         raw(std::string(collection_column_record.guid)),
         list({raw(std::string(collection_column_record.body.version)),
             list({raw("8"), std::move(properties), list({raw("-1")}), list({raw("-1")}), list({raw("-1")})}),
-            string_value(column.data_path), string_value(column.check_data), string_value(""), raw("0")})});
+            string_value(column.data_path), string_value(column.check_data), string_value(column.picture_data),
+            raw(column.show_totals_in_footer ? "1" : "0")})});
 }
 
 struct TableAppearanceProperty {
@@ -15619,6 +15620,8 @@ model::TableColumn decode_table_column(
     } else {
         column.data_path = string_atom(body.items[2], child_path(body_path, 2));
         column.check_data = string_atom(body.items[3], child_path(body_path, 3));
+        column.picture_data = string_atom(body.items[4], child_path(body_path, 4));
+        column.show_totals_in_footer = bool_atom(body.items[5], child_path(body_path, 5));
         source_resolves_check_data = !column.check_data.empty();
     }
     const auto local_id = integer_atom<std::uint32_t>(properties.items[5], child_path(properties_path, 5));

@@ -661,6 +661,11 @@ ValueList, DocumentList, CatalogList, TabularSection, списки регист�
 и связи Owner, Parent, ActiveRow. Связь использует `DataPath` либо
 `EventSource` с `FormRef`/`ControlRef` и именем события.
 
+У колонок ValueTable и ValueTree `DataPath`, `CheckData` и
+`PictureData` содержат имена полей строк коллекции. Независимое
+свойство `ShowTotalsInFooter` управляет показом итогов в подвале
+колонки и по умолчанию выключено.
+
 `ValueListTableExtension` хранит `ValueListItemType` и `ChangeRowOrder`.
 У колонки есть три независимые привязки в `Source`: `MetadataField`,
 `CheckData` и `PictureData`. Их имена задаются словарём `Value`,

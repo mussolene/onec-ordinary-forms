@@ -1991,6 +1991,8 @@ void test_table_column_name_and_data_path_runtime_slots() {
     column_properties.items[30] = list_stream::ListValue::string_atom("Code");
     column_body.items[2] = list_stream::ListValue::string_atom("Choice");
     column_body.items[3] = list_stream::ListValue::string_atom("Flag");
+    column_body.items[4] = list_stream::ListValue::string_atom("Icon");
+    column_body.items[5] = list_stream::ListValue::raw_atom("1");
     column_properties.items[5] = list_stream::ListValue::raw_atom("34");
     column_properties.items[7] = list_stream::ListValue::raw_atom("3");
     auto decoded = form_stream::decode_document(literal, "LiteralTableColumnSlots");
@@ -2004,6 +2006,8 @@ void test_table_column_name_and_data_path_runtime_slots() {
     auto& named_column = std::get<model::TablePayload>(const_cast<model::ControlNode&>(*table).payload).columns.front();
     expect(named_column.name == "Code" && named_column.data_path == "Choice" && named_column.check_data == "Flag",
         "The column name, DataPath and CheckData must decode independently");
+    expect(named_column.picture_data == "Icon" && named_column.show_totals_in_footer,
+        "The column must retain its independent picture field and footer totals");
     expect(named_column.local_id == 34, "Column identity must survive reading with unrelated bindings");
 
     named_column.name = "Choice";
@@ -2011,6 +2015,9 @@ void test_table_column_name_and_data_path_runtime_slots() {
     const auto xml = source::serialize_form_xml(decoded.value());
     expect(xml && xml.value().find("<CheckData>Flag</CheckData>") != std::string::npos,
         "Collection CheckData must be an editable field name in XML");
+    expect(xml.value().find("<PictureData>Icon</PictureData>") != std::string::npos &&
+        xml.value().find("<ShowTotalsInFooter>true</ShowTotalsInFooter>") != std::string::npos,
+        "Collection picture data and footer totals must be named XML properties");
     expect(xml.value().find("<Column name=\"Choice\" id=\"34\">") != std::string::npos,
         "Renaming the column and changing DataPath must preserve the local id in XML");
     const auto parsed = source::parse_form_xml(xml.value());
@@ -2031,6 +2038,8 @@ void test_table_column_name_and_data_path_runtime_slots() {
         "writer must put the source DataPath in outer body slot 2 without replacing the alias");
     expect(encoded_body.items[3].atom == "Flag" && encoded_body.items[1].items[1].items[7].atom == "-1",
         "The writer must rebuild CheckData from the field name with a detached index");
+    expect(encoded_body.items[4].atom == "Icon" && encoded_body.items[5].atom == "1",
+        "The writer must restore the collection picture field and footer totals");
     expect(encoded_body.items[1].items[1].items[5].atom == "34",
         "The writer must serialize the same local column id");
 }
