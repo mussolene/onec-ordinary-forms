@@ -1412,7 +1412,9 @@ struct ChartPayload final : TypedControlPayload<ControlKind::chart> {
     std::vector<ChartGaugeQualityBand> gauge_quality_bands;
     std::vector<ChartValue> values;
 };
-struct PivotChartPayload final : TypedControlPayload<ControlKind::pivot_chart> {};
+struct PivotChartPayload final : TypedControlPayload<ControlKind::pivot_chart> {
+    std::optional<ChartPayload> chart;
+};
 struct GanttSeries {
     ObjectId id;
     std::string value;
@@ -1883,6 +1885,8 @@ struct ControlNode {
     [[nodiscard]] ControlKind kind() const noexcept;
     [[nodiscard]] PropertySet& properties() noexcept;
     [[nodiscard]] const PropertySet& properties() const noexcept;
+    [[nodiscard]] std::optional<ChartPayload>* owned_chart() noexcept;
+    [[nodiscard]] const std::optional<ChartPayload>* owned_chart() const noexcept;
 
     ObjectId id{};
     std::string name;

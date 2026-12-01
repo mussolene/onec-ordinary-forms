@@ -8886,7 +8886,8 @@ struct DecodedChartInfo {
 };
 
 DecodedChartInfo decode_chart_info(const LV& info, const std::string& info_path,
-    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t* collection_items = nullptr);
+    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t* collection_items = nullptr,
+    bool pivot_renderer = false);
 std::size_t chart_info_item_count(std::size_t series_count, std::size_t point_count, std::string_view path, std::size_t trendline_owners = 0, bool source_mode = false);
 std::size_t chart_data_end(std::size_t series_count, std::size_t point_count, std::string_view path, bool source_mode = false);
 static std::vector<ls::ListValue> canonical_chart_middle_defaults();
@@ -8936,24 +8937,29 @@ EmbeddedChartEvents extract_embedded_chart_events(
 // ChartExtensionBase агрегирует Chart и делегирует ему IPersistableObject::Load/Save.
 model::ChartPayload decode_owned_chart(const LV& actual, const std::string& path,
     std::uint64_t owner_id, Diagnostics& warnings, bool& reconstruction_complete,
-    std::size_t& collection_items) {
+    std::size_t& collection_items, model::ColorValue* pivot_back_color = nullptr) {
     require_arity(actual, 3, path);
     require_exact(actual.items[0], raw("0"), child_path(path, 0),
         "Embedded Chart marker is unsupported");
     require_exact(actual.items[1], list({raw("11")}), child_path(path, 1),
         "Embedded Chart geometry header is unsupported");
     auto decoded = decode_chart_info(actual.items[2], child_path(path, 2), owner_id,
-        warnings, reconstruction_complete, &collection_items);
+        warnings, reconstruction_complete, &collection_items, pivot_back_color != nullptr);
     // События извлекает интерфейс владельца до загрузки агрегата.
     if (!decoded.events.empty())
         fail("OOF1114", path, "events on the owning control", "Chart events",
             "Owned Chart events must belong to its control");
-    decoded.payload.properties.unset(model::PropertyId::from_name("BackColor"));
+    const auto color_id = model::PropertyId::from_name("BackColor");
+    if (pivot_back_color) {
+        if (const auto* color = decoded.payload.properties.find(color_id))
+            *pivot_back_color = std::get<model::ColorValue>(color->value);
+    }
+    decoded.payload.properties.unset(color_id);
     return std::move(decoded.payload);
 }
 
 LV encode_owned_chart(const std::optional<model::ChartPayload>& stored_chart,
-    const model::ControlNode& owner) {
+    const model::ControlNode& owner, std::optional<model::EnumerationValue> pivot_type = {}) {
     model::ChartPayload defaults;
     if (!stored_chart) {
         if (owner.kind() == model::ControlKind::gantt_chart) {
@@ -8980,6 +8986,8 @@ LV encode_owned_chart(const std::optional<model::ChartPayload>& stored_chart,
             "Owned Chart BackColor belongs to its control");
     if (const auto* color = owner.properties().find(model::PropertyId::from_name("BackColor")))
         properties.set_explicit(color->id, color->value);
+    if (pivot_type)
+        properties.set_explicit(model::PropertyId::from_name("ChartType"), std::move(*pivot_type));
     const auto title = explicit_localized_text(properties, "Title", "$/Chart");
     return list({raw("0"), list({raw("11")}), encode_chart_info(chart, title, properties, owner.id)});
 }
@@ -9008,12 +9016,12 @@ LV canonical_geographical_schema() {
 
 // Стандартное состояние Designer включает демонстрационную диаграмму без источника и ролей.
 LV canonical_default_pivot_chart_info() {
-    return parse_constant(R"OOF({3,{0,{11},{75,5,4,1,4,{4,0,{10053120},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},3,{1,1,{"ru","<Элемент 2>"}},1,0,0,2,{"U"},{"U"},0,{4,0,{13434624},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},1,{1,1,{"ru","<Элемент 3>"}},1,0,0,3,{"U"},{"U"},0,{4,0,{10053120},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},2,{1,1,{"ru","<Элемент 5>"}},1,0,0,4,{"U"},{"U"},0,{4,0,{13434624},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},3,{1,1,{"ru","<Элемент 6>"}},1,0,0,5,{"U"},{"U"},0,{4,0,{11837108},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},1,{1,1,{"ru","Сводная"}},0,0,0,1,{"U"},{"U"},0,1,4,{1,1,{"ru","<Элемент 2>"}},1,1,{4,0,{16762956},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},4,0,0,{"U"},{"U"},0,{1,1,{"ru","<Элемент 3>"}},1,2,{4,0,{7964671},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},4,0,0,{"U"},{"U"},0,{1,1,{"ru","<Элемент 5>"}},1,3,{4,0,{49407},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},4,0,0,{"U"},{"U"},0,{1,1,{"ru","<Элемент 6>"}},1,4,{4,0,{7258719},0},{4,0,{0},1,2,0,e5cabe59-d992-4d31-8086-3116931aff81,0},4,0,0,{"U"},{"U"},0,3,3,6,0,", ",4,{1,0},{1,0},{4,3,{-3},3},0,0,{1,1,{"ru","СводнаяДиаграмма1"}},1,1,{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,3,{-22},3},{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,3,{-22},3},{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,3,{-22},3},0,{4,3,{-1},3},1,{4,3,{-1},3},1,{4,3,{-1},3},0,{4,0,{16777215},0},{4,3,{-3},3},{4,3,{-3},3},{4,3,{-3},3},{8,3,0,1,100},{8,3,0,1,100},{8,3,0,1,100},1,1,1,1,1,{1,0},0,{4,0,{0},1,1,0,e5cabe59-d992-4d31-8086-3116931aff81,0},{4,4,{0},4},1,1,0,4,30,1,0,0,0,0,1,0,0,1,0,1,1,2,{1,0},1,0,0,1,{4,0,{169},0},0,0,{1,0,0,0},0,180,5,1,0,4,{4,0,{11119017},0},1,0,1,0,0,0,0,2.3125e-1,0,7.6875e-1,3.527777777777778e-1,0,3.138888888888889e-1,7.6875e-1,0,0,9.611111111111111e-1,0,{4,3,{-22},3},{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},"",0,0,{"N",2},{"U"},"<Элемент 1> <Элемент 2>"\000A<Элемент 1> <Элемент 2>"\000A2",{"N",3},{"U"},"<Элемент 1> <Элемент 2>"\000A<Элемент 1> <Элемент 3>"\000A3",{"N",3},{"U"},"<Элемент 1> <Элемент 2>"\000A<Элемент 4> <Элемент 5>"\000A3",{"N",1},{"U"},"<Элемент 1> <Элемент 2>"\000A<Элемент 4> <Элемент 6>"\000A1",{"N",2},{"U"},"<Элемент 1> <Элемент 3>"\000A<Элемент 1> <Элемент 2>"\000A2",{"N",4},{"U"},"<Элемент 1> <Элемент 3>"\000A<Элемент 1> <Элемент 3>"\000A4",{"N",2},{"U"},"<Элемент 1> <Элемент 3>"\000A<Элемент 4> <Элемент 5>"\000A2",{"N",3},{"U"},"<Элемент 1> <Элемент 3>"\000A<Элемент 4> <Элемент 6>"\000A3",{"N",2},{"U"},"<Элемент 4> <Элемент 5>"\000A<Элемент 1> <Элемент 2>"\000A2",{"N",4},{"U"},"<Элемент 4> <Элемент 5>"\000A<Элемент 1> <Элемент 3>"\000A4",{"N",4},{"U"},"<Элемент 4> <Элемент 5>"\000A<Элемент 4> <Элемент 5>"\000A4",{"N",3},{"U"},"<Элемент 4> <Элемент 5>"\000A<Элемент 4> <Элемент 6>"\000A3",{"N",3},{"U"},"<Элемент 4> <Элемент 6>"\000A<Элемент 1> <Элемент 2>"\000A3",{"N",2},{"U"},"<Элемент 4> <Элемент 6>"\000A<Элемент 1> <Элемент 3>"\000A2",{"N",5},{"U"},"<Элемент 4> <Элемент 6>"\000A<Элемент 4> <Элемент 5>"\000A5",{"N",4},{"U"},"<Элемент 4> <Элемент 6>"\000A<Элемент 4> <Элемент 6>"\000A4",14,2,{8,3,0,1,100},1,{4,4,{0},4},{3,0,{0},1,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,4,{0},4},1,1,1,0,0,95,1e-1,1e-1,3e-2,{4,0,{0},1,1,0,e5cabe59-d992-4d31-8086-3116931aff81,0},{4,0,{0},0},2,255,0,7352523,00000000-0000-0000-0000-000000000000,0,{0,0},{0,0},{0,0},{0,0},{0,0},0,{0,0,{0,1,0,1,0},0,0},{0,0,{0,1,0,1,0},0,0},0,0,2,-2,1,10,1,20,0,0,{2,0,0,2,{1,0},{1,4,0.5,0.5,{8,3,0,1,100},{4,4,{0},4},{4,4,{0},4},1,{3,0,{0},0,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,4,{0},4},4,2,0},2,0,0,{4,4,{0},4},{8,3,0,1,100},{4,4,{0},4},2,{1,0},0,{4,4,{0},4},0,0,0,0,0,0},{2,0,0,2,{1,0},{1,4,0.5,0.5,{8,3,0,1,100},{4,4,{0},4},{4,4,{0},4},1,{3,0,{0},0,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,4,{0},4},4,2,0},2,0,0,{4,4,{0},4},{8,3,0,1,100},{4,4,{0},4},2,{1,0},0,{4,4,{0},4},0,0,0,0,0,0},{2,0,0,2,{1,0},{1,4,0.5,0.5,{8,3,0,1,100},{4,4,{0},4},{4,4,{0},4},1,{3,0,{0},0,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,4,{0},4},4,2,0},2,0,0,{4,4,{0},4},{8,3,0,1,100},{4,4,{0},4},2,{1,0},0,{4,4,{0},4},0,0,0,0,0,0},0,0,{4,4,{0},4},{4,4,{0},4},0,{{4,4,{0},4}},{{4,4,{0},4}},{{4,4,{0},4}},{{4,4,{0},4}},{{4,0,{10053120},0},4,0,0,0,"",{1,0},{1,0},{1,0},0},{{4,0,{13434624},0},4,0,0,0,"",{1,0},{1,0},{1,0},0},{{4,0,{10053120},0},4,0,0,0,"",{1,0},{1,0},{1,0},0},{{4,0,{13434624},0},4,0,0,0,"",{1,0},{1,0},{1,0},0},{{4,4,{0},4},4,0,0,0,"",{1,0},{1,0},{1,0},0},0,0,0.23125,0,0.76875,0.352777777777777777777777778,0,0.313888888888888888888888889,0.76875,0,0,0.961111111111111111111111111,0,0,0,0,0,0.17,0,0.83,0.08,0,0,0.83,0,0,0.92,{0,0},{0,0},{0,0},{0,0},{0,14,{4,4,{0},4},{4,4,{0},4},0,0},{0,14,{4,4,{0},4},{4,4,{0},4},0,0},0,0,{0,0,0,0,0},{0,0,0,0},0,{{1,{1,1,{"#","<Элемент 1> <Элемент 2>"\000A<Элемент 1> <Элемент 2>"\000A2"}},0},0},{{1,{1,1,{"#","<Элемент 1> <Элемент 2>"\000A<Элемент 1> <Элемент 3>"\000A3"}},0},0},{{1,{1,1,{"#","<Элемент 1> <Элемент 2>"\000A<Элемент 4> <Элемент 5>"\000A3"}},0},0},{{1,{1,1,{"#","<Элемент 1> <Элемент 2>"\000A<Элемент 4> <Элемент 6>"\000A1"}},0},0},{{1,{1,1,{"#","<Элемент 1> <Элемент 3>"\000A<Элемент 1> <Элемент 2>"\000A2"}},0},0},{{1,{1,1,{"#","<Элемент 1> <Элемент 3>"\000A<Элемент 1> <Элемент 3>"\000A4"}},0},0},{{1,{1,1,{"#","<Элемент 1> <Элемент 3>"\000A<Элемент 4> <Элемент 5>"\000A2"}},0},0},{{1,{1,1,{"#","<Элемент 1> <Элемент 3>"\000A<Элемент 4> <Элемент 6>"\000A3"}},0},0},{{1,{1,1,{"#","<Элемент 4> <Элемент 5>"\000A<Элемент 1> <Элемент 2>"\000A2"}},0},0},{{1,{1,1,{"#","<Элемент 4> <Элемент 5>"\000A<Элемент 1> <Элемент 3>"\000A4"}},0},0},{{1,{1,1,{"#","<Элемент 4> <Элемент 5>"\000A<Элемент 4> <Элемент 5>"\000A4"}},0},0},{{1,{1,1,{"#","<Элемент 4> <Элемент 5>"\000A<Элемент 4> <Элемент 6>"\000A3"}},0},0},{{1,{1,1,{"#","<Элемент 4> <Элемент 6>"\000A<Элемент 1> <Элемент 2>"\000A3"}},0},0},{{1,{1,1,{"#","<Элемент 4> <Элемент 6>"\000A<Элемент 1> <Элемент 3>"\000A2"}},0},0},{{1,{1,1,{"#","<Элемент 4> <Элемент 6>"\000A<Элемент 4> <Элемент 5>"\000A5"}},0},0},{{1,{1,1,{"#","<Элемент 4> <Элемент 6>"\000A<Элемент 4> <Элемент 6>"\000A4"}},0},0},,60,{2,0,0,2,{1,0},{1,4,0.5,0.5,{8,3,0,1,100},{4,4,{0},4},{4,4,{0},4},1,{3,0,{0},0,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,4,{0},4},4,2,0},2,0,0,{4,4,{0},4},{8,3,0,1,100},{4,4,{0},4},2,{1,0},0,{4,4,{0},4},0,0,0,0,0,0},{0,0,{0,1,0,1,0},0,0},0,0,0,0,0,0,0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4}}},{0,{0,{3,0,1,0,{1,{8,0,0,0,0,0,{"U"},{1,0},{"U"},0,4294901761},0},{0,1,{0,{4,0,{0},0},{4,0,{0},0}}},1,0}},{0,{3,0,1,0,{1,{8,0,0,0,0,0,{"U"},{1,0},{"U"},0,4294901761},0},{0,1,{0,{4,0,{0},0},{4,0,{0},0}}},1,0}},{0,0},1,1},1,6,12,1,2,1,0,{4,3,{-7},3},{4,3,{-3},3},1})OOF");
+    return parse_constant(R"OOF({3,{},{0,{0,{3,0,1,0,{1,{8,0,0,0,0,0,{"U"},{1,0},{"U"},0,4294901761},0},{0,1,{0,{4,0,{0},0},{4,0,{0},0}}},1,0}},{0,{3,0,1,0,{1,{8,0,0,0,0,0,{"U"},{1,0},{"U"},0,4294901761},0},{0,1,{0,{4,0,{0},0},{4,0,{0},0}}},1,0}},{0,0},1,1},1,6,12,1,2,1,0,{4,3,{-7},3},{4,3,{-3},3},1})OOF");
 }
 
 DecodedControl decode_default_complex_control(
     const LV& record, std::string_view path, const GeometryContext& context,
-    model::ControlKind kind, Diagnostics& warnings, bool& reconstruction_complete) {
+    model::ControlKind kind, Diagnostics& warnings, bool& reconstruction_complete, std::size_t& chart_collection_items) {
     const auto& descriptor = model::metamodel::descriptor_for(kind);
     const auto geometry_slot = control_geometry_slot(descriptor.guid);
     require_arity(record, geometry_slot + 3, path);
@@ -9027,6 +9035,7 @@ DecodedControl decode_default_complex_control(
     std::int32_t output = 0;
     auto back_color = chart_back_color_default();
     std::int32_t pivot_chart_type = 1;
+    std::optional<model::ChartPayload> pivot_renderer;
     if (kind == model::ControlKind::graphical_schema_field) {
         require_arity(record.items[2], 6, child_path(path, 2));
         auto normalized_info = record.items[2];
@@ -9044,25 +9053,27 @@ DecodedControl decode_default_complex_control(
         normalized_info.items[5] = raw("0");
         report_unrepresented_fields(normalized_info, canonical_graphical_schema_field_info(), child_path(path, 2), "GraphicalSchemaField", id, warnings, reconstruction_complete);
     } else if (kind == model::ControlKind::pivot_chart) {
-        require_arity(record.items[2], 13, child_path(path, 2));
-        require_raw_constant(record.items[2].items[0], "3", child_path(child_path(path, 2), 0));
+        const auto info_path = child_path(path, 2);
+        require_arity(record.items[2], 13, info_path);
+        require_raw_constant(record.items[2].items[0], "3", child_path(info_path, 0));
         auto normalized_info = record.items[2];
-        require_arity(normalized_info.items[1], 3, child_path(child_path(path, 2), 1));
-        const auto renderer_path = child_path(child_path(child_path(path, 2), 1), 2);
-        const auto& renderer = normalized_info.items[1].items[2];
-        require_arity(renderer, 386, renderer_path);
-        require_raw_constant(renderer.items[0], "75", child_path(renderer_path, 0));
-        require_raw_constant(renderer.items[4], "4", child_path(renderer_path, 4));
-        require_raw_constant(renderer.items[61], "4", child_path(renderer_path, 61));
-        pivot_chart_type = integer_atom<std::int32_t>(normalized_info.items[6], child_path(child_path(path, 2), 6));
+        pivot_chart_type = integer_atom<std::int32_t>(normalized_info.items[6], child_path(info_path, 6));
         if (pivot_chart_type < 0 || pivot_chart_type > 1)
-            fail("OOF1114", child_path(child_path(path, 2), 6), "PivotChartType ordinal 0 or 1", {}, "Unknown PivotChartType");
-        require_raw_constant(renderer.items[108], pivot_chart_type == 0 ? "4" : "6", child_path(renderer_path, 108));
-        normalized_info.items[6] = raw("1");
-        normalized_info.items[1].items[2].items[108] = raw("6");
-        back_color = decode_chart_back_color(renderer, 127, 378, renderer_path);
-        encode_chart_back_color(normalized_info.items[1].items[2], 127, 378, {}, "$/PivotChart/BackColor");
-        report_unrepresented_fields(normalized_info, canonical_default_pivot_chart_info(), child_path(path, 2), "PivotChart", id, warnings, reconstruction_complete);
+            fail("OOF1114", child_path(info_path, 6), "PivotChartType ordinal 0 or 1", {}, "Unknown PivotChartType");
+        const auto renderer_path = child_path(info_path, 1);
+        pivot_renderer = decode_owned_chart(normalized_info.items[1], renderer_path, id, warnings,
+            reconstruction_complete, chart_collection_items, &back_color);
+        const auto type_id = model::PropertyId::from_name("ChartType");
+        const auto* type = pivot_renderer->properties.find(type_id);
+        const auto renderer_type = type ? std::string_view(std::get<model::EnumerationValue>(type->value).member) : std::string_view("Column");
+        const auto expected_type = pivot_chart_type == 0 ? "Column" : "Column3D";
+        if (renderer_type != expected_type)
+            fail("OOF1114", renderer_path, expected_type, std::string(renderer_type), "PivotChartType differs from the renderer ChartType");
+        pivot_renderer->properties.unset(type_id);
+        auto default_info = canonical_default_pivot_chart_info();
+        normalized_info.items[1] = default_info.items[1];
+        default_info.items[6] = normalized_info.items[6];
+        report_unrepresented_fields(normalized_info, default_info, info_path, "PivotChart", id, warnings, reconstruction_complete);
     } else {
         auto normalized_info = record.items[2];
         read_common_control_base(normalized_info, child_path(path, 2), [] {
@@ -9102,6 +9113,7 @@ DecodedControl decode_default_complex_control(
         ? model::ControlPayload{model::PivotChartPayload{}}
         : model::ControlPayload{model::GeographicalSchemaFieldPayload{}};
     model::ControlNode control{model::ObjectId{id}, name, std::move(payload)};
+    if (pivot_renderer) std::get<model::PivotChartPayload>(control.payload).chart = std::move(pivot_renderer);
     decode_control_metadata(metadata, metadata_path, control);
     apply_common_control_base(control.properties(), common);
     if (output != 0) {
@@ -11994,7 +12006,7 @@ LV encode_chart(const model::OrdinaryFormDocument& document, const model::Contro
         "LabelDelimiter", "MaxSeriesCount", "MaxSeriesPercent", "BeginGaugeAngle", "EndGaugeAngle",
         "GaugeThickness", "GaugeBushThickness", "ValueLabelFormat", "PercentLabelFormat", "BackColor",
         "Border", "LabelBorder", "BorderColor", "LabelBorderColor", "LabelTextColor", "LabelBackColor", "GaugeBushColor", "LabelFont", "ChartType", "BaseValue", "MaxValue", "MinValue", "ActiveSeries", "ActivePoint",
-        "AutoSeriesSeparation", "LabelType", "MaxSeries", "Orientation", "GaugeChartValueRepresentation", "LabelLocation", "GaugeChartValuesScaleLabelsLocation", "SpaceMode", "ColorPalette"}, "$/Chart");
+        "AutoSeriesSeparation", "LabelType", "MaxSeries", "Orientation", "GaugeChartValueRepresentation", "LabelLocation", "GaugeChartValuesScaleLabelsLocation", "SpaceMode", "ColorPalette", "CircleLabelType"}, "$/Chart");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::chart);
     const auto title = explicit_localized_text(control.properties(), "Title", "$/Chart/TitleArea");
     auto info = encode_chart_info(*chart, title, control.properties(), control.id);
@@ -12013,7 +12025,7 @@ LV encode_chart(const model::OrdinaryFormDocument& document, const model::Contro
 }
 
 DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& info_path,
-    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t* collection_items) {
+    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t* collection_items, bool pivot_renderer) {
     require_list(stored_info, info_path);
     if (stored_info.items.size() < 221) fail("OOF1102", info_path, "Chart info base and collection counts", describe(stored_info), "Chart Info is truncated");
     require_raw_constant(at(stored_info, 0, info_path), "75", child_path(info_path, 0));
@@ -12327,8 +12339,20 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
             stored = &record.items[1];
         }
         const auto ordinal = integer_atom<int>(*stored, path);
-        if (ordinal < 0 || static_cast<std::size_t>(ordinal) >= spec.members.size())
+        if (ordinal < 0 || static_cast<std::size_t>(ordinal) >= spec.members.size()) {
+            if (spec.property == "CircleLabelType") {
+                if (pivot_renderer && (type_ordinal == 4 || type_ordinal == 6)) {
+                    // Сводная диаграмма использует только столбчатые режимы.
+                    // Недопустимый вид подписей круговой диаграммы не задаёт свойство.
+                    info.items[base + spec.offset] = raw(std::to_string(spec.default_ordinal));
+                    warnings.push_back({"OOF1146", DiagnosticSeverity::info, std::to_string(id), path,
+                        std::string(spec.property), "ChartLabelType", std::to_string(ordinal),
+                        "Inactive PivotChart label mode contains no valid enumeration value; the default is used."});
+                }
+                continue;
+            }
             fail("OOF1115", path, "known stored Chart enumeration ordinal", std::to_string(ordinal), "Chart enumeration ordinal is unsupported");
+        }
         if (spec.source_render_slot) {
             const auto current = integer_atom<int>(at(info, base + spec.offset, info_path), path);
             if (current < 0 || static_cast<std::size_t>(current) >= spec.members.size())
@@ -17341,8 +17365,47 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
         const auto type = explicit_enum_storage_value(control.properties(), "PivotChart", "PivotChartType", "PivotChartType", 1,
             {{"Column", 0}, {"Column3D", 1}});
         fields.back().items[6] = raw(std::to_string(type));
-        fields.back().items[1].items[2].items[108] = raw(type == 0 ? "4" : "6");
-        encode_chart_back_color(fields.back().items[1].items[2], 127, 378, control.properties(), path + "/BackColor");
+        const auto& chart = std::get<model::PivotChartPayload>(control.payload).chart;
+        static const std::optional<model::ChartPayload> constructor_chart = [] {
+            model::ChartPayload sample;
+            sample.properties.set_explicit(model::PropertyId::from_name("HideBaseValue"), true);
+            sample.properties.set_explicit(model::PropertyId::from_name("Title"), std::string("СводнаяДиаграмма1"));
+            sample.legend_area.emplace().scrolling = true;
+            sample.title_area.emplace();
+            for (const auto& descriptor : model::metamodel::chart_area_property_descriptors()) {
+                if (!descriptor.coordinate) continue;
+                (*sample.legend_area).*(descriptor.coordinate) = model::DecimalValue{std::string(descriptor.legend_default)};
+                (*sample.title_area).*(descriptor.coordinate) = model::DecimalValue{std::string(descriptor.title_default)};
+            }
+            constexpr std::array<std::string_view, 4> elements{"<Элемент 2>", "<Элемент 3>", "<Элемент 5>", "<Элемент 6>"};
+            constexpr std::array<std::string_view, 4> categories{"<Элемент 1>", "<Элемент 1>", "<Элемент 4>", "<Элемент 4>"};
+            constexpr std::array<std::array<unsigned, 4>, 4> values{{{2, 3, 3, 1}, {2, 4, 2, 3}, {2, 4, 4, 3}, {3, 2, 5, 4}}};
+            for (std::size_t index = 0; index < elements.size(); ++index) {
+                auto& series = sample.series.emplace_back();
+                series.id = model::ObjectId{index + 2};
+                series.text = std::string(elements[index]);
+                series.color = index % 2 == 0
+                    ? model::ColorValue{model::ColorKind::absolute, 0, 102, 153, 255, std::monostate{}}
+                    : model::ColorValue{model::ColorKind::absolute, 0, 255, 204, 255, std::monostate{}};
+                auto& point = sample.points.emplace_back();
+                point.id = model::ObjectId{index + 1};
+                point.text = elements[index];
+            }
+            for (std::size_t series = 0; series < values.size(); ++series) {
+                for (std::size_t point = 0; point < values[series].size(); ++point) {
+                    const auto number = std::to_string(values[series][point]);
+                    auto& cell = sample.values.emplace_back();
+                    cell.series_ref = sample.series[series].id;
+                    cell.point_ref = sample.points[point].id;
+                    cell.value = model::DecimalValue{number};
+                    cell.tooltip = std::string(categories[series]) + " " + std::string(elements[series]) + "\n" +
+                        std::string(categories[point]) + " " + std::string(elements[point]) + "\n" + number;
+                }
+            }
+            return sample;
+        }();
+        fields.back().items[1] = encode_owned_chart(chart ? chart : constructor_chart, control,
+            model::EnumerationValue{"ChartType", type == 0 ? "Column" : "Column3D"});
     } else {
         fields.push_back(canonical_geographical_schema_field_info());
         write_common_control_base_scalars(fields.back(), control.kind(), control.properties());
@@ -19364,11 +19427,11 @@ Result<model::OrdinaryFormDocument> decode_document(
                 else if (guid == text_document_descriptor.guid)
                     child = decode_text_document_field(record, record_path, context, warnings, reconstruction_complete);
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::pivot_chart).guid)
-                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::pivot_chart, warnings, reconstruction_complete);
+                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::pivot_chart, warnings, reconstruction_complete, decoded_chart_collection_items);
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::graphical_schema_field).guid)
-                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::graphical_schema_field, warnings, reconstruction_complete);
+                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::graphical_schema_field, warnings, reconstruction_complete, decoded_chart_collection_items);
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::geographical_schema_field).guid)
-                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::geographical_schema_field, warnings, reconstruction_complete);
+                    child = decode_default_complex_control(record, record_path, context, model::ControlKind::geographical_schema_field, warnings, reconstruction_complete, decoded_chart_collection_items);
                 else if (guid == input_descriptor.guid || guid == checkbox_descriptor.guid ||
                          guid == model::metamodel::descriptor_for(model::ControlKind::choice_field).guid ||
                          guid == progress_bar_descriptor.guid || guid == list_box_descriptor.guid ||

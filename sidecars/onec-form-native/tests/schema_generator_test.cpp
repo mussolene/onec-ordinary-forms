@@ -1247,7 +1247,8 @@ void test_control_surfaces_and_property_order(
             expect_element_shape(elements[cursor++], "Points", "GanttPointCollectionType", "0", "1");
             expect_element_shape(elements[cursor++], "Intervals", "GanttIntervalCollectionType", "0", "1");
         }
-        if (control.kind == oof::model::ControlKind::gantt_chart || control.kind == oof::model::ControlKind::dendrogram)
+        if (control.kind == oof::model::ControlKind::gantt_chart || control.kind == oof::model::ControlKind::dendrogram ||
+            control.kind == oof::model::ControlKind::pivot_chart)
             expect_element_shape(elements[cursor++], "Chart", "OwnedChartType", "0", "1");
         if (control.kind == oof::model::ControlKind::table) {
             for (const auto& extension : oof::model::metamodel::table_source_extension_descriptors())

@@ -24290,7 +24290,13 @@ void test_chart_enum_properties() {
                         "Chart enum XML and native storage must rebuild without drift");
                     auto invalid = encoded.value();
                     find_chart_record(invalid)->items[3].items[enum_base + spec.offset] = list_stream::ListValue::raw_atom(std::to_string(spec.members.size()));
-                    expect(!form_stream::decode_document(invalid, "Main"), "unknown Chart enum ordinal must fail");
+                    const auto unknown = form_stream::decode_document(invalid, "Main");
+                    if (spec.property == "CircleLabelType") {
+                        expect(unknown.ok() && !unknown.value().reconstruction_complete(),
+                            "invalid CircleLabelType on a regular Chart must report a draft");
+                    } else {
+                        expect(!unknown, "unknown Chart enum ordinal must fail");
+                    }
                 }
             }
         }
@@ -32002,10 +32008,20 @@ void test_pivot_chart_types() {
     expect(!form_stream::decode_document(mismatched, "PivotTypes").ok(), "mismatched pivot and renderer types must be rejected");
     auto unknown_state = encoded.value();
     find_record_with_guid(unknown_state, guid)->items[2].items[1].items[2].items[275] = list_stream::ListValue::raw_atom("1334441");
+    const auto legacy = form_stream::decode_document(unknown_state, "PivotTypes");
+    expect(legacy.ok() && legacy.value().reconstruction_complete() &&
+        std::ranges::any_of(legacy.diagnostics(), [](const auto& diagnostic) {
+            return diagnostic.code == "OOF1146" && diagnostic.property == "CircleLabelType";
+        }), "Pivot must report and normalize an invalid inactive CircleLabelType");
+    const auto normalized = form_stream::encode_document(legacy.value());
+    expect(normalized.ok() &&
+        find_record_with_guid(normalized.value(), guid)->items[2].items[1].items[2].items[275].atom == "0",
+        "Pivot must save the valid named default for the inactive property");
+    find_record_with_guid(unknown_state, guid)->items[2].items[3] = list_stream::ListValue::raw_atom("99");
     const auto partial = form_stream::decode_document(unknown_state, "PivotTypes");
     expect(partial.ok() && !partial.value().reconstruction_complete() &&
         std::ranges::any_of(partial.diagnostics(), [](const auto& diagnostic) { return diagnostic.code == "OOF1140"; }),
-        "the observed unknown renderer field must remain explicitly incomplete, without normalization");
+        "unknown Pivot wrapper data must remain explicitly incomplete");
     const auto partial_output = form_stream::encode_document(partial.value());
     expect(!partial_output.ok() && std::ranges::any_of(partial_output.diagnostics(),
         [](const auto& diagnostic) { return diagnostic.code == "OOF1140" && diagnostic.severity == oof::DiagnosticSeverity::error; }),
@@ -32106,6 +32122,32 @@ void test_pivot_chart_default_factory_round_trip_and_rejections() {
     changed_renderer.items[1].items[2].items[2].items[1].items[2].items[1].items[2].items[4] = list_stream::ListValue::raw_atom("0");
     expect(!form_stream::decode_document(changed_renderer, "DefaultPivot"),
         "Pivot renderer with unsupported dimensions must fail before reading BackColor");
+
+    const auto zero_axes = source::parse_form_xml(R"XML(<Form id="1" name="EmptyPivot" ordinaryFormVersion="2.1"><ChildItems>
+      <PivotChart id="77" name="Pivot"><Position><Height>140</Height><Width>200</Width></Position>
+        <PivotChartType type="PivotChartType" member="Column"/>
+        <BackColor kind="absolute" red="17" green="39" blue="81"/>
+        <Chart>
+          <LabelType type="ChartLabelType" member="Series"/>
+          <CircleLabelType type="ChartLabelType" member="Percent"/>
+          <Series/><Points/><Values/>
+        </Chart>
+      </PivotChart>
+    </ChildItems></Form>)XML");
+    expect(zero_axes.ok(), zero_axes ? "" : zero_axes.diagnostics().front().message);
+    const auto empty_stream = form_stream::encode_document(zero_axes.value());
+    expect(empty_stream.ok(), empty_stream ? "" : empty_stream.diagnostics().front().message);
+    const auto& empty = empty_stream.value().items[1].items[2].items[2].items[1].items[2].items[1].items[2];
+    expect(empty.items.size() == 222 && empty.items[4].atom == "0" && empty.items[17].atom == "0" &&
+        empty.items[20].atom == "4" && empty.items[21].atom == "1" && empty.items[139].atom == "3",
+        "the named chart must independently reproduce type, both label modes, and empty axes");
+    const auto empty_reloaded = form_stream::decode_document(empty_stream.value(), "EmptyPivot");
+    expect(empty_reloaded.ok() && empty_reloaded.value().reconstruction_complete(),
+        "the empty Pivot must survive autonomous readback");
+    const auto named_empty = source::serialize_form_xml(empty_reloaded.value());
+    expect(named_empty.ok() && named_empty.value().find("<CircleLabelType") != std::string::npos &&
+        named_empty.value().find("<ChartType") == std::string::npos,
+        "nested Chart must refer to the Pivot owner's type and retain both named label properties");
 }
 
 

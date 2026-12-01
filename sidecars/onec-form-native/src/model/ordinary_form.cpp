@@ -1363,6 +1363,25 @@ const PropertySet& ControlNode::properties() const noexcept {
     return payload_properties(payload);
 }
 
+namespace {
+template<class Payload>
+auto owned_chart_slot(Payload& payload) noexcept
+    -> std::conditional_t<std::is_const_v<Payload>, const std::optional<ChartPayload>*, std::optional<ChartPayload>*> {
+    if (auto* gantt = std::get_if<GanttChartPayload>(&payload)) return &gantt->chart;
+    if (auto* dendrogram = std::get_if<DendrogramPayload>(&payload)) return &dendrogram->chart;
+    if (auto* pivot = std::get_if<PivotChartPayload>(&payload)) return &pivot->chart;
+    return nullptr;
+}
+}  // namespace
+
+std::optional<ChartPayload>* ControlNode::owned_chart() noexcept {
+    return owned_chart_slot(payload);
+}
+
+const std::optional<ChartPayload>* ControlNode::owned_chart() const noexcept {
+    return owned_chart_slot(payload);
+}
+
 bool ValidationReport::has(InvariantCode code) const noexcept {
     for (const auto& violation : violations) {
         if (violation.code == code) {
@@ -2170,11 +2189,8 @@ bool chart_area_visible(const ChartPayload& chart, ChartAreaKind kind) {
 
 const ChartPayload* persisted_chart(const ControlNode& control) {
     if (const auto* chart = std::get_if<ChartPayload>(&control.payload)) return chart;
-    if (const auto* gantt = std::get_if<GanttChartPayload>(&control.payload))
-        return gantt->chart ? &*gantt->chart : nullptr;
-    if (const auto* dendrogram = std::get_if<DendrogramPayload>(&control.payload))
-        return dendrogram->chart ? &*dendrogram->chart : nullptr;
-    return nullptr;
+    const auto* chart = control.owned_chart();
+    return chart && *chart ? &**chart : nullptr;
 }
 
 bool valid_chart_style(metamodel::ValueCodec codec, const PropertyValue& value) {
@@ -5786,9 +5802,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (control.kind() != ControlKind::chart) {
                 validate_property_set(control.id, chart->properties,
                     [](PropertyId id) { return metamodel::find_property(ControlKind::chart, id); },
-                    [](const metamodel::PropertyDescriptor& descriptor) {
+                    [&](const metamodel::PropertyDescriptor& descriptor) {
                         return descriptor.surface == metamodel::PropertySurface::control_payload &&
-                            descriptor.api_name != "BackColor";
+                            descriptor.api_name != "BackColor" &&
+                            (control.kind() != ControlKind::pivot_chart || descriptor.api_name != "ChartType");
                     });
             }
             for (const auto& band : chart->gauge_quality_bands) {

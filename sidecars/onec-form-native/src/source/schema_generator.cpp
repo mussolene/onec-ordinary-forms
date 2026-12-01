@@ -1999,7 +1999,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
                 "      <xs:element name=\"Intervals\" type=\"GanttIntervalCollectionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         }
 
-        if (control.kind == model::ControlKind::gantt_chart || control.kind == model::ControlKind::dendrogram)
+        if (control.kind == model::ControlKind::gantt_chart || control.kind == model::ControlKind::dendrogram ||
+            control.kind == model::ControlKind::pivot_chart)
             output += "      <xs:element name=\"Chart\" type=\"OwnedChartType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
 
         if (control.kind == model::ControlKind::table) {

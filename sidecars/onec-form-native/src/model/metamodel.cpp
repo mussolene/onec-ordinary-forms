@@ -1110,6 +1110,16 @@ void apply_proven_storage_overrides(
     std::ranges::find(chart_properties, "ActivePoint", &PropertyDescriptor::api_name)->value_codec = ValueCodec::chart_point_reference;
     classify_property(chart_properties, "ChartType", StorageCodec::control_info, DefaultKind::enumeration, "ChartType.Column");
     std::ranges::find(chart_properties, "ChartType", &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
+    chart_properties.push_back(PropertyDescriptor{
+        .id = PropertyId::from_name("CircleLabelType"), .owner = DescriptorOwner::control,
+        .surface = PropertySurface::control_payload, .control_kind = ControlKind::chart,
+        .order = chart_properties.size(), .xml_name = "CircleLabelType", .api_name = "CircleLabelType",
+        .russian_name = u8"ВидПодписейККруговойДиаграмме", .platform_type = u8"ВидПодписейКДиаграмме",
+        .value_kind = ValueKind::enumeration, .value_codec = ValueCodec::enumeration,
+        .api_access = ApiAccess::unknown, .version_mask = VersionMask::platform_8_5,
+        .persistence = PersistenceClass::persisted_editable, .storage_codec = StorageCodec::control_info,
+        .default_value = {DefaultKind::enumeration, "ChartLabelType.None"},
+        .enumeration_type = "ChartLabelType", .enumeration_members = detail::chart_label_type, .designer_only = true});
     for (const auto& spec : detail::chart_enum_specs) {
         classify_property(chart_properties, spec.property, StorageCodec::control_info, DefaultKind::enumeration, spec.default_qualified);
         std::ranges::find(chart_properties, spec.property, &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;

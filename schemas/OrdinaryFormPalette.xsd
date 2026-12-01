@@ -948,6 +948,7 @@
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="LabelBackColor" apiName="LabelBackColor" russianName="ЦветФонаПодписей" russianType="Цвет" valueCodec="color"/>
               <Property name="LabelFont" apiName="LabelFont" russianName="ШрифтПодписей" russianType="Шрифт" valueCodec="font"/>
+              <Property name="CircleLabelType" apiName="CircleLabelType" russianName="ВидПодписейККруговойДиаграмме" russianType="ВидПодписейКДиаграмме" designerOnly="true" valueCodec="enumeration"/>
               <Property name="Title" apiName="TitleArea.Text" russianName="ОбластьЗаголовка.Текст" russianType="Строка" valueCodec="localized-text"/>
             </Properties>
             <Events>

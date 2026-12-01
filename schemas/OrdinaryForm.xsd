@@ -2985,6 +2985,7 @@
   <xs:group name="ChartPropertiesAfterBackColor"><xs:sequence>
       <xs:element name="LabelBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="LabelFont" type="FontValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="CircleLabelType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:group>
   <xs:group name="ChartData"><xs:sequence>
       <xs:element name="PlotArea" type="ChartPlotAreaType" minOccurs="0" maxOccurs="1"/>
@@ -3422,6 +3423,7 @@
       <xs:element name="Position" type="PositionType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="PivotChartType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Chart" type="OwnedChartType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="PivotChartEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

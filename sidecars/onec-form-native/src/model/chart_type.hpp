@@ -70,7 +70,7 @@ inline constexpr std::array<std::string_view, 17> chart_color_palette{
     "Palette8", "Palette32", "Pastel", "Bright", "Soft", "Warm", "Cold", "Blue", "Orange",
     "Green", "Yellow", "Gray", "Custom", "Gradient", "Auto", "SoftAdaptive", "Rich"};
 
-inline constexpr std::array<ChartEnumSpec, 9> chart_enum_specs{{
+inline constexpr std::array<ChartEnumSpec, 10> chart_enum_specs{{
     {"AutoSeriesSeparation", "AutoSeriesSeparation", chart_auto_series_separation, 9, 0, "AutoSeriesSeparation.None"},
     {"LabelType", "ChartLabelType", chart_label_type, 3, 0, "ChartLabelType.None"},
     {"MaxSeries", "MaxSeries", chart_max_series, 45, 0, "MaxSeries.NotDefined"},
@@ -80,6 +80,7 @@ inline constexpr std::array<ChartEnumSpec, 9> chart_enum_specs{{
     {"GaugeChartValuesScaleLabelsLocation", "GaugeChartValuesScaleLabelsLocation", chart_gauge_labels_location, 73, 1, "GaugeChartValuesScaleLabelsLocation.InsideScale"},
     {"SpaceMode", "ChartSpaceMode", chart_space_mode, 48, 1, "ChartSpaceMode.Half"},
     {"ColorPalette", "ChartColorPalette", chart_color_palette, 0, 14, "ChartColorPalette.Auto", ChartEnumBase::cells_end, 32, 31},
+    {"CircleLabelType", "ChartLabelType", chart_label_type, 21, 0, "ChartLabelType.None", ChartEnumBase::cells_end},
 }};
 
 }  // namespace oof::model::detail

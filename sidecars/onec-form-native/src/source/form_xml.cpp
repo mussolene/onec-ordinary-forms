@@ -3558,6 +3558,7 @@ private:
                 "Версия сериализации SpreadsheetDocumentField не поддерживается");
         }
         auto* dendrogram = std::get_if<model::DendrogramPayload>(&control.payload);
+        auto* owned_chart = control.owned_chart();
         auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload);
         auto* choice_field = std::get_if<model::ChoiceFieldPayload>(&control.payload);
         bool type_link_seen = false;
@@ -3582,10 +3583,13 @@ private:
             }
             if (auto* chart = std::get_if<model::ChartPayload>(&control.payload);
                 chart && parse_chart_content_item(child, *chart, id_text, chart_state)) continue;
-            if (name == "Chart" && (descriptor->kind == model::ControlKind::gantt_chart || dendrogram != nullptr)) {
-                auto& owned = dendrogram ? dendrogram->chart : std::get<model::GanttChartPayload>(control.payload).chart;
-                if (owned) fail("OOF2003", child, id_text, name, "one owned Chart", "duplicate", "Duplicate owned Chart");
-                owned = parse_owned_chart(child, id_text);
+            if (name == "Chart" && owned_chart) {
+                if (*owned_chart) fail("OOF2003", child, id_text, name, "one owned Chart", "duplicate", "Duplicate owned Chart");
+                *owned_chart = parse_owned_chart(child, id_text);
+                if (descriptor->kind == model::ControlKind::pivot_chart &&
+                    (**owned_chart).properties.contains(model::PropertyId::from_name("ChartType")))
+                    fail("OOF2003", child, id_text, "ChartType", "type on the owning PivotChart", "duplicate type",
+                        "Set PivotChartType on the owner");
             }
             else if (name == "Document" && descriptor->kind == model::ControlKind::spreadsheet_document_field) {
                 if (spreadsheet_document_seen)
@@ -6932,13 +6936,9 @@ private:
             write_gantt_data(*gantt);
         }
         if (const auto* chart = std::get_if<model::ChartPayload>(&control.payload)) write_chart_content(*chart, id);
-        const auto* gantt = std::get_if<model::GanttChartPayload>(&control.payload);
-        const auto* dendrogram = std::get_if<model::DendrogramPayload>(&control.payload);
-        const auto* owned_chart = gantt && gantt->chart ? &*gantt->chart :
-            dendrogram && dendrogram->chart ? &*dendrogram->chart : nullptr;
-        if (owned_chart) {
+        if (const auto* owned_chart = control.owned_chart(); owned_chart && *owned_chart) {
             writer_.open("Chart");
-            write_chart_content(*owned_chart, id, true);
+            write_chart_content(**owned_chart, id, true);
             writer_.close("Chart");
         }
         auto common_events = control.events;
