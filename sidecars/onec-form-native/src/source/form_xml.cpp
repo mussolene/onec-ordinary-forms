@@ -2998,10 +2998,13 @@ private:
                 drawing.auto_size = parse_boolean(*auto_size, node, "autoSize", id_text);
             if (const auto size = optional_attribute(node, "pictureSize")) drawing.picture_size = *size;
             const auto anchor = [&](xmlNodePtr item) {
-                const auto number = [&](std::string_view name) {
+                const auto coordinate = [&](std::string_view name) {
                     return parse_integer<std::uint32_t>(required_attribute(item, name, id_text), item, name, id_text);
                 };
-                return model::SpreadsheetDrawingAnchor{number("row"), number("column"), number("rowOffset"), number("columnOffset")};
+                const auto offset = [&](std::string_view name) {
+                    return parse_integer<std::int32_t>(required_attribute(item, name, id_text), item, name, id_text);
+                };
+                return model::SpreadsheetDrawingAnchor{coordinate("row"), coordinate("column"), offset("rowOffset"), offset("columnOffset")};
             };
             bool begin = false, end = false;
             for (auto* item : element_children(node)) {
@@ -3250,13 +3253,14 @@ private:
             std::optional<model::PropertyValue> typed_value;
             std::optional<std::string> detail_parameter;
             std::optional<model::SpreadsheetDocumentCellControl> cell_control;
+            model::SpreadsheetCellNote note;
             model::SpreadsheetDocumentFormat format;
             bool format_seen = false;
             unsigned int content_stage = 0;
             for (xmlNodePtr value_node : element_children(cell_node)) {
                 const auto name = node_name(value_node);
                 if (name == "Format") {
-                    if (format_seen || (!text_seen && !value_type_seen && !detail_parameter_seen))
+                    if (format_seen || (!text_seen && !value_type_seen && !detail_parameter_seen && !note))
                         fail("OOF2003", value_node, id_text, name, "one Format after cell content", "duplicate or out of order", "Spreadsheet Cell Format must follow its content");
                     format = parse_format(value_node);
                     format_seen = true;
@@ -3387,6 +3391,22 @@ private:
                     content_stage = 7;
                     continue;
                 }
+                if (name == "Note") {
+                    if (note || format_seen)
+                        fail("OOF2003", value_node, id_text, name, "one Note before Format", "duplicate or out of order",
+                            "Spreadsheet Cell Note is invalid");
+                    require_typed_container(value_node, id_text);
+                    const auto children = element_children(value_node);
+                    if (children.empty() || node_name(children.front()) != "Text" || children.size() > 2 ||
+                        (children.size() == 2 && node_name(children.back()) != "Drawing"))
+                        fail("OOF2003", value_node, id_text, name, "Text followed by optional Drawing", "invalid children",
+                            "Spreadsheet Cell Note requires named text");
+                    note.emplace();
+                    note->text = parse_property_value(children.front(), mm::ValueCodec::localized_text, id_text, typed_budget_);
+                    if (children.size() == 2) note->drawing = parse_drawing(parse_drawing, children.back());
+                    content_stage = 8;
+                    continue;
+                }
                 fail("OOF2003", value_node, id_text, name, "Text or typed-cell children", name, "Unknown Spreadsheet Cell item");
             }
             std::optional<model::SpreadsheetDocumentCellValue> typed;
@@ -3419,14 +3439,15 @@ private:
                     }
                 }
                 typed = model::SpreadsheetDocumentCellValue{std::move(*value_type), std::move(effective_value)};
-            } else if (!text_seen && !detail_parameter_seen) {
-                fail("OOF2003", cell_node, id_text, "Text", "Text, typed value, or DetailParameter", "missing",
+            } else if (!text_seen && !detail_parameter_seen && !note) {
+                fail("OOF2003", cell_node, id_text, "Text", "Text, typed value, DetailParameter or Note", "missing",
                     "Spreadsheet Cell requires named content");
             }
             model::SpreadsheetDocumentCell cell{row, column, std::move(text), std::move(typed),
                 std::move(cell_control), std::move(format)};
             cell.text_present = text_seen || cell.typed_value.has_value();
             cell.detail_parameter = std::move(detail_parameter);
+            cell.note = std::move(note);
             cells.push_back(std::move(cell));
         }
         std::ranges::sort(spreadsheet.rows, {}, &model::SpreadsheetDocumentRow::index);
@@ -6518,6 +6539,33 @@ private:
                 break_attributes.emplace_back("columnSetUuid", canonical_uuid(page_break.column_set_uuid->canonical));
             writer_.empty("HorizontalPageBreak", break_attributes);
         }
+        const auto write_drawing = [&](auto&& self, const model::SpreadsheetDrawing& drawing) -> void {
+            const auto kind = std::ranges::find(mm::spreadsheet_drawing_kinds, drawing.kind, &mm::SpreadsheetDrawingDescriptor::kind);
+            if (kind == std::end(mm::spreadsheet_drawing_kinds))
+                serialization_fail(id, "Document/Drawing", "known drawing kind", "invalid", "Spreadsheet drawing kind is invalid");
+            XmlAttributes properties{{"id", std::to_string(drawing.id)}, {"kind", std::string(kind->name)}};
+            if (drawing.auto_size) properties.emplace_back("autoSize", "true");
+            if (drawing.picture_size != "Stretch") properties.emplace_back("pictureSize", drawing.picture_size);
+            writer_.open("Drawing", properties);
+            const auto anchor = [&](std::string_view tag, const model::SpreadsheetDrawingAnchor& value) {
+                writer_.empty(tag, {{"row", std::to_string(value.row)}, {"column", std::to_string(value.column)},
+                    {"rowOffset", std::to_string(value.row_offset)}, {"columnOffset", std::to_string(value.column_offset)}});
+            };
+            anchor("Begin", drawing.begin);
+            anchor("End", drawing.end);
+            if (!drawing.format.properties.empty()) write_format("Format", drawing.format);
+            if (drawing.text) write_property(
+                mm::PropertyDescriptor{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text}, *drawing.text, id);
+            if (drawing.value) {
+                writer_.open("Value");
+                write_typed_value_node(*drawing.value, id);
+                writer_.close("Value");
+            }
+            if (drawing.detail_parameter) writer_.text("DetailParameter", *drawing.detail_parameter);
+            if (drawing.picture) write_picture_reference("Picture", *drawing.picture, id);
+            for (const auto& child : drawing.drawings) self(self, child);
+            writer_.close("Drawing");
+        };
         for (const auto& cell : spreadsheet.cells) {
             writer_.open("Cell", {{"row", std::to_string(cell.row)}, {"column", std::to_string(cell.column)}});
             if (!cell.typed_value.has_value() && cell.text_present) {
@@ -6584,6 +6632,13 @@ private:
                 writer_.close("Control");
             }
             if (cell.detail_parameter) writer_.text("DetailParameter", *cell.detail_parameter);
+            if (cell.note) {
+                writer_.open("Note");
+                write_property(mm::PropertyDescriptor{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text},
+                    cell.note->text, id);
+                if (cell.note->drawing) write_drawing(write_drawing, *cell.note->drawing);
+                writer_.close("Note");
+            }
             if (cell.format.properties.size() != 0) write_format("Format", cell.format);
             writer_.close("Cell");
         }
@@ -6592,33 +6647,6 @@ private:
             if (spreadsheet.last_drawing_id)
                 attributes.emplace_back("lastAssignedId", std::to_string(*spreadsheet.last_drawing_id));
             writer_.open("Drawings", attributes);
-            const auto write_drawing = [&](auto&& self, const model::SpreadsheetDrawing& drawing) -> void {
-                const auto kind = std::ranges::find(mm::spreadsheet_drawing_kinds, drawing.kind, &mm::SpreadsheetDrawingDescriptor::kind);
-                if (kind == std::end(mm::spreadsheet_drawing_kinds))
-                    serialization_fail(id, "Document/Drawing", "known drawing kind", "invalid", "Spreadsheet drawing kind is invalid");
-                XmlAttributes properties{{"id", std::to_string(drawing.id)}, {"kind", std::string(kind->name)}};
-                if (drawing.auto_size) properties.emplace_back("autoSize", "true");
-                if (drawing.picture_size != "Stretch") properties.emplace_back("pictureSize", drawing.picture_size);
-                writer_.open("Drawing", properties);
-                const auto anchor = [&](std::string_view tag, const model::SpreadsheetDrawingAnchor& value) {
-                    writer_.empty(tag, {{"row", std::to_string(value.row)}, {"column", std::to_string(value.column)},
-                        {"rowOffset", std::to_string(value.row_offset)}, {"columnOffset", std::to_string(value.column_offset)}});
-                };
-                anchor("Begin", drawing.begin);
-                anchor("End", drawing.end);
-                if (!drawing.format.properties.empty()) write_format("Format", drawing.format);
-                if (drawing.text) write_property(
-                    mm::PropertyDescriptor{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text}, *drawing.text, id);
-                if (drawing.value) {
-                    writer_.open("Value");
-                    write_typed_value_node(*drawing.value, id);
-                    writer_.close("Value");
-                }
-                if (drawing.detail_parameter) writer_.text("DetailParameter", *drawing.detail_parameter);
-                if (drawing.picture) write_picture_reference("Picture", *drawing.picture, id);
-                for (const auto& child : drawing.drawings) self(self, child);
-                writer_.close("Drawing");
-            };
             for (const auto& drawing : spreadsheet.drawings) write_drawing(write_drawing, drawing);
             writer_.close("Drawings");
         }

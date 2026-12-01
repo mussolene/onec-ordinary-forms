@@ -1454,9 +1454,11 @@ void test_spreadsheet_document_schema(xmlNodePtr schema) {
     const auto cell_type = schema_component(schema, "complexType", "SpreadsheetDocumentCellType");
     const auto cell_sequence = direct_child(cell_type, "sequence");
     const auto cell_elements = direct_children(cell_sequence, "element");
-    expect(cell_elements.size() == 1, "Spreadsheet Cell must append one optional named Format");
-    expect_element_shape(cell_elements.at(0), "Format", "SpreadsheetDocumentFormatType", "0", "");
+    expect(cell_elements.size() == 2, "Spreadsheet Cell must append optional named Note and Format");
+    expect_element_shape(cell_elements.at(0), "Note", "SpreadsheetCellNoteType", "0", "");
+    expect_element_shape(cell_elements.at(1), "Format", "SpreadsheetDocumentFormatType", "0", "");
     const auto choice = direct_child(cell_sequence, "choice");
+    expect(attribute(choice, "minOccurs") == "0", "Spreadsheet Cell may contain just a Note");
     const auto alternatives = direct_children(choice, "element");
     expect(alternatives.size() == 1, "Spreadsheet Cell must allow DetailParameter as standalone content");
     expect_element_shape(alternatives.at(0), "DetailParameter", "xs:string", "", "");

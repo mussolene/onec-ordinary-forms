@@ -897,6 +897,7 @@ inline constexpr SpreadsheetDrawingDescriptor spreadsheet_drawing_kinds[]{
     {SpreadsheetDrawingKind::text, "Text", 3},
     {SpreadsheetDrawingKind::object, "Object", 4},
     {SpreadsheetDrawingKind::picture, "Picture", 5},
+    {SpreadsheetDrawingKind::comment, "Comment", 6},
     {SpreadsheetDrawingKind::ellipse, "Ellipse", 7},
     {SpreadsheetDrawingKind::group, "Group", 8},
 };

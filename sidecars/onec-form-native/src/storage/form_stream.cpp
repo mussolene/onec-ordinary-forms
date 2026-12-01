@@ -13841,25 +13841,33 @@ std::vector<LV> encode_spreadsheet_range(const model::SpreadsheetRange& range) {
         coordinate(range.last_column), coordinate(range.last_row)};
 }
 
+constexpr unsigned spreadsheet_cell_note_flag = 32;
+
 template<class FormatIndex, class PictureIndex>
 LV encode_spreadsheet_drawing(const model::SpreadsheetDrawing& drawing,
-    const FormatIndex& format_index, const PictureIndex& picture_index) {
+    const FormatIndex& format_index, const PictureIndex& picture_index,
+    const model::PropertyValue* note_text = nullptr) {
     constexpr auto path = "$/Document/Drawing";
     using Kind = model::SpreadsheetDrawingKind;
     const auto kind = std::ranges::find(model::metamodel::spreadsheet_drawing_kinds, drawing.kind,
         &model::metamodel::SpreadsheetDrawingDescriptor::kind);
     if (kind == std::end(model::metamodel::spreadsheet_drawing_kinds))
         fail("OOF1122", path, "known drawing kind", {}, "Spreadsheet drawing kind is invalid");
-    const auto flags = (drawing.text ? 16 : 0) | (drawing.value ? 2 : 0) | (drawing.detail_parameter ? 8 : 0);
+    const auto* text = drawing.text ? &*drawing.text : nullptr;
+    if (note_text && !drawing.value) {
+        const auto* contains = drawing.format.properties.find(model::PropertyId::from_name("ContainsValue"));
+        if (!contains || !std::get<bool>(contains->value)) text = note_text;
+    }
+    const auto flags = (text ? 16 : 0) | (drawing.value ? 2 : 0) | (drawing.detail_parameter ? 8 : 0);
     std::vector<LV> content{raw(std::to_string(flags)), raw(std::to_string(format_index(drawing.format)))};
-    if (drawing.text) {
+    if (text) {
         if (drawing.detail_parameter) content.push_back(string_value(*drawing.detail_parameter));
-        content.push_back(encoded_localized_text(*drawing.text, path));
+        content.push_back(encoded_localized_text(*text, path));
         content.push_back(raw("0"));
     } else if (drawing.value) {
         content.push_back(encoded_typed_value(*drawing.value, path));
     }
-    if (!drawing.text && drawing.detail_parameter) content.push_back(string_value(*drawing.detail_parameter));
+    if (!text && drawing.detail_parameter) content.push_back(string_value(*drawing.detail_parameter));
     const auto number = [](auto value) { return raw(std::to_string(value)); };
     std::vector<LV> record{list(std::move(content)), number(kind->storage_value),
         number(drawing.begin.column - 1), number(drawing.begin.row - 1),
@@ -13902,8 +13910,9 @@ model::SpreadsheetDrawing decode_spreadsheet_drawing(const LV& record, std::stri
             fail("OOF1114", std::string(path), "one-based drawing coordinate", {}, "Spreadsheet drawing coordinate overflows");
         return index + 1;
     };
-    drawing.begin = {coordinate(3), coordinate(2), number(5), number(4)};
-    drawing.end = {coordinate(7), coordinate(6), number(9), number(8)};
+    const auto offset = [&](std::size_t slot) { return integer_atom<std::int32_t>(at(record, slot, path), path); };
+    drawing.begin = {coordinate(3), coordinate(2), offset(5), offset(4)};
+    drawing.end = {coordinate(7), coordinate(6), offset(9), offset(8)};
     drawing.id = number(10);
 
     const auto& content = record.items[0];
@@ -13960,7 +13969,7 @@ void visit_spreadsheet_formats(Sheet& sheet, Visitor visitor) {
         for (auto& column : set.columns) visitor(column.format);
     }
     for (auto& cell : sheet.cells) visitor(cell.format);
-    model::visit_spreadsheet_drawings(sheet.drawings, [&](auto& drawing) { visitor(drawing.format); });
+    model::visit_spreadsheet_document_drawings(sheet, [&](auto& drawing) { visitor(drawing.format); });
 }
 
 struct SpreadsheetSections {
@@ -14233,6 +14242,12 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
         if (inserted) formats.push_back(std::move(encoded));
         return entry->second;
     };
+    const auto picture_index = [&](const model::PictureRef& picture) {
+        const auto existing = std::ranges::find(resources.pictures, picture);
+        if (existing != resources.pictures.end()) return std::size_t(existing - resources.pictures.begin()) + 1;
+        resources.pictures.push_back(picture);
+        return resources.pictures.size();
+    };
     for (std::size_t i = 0; i < payload.header_footer_parts.size(); ++i) {
         const auto& descriptor = model::metamodel::spreadsheet_header_footer_parts[i];
         const auto& part = payload.header_footer_parts[i];
@@ -14275,31 +14290,39 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
                 add_typed_property("ControlType", model::UuidValue{std::string(model::metamodel::descriptor_for(kind).guid)});
             }
             const auto reference = format_reference(format);
+            unsigned flags = cell->detail_parameter ? 8U : 0U;
+            std::vector<LV> values{raw("0"), raw(std::to_string(reference))};
             if (cell->typed_value) {
                 const bool default_value = spreadsheet_cell_value_is_default(*cell->typed_value);
-                const unsigned flags = (default_value ? 0U : 2U) + (cell->control ? 1U : 0U) +
-                    (cell->detail_parameter ? 8U : 0U);
-                std::vector<LV> values{raw(std::to_string(flags)), raw(std::to_string(reference))};
                 if (cell->control) {
+                    flags |= 1U;
                     values.push_back(raw("1"));
                     values.push_back(encoded_spreadsheet_cell_control(*cell, "$/SpreadsheetDocumentField/Document/Cell/Control"));
                 }
-                if (!default_value) values.push_back(encoded_spreadsheet_cell_value(cell->typed_value->value, "$/SpreadsheetDocumentField/Document/Cell/Value"));
-                if (cell->detail_parameter) values.push_back(string_value(*cell->detail_parameter));
-                row_items.push_back(list(std::move(values)));
+                if (!default_value) {
+                    flags |= 2U;
+                    values.push_back(encoded_spreadsheet_cell_value(cell->typed_value->value, "$/SpreadsheetDocumentField/Document/Cell/Value"));
+                }
             } else if (cell->text_present) {
-                const auto text = encoded_localized_text(cell->text, "$/SpreadsheetDocumentField/Document/Cell/Text");
-                if (cell->detail_parameter)
-                    row_items.push_back(list({raw("24"), raw(std::to_string(reference)),
-                        string_value(*cell->detail_parameter), text}));
-                else row_items.push_back(list({raw("16"), raw(std::to_string(reference)), text, raw("0")}));
-            } else if (cell->detail_parameter) {
-                row_items.push_back(list({raw("8"), raw(std::to_string(reference)),
-                    string_value(*cell->detail_parameter)}));
-            } else {
+                flags |= 16U;
+                if (cell->detail_parameter) values.push_back(string_value(*cell->detail_parameter));
+                values.push_back(encoded_localized_text(cell->text, "$/SpreadsheetDocumentField/Document/Cell/Text"));
+            } else if (!cell->detail_parameter && !cell->note) {
                 fail("OOF1122", "$/SpreadsheetDocumentField/Document/Cell", "named cell content", {},
-                    "Spreadsheet cell without Text requires DetailParameter");
+                    "Spreadsheet cell without Text requires a Note or DetailParameter");
             }
+            if (!(flags & 16U) && cell->detail_parameter) values.push_back(string_value(*cell->detail_parameter));
+            if (cell->note) {
+                flags |= spreadsheet_cell_note_flag;
+                values.push_back(encoded_localized_text(cell->note->text, "$/SpreadsheetDocumentField/Document/Cell/Note/Text"));
+                values.push_back(raw(cell->note->drawing ? "1" : "0"));
+                if (cell->note->drawing)
+                    values.push_back(encode_spreadsheet_drawing(*cell->note->drawing,
+                        format_reference, picture_index, &cell->note->text));
+            }
+            if ((flags & 16U) && (!cell->detail_parameter || cell->note)) values.push_back(raw("0"));
+            values.front() = raw(std::to_string(flags));
+            row_items.push_back(list(std::move(values)));
         }
     }
     const auto derived_height = rows.empty() ? 0U : rows.rbegin()->first + 1;
@@ -14344,12 +14367,6 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
         output.push_back(raw(std::to_string(binding.row - 1)));
         output.push_back(raw(std::to_string(column_set_index(binding.column_set_uuid))));
     }
-    const auto picture_index = [&](const model::PictureRef& picture) {
-        const auto existing = std::ranges::find(resources.pictures, picture);
-        if (existing != resources.pictures.end()) return std::size_t(existing - resources.pictures.begin()) + 1;
-        resources.pictures.push_back(picture);
-        return resources.pictures.size();
-    };
     std::uint32_t drawing_id = 0;
     for (const auto& drawing : payload.drawings) drawing_id = std::max(drawing_id, drawing.id);
     output.push_back(raw(std::to_string(payload.last_drawing_id.value_or(drawing_id))));
@@ -14525,9 +14542,13 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         require_raw_constant(embedded.items[3 + i * 3], "0", document_path);
     }
     std::vector<std::pair<std::uint32_t, std::uint32_t>> row_references;
-    std::vector<std::uint32_t> cell_references;
-    std::vector<unsigned> cell_flags;
-    std::vector<std::size_t> cell_record_indices;
+    struct CellReferences {
+        std::uint32_t format;
+        unsigned content_flags;
+        std::size_t record_index;
+        const LV* note_drawing;
+    };
+    std::vector<CellReferences> cell_references;
     std::size_t cursor = 16;
     if (row_count > (document_info.items.size() - cursor) / 3)
         fail("OOF1114", document_path, "bounded row count", {}, "Spreadsheet row count exceeds its document");
@@ -14548,34 +14569,38 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
             if (column == UINT32_MAX || (previous_column && column <= *previous_column))
                 fail("OOF1114", document_path, "strictly increasing column indices", {}, "Spreadsheet column index is invalid");
             previous_column = column;
-            cell_record_indices.push_back(cursor);
+            const auto record_index = cursor;
             const auto& value = at(document_info, cursor++, document_path);
-            const auto flags = integer_atom<unsigned>(at(value, 0, document_path), document_path);
-            cell_flags.push_back(flags);
-            cell_references.push_back(integer_atom<std::uint32_t>(at(value, 1, document_path), document_path));
+            const auto cell_path = child_path(document_path, record_index);
+            const auto stored_flags = integer_atom<unsigned>(at(value, 0, cell_path), cell_path);
+            const bool has_note = (stored_flags & spreadsheet_cell_note_flag) != 0;
+            const auto flags = stored_flags & ~spreadsheet_cell_note_flag;
+            const auto format_ref = integer_atom<std::uint32_t>(at(value, 1, cell_path), cell_path);
             model::SpreadsheetDocumentCell cell{row_index + 1, column + 1, std::string{}, std::nullopt};
+            std::size_t content = 2;
             if (flags == 16 || flags == 24) {
-                const std::size_t text_index = flags == 24 ? 3 : 2;
-                if (value.items.size() != text_index + 1 && value.items.size() != text_index + 2)
-                    fail("OOF1114", document_path, "text cell with optional formatted text footer", {},
-                        "Spreadsheet formatted cell text is unsupported");
-                if (flags == 24) cell.detail_parameter = string_atom(value.items[2], document_path);
-                cell.text = decoded_localized_text(value.items[text_index], document_path);
-                if (value.items.size() == text_index + 2) {
-                    if (document_version < 10)
-                        fail("OOF1114", document_path, "named formatted cell text", {},
-                            "Spreadsheet formatted cell text is unsupported");
-                    require_raw_constant(value.items[text_index + 1], "0", document_path);
-                }
+                if (flags & 8U) cell.detail_parameter = string_atom(at(value, content++, cell_path), cell_path);
+                cell.text = decoded_localized_text(at(value, content++, cell_path), cell_path);
             } else if (flags <= 3 || (flags >= 8 && flags <= 11)) {
-                require_arity(value, 2 + ((flags & 1) ? 2 : 0) + ((flags & 2) ? 1 : 0) +
-                    ((flags & 8) ? 1 : 0), document_path);
-                if (flags & 1) require_raw_constant(value.items[2], "1", document_path);
-                if (flags & 2) cell.typed_value = model::SpreadsheetDocumentCellValue{{},
-                    decoded_spreadsheet_cell_value(value.items[2 + ((flags & 1) ? 2 : 0)], document_path)};
-                if (flags & 8) cell.detail_parameter = string_atom(value.items.back(), document_path);
-                if (flags == 8) cell.text_present = false;
-            } else fail("OOF1114", document_path, "named text or typed cell content", {}, "Spreadsheet cell content flags are unsupported");
+                if (flags & 1U) {
+                    require_raw_constant(at(value, content++, cell_path), "1", cell_path);
+                    (void)at(value, content++, cell_path);
+                }
+                if (flags & 2U) cell.typed_value = model::SpreadsheetDocumentCellValue{{},
+                    decoded_spreadsheet_cell_value(at(value, content++, cell_path), cell_path)};
+                if (flags & 8U) cell.detail_parameter = string_atom(at(value, content++, cell_path), cell_path);
+                if (flags == 8 || has_note) cell.text_present = false;
+            } else fail("OOF1114", cell_path, "named text or typed cell content", {}, "Spreadsheet cell content flags are unsupported");
+            const LV* note_drawing = nullptr;
+            if (has_note) {
+                cell.note.emplace();
+                cell.note->text = decoded_localized_text(at(value, content++, cell_path), cell_path);
+                if (bool_atom(at(value, content++, cell_path), cell_path)) note_drawing = &at(value, content++, cell_path);
+            }
+            if ((flags & 16U) && document_version >= 10 && content < value.items.size())
+                require_raw_constant(at(value, content++, cell_path), "0", cell_path);
+            require_arity(value, content, cell_path);
+            cell_references.push_back({format_ref, flags, record_index, note_drawing});
             payload.cells.push_back(std::move(cell));
         }
     }
@@ -14860,8 +14885,18 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     for (const auto& column : payload.columns) derived_width = std::max(derived_width, column.index);
     for (std::size_t i = 0; i < payload.cells.size(); ++i) {
         auto& cell = payload.cells[i];
+        const auto [format_ref, flags, record_index, note_drawing] = cell_references[i];
         derived_height = std::max(derived_height, cell.row); derived_width = std::max(derived_width, cell.column);
-        cell.format = resolve(cell_references[i]);
+        cell.format = resolve(format_ref);
+        if (note_drawing) {
+            const auto note_path = child_path(document_path, record_index) + "/Note/Drawing";
+            auto drawing = decode_spreadsheet_drawing(*note_drawing, note_path, resolve, resources.pictures, document_version);
+            if (drawing.kind != model::SpreadsheetDrawingKind::comment)
+                fail("OOF1114", note_path, "Comment", {}, "Spreadsheet cell Note requires a Comment drawing");
+            // Note owns the text that Designer copies into the Comment.
+            drawing.text.reset();
+            cell.note->drawing = std::move(drawing);
+        }
         const auto effective = [&](std::string_view name) {
             const auto id = model::PropertyId::from_name(name);
             const auto* entry = cell.format.properties.find(id);
@@ -14870,6 +14905,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         const auto* contains = effective("ContainsValue");
         const bool typed = contains && std::get<bool>(contains->value);
         if (typed) {
+            cell.text_present = true;
             const auto* type = effective("ValueType");
             if (!type || !std::holds_alternative<model::TypeDomainPatternValue>(type->value))
                 fail("OOF1114", document_path, "effective ValueType for typed cell", {}, "Spreadsheet typed cell has no ValueType");
@@ -14877,7 +14913,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
             cell.typed_value->type = std::get<model::TypeDomainPatternValue>(type->value);
             if (cell.typed_value->type.entries.size() != 1)
                 fail("OOF1114", document_path, "one ValueType entry", {}, "Spreadsheet typed cell has a compound ValueType");
-            if (!(cell_flags[i] & 2)) {
+            if (!(flags & 2U)) {
                 const auto term = cell.typed_value->type.entries.front().term;
                 if (term == model::TypeDomainTerm::string) cell.typed_value->value = std::string{};
                 else if (term == model::TypeDomainTerm::numeric) cell.typed_value->value = model::DecimalValue{"0"};
@@ -14885,9 +14921,9 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
                 else if (term == model::TypeDomainTerm::date) cell.typed_value->value = model::DateValue{"0001-01-01T00:00:00"};
                 else fail("OOF1114", document_path, "supported default typed value", {}, "Spreadsheet typed cell default is unsupported");
             }
-            if (cell_flags[i] & 1) cell.control = decoded_spreadsheet_cell_control(
-                document_info.items[cell_record_indices[i]].items[3], cell.typed_value->type,
-                child_path(child_path(document_path, cell_record_indices[i]), 3), warnings,
+            if (flags & 1U) cell.control = decoded_spreadsheet_cell_control(
+                document_info.items[record_index].items[3], cell.typed_value->type,
+                child_path(child_path(document_path, record_index), 3), warnings,
                 reconstruction_complete, raw_id);
             const auto kind = cell.control ? cell.control->kind : model::ControlKind::input_field;
             const model::UuidValue control_type{std::string(model::metamodel::descriptor_for(kind).guid)};
@@ -14901,7 +14937,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
                     model::PropertyValue{control_type};
                 if (entry->value == standard && (!inherited || inherited->value != standard)) cell.format.properties.unset(id);
             }
-        } else if (cell.typed_value || (cell_flags[i] & 1)) {
+        } else if (cell.typed_value || (flags & 1U)) {
             fail("OOF1114", document_path, "typed contents with ContainsValue", {}, "Spreadsheet cell value conflicts with its format");
         }
     }
@@ -19762,7 +19798,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (auto* entry = format.properties.find(model::PropertyId::from_name("Picture")))
                         remap_picture(std::get<model::PictureRef>(entry->value));
                 });
-                model::visit_spreadsheet_drawings(sheet.document.drawings, [&](auto& drawing) {
+                model::visit_spreadsheet_document_drawings(sheet.document, [&](auto& drawing) {
                     if (drawing.picture) remap_picture(*drawing.picture);
                 });
             }
@@ -20001,7 +20037,7 @@ Result<list_stream::ListValue> encode_document(
                         if (picture.asset.id()) referenced_picture_ids.insert(picture.asset.id().value());
                     }
                 });
-                model::visit_spreadsheet_drawings(sheet->document.drawings, [&](const auto& drawing) {
+                model::visit_spreadsheet_document_drawings(sheet->document, [&](const auto& drawing) {
                     if (drawing.picture && drawing.picture->asset.id())
                         referenced_picture_ids.insert(drawing.picture->asset.id().value());
                 });

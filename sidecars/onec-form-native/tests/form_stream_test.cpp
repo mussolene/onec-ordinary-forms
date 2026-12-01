@@ -20141,8 +20141,69 @@ void test_spreadsheet_cell_detail_parameter_batch() {
         auto& first_cell = invalid.items[1].items[2].items[2].items[1].items[2].items[11].items[20];
         first_cell.items[0] = list_stream::ListValue::raw_atom(std::to_string(unsupported));
         expect(!form_stream::decode_document(invalid, "CellDetails"),
-            "a note bit without a named drawing must remain unsupported");
+            "a note bit without its localized text and drawing presence must be rejected");
     }
+}
+
+void test_spreadsheet_cell_notes() {
+    constexpr std::string_view xml = R"XML(<Form id="1" name="Notes" ordinaryFormVersion="2.1"><ChildItems>
+      <SpreadsheetDocumentField id="2" name="Sheet"><Position/><Document>
+        <Cell row="1" column="1">
+          <Note><Text>Note only</Text></Note>
+        </Cell>
+        <Cell row="1" column="2">
+          <Text>Cell caption</Text><DetailParameter>CellContext</DetailParameter>
+          <Note><Text>Formatted note</Text><Drawing id="0" kind="Comment">
+            <Begin row="1" column="2" rowOffset="-21" columnOffset="7"/>
+            <End row="1" column="2" rowOffset="57" columnOffset="180"/>
+            <Format><Font kind="absolute" faceName="Arial" height="9"/></Format>
+          </Drawing></Note>
+        </Cell>
+        <Cell row="1" column="3">
+          <ContainsValue>true</ContainsValue><ValueType><Entry term="string" length="20" variable="true"/></ValueType>
+          <Value>Cell value</Value>
+          <Note><Text>Typed note</Text><Drawing id="0" kind="Comment">
+            <Begin row="1" column="3" rowOffset="7" columnOffset="9"/>
+            <End row="1" column="3" rowOffset="52" columnOffset="170"/>
+            <Format><ContainsValue>true</ContainsValue><ValueType><Entry term="string" length="20" variable="true"/></ValueType></Format>
+          </Drawing></Note>
+        </Cell>
+      </Document></SpreadsheetDocumentField>
+    </ChildItems></Form>)XML";
+    const auto source_document = source::parse_form_xml(xml);
+    expect(source_document.ok(), source_document ? "named notes parse" : source_document.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(source_document.value());
+    expect(encoded.ok(), encoded ? "named notes encode" : encoded.diagnostics().front().message);
+    const auto* control = find_control_record(encoded.value(), 2);
+    const auto& document_stream = control->items[2].items[11].items;
+    expect(document_stream[20].items[0].atom == "32" && document_stream[20].items.back().atom == "0",
+        "a note-only cell must carry a note while leaving the drawing optional");
+    const auto& text_cell = document_stream[22].items;
+    expect(text_cell.front().atom == "56" && text_cell.back().atom == "0" &&
+        text_cell[6].items[0].items[0].atom == "16",
+        "text and detail parameter precede the note and formatted-text footer");
+    const auto& typed_cell = document_stream[24].items;
+    expect(typed_cell.front().atom == "34" && typed_cell[5].items[0].items[0].atom == "0",
+        "the typed drawing format suppresses its copy of the note text");
+    const auto restored = form_stream::decode_document(encoded.value(), "Notes");
+    expect(restored.ok() && restored.value().reconstruction_complete(), "complete named notes read back");
+    const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(
+        restored.value().find_control(model::ObjectId{2})->payload).document;
+    auto copied_cell = sheet.cells.at(1);
+    expect(copied_cell == sheet.cells.at(1), "copied cells compare their note values");
+    copied_cell.note->drawing->begin.row_offset = -11;
+    expect(sheet.cells.at(1).note->drawing->begin.row_offset == -21 && copied_cell != sheet.cells.at(1),
+        "editing a copied note must leave the original cell independent");
+    const auto named = source::serialize_form_xml(restored.value());
+    expect(named.ok() && named.value().find("rowOffset=\"-21\"") != std::string::npos &&
+        named.value().find("Formatted note") != std::string::npos &&
+        named.value().find("Formatted note") == named.value().rfind("Formatted note"),
+        "named XML preserves signed geometry and exposes the authoritative note text once");
+    const auto detached = source::parse_form_xml(named.value());
+    expect(detached.ok(), "named note XML parses without the original stream");
+    const auto rebuilt = form_stream::encode_document(detached.value());
+    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "note-only, text and typed cells rebuild exactly from XML");
 }
 
 void test_spreadsheet_header_footer_parts() {
@@ -32754,6 +32815,7 @@ int main() {
         test_single_input_field_round_trip();
         test_spreadsheet_cell_controls();
         test_spreadsheet_cell_detail_parameter_batch();
+        test_spreadsheet_cell_notes();
         test_spreadsheet_header_footer_parts();
         test_spreadsheet_document_field_serialization_versions();
         test_spreadsheet_document_field_named_properties_and_events();

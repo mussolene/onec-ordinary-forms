@@ -26,6 +26,16 @@
 
 namespace oof::model {
 
+SpreadsheetCellNote::SpreadsheetCellNote(const SpreadsheetCellNote& other)
+    : contents_(other ? std::make_unique<Contents>(*other.contents_) : nullptr) {}
+
+SpreadsheetCellNote& SpreadsheetCellNote::operator=(const SpreadsheetCellNote& other) {
+    if (this != &other) {
+        contents_ = other ? std::make_unique<Contents>(*other.contents_) : nullptr;
+    }
+    return *this;
+}
+
 const PropertyEntry* SpreadsheetDocument::inherited_cell_property(
     const SpreadsheetDocumentCell& cell, PropertyId id) const {
     for (const auto& row : rows) if (row.index == cell.row)
@@ -3859,7 +3869,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 check_format(set.default_column_format);
                 for (const auto& column : set.columns) check_format(column.format);
             }
-            visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
+            visit_spreadsheet_document_drawings(*spreadsheet, [&](const auto& drawing) {
                 check_format(drawing.format);
                 if (drawing.text) check_composite_value(*drawing.text);
                 if (drawing.value) check_typed_value(*drawing.value);
@@ -3868,6 +3878,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             for (const auto& item : spreadsheet->named_items) check_typed_value(item.name);
             for (const auto& cell : spreadsheet->cells) {
                 check_composite_value(cell.text);
+                if (cell.note) check_composite_value(cell.note->text);
                 check_format(cell.format);
                 if (cell.typed_value) check_typed_value(cell.typed_value->value);
                 if (cell.control) {
@@ -4965,10 +4976,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         invalid_spreadsheet("Spreadsheet merge requires at least one bounded axis and names a ColumnSet only for whole columns");
                 }
             std::set<std::uint32_t> drawing_ids;
-            visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
-                if (drawing.id == 0 || !drawing_ids.insert(drawing.id).second ||
-                    !drawing.begin.row || !drawing.begin.column || !drawing.end.row || !drawing.end.column)
-                    invalid_spreadsheet("Spreadsheet Drawing requires a unique ID and one-based anchors");
+            const auto validate_drawing = [&](const auto& drawing) {
+                if (!drawing.begin.row || !drawing.begin.column || !drawing.end.row || !drawing.end.column)
+                    invalid_spreadsheet("Spreadsheet Drawing requires one-based anchors");
                 if (drawing.text && drawing.value)
                     invalid_spreadsheet("Spreadsheet Drawing can have one content value");
                 const metamodel::PropertyDescriptor text_descriptor{.value_codec = metamodel::ValueCodec::localized_text};
@@ -4983,6 +4993,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (drawing.kind != SpreadsheetDrawingKind::group && !drawing.drawings.empty())
                     invalid_spreadsheet("Spreadsheet nested drawings require a group");
                 validate_format(drawing.format);
+            };
+            visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
+                if (drawing.id == 0 || !drawing_ids.insert(drawing.id).second)
+                    invalid_spreadsheet("Spreadsheet Drawing requires a unique nonzero ID");
+                validate_drawing(drawing);
             });
             if (spreadsheet->last_drawing_id && std::ranges::any_of(spreadsheet->drawings, [&](const auto& drawing) {
                 return drawing.id > *spreadsheet->last_drawing_id;
@@ -5035,10 +5050,20 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     add_violation(report, InvariantCode::invalid_property, control.id, control.id,
                         "Spreadsheet Cell Text requires a String or a valid LocalizedString value");
                 if (!cell.typed_value && !cell.text_present &&
-                    (!cell.detail_parameter || !std::holds_alternative<std::string>(cell.text) ||
+                    ((!cell.detail_parameter && !cell.note) || !std::holds_alternative<std::string>(cell.text) ||
                      !std::get<std::string>(cell.text).empty()))
                     add_violation(report, InvariantCode::invalid_property, control.id, control.id,
-                        "Spreadsheet Cell without Text requires DetailParameter and an empty Text default");
+                        "Spreadsheet Cell without Text requires DetailParameter or Note and an empty Text default");
+                if (cell.note) {
+                    if (!property_value_matches(text_descriptor, cell.note->text))
+                        invalid_spreadsheet("Spreadsheet Cell Note requires plain or localized text");
+                    if (cell.note->drawing) {
+                        const auto& drawing = *cell.note->drawing;
+                        if (drawing.kind != SpreadsheetDrawingKind::comment || drawing.text)
+                            invalid_spreadsheet("Spreadsheet Cell Note requires a Comment whose text is owned by the Note");
+                        validate_drawing(drawing);
+                    }
+                }
                 validate_format(cell.format);
                 if (!cell.typed_value && !cell.format.properties.contains(PropertyId::from_name("ContainsValue"))) {
                     const auto* inherited = spreadsheet->inherited_cell_property(cell, PropertyId::from_name("ContainsValue"));
@@ -6137,7 +6162,7 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
             }
             for (const auto& cell : spreadsheet->cells) if (has_picture(cell.format.properties)) return;
             bool drawing_has_picture = false;
-            visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
+            visit_spreadsheet_document_drawings(*spreadsheet, [&](const auto& drawing) {
                 drawing_has_picture = drawing_has_picture || has_picture(drawing.format.properties) ||
                     (drawing.picture && matches(*drawing.picture));
             });

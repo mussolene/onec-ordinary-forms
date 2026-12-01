@@ -1491,10 +1491,11 @@ struct SpreadsheetViewSettings final {
 struct SpreadsheetDrawingAnchor final {
     std::uint32_t row{};
     std::uint32_t column{};
-    std::uint32_t row_offset{};
-    std::uint32_t column_offset{};
+    std::int32_t row_offset{};
+    std::int32_t column_offset{};
+    friend bool operator==(const SpreadsheetDrawingAnchor&, const SpreadsheetDrawingAnchor&) = default;
 };
-enum class SpreadsheetDrawingKind { line, rectangle, text, object, picture, ellipse, group };
+enum class SpreadsheetDrawingKind { line, rectangle, text, object, picture, ellipse, group, comment };
 struct SpreadsheetDrawing final {
     std::uint32_t id{};
     SpreadsheetDrawingKind kind = SpreadsheetDrawingKind::line;
@@ -1508,6 +1509,7 @@ struct SpreadsheetDrawing final {
     std::string picture_size = "Stretch";
     bool auto_size = false;
     std::vector<SpreadsheetDrawing> drawings;
+    friend bool operator==(const SpreadsheetDrawing&, const SpreadsheetDrawing&) = default;
 };
 template <class Drawings, class Visitor>
 void visit_spreadsheet_drawings(Drawings& drawings, const Visitor& visitor) {
@@ -1578,6 +1580,32 @@ struct SpreadsheetDocumentCellControl final {
         return equal;
     }
 };
+class SpreadsheetCellNote final {
+public:
+    struct Contents final {
+        PropertyValue text{std::string{}};
+        std::optional<SpreadsheetDrawing> drawing;
+        friend bool operator==(const Contents&, const Contents&) = default;
+    };
+
+    SpreadsheetCellNote() = default;
+    SpreadsheetCellNote(const SpreadsheetCellNote& other);
+    SpreadsheetCellNote& operator=(const SpreadsheetCellNote& other);
+    SpreadsheetCellNote(SpreadsheetCellNote&&) noexcept = default;
+    SpreadsheetCellNote& operator=(SpreadsheetCellNote&&) noexcept = default;
+
+    void emplace() { contents_ = std::make_unique<Contents>(); }
+    [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(contents_); }
+    [[nodiscard]] Contents* operator->() noexcept { return contents_.get(); }
+    [[nodiscard]] const Contents* operator->() const noexcept { return contents_.get(); }
+    friend bool operator==(const SpreadsheetCellNote& left, const SpreadsheetCellNote& right) {
+        if (!left || !right) return !left && !right;
+        return *left.contents_ == *right.contents_;
+    }
+
+private:
+    std::unique_ptr<Contents> contents_;
+};
 struct SpreadsheetDocumentCell final {
     std::uint32_t row{};
     std::uint32_t column{};
@@ -1587,6 +1615,7 @@ struct SpreadsheetDocumentCell final {
     SpreadsheetDocumentFormat format{};
     std::optional<std::string> detail_parameter{};
     bool text_present = true;
+    SpreadsheetCellNote note{};
     friend bool operator==(const SpreadsheetDocumentCell&, const SpreadsheetDocumentCell&) = default;
 };
 struct TableColumnControl {
@@ -1746,6 +1775,13 @@ struct SpreadsheetDocument final {
     [[nodiscard]] const PropertyEntry* inherited_cell_property(
         const SpreadsheetDocumentCell& cell, PropertyId id) const;
 };
+
+template <class Document, class Visitor>
+void visit_spreadsheet_document_drawings(Document& document, const Visitor& visitor) {
+    visit_spreadsheet_drawings(document.drawings, visitor);
+    for (auto& cell : document.cells)
+        if (cell.note && cell.note->drawing) visitor(*cell.note->drawing);
+}
 
 struct SpreadsheetDocumentFieldPayload final
     : TypedControlPayload<ControlKind::spreadsheet_document_field> {
