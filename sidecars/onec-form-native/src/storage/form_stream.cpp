@@ -3540,6 +3540,20 @@ constexpr std::size_t input_field_mode_slot = 22;
 constexpr std::size_t input_field_date_parts_slot = 30;
 constexpr std::size_t editor_interface_variant_slot = 43;
 
+// A text editor can persist its input length independently of the declared type.
+std::optional<std::uint32_t> read_default_string_length(LV& expected, const LV& stored,
+    std::string_view path) {
+    auto& generated = expected.items[2].items[0].items[input_field_length_slot];
+    const auto& actual = stored.items[2].items[0].items[input_field_length_slot];
+    if (same_list_value(actual, generated)) return std::nullopt;
+    const auto length = integer_atom<std::uint32_t>(actual,
+        child_path(child_path(child_path(path, 2), 0), input_field_length_slot));
+    auto canonical = raw(std::to_string(length));
+    if (same_list_value(canonical, generated)) return std::nullopt;
+    generated = std::move(canonical);
+    return length;
+}
+
 // WinControl refreshes these cached values from the window before activating
 // the editor. FldDropList writes the effective variant independently of the
 // old value in its record. FldEdit's known inactive profile mirrors the base.
@@ -15465,7 +15479,8 @@ DecodedControl decode_input_field(
     const auto mask = read_input_field_mask(info, control_type, list_choice_mode,
         !list_choice_mode && input_extensions.empty() && scalar_pair_present, info_path);
     const auto stored_length = integer_atom<std::uint32_t>(payload.items[14], child_path(payload_path, 14));
-    if (is_single_string_type_domain(control_type) && !(list_choice_mode && stored_length == 0) &&
+    const bool independent_length = is_single_string_type_domain(control_type) && !list_choice_mode && mask.empty();
+    if (is_single_string_type_domain(control_type) && !independent_length && !(list_choice_mode && stored_length == 0) &&
         stored_length != (mask.empty() ? control_type.entries.front().string.length : 0)) {
         fail("OOF1114", info_path, "String length matching the named ValueType", {},
             "InputField payload length differs from its named String type");
@@ -15569,6 +15584,11 @@ DecodedControl decode_input_field(
         expected_payload.items[0].items[control_base_tool_tip.slot];
     normalized_payload.items[34] = expected_payload.items[34];
     normalize_input_field_runtime_state(normalized_info, expected_info, control_type, info_path, InputFieldOwner::form);
+    std::optional<std::uint32_t> default_string_length;
+    if (independent_length) {
+        default_string_length = read_default_string_length(expected_info, normalized_info, info_path);
+        normalized_payload.items[input_field_length_slot] = raw(std::to_string(stored_length));
+    }
     report_unrepresented_fields(normalized_info, expected_info, info_path, "InputField", raw_id, warnings, reconstruction_complete);
 
     const auto geometry_path = child_path(path, 3);
@@ -15604,6 +15624,9 @@ DecodedControl decode_input_field(
     if (shortcut != model::ShortcutValue{}) control.properties().set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
     if (!format.empty()) control.properties().set_explicit(model::PropertyId::from_name("Format"), format);
     if (!mask.empty()) control.properties().set_explicit(model::PropertyId::from_name("Mask"), mask);
+    if (default_string_length)
+        control.properties().set_explicit(model::PropertyId::from_name("DefaultStringLength"),
+            static_cast<std::int64_t>(*default_string_length));
     apply_input_field_layout(control.properties(), layout_values);
     scroll_bars.for_each_explicit([&](const model::PropertyEntry& entry) {
         control.properties().set_explicit(entry.id, entry.value);
@@ -16005,15 +16028,10 @@ model::TableColumn decode_table_column(
             const auto& payload = editor_info.items[2].items[0];
             const bool text_length = same_list_value(payload.items[input_field_mode_slot], raw("0")) &&
                 same_list_value(editor_info.items[9], raw("0"));
-            auto& generated_length = canonical_editor.items[2].items[0].items[input_field_length_slot];
             auto& actual_length = editor_info.items[2].items[0].items[input_field_length_slot];
-            if (text_length && !same_list_value(actual_length, generated_length)) {
-                const auto length_path = child_path(child_path(child_path(editor_path, 2), 0), input_field_length_slot);
-                const auto length = integer_atom<std::uint32_t>(actual_length, length_path);
-                actual_length = raw(std::to_string(length));
-                if (!same_list_value(actual_length, generated_length))
-                    column.control->default_string_length = length;
-                generated_length = actual_length;
+            if (text_length) {
+                column.control->default_string_length = read_default_string_length(canonical_editor, editor_info, editor_path);
+                actual_length = canonical_editor.items[2].items[0].items[input_field_length_slot];
             }
         }
         if (editor_kind == model::ControlKind::choice_field) {
@@ -17493,7 +17511,7 @@ LV encode_input_field(
         "Enabled", "ReadOnly", "ToolTip", "Format", "Wrap", "ChooseType", "MarkNegatives", "ChoiceButton", "OpenButton",
         "ClearButton", "SpinButton", "ChoiceListButton", "ListChoiceMode", "Transparent", "MultiLine",
         "ExtendedEdit", "PasswordMode", "AutoChoiceIncomplete", "AutoMarkIncomplete", "Border", "Picture", "ChoiceButtonPicture",
-        "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "ValueListItemType"}, "$/InputField");
+        "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "ValueListItemType", "DefaultStringLength"}, "$/InputField");
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
     if (control.data_path && !attribute) {
         fail("OOF1123", "$/InputField/DataPath", "existing linked Attribute", std::to_string(control.data_path->attribute().id().value()), "InputField DataPath does not resolve");
@@ -17548,6 +17566,9 @@ LV encode_input_field(
     write_input_field_scroll_bars(input_info, control.properties());
     write_input_field_type_link(input_info, links, control.properties(), &document, "$/InputField");
     write_input_field_bounds(input_info, control.properties(), *effective_type, list_choice_mode, "$/InputField");
+    if (const auto* length = control.properties().find(model::PropertyId::from_name("DefaultStringLength")))
+        input_info.items[2].items[0].items[input_field_length_slot] =
+            raw(std::to_string(std::get<std::int64_t>(length->value)));
     input_info.items.at(4) = encode_control_event_collection(document, control, "$/InputField/Events");
     encode_named_control_colors(input_info.items[2].items[0].items[0], model::ControlKind::input_field,
         control.properties(), "$/InputField");
@@ -17934,9 +17955,8 @@ Result<model::Position> decode_page_position(
         }
         const auto width = static_cast<std::int64_t>(coordinates[2]) - coordinates[0];
         const auto height = static_cast<std::int64_t>(coordinates[3]) - coordinates[1];
-        if (width < 0 || height < 0 || width > std::numeric_limits<std::int32_t>::max() ||
-            height > std::numeric_limits<std::int32_t>::max()) {
-            fail("OOF1120", "$/Page/Position", "non-negative int32 dimensions", "invalid rectangle",
+        if (!std::in_range<std::int32_t>(width) || !std::in_range<std::int32_t>(height)) {
+            fail("OOF1120", "$/Page/Position", "signed int32 boundary differences", "out of range",
                 "Page boundary coordinates cannot be represented by Position");
         }
         model::Position position;
@@ -17972,9 +17992,10 @@ Result<LV> encode_page_position(
         const auto top = position.top.value();
         const auto width = position.width.value();
         const auto height = position.height.value();
-        if (width < 0 || height < 0 || left > std::numeric_limits<std::int32_t>::max() - width ||
-            top > std::numeric_limits<std::int32_t>::max() - height) {
-            fail("OOF1120", "$/Page/Position", "non-negative geometry without int32 overflow", "invalid rectangle",
+        const auto right = static_cast<std::int64_t>(left) + width;
+        const auto bottom = static_cast<std::int64_t>(top) + height;
+        if (!std::in_range<std::int32_t>(right) || !std::in_range<std::int32_t>(bottom)) {
+            fail("OOF1120", "$/Page/Position", "signed int32 boundary coordinates", "out of range",
                 "Page position cannot be represented by the platform boundary coordinates");
         }
         std::array<std::optional<std::int32_t>, 2> margins;
@@ -18001,7 +18022,8 @@ Result<LV> encode_page_position(
             fail("OOF1122", "$/Page/Position/Bindings", "explicit Right and Bottom owner constraints", "missing binding",
                 "Page boundary constraints cannot be inferred from coordinates alone");
         }
-        const std::array<std::int32_t, 4> coordinates{left, top, left + width, top + height};
+        const std::array<std::int32_t, 4> coordinates{left, top,
+            static_cast<std::int32_t>(right), static_cast<std::int32_t>(bottom)};
         std::vector<LV> boundaries;
         for (std::size_t edge = 0; edge < 4; ++edge) {
             boundaries.push_back(list({raw("2"), raw(std::to_string(coordinates[edge])),

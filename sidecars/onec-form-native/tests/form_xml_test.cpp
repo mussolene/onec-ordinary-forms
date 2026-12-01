@@ -715,11 +715,17 @@ void test_page_position_roundtrip_and_rejections() {
         "<Page name=\"BadTarget\"><Position><Bindings><AnchorBinding coordinate=\"left\" targetCoordinate=\"left\" targetId=\"99\" offset=\"0\"/>"
         "</Bindings></Position></Page></ChildItems></Form>"),
         "OOF2004", "Page Position binding must reject a dangling control target");
+    const auto crossed = source::parse_form_xml(
+        "<Form id=\"1\" name=\"Main\" ordinaryFormVersion=\"2.1\"><ChildItems>"
+        "<Page name=\"CrossedBounds\"><Position><Width>-1</Width></Position></Page>"
+        "</ChildItems></Form>");
+    expect(crossed.ok() && crossed.value().find_page(model::ObjectId{1})->position.value().width.value() == -1,
+        "Page Position stores the signed difference between its bounds");
     expect_code(source::parse_form_xml(
         "<Form id=\"1\" name=\"Main\" ordinaryFormVersion=\"2.1\"><ChildItems>"
-        "<Page name=\"BadSize\"><Position><Width>-1</Width></Position></Page>"
+        "<Button name=\"BadSize\" id=\"2\"><Position><Width>-1</Width></Position></Button>"
         "</ChildItems></Form>"),
-        "OOF2004", "Page Position must reject negative dimensions");
+        "OOF2004", "A control window must still have non-negative dimensions");
 }
 
 void test_all_control_variants() {

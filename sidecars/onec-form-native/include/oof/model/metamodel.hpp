@@ -88,6 +88,7 @@ enum class ValueCodec : std::uint8_t {
     boolean,
     integer,
     integer32,
+    unsigned32,
     decimal,
     typed_value,
     runtime_value,

@@ -103,6 +103,8 @@ std::string_view xsd_type(ValueCodec codec) {
             return "xs:long";
         case ValueCodec::integer32:
             return "xs:int";
+        case ValueCodec::unsigned32:
+            return "xs:unsignedInt";
         case ValueCodec::decimal:
             return "xs:decimal";
         case ValueCodec::typed_value:

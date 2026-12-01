@@ -843,6 +843,7 @@
               <Property name="HorizontalScrollBar" apiName="HorizontalScrollBar" russianName="ГоризонтальнаяПолосаПрокрутки" russianType="ИспользованиеПолосыПрокрутки" valueCodec="enumeration"/>
               <Property name="VerticalScrollBar" apiName="VerticalScrollBar" russianName="ВертикальнаяПолосаПрокрутки" russianType="ИспользованиеПолосыПрокрутки" valueCodec="enumeration"/>
               <Property name="ValueListItemType" apiName="ValueListItemType" russianName="Тип элементов списка значений" russianType="ОписаниеТипов" designerOnly="true" valueCodec="type-domain"/>
+              <Property name="DefaultStringLength" apiName="DefaultStringLength" russianName="Длина строкового режима" russianType="Число" designerOnly="true" valueCodec="unsigned32"/>
             </Properties>
             <Events>
               <Event name="AutoCompleteText" apiName="AutoCompleteText" russianName="АвтоПодборТекста"/>

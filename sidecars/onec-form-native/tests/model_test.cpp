@@ -3377,12 +3377,12 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 484,
+        coverage.control_property_occurrences == 485,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(
-        coverage.unique_control_property_names == 228,
-        "concrete properties include the named Grid, SpreadsheetDocumentField and ValueList editor settings");
+        coverage.unique_control_property_names == 229,
+        "concrete properties include the independent text editor length");
     for (const auto name : {"TextColor", "FieldBackColor", "FieldTextColor", "PictureColor"}) {
         const auto* field = find_property(ControlKind::command_bar, name);
         expect(field && field->designer_only && field->value_codec == ValueCodec::color &&
@@ -3419,7 +3419,7 @@ void test_help_metamodel() {
         "release coverage is blocked by 14 unclassified live value codecs");
 
     expect(
-        property_descriptors(ControlKind::input_field).size() == 50,
+        property_descriptors(ControlKind::input_field).size() == 51,
         "InputField must include its documented surface and persisted editor settings");
     for (const auto& spec : detail::input_field_scroll_bar_specs) {
         const auto* property = find_property(ControlKind::input_field, spec.property);
@@ -6038,8 +6038,8 @@ void test_page_position_invariants() {
     negative_page.position.set(std::move(negative_position));
     negative.add_page(std::move(negative_page));
     expect(
-        negative.validate().has(InvariantCode::invalid_property),
-        "Page Position dimensions must be non-negative");
+        !negative.validate().has(InvariantCode::invalid_property),
+        "Page Position may represent crossed layout boundaries");
 }
 
 void test_chart_number_lexical_validation() {

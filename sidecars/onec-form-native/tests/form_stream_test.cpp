@@ -18571,11 +18571,28 @@ void test_button_label_input_field_round_trip() {
     expect(length_mismatch.ok(), "InputField qualifier mismatch fixture must encode");
     length_mismatch.value().items[1].items[2].items[2].items[3]
         .items[2].items[2].items[0].items[14] = list_stream::ListValue::raw_atom("64");
-    expect_failure(
-        form_stream::decode_document(length_mismatch.value(), "Main"),
-        "OOF1114",
-        "$/1/2/2/3/2",
-        "InputField payload length that disagrees with its named String type must be rejected");
+    const auto independent_length = form_stream::decode_document(length_mismatch.value(), "Main");
+    expect(independent_length.ok() && independent_length.value().reconstruction_complete(),
+        "InputField with independent text editor length must retain its complete model");
+    const auto length_xml = source::serialize_form_xml(independent_length.value());
+    expect(length_xml.ok() &&
+        length_xml.value().find("<DefaultStringLength>64</DefaultStringLength>") != std::string::npos,
+        "The editor length must be named separately from the String qualifier");
+    const auto length_reparsed = source::parse_form_xml(length_xml.value());
+    expect(length_reparsed.ok(), "XML with an independent text editor length must parse");
+    const auto length_rebuilt = form_stream::encode_document(length_reparsed.value());
+    expect(length_rebuilt.ok() &&
+        list_stream::dump_compact(length_rebuilt.value()) == list_stream::dump_compact(length_mismatch.value()),
+        "The editor length and declared type must round-trip independently from XML");
+    const auto length_tag = std::string_view{"<DefaultStringLength>64</DefaultStringLength>"};
+    auto redundant_length_xml = length_xml.value();
+    redundant_length_xml.replace(redundant_length_xml.find(length_tag), length_tag.size(),
+        "<DefaultStringLength>17</DefaultStringLength>");
+    const auto redundant_length = source::parse_form_xml(redundant_length_xml);
+    expect(redundant_length.ok(), "XML can state an editor length equal to its default");
+    const auto canonical_length = source::serialize_form_xml(redundant_length.value());
+    expect(canonical_length.ok() && canonical_length.value().find("<DefaultStringLength>") == std::string::npos,
+        "The XML projection must omit an editor length equal to the declared String qualifier");
 
     const auto explicit_false = form_stream::encode_document(make_input_document(10, true, false, false, true));
     expect(explicit_false.ok(), "explicit InputField ReadOnly=false must be accepted");
@@ -18691,11 +18708,13 @@ void test_button_label_input_field_round_trip() {
     auto mismatch = encoded.value();
     auto& mismatch_info = mismatch.items[1].items[2].items[2].items[3].items[2];
     mismatch_info.items[1] = list_stream::parse("{\"Pattern\",{\"S\",20,1}}");
-    expect_failure(
-        form_stream::decode_document(mismatch, "Main"),
-        "OOF1114",
-        "$/1/2/2/3/2",
-        "InputField length must match its stored type");
+    const auto separate_length = form_stream::decode_document(mismatch, "Main");
+    expect(separate_length.ok() && separate_length.value().reconstruction_complete(),
+        "InputField may preserve a bound attribute, declared editor type and editor length independently");
+    const auto field_key = model::OrdinaryFormDocument::ObjectKey{model::ObjectCategory::control, model::ObjectId{9}};
+    const auto length_id = model::PropertyId::from_name("DefaultStringLength");
+    expect(separate_length.value().get_prop_val(field_key, length_id).value == model::PropertyValue{std::int64_t{10}},
+        "The editor length must be readable from the object model independently of either type");
     mismatch_info.items[2].items[0].items[14] = list_stream::ListValue::raw_atom("20");
     const auto independent_type = form_stream::decode_document(mismatch, "Main");
     expect(independent_type.ok() && independent_type.value().reconstruction_complete(),
@@ -18704,6 +18723,10 @@ void test_button_label_input_field_round_trip() {
         {model::ObjectCategory::control, model::ObjectId{9}}, model::PropertyId::from_name("ValueType"));
     expect(independent_editor.value == model::PropertyValue{string10},
         "the live ValueType getter must use the bound attribute");
+    const auto default_length = independent_type.value().get_prop_val(field_key, length_id);
+    expect(default_length.status == model::PropertyReadStatus::proven_default &&
+        default_length.value == model::PropertyValue{std::int64_t{20}},
+        "The default text length must follow the stored editor type rather than the bound attribute");
     const auto independent_xml = source::serialize_form_xml(independent_type.value());
     expect(independent_xml.ok() && independent_xml.value().find("length=\"20\"") != std::string::npos,
         "the named XML must preserve the editor type");
@@ -18895,8 +18918,13 @@ void test_input_field_date_type_domain_round_trip() {
     string_entry.string = {10, true};
     mismatched_attribute.items[1].items[2].items[2].items[1].items[2].items[1] =
         list_stream::parse(value_codec::encode_type_domain(model::TypeDomainPatternValue{{string_entry}}));
-    expect_failure(form_stream::decode_document(mismatched_attribute, "DateInput"), "OOF1114",
-        "$/1/2/2/1/2", "the stored String editor type still requires its own matching length");
+    const auto independent_editor = form_stream::decode_document(mismatched_attribute, "DateInput");
+    expect(independent_editor.ok() && independent_editor.value().reconstruction_complete(),
+        "A String editor may retain an explicit zero length while bound to a Date attribute");
+    const auto* independent_input = independent_editor.value().find_control(model::ObjectId{2});
+    const auto* independent_length = independent_input->properties().find(model::PropertyId::from_name("DefaultStringLength"));
+    expect(independent_length && independent_length->value == model::PropertyValue{std::int64_t{0}},
+        "A zero editor length must not become the bound attribute type or the String qualifier");
 }
 
 void test_shared_recursive_typed_values() {
@@ -28933,10 +28961,27 @@ void test_page_boundary_position_codec() {
     expect(!form_stream::decode_page_position(boundaries, 1, owner),
         "Page index mismatch must be rejected");
 
+    auto crossed = boundaries;
+    crossed.items[2].items[1] = list_stream::ListValue::raw_atom("0");
+    crossed.items[3].items[1] = list_stream::ListValue::raw_atom("0");
+    const auto crossed_position = form_stream::decode_page_position(crossed, 0, owner);
+    expect(crossed_position.ok() && crossed_position.value().width.value() == -6 &&
+        crossed_position.value().height.value() == -6,
+        "A page's stored bounds can cross independently of its anchors");
+    auto crossed_xml = xml.value();
+    const auto width = crossed_xml.find("<Width>290</Width>");
+    expect(width != std::string::npos, "Page width must be present in XML");
+    crossed_xml.replace(width, std::string_view{"<Width>290</Width>"}.size(), "<Width>-6</Width>");
+    const auto crossed_form = source::parse_form_xml(crossed_xml);
+    expect(crossed_form.ok() && form_stream::encode_document(crossed_form.value()).ok(),
+        "A nested page with crossed bounds must build directly from named XML");
+    const auto crossed_rebuilt = form_stream::encode_page_position(crossed_position.value(), 0, owner);
+    expect(crossed_rebuilt.ok() && list_stream::dump_compact(crossed_rebuilt.value()) == list_stream::dump_compact(crossed),
+        "Crossed Page bounds must rebuild with their original anchors");
     auto invalid = boundaries;
-    invalid.items[2].items[1] = list_stream::ListValue::raw_atom("5");
+    invalid.items[2].items[1] = list_stream::ListValue::raw_atom("-2147483648");
     expect(!form_stream::decode_page_position(invalid, 0, owner),
-        "inverted Page rectangle must be rejected");
+        "A page boundary difference outside int32 must be rejected");
     invalid = boundaries;
     invalid.items[0].items[7] = list_stream::ListValue::raw_atom("1");
     expect(!form_stream::decode_page_position(invalid, 0, owner),

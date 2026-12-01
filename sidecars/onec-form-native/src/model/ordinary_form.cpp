@@ -319,6 +319,8 @@ bool property_value_matches(
                         typed_value <= std::numeric_limits<std::int32_t>::max();
                 if (is_positive_int32_property(descriptor))
                     return typed_value >= 1 && typed_value <= std::numeric_limits<std::int32_t>::max();
+                if (expected == metamodel::ValueCodec::unsigned32)
+                    return typed_value >= 0 && typed_value <= std::numeric_limits<std::uint32_t>::max();
                 return expected == metamodel::ValueCodec::integer ||
                        (expected == metamodel::ValueCodec::integer32 &&
                         typed_value >= std::numeric_limits<std::int32_t>::min() &&
@@ -2050,6 +2052,9 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
         mask && mask->value != PropertyValue{std::string{}} &&
         (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
         return PropertyMutationStatus::unsupported_surface;
+    if (properties.contains(PropertyId::from_name("DefaultStringLength")) &&
+        (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
+        return PropertyMutationStatus::unsupported_surface;
     if ((properties.contains(PropertyId::from_name("MinValue")) ||
          properties.contains(PropertyId::from_name("MaxValue"))) &&
         (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::numeric)))
@@ -2104,11 +2109,18 @@ bool input_typed_property_applicable(const OrdinaryFormDocument& document, const
         return type && list_item_type_applicable(*type, control.properties());
     }
     if (control.kind() != ControlKind::input_field ||
-        (descriptor.api_name != "MinValue" && descriptor.api_name != "MaxValue")) return true;
-    const auto type = effective_input_type(document, control);
+        (descriptor.api_name != "MinValue" && descriptor.api_name != "MaxValue" &&
+            descriptor.api_name != "DefaultStringLength")) return true;
+    const auto type = descriptor.api_name == "DefaultStringLength"
+        ? document.input_field_editor_type(control) : effective_input_type(document, control);
     const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
-    return type && type->entries.size() == 1 && type->entries.front().term == TypeDomainTerm::numeric &&
-        !(list_mode && std::get_if<bool>(&list_mode->value) && std::get<bool>(list_mode->value));
+    if (!type || type->entries.size() != 1 || (list_mode && list_mode->value == PropertyValue{true})) return false;
+    if (descriptor.api_name == "DefaultStringLength") {
+        const auto* mask = control.properties().find(PropertyId::from_name("Mask"));
+        return type->entries.front().term == TypeDomainTerm::string &&
+            (!mask || mask->value == PropertyValue{std::string{}});
+    }
+    return type->entries.front().term == TypeDomainTerm::numeric;
 }
 
 bool supports_string_input_property(const TypeDomainPatternValue& type, std::string_view property) {
@@ -2606,6 +2618,10 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
             return {PropertyReadStatus::computed_value, PropertyValue{control.name}};
         if (!input_typed_property_applicable(*this, control, *descriptor))
             return {PropertyReadStatus::unsupported_surface, std::nullopt};
+        if (control.kind() == ControlKind::input_field && descriptor->api_name == "DefaultStringLength" &&
+            !control.properties().contains(property))
+            return {PropertyReadStatus::proven_default, PropertyValue{
+                static_cast<std::int64_t>(input_field_editor_type(control)->entries.front().string.length)}};
         if (is_string_input_property(*descriptor) ||
             (control.kind() == ControlKind::input_field && descriptor->api_name == "TypeRestriction")) {
             const auto type = effective_input_type(*this, control);
@@ -4349,7 +4365,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
         });
     };
 
-    const auto validate_position = [&](ObjectId source, const Position& position) {
+    const auto validate_position = [&](ObjectId source, const Position& position, bool page_boundaries) {
         if (const auto& sheet = position.spreadsheet) {
             if (!sheet->begin.row || !sheet->begin.column || !sheet->end.row || !sheet->end.column)
                 add_violation(report, InvariantCode::invalid_property, source, {},
@@ -4366,7 +4382,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 *metamodel::find_property(ControlKind::panel, PropertyId::from_name("Collapse")),
                 PropertyValue{*position.collapse.value()}))
             add_violation(report, InvariantCode::invalid_property, source, {}, "Position Collapse must use a known ControlCollapseMode member");
-        if (position.width.value() < 0 || position.height.value() < 0) {
+        if (!page_boundaries && (position.width.value() < 0 || position.height.value() < 0)) {
             add_violation(
                 report,
                 InvariantCode::invalid_property,
@@ -4947,6 +4963,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "ValueListItemType requires a ValueList editor");
             }
+            const auto length_id = PropertyId::from_name("DefaultStringLength");
+            if (control.properties().contains(length_id) &&
+                !input_typed_property_applicable(*this, control, *metamodel::find_property(control, length_id)))
+                add_violation(report, InvariantCode::invalid_property, control.id, {},
+                    "DefaultStringLength requires an unmasked String editor outside list-choice mode");
             if (!input->extensions.empty()) {
                 validate_input_extension_properties(control.id, input->extensions);
                 if (std::ranges::any_of(input->extensions, [](const auto& value) {
@@ -5333,7 +5354,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     "event name occurs more than once for the same owner");
             }
         }
-        validate_position(control.id, control.position);
+        validate_position(control.id, control.position, false);
         if (control.data_path.has_value()) {
             validate_data_path_target(control.id, *control.data_path);
             if (control.data_path->table()) {
@@ -5937,7 +5958,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
         if (page.position.value().spreadsheet)
             add_violation(report, InvariantCode::invalid_property, page.id, {},
                 "Page uses window geometry");
-        validate_position(page.id, page.position.value());
+        validate_position(page.id, page.position.value(), true);
         validate_level_lines(page.id, page.level_lines);
         if (page.title_picture) require_picture(page.id, *page.title_picture);
         for (const ChildItemRef& child : page.children) {

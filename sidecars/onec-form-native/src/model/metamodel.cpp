@@ -1981,6 +1981,22 @@ void apply_proven_storage_overrides(
     list_item_type.control_kind = ControlKind::input_field;
     list_item_type.order = scroll_bar_order;
     input_field.push_back(list_item_type);
+    input_field.push_back(PropertyDescriptor{
+        .id = PropertyId::from_name("DefaultStringLength"),
+        .control_kind = ControlKind::input_field,
+        .order = scroll_bar_order + 1,
+        .xml_name = "DefaultStringLength",
+        .api_name = "DefaultStringLength",
+        .russian_name = u8"Длина строкового режима",
+        .platform_type = u8"Число",
+        .value_kind = ValueKind::number,
+        .value_codec = ValueCodec::unsigned32,
+        .api_access = ApiAccess::read_write,
+        .version_mask = VersionMask::platform_8_5,
+        .persistence = PersistenceClass::persisted_editable,
+        .storage_codec = StorageCodec::control_info,
+        .designer_only = true,
+    });
 
     // Эти имена принадлежат расширениям полей формы и недоступны обычным контролам 8.5.1.1343.
     constexpr std::array unavailable_extension_properties{
@@ -4467,6 +4483,8 @@ std::string_view value_codec_name(ValueCodec codec) noexcept {
             return "integer";
         case ValueCodec::integer32:
             return "integer32";
+        case ValueCodec::unsigned32:
+            return "unsigned32";
         case ValueCodec::decimal:
             return "decimal";
         case ValueCodec::typed_value:

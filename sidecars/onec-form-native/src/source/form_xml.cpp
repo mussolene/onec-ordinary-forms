@@ -1509,6 +1509,9 @@ model::PropertyValue parse_property_value(
         case mm::ValueCodec::integer32:
             return static_cast<std::int64_t>(
                 parse_integer<std::int32_t>(node_text(node), node, property, object_id));
+        case mm::ValueCodec::unsigned32:
+            return static_cast<std::int64_t>(
+                parse_integer<std::uint32_t>(node_text(node), node, property, object_id));
         case mm::ValueCodec::decimal:
             return model::DecimalValue{canonical_decimal(node_text(node), node, property, object_id)};
         case mm::ValueCodec::string:
@@ -5407,6 +5410,14 @@ private:
                 writer_.text(name, std::to_string(integer));
                 return;
             }
+            case mm::ValueCodec::unsigned32: {
+                const auto integer = require_value<std::int64_t>(value, object_id, name, "unsigned 32-bit integer");
+                if (integer < 0 || integer > std::numeric_limits<std::uint32_t>::max())
+                    serialization_fail(std::string(object_id), std::string(name), "unsigned 32-bit integer",
+                        std::to_string(integer), "Property integer is outside its metamodel range");
+                writer_.text(name, std::to_string(integer));
+                return;
+            }
             case mm::ValueCodec::decimal:
                 if (const auto* integer = std::get_if<std::int64_t>(&value)) {
                     writer_.text(name, std::to_string(*integer));
@@ -6893,7 +6904,21 @@ private:
             write_dendrogram_payload(*dendrogram, id);
             write_property_set(control.properties(), properties.subspan(offset + 2), id);
         } else if (control.kind() != model::ControlKind::chart) {
-            write_property_set(control.properties(), metamodel_.properties_for(control.kind()), id);
+            const auto descriptors = metamodel_.properties_for(control.kind());
+            const auto length_id = model::PropertyId::from_name("DefaultStringLength");
+            const auto* length = control.kind() == model::ControlKind::input_field
+                ? control.properties().find(length_id) : nullptr;
+            const auto editor_type = length ? document_.input_field_editor_type(control) : std::nullopt;
+            if (editor_type && editor_type->entries.size() == 1 &&
+                editor_type->entries.front().term == model::TypeDomainTerm::string &&
+                length->value == model::PropertyValue{
+                    static_cast<std::int64_t>(editor_type->entries.front().string.length)}) {
+                auto properties = control.properties();
+                properties.unset(length_id);
+                write_property_set(properties, descriptors, id);
+            } else {
+                write_property_set(control.properties(), descriptors, id);
+            }
         }
         if (const auto* gantt = std::get_if<model::GanttChartPayload>(&control.payload)) {
             write_gantt_data(*gantt);
