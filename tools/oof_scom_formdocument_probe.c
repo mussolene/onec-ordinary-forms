@@ -621,6 +621,10 @@ static void native_collection_call(void *object, const uint16_t *name, void *res
     ((void(*)(void *,int,void *,void *))table[19])(object, id, result, &arguments);
 }
 
+typedef struct { const void *owner, *layout; } NativeSnapshotPlacement;
+static const void *snapshot_root_layout(void *persisted);
+static NativeSnapshotPlacement snapshot_control_placement(void *context);
+
 static void snapshot_native_form(void *persisted) {
     void(*init)(void *) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueC1Ev");
     void(*destroy)(void *) = dlsym(RTLD_DEFAULT,"_ZN4core5ValueD1Ev");
@@ -640,6 +644,9 @@ static void snapshot_native_form(void *persisted) {
     void *args[1] = {NULL};
     native_collection_call(controls,u"Count",count_value,args,0);
     const unsigned count = native_snapshot_count(count_value);
+    NativeSnapshotPlacement *placements = calloc((size_t)count + 2, sizeof *placements);
+    if (!placements) native_failure();
+    placements[1].layout = snapshot_root_layout(persisted);
     fprintf(stderr,"OOF_NATIVE_SNAPSHOT_BEGIN controls=%u\n",count);
     native_snapshot_properties(persisted,NULL,0);
     native_snapshot_properties(persisted,panel,1);
@@ -654,10 +661,19 @@ static void snapshot_native_form(void *persisted) {
         void *control = value_context(control_value);
         native_snapshot_properties(persisted,control,index+2);
         native_snapshot_context(control,index+2);
+        placements[index+2] = snapshot_control_placement(control);
         ((release_fn)(*(void ***)control)[2])(control);
         destroy(control_value);
         destroy(ordinal);
     }
+    for (unsigned record = 2; record < count + 2; ++record) {
+        unsigned layout = 1;
+        while (layout < count + 2 && (!placements[layout].layout || placements[layout].layout != placements[record].owner))
+            ++layout;
+        if (layout < count + 2) fprintf(stderr,"OOF_NATIVE_SNAPSHOT_OWNER %u %u\n",record,layout);
+        else fprintf(stderr,"OOF_NATIVE_SNAPSHOT_OWNER %u unavailable\n",record);
+    }
+    free(placements);
     fprintf(stderr,"OOF_NATIVE_SNAPSHOT_END controls=%u\n",count);
     ((release_fn)(*(void ***)panel)[2])(panel);
     ((release_fn)(*(void ***)controls)[2])(controls);
@@ -700,21 +716,58 @@ static void native_panel_page(void *panel, unsigned index, int create, void *val
 
 typedef struct { long x, y; } NativePoint;
 typedef struct { void *window, *layouter; } NativePanelWindow;
-static NativePanelWindow native_panel_window(void *panel, char *frame) {
+static NativePanelWindow read_native_panel_window(void *panel, char *frame) {
     const Guid *iid = (const Guid *)(frame + 0x91e720);
     void *window = NULL;
-    if (!panel || ((query_fn)(*(void ***)panel)[0])(panel, iid, &window) || !window) native_failure();
+    if (!panel || ((query_fn)(*(void ***)panel)[0])(panel, iid, &window) || !window) return (NativePanelWindow){0};
     void **v = *(void ***)window;
     native_trace_function("Panel.Window",v[7]);
     void *layouter = window;
     // IWindow вложенной панели делегирует геометрию своему Layouter.
     if (v[7] == frame + 0x2ddb570 && (intptr_t)v[-2] == -0x68) {
         layouter = *(void **)((char *)window+0x160);
-        if (!layouter) native_failure();
-        v = *(void ***)layouter;
+        if (layouter) v = *(void ***)layouter;
     }
-    if (v[7] != frame + 0x3597740 || (intptr_t)v[-2] != -0x428) native_failure();
+    if (!layouter || v[7] != frame + 0x3597740 || (intptr_t)v[-2] != -0x428) {
+        ((release_fn)(*(void ***)window)[2])(window);
+        return (NativePanelWindow){0};
+    }
     return (NativePanelWindow){window, (char *)layouter + (intptr_t)v[-2]};
+}
+
+static NativePanelWindow native_panel_window(void *panel, char *frame) {
+    const NativePanelWindow window = read_native_panel_window(panel, frame);
+    if (!window.layouter) native_failure();
+    return window;
+}
+
+static const void *snapshot_panel_layout(void *panel, char *frame) {
+    const NativePanelWindow window = read_native_panel_window(panel, frame);
+    if (window.window) ((release_fn)(*(void ***)window.window)[2])(window.window);
+    return window.layouter;
+}
+
+static const void *snapshot_root_layout(void *persisted) {
+    void **table = *(void ***)persisted;
+    Dl_info frame = {0};
+    if (!dladdr(table[0], &frame) || !frame.dli_fbase) return NULL;
+    void *form = (char *)persisted + (intptr_t)table[-2];
+    void *panel = ((void *(*)(void *))(*(void ***)form)[12])(form);
+    return snapshot_panel_layout(panel, frame.dli_fbase);
+}
+
+static NativeSnapshotPlacement snapshot_control_placement(void *context) {
+    void *frame = NULL;
+    void *common = native_control_interface(context, &frame);
+    void *control = (char *)common + (intptr_t)(*(void ***)common)[-2];
+    void **table = *(void ***)control;
+    NativeSnapshotPlacement result = {0};
+    // Виртуальный метод LayouterItem возвращает компоновщик владельца.
+    if (table[16] == (char *)frame + 0x2dd56e0)
+        result.owner = ((const void *(*)(void *))table[16])(control);
+    if (native_context_find(context, u"Pages", 0) >= 0)
+        result.layout = snapshot_panel_layout(common, frame);
+    return result;
 }
 
 static void native_page_rectangle(void *panel, char *frame, unsigned index, const int coordinates[6], int edit) {
