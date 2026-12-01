@@ -20333,12 +20333,44 @@ void test_spreadsheet_document_field_serialization_versions() {
     const auto unrelated = form_stream::decode_document(unbound, "UnknownInitialArea");
     expect(unrelated.ok() && !unrelated.value().reconstruction_complete(),
         "Область с другим набором колонок нельзя объявлять унаследованной");
-    for (const auto version : {"0", "15", "17", "19", "14.5"}) {
+    // The Designer save matrix showed equivalent named state after loading these layouts.
+    constexpr std::array historical_generations{
+        std::tuple{"11", 1U, 25U}, std::tuple{"12", 1U, 27U}, std::tuple{"13", 7U, 28U},
+        std::tuple{"15", 5U, 30U}, std::tuple{"17", 12U, 31U},
+    };
+    for (const auto& [version, index, prefix_size] : historical_generations) {
+        auto reference = encoded.value();
+        auto& current = reference.items[1].items[2].items[2].items[index].items[2].items;
+        if (version == std::string_view{"11"}) current[26] = list_stream::ListValue::raw_atom("1");
+        if (version == std::string_view{"13"}) current[28] = list_stream::ListValue::raw_atom("0");
+        const auto expected = form_stream::decode_document(reference, "SheetGenerations");
+        expect(expected.ok() && expected.value().reconstruction_complete(), "Контрольная форма должна читаться полностью");
+        const auto expected_xml = source::serialize_form_xml(expected.value());
+        auto& historical = current;
+        historical.resize(prefix_size);
+        historical[0] = list_stream::ListValue::raw_atom(version);
+        if (version == std::string_view{"15"})
+            historical.insert(historical.begin() + 29, list_stream::ListValue::raw_atom("1"));
+        const auto restored = form_stream::decode_document(reference, "SheetGenerations");
+        expect(restored.ok() && restored.value().reconstruction_complete(),
+            "Раннее поколение должно полностью восстанавливаться по проверенной структуре");
+        const auto historical_xml = source::serialize_form_xml(restored.value());
+        expect(historical_xml.ok() && expected_xml.ok() && historical_xml.value() == expected_xml.value(),
+            "Раннее поколение должно сохранять полный именованный граф после нормализации");
+        if (version == std::string_view{"17"}) {
+            historical[30] = list_stream::ListValue::raw_atom("1");
+            const auto draft = form_stream::decode_document(reference, "SheetGenerations");
+            expect(draft.ok() && !draft.value().reconstruction_complete() &&
+                draft.value().find_control(model::ObjectId{10 + index - 1}),
+                "Непредставленное состояние должно оставить поле и диагностику");
+        }
+    }
+    for (const auto version : {"0", "10", "19", "14.5"}) {
         auto invalid = encoded.value();
         invalid.items[1].items[2].items[2].items[1].items[2].items[0] = list_stream::ListValue::raw_atom(version);
         expect(!form_stream::decode_document(invalid, "BadSheetVersion"), "Неизвестная версия должна отклоняться");
     }
-    for (const auto version : {"16", "18"}) {
+    for (const auto version : {"15", "16", "17", "18"}) {
         auto invalid = encoded.value();
         invalid.items[1].items[2].items[2].items[1].items[2].items[0] = list_stream::ListValue::raw_atom(version);
         expect(!form_stream::decode_document(invalid, "BadSheetArity"), "Размер оболочки должен соответствовать версии");

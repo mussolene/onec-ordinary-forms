@@ -14857,20 +14857,36 @@ DecodedControl decode_spreadsheet_document_field(
     if (raw_id == 0 || raw_id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
         fail("OOF1122", child_path(path, 1), "positive int64 SpreadsheetDocumentField ID", std::to_string(raw_id), "Control ID is invalid");
 
-    const auto& info = record.items[2];
     const auto info_path = child_path(path, 2);
-    const auto serialization_version = integer_atom<std::uint32_t>(at(info, 0, info_path), child_path(info_path, 0));
-    const auto supported_layouts = descriptor.property_generations;
-    const auto layout = std::ranges::find(supported_layouts, std::to_string(serialization_version), &RecordLayout::version);
-    if (layout == supported_layouts.end())
-        fail("OOF1106", child_path(info_path, 0), "14, 16 or 18", std::to_string(serialization_version),
-            "SpreadsheetDocumentField serialization generation is unsupported");
-    require_arity(info, layout->arity, info_path);
+    auto normalized_info = record.items[2];
+    auto& fields = normalized_info.items;
+    (void)read_control_property_generation(normalized_info, 0, descriptor, info_path);
+    const auto generation = integer_atom<unsigned>(fields[0], child_path(info_path, 0));
+    using Version = model::SpreadsheetDocumentFieldSerializationVersion;
+    auto output_version = Version::v18;
+    // Older layouts leave the added properties at the values installed by MoxelLayouter.
+    if (generation <= 14) {
+        if (generation == 11) fields.insert(fields.end(), {raw("1"), raw("1")});
+        if (generation <= 12) fields.push_back(raw("0")); // ShowSelection
+        if (generation <= 13) fields.push_back(raw("0")); // Output
+        output_version = Version::v14;
+    } else if (generation <= 16) {
+        if (generation == 15) {
+            (void)bool_atom(fields[29], child_path(info_path, 29));
+            fields.erase(fields.begin() + 29);
+        }
+        output_version = Version::v16;
+    } else if (generation == 17) {
+        // Load copies both scroll bar flags into the current state when the new pair is absent.
+        fields.insert(fields.end(), {fields[15], fields[16]});
+    }
+    fields[0] = raw(std::to_string(static_cast<unsigned>(output_version)));
+    const auto& info = normalized_info;
     const auto document_path = child_path(info_path, 11);
     auto document = decode_spreadsheet_document(at(info, 11, info_path), document_path,
         string_atom(at(record.items[4], 1, document_path), document_path), raw_id, warnings, reconstruction_complete);
     model::SpreadsheetDocumentFieldPayload payload;
-    payload.serialization_version = static_cast<model::SpreadsheetDocumentFieldSerializationVersion>(serialization_version);
+    payload.serialization_version = output_version;
     payload.document = std::move(document.value);
     const auto [formats_start, print_settings_start, pictures_end, masks_end] = document.sections;
     const auto view_path = child_path(info_path, 14);
@@ -14901,7 +14917,7 @@ DecodedControl decode_spreadsheet_document_field(
         const bool value = bool_atom(info.items.at(slot), child_path(info_path, slot));
         if (!value) sheet_properties.set_explicit(model::PropertyId::from_name(name), false);
     }
-    if (serialization_version == 18) {
+    if (output_version == Version::v18) {
         for (const auto& [primary, paired] : {std::pair{15U, 31U}, std::pair{16U, 32U}}) {
             if (bool_atom(info.items.at(primary), child_path(info_path, primary)) !=
                 bool_atom(info.items.at(paired), child_path(info_path, paired))) {
@@ -14926,7 +14942,6 @@ DecodedControl decode_spreadsheet_document_field(
         model::ControlKind::spreadsheet_document_field);
     SpreadsheetSections expected_sections;
     const LV expected_info = canonical_spreadsheet_field_info(payload, fresh_add_default, document.assets, &expected_sections);
-    LV normalized_info = info;
     normalized_info.items[11] = std::move(document.normalized);
     normalized_info.items[14] = view_info;
     // The window visibility cache is initialized independently of the form item's Position.Visible.
@@ -14979,7 +14994,7 @@ DecodedControl decode_spreadsheet_document_field(
         for (std::size_t i = 1; i <= 4; ++i) normalized_info.items[i] = expected_info.items[i];
     for (const auto slot : {8U, 9U, 10U, 15U, 16U, 17U, 25U, 26U, 27U})
         normalized_info.items.at(slot) = expected_info.items.at(slot);
-    if (serialization_version == 18) { normalized_info.items[31] = expected_info.items[31]; normalized_info.items[32] = expected_info.items[32]; }
+    if (output_version == Version::v18) { normalized_info.items[31] = expected_info.items[31]; normalized_info.items[32] = expected_info.items[32]; }
     auto& normalized = normalized_info.items.at(11).items;
     const auto& expected = expected_info.items.at(11).items;
     std::vector<LV> named_projection(normalized.begin(), normalized.begin() + 15);

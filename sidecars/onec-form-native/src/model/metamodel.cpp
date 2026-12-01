@@ -215,7 +215,9 @@ constexpr std::array list_box_layouts{
     StorageRecordLayout{"19", 33}, StorageRecordLayout{"23", 38},
 };
 constexpr std::array spreadsheet_field_layouts{
-    StorageRecordLayout{"14", 29}, StorageRecordLayout{"16", 30}, StorageRecordLayout{"18", 33},
+    StorageRecordLayout{"11", 25}, StorageRecordLayout{"12", 27}, StorageRecordLayout{"13", 28},
+    StorageRecordLayout{"14", 29}, StorageRecordLayout{"15", 31}, StorageRecordLayout{"16", 30},
+    StorageRecordLayout{"17", 31}, StorageRecordLayout{"18", 33},
 };
 constexpr std::array label_layouts{
     StorageRecordLayout{"7", 14}, StorageRecordLayout{"8", 15},
