@@ -2648,14 +2648,16 @@ void read_toggle_payload(LV& payload, std::string_view path, model::ControlKind 
     struct LegacyLayout {
         std::string_view wrapper_generation;
         std::size_t radio_arity;
+        std::size_t check_box_arity;
         RecordLayout properties;
     };
     constexpr std::array layouts{
-        LegacyLayout{"1", 2, {"4", 6}},
-        LegacyLayout{"2", 4, {"5", 7}},
+        LegacyLayout{"1", 2, 4, {"4", 6}},
+        LegacyLayout{"2", 4, 6, {"5", 7}},
+        LegacyLayout{"3", 5, 6, {"5", 7}},
     };
     for (const auto& layout : layouts) {
-        const auto arity = layout.radio_arity + (check_box ? 2 : 0);
+        const auto arity = check_box ? layout.check_box_arity : layout.radio_arity;
         if (payload.items.size() != arity ||
             raw_atom(payload.items[1], child_path(path, 1)) != layout.wrapper_generation) continue;
         const auto prototype = check_box
@@ -17602,9 +17604,6 @@ void validate_form_extension_context(const model::OrdinaryFormDocument& document
             !main->type.entries.front().type_uuid)
             fail("OOF1122", std::string(path), "one concrete object Attribute selected by MainAttribute",
                 "missing or incompatible object type", "Report/DataProcessor extension requires its object context");
-        if (main->main.value() || main->stored_data.value())
-            fail("OOF1122", std::string(path), "default flags for the main object Attribute",
-                "nondefault flags", "Report/DataProcessor main Attribute flags are not supported");
         return;
     }
     const auto extension_descriptor = std::ranges::find(model::metamodel::form_extensions,
@@ -17622,9 +17621,6 @@ void validate_form_extension_context(const model::OrdinaryFormDocument& document
         main->type.entries.front().type_uuid->canonical == null_uuid)
         fail("OOF1122", std::string(path), "one concrete object Attribute selected by MainAttribute",
             "missing or incompatible object type", "Form extension requires its concrete object context");
-    if (main->main.value() || main->stored_data.value())
-        fail("OOF1122", std::string(path), "default flags for the main object Attribute",
-            "nondefault flags", "Form extension main Attribute flags must remain false");
     for (const auto& control : document.collections().controls)
         if (control.data_path && !resolve_binding(document, *control.data_path))
             fail("OOF1123", std::string(path), "resolved DataPath", control.name,

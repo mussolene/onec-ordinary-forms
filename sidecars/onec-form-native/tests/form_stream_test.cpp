@@ -5187,6 +5187,22 @@ void test_check_box_tooltip_round_trip_and_validation() {
         }
     }
 
+    auto legacy_wrapper = default_encoded.value();
+    auto* legacy_record = find_record_with_guid(
+        legacy_wrapper, model::metamodel::descriptor_for(model::ControlKind::check_box).guid);
+    expect(legacy_record != nullptr, "CheckBox wrapper 3 probe must locate its record");
+    auto& payload = legacy_record->items[2].items[1].items;
+    payload[0].items[1] = list_stream::ListValue::raw_atom("5");
+    payload[0].items.resize(7);
+    payload[1] = list_stream::ListValue::raw_atom("3");
+    payload.resize(6);
+    const auto legacy = form_stream::decode_document(legacy_wrapper, "CheckBoxWrapper3");
+    expect(legacy.ok() && legacy.value().reconstruction_complete(),
+        "CheckBox wrapper 3 must read its complete historical payload");
+    expect(list_stream::dump_compact(form_stream::encode_document(legacy.value()).value()) ==
+            list_stream::dump_compact(default_encoded.value()),
+        "CheckBox wrapper 3 must supply the omitted defaults during rebuilding");
+
     const std::string tool_tip = "Подсказка Ω <важно> & \"цитата\"\nВторая строка";
     const auto encoded = form_stream::encode_document(make_document(tool_tip));
     expect(encoded.ok(), "CheckBox ToolTip with Unicode, punctuation, and a newline must encode");
@@ -12404,6 +12420,22 @@ void test_radio_button_basic_observed_record_and_rejections() {
                 "RadioButton properties version 6 must rebuild through canonical version 7");
         }
     }
+
+    auto legacy_wrapper = default_encoded.value();
+    auto* legacy_record = find_record_with_guid(
+        legacy_wrapper, model::metamodel::descriptor_for(model::ControlKind::radio_button).guid);
+    expect(legacy_record != nullptr, "RadioButton wrapper 3 probe must locate its record");
+    auto& payload = legacy_record->items[2].items[2].items;
+    payload[0].items[1] = list_stream::ListValue::raw_atom("5");
+    payload[0].items.resize(7);
+    payload[1] = list_stream::ListValue::raw_atom("3");
+    payload.resize(5);
+    const auto legacy = form_stream::decode_document(legacy_wrapper, "RadioButtonWrapper3");
+    expect(legacy.ok() && legacy.value().reconstruction_complete(),
+        "RadioButton wrapper 3 must read its complete historical payload");
+    expect(list_stream::dump_compact(form_stream::encode_document(legacy.value()).value()) ==
+            list_stream::dump_compact(default_encoded.value()),
+        "RadioButton wrapper 3 must supply the omitted defaults during rebuilding");
 
     auto adjacent_defaults = make_document();
     for (const auto [id, name] : {std::pair{104ULL, "RadioDefault2"}, std::pair{105ULL, "RadioDefault3"}}) {
@@ -29158,6 +29190,35 @@ void test_owner_aware_control_geometry_codec() {
 }
 
 
+void expect_independent_main_attribute_flags(const list_stream::ListValue& baseline) {
+    const auto& attributes = baseline.items[2];
+    const auto selected_id = list_stream::dump_compact(attributes.items[0]);
+    const auto& rows = attributes.items[2].items;
+    const auto selected = std::ranges::find_if(rows, [&](const auto& row) {
+        return row.is_list && !row.items.empty() && list_stream::dump_compact(row.items[0]) == selected_id;
+    });
+    expect(selected != rows.end(), "Fixture must have a selected object Attribute");
+    const auto index = static_cast<std::size_t>(selected - rows.begin());
+    for (const bool main : {false, true}) for (const bool stored_data : {false, true}) {
+        auto variant = baseline;
+        auto& row = variant.items[2].items[2].items[index];
+        row.items[1] = list_stream::ListValue::raw_atom(main ? "1" : "0");
+        row.items[2] = list_stream::ListValue::raw_atom(stored_data ? "1" : "0");
+        const auto opened = form_stream::decode_document(variant, "MainAttributeOwnership");
+        expect(opened.ok() && opened.value().reconstruction_complete(),
+            "The selected Attribute flags must coexist with its form extension");
+        const auto* attribute = opened.value().find_attribute(opened.value().form().main_attribute.id());
+        expect(attribute && attribute->main.value() == main && attribute->stored_data.value() == stored_data,
+            "Both flags must be read from the selected Attribute");
+        const auto xml = source::serialize_form_xml(opened.value());
+        const auto rebuilt = form_stream::encode_document(source::parse_form_xml(xml.value()).value());
+        expect(rebuilt.ok() &&
+                list_stream::dump_compact(rebuilt.value().items[2]) == list_stream::dump_compact(variant.items[2]) &&
+                list_stream::dump_compact(rebuilt.value().items[3]) == list_stream::dump_compact(variant.items[3]),
+            "The selected Attribute and the extension must rebuild independently from XML");
+    }
+}
+
 void test_data_processor_form_extension_named_round_trip_and_guards() {
     auto parsed = oof::source::parse_form_xml(R"XML(<Form id="1" name="Processor" ordinaryFormVersion="2.1"><Height>120</Height><Width>240</Width><MainAttribute attributeId="2"/><DataProcessorFormExtension/><Attributes><Attribute id="2" name="ProcessorObject"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes></Form>)XML");
     expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
@@ -29222,12 +29283,6 @@ void test_data_processor_form_extension_named_round_trip_and_guards() {
         expect(rebuilt_plain.ok() &&
                    list_stream::dump_compact(rebuilt_plain.value()) == list_stream::dump_compact(plain),
             "Тип, флаги и ссылка основного реквизита должны восстанавливаться без расширения");
-    }
-    for (const auto flag : {1u, 2u}) {
-        unsupported = encoded.value();
-        unsupported.items[2].items[2].items[1].items[flag] = list_stream::ListValue::raw_atom("1");
-        expect_failure(form_stream::decode_document(unsupported, "Processor"), "OOF1122", "$/2/0",
-            "Nondefault main object flags must not yield unrebuildable XML");
     }
     unsupported = encoded.value();
     unsupported.items[2].items[2].items[1].items[5] = list_stream::parse("{\"Pattern\",{\"R\",11111111-1111-1111-1111-111111111111}}");
@@ -29549,6 +29604,7 @@ void test_saved_values_and_report_form_extension_round_trip_and_guards() {
 
         const auto baseline = form_stream::encode_document(make_document(kind, true, false));
         expect(baseline.ok(), "saved settings corruption fixture must encode");
+        expect_independent_main_attribute_flags(baseline.value());
         const auto reject = [&](auto mutate, std::string_view message) {
             auto bad = baseline.value();
             mutate(bad.items[3].items[2]);
@@ -29796,12 +29852,7 @@ void test_catalog_item_form_extension_named_round_trip_and_guards() {
     corrupt.items[3].items[2].items[2].items[0] = list_stream::ListValue::raw_atom("1");
     expect_failure(form_stream::decode_document(corrupt, "Catalog"), "OOF1102", "$/3/2/2",
         "extension event table count must match its records");
-    for (const auto flag : {1u, 2u}) {
-        corrupt = encoded.value();
-        corrupt.items[2].items[2].items[1].items[flag] = list_stream::ListValue::raw_atom("1");
-        expect_failure(form_stream::decode_document(corrupt, "Catalog"), "OOF1122", "$/2/0",
-            "CatalogItemFormExtension MainAttribute flags must remain at their proven defaults");
-    }
+    expect_independent_main_attribute_flags(encoded.value());
     auto missing_main = parsed.value();
     auto form = missing_main.form();
     form.main_attribute = {};
@@ -30808,12 +30859,7 @@ void test_document_form_extension_named_round_trip_and_guards() {
     form.main_attribute = {};
     missing_main.set_form(std::move(form));
     expect(!form_stream::encode_document(missing_main), "DocumentFormExtension must require a concrete MainAttribute");
-    for (const auto flag : {1u, 2u}) {
-        auto invalid_main = current.value();
-        invalid_main.items[2].items[2].items[1].items[flag] = list_stream::ListValue::raw_atom("1");
-        expect(!form_stream::decode_document(invalid_main, "DocumentMainFlags"),
-            "DocumentFormExtension MainAttribute flags must remain at their defaults");
-    }
+    expect_independent_main_attribute_flags(current.value());
     auto null_uuid = base.value();
     auto* main = const_cast<model::Attribute*>(null_uuid.find_attribute(model::ObjectId{0}));
     main->type.entries.front().type_uuid = model::UuidValue{"00000000-0000-0000-0000-000000000000"};
@@ -30912,12 +30958,7 @@ void test_empty_form_extensions_named_round_trip_and_guards() {
         corrupt.items[2].items[0] = list_stream::parse("{30}");
         expect_failure(form_stream::decode_document(corrupt, "List"), "OOF1122", "$/2/0",
             "Empty extension main context must select its concrete object, not another scalar Attribute");
-        for (const auto flag : {1u, 2u}) {
-            corrupt = encoded.value();
-            corrupt.items[2].items[2].items[1].items[flag] = list_stream::ListValue::raw_atom("1");
-            expect_failure(form_stream::decode_document(corrupt, "List"), "OOF1122", "$/2/0",
-                "List form extension decoder must reject nondefault main context flags");
-        }
+        expect_independent_main_attribute_flags(encoded.value());
         corrupt = encoded.value();
         corrupt.items[3].items[0] = list_stream::ListValue::raw_atom("33333333-3333-3333-3333-333333333333");
         expect_failure(form_stream::decode_document(corrupt, "List"), "OOF1106", "$/3/0",
@@ -30938,9 +30979,6 @@ void test_empty_form_extensions_named_round_trip_and_guards() {
         main->type.entries.front().term = model::TypeDomainTerm::list;
         expect(!form_stream::encode_document(parsed.value()), "List form extension native context uses concrete object, not L token");
         main->type.entries.front().term = model::TypeDomainTerm::object;
-        main->stored_data.set(true);
-        expect(!form_stream::encode_document(parsed.value()), "List form extension must reject nondefault main context flags");
-        main->stored_data.reset();
         main->type.entries.front().type_uuid = model::UuidValue{"00000000-0000-0000-0000-000000000000"};
         expect(!form_stream::encode_document(parsed.value()), "List form extension must reject null object type identity");
     }
