@@ -1347,6 +1347,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
             case ValueCodec::color: type = "ColorValueType"; break;
             case ValueCodec::localized_string: type = "LocalizedStringValueType"; break;
             case ValueCodec::picture: type = "PictureReferenceValueType"; break;
+            case ValueCodec::integer: type = "xs:unsignedInt"; break;
             default: throw std::runtime_error("unexpected Table Column presentation codec");
         }
         expect_element_shape(column_fields[property_cursor++], property.name, type, "0", "1");

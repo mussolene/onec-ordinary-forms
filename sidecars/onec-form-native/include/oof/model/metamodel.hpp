@@ -841,11 +841,17 @@ struct TableColumnBooleanDescriptor {
 };
 
 using TableColumnPictureMember = std::optional<PictureRef> TableColumn::*;
+struct TableColumnUnsignedField {
+    std::uint32_t TableColumn::*member;
+    std::uint32_t default_value;
+    std::uint32_t authoring_id;
+};
+
 struct TableColumnPresentationDescriptor {
     std::string_view name;
     std::u8string_view russian_name;
     std::variant<LocalizedStringValue TableColumn::*, FontValue TableColumn::*,
-        ColorValue TableColumn::*, TableColumnPictureMember> member;
+        ColorValue TableColumn::*, TableColumnPictureMember, TableColumnUnsignedField> member;
     ValueCodec value_codec;
     std::u8string_view platform_type;
     std::size_t storage_slot;

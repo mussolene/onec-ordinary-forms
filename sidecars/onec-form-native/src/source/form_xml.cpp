@@ -3872,13 +3872,18 @@ private:
                     column.position = parse_integer<std::uint32_t>(node_text(field), field, field_name, owner);
                 } else if (const auto property = std::ranges::find(mm::table_column_presentation_descriptors(), field_name,
                     &mm::TableColumnPresentationDescriptor::name); property != mm::table_column_presentation_descriptors().end()) {
-                    auto value = parse_property_value(field, property->value_codec, owner, typed_budget_);
                     std::visit([&](auto member) {
-                        using Value = std::remove_cvref_t<decltype(column.*member)>;
-                        if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>)
-                            column.*member = std::get<model::PictureRef>(std::move(value));
-                        else
-                            column.*member = std::get<Value>(std::move(value));
+                        if constexpr (std::is_same_v<decltype(member), mm::TableColumnUnsignedField>) {
+                            column.*member.member = parse_integer<std::uint32_t>(node_text(field), field, field_name, owner);
+                        } else {
+                            auto value = parse_property_value(field, property->value_codec, owner, typed_budget_);
+                            if constexpr (std::is_same_v<decltype(member), mm::TableColumnPictureMember>) {
+                                column.*member = std::get<model::PictureRef>(std::move(value));
+                            } else {
+                                using Value = std::remove_cvref_t<decltype(column.*member)>;
+                                column.*member = std::get<Value>(std::move(value));
+                            }
+                        }
                     }, property->member);
                 } else if (const auto property = std::ranges::find(mm::table_column_boolean_descriptors(), field_name,
                     &mm::TableColumnBooleanDescriptor::name); property != mm::table_column_boolean_descriptors().end()) {
@@ -6868,16 +6873,21 @@ private:
             if (column.position != 0) writer_.text("Position", std::to_string(column.position));
             for (const auto& property : mm::table_column_presentation_descriptors()) {
                 std::visit([&](auto member) {
-                    const auto& value = column.*member;
-                    using Value = std::remove_cvref_t<decltype(value)>;
-                    if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
-                        if (value) write_picture_reference(property.name, *value, owner);
-                    } else if constexpr (std::is_same_v<Value, model::FontValue>) {
-                        if (value != Value{}) write_font(property.name, value, owner);
-                    } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
-                        if (value != Value{}) write_color(property.name, value, owner);
+                    if constexpr (std::is_same_v<decltype(member), mm::TableColumnUnsignedField>) {
+                        const auto value = column.*member.member;
+                        if (value != member.default_value) writer_.text(property.name, std::to_string(value));
                     } else {
-                        if (!value.items.empty()) write_localized(property.name, value, owner);
+                        const auto& value = column.*member;
+                        using Value = std::remove_cvref_t<decltype(value)>;
+                        if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
+                            if (value) write_picture_reference(property.name, *value, owner);
+                        } else if constexpr (std::is_same_v<Value, model::FontValue>) {
+                            if (value != Value{}) write_font(property.name, value, owner);
+                        } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
+                            if (value != Value{}) write_color(property.name, value, owner);
+                        } else {
+                            if (!value.items.empty()) write_localized(property.name, value, owner);
+                        }
                     }
                 }, property.member);
             }

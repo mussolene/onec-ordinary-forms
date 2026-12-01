@@ -5285,8 +5285,12 @@ struct DeflateState {
 std::vector<std::uint8_t> decode_table_column_editor_packet(
     const LV& encoded_packet,
     std::string_view path) {
-    const bool link_present = bool_atom(at(encoded_packet, 1, path), child_path(path, 1));
-    require_arity(encoded_packet, link_present ? 3 : 2, path);
+    const auto count_path = child_path(path, 1);
+    const auto link_count = integer_atom<std::size_t>(at(encoded_packet, 1, path), count_path);
+    if (link_count > 2)
+        fail("OOF1122", count_path, "up to two editor link roles", std::to_string(link_count),
+            "Table Column editor has unsupported link roles");
+    require_arity(encoded_packet, 2 + link_count, path);
     const auto& encoded_chunks = encoded_packet.items[0];
     require_list(encoded_chunks, child_path(path, 0));
     constexpr std::size_t max_encoded_packet_size = ((max_column_editor_packet_size + 2) / 3) * 4;
@@ -5664,22 +5668,25 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     return control;
 }
 
-std::optional<LV> table_column_editor_link_record(const LV& info, model::ControlKind kind) {
-    if (kind != model::ControlKind::input_field) return std::nullopt;
-    const auto& type_link = info.items[8];
-    if (type_link.items.size() == 3) return type_link.items[2];
+std::vector<LV> table_column_editor_link_records(const LV& info, model::ControlKind kind) {
+    std::vector<LV> links;
+    if (kind != model::ControlKind::input_field) return links;
     const auto catalog = std::ranges::find(model::metamodel::input_field_extensions,
         model::InputFieldExtensionKind::catalog, &model::metamodel::InputFieldExtensionDescriptor::kind);
     for (const auto& pair : info.items[3].items) {
         if (pair.items.size() == 2 && pair.items[0].atom == catalog->guid) {
             const auto& owner_link = pair.items[1].items[4];
-            if (owner_link.items.size() != 3) return std::nullopt;
-            auto record = owner_link.items[2];
-            record.items[0] = raw("1");
-            return record;
+            if (owner_link.items.size() == 3) {
+                auto record = owner_link.items[2];
+                record.items[0] = raw("1");
+                links.push_back(std::move(record));
+            }
+            break;
         }
     }
-    return std::nullopt;
+    const auto& type_link = info.items[8];
+    if (type_link.items.size() == 3) links.push_back(type_link.items[2]);
+    return links;
 }
 
 LV encode_table_column_editor_packet(const LV& info, model::ControlKind kind, std::string_view path) {
@@ -5737,9 +5744,10 @@ LV encode_table_column_editor_packet(const LV& info, model::ControlKind kind, st
         const std::string part = encoded.substr(begin, std::min<std::size_t>(64, encoded.size() - begin));
         chunks.push_back(raw((begin == 0 ? "#base64:" : "") + part));
     }
-    auto link = table_column_editor_link_record(info, kind);
-    if (link) return list({list(std::move(chunks)), raw("1"), std::move(*link)});
-    return list({list(std::move(chunks)), raw("0")});
+    auto links = table_column_editor_link_records(info, kind);
+    std::vector<LV> fields{list(std::move(chunks)), raw(std::to_string(links.size()))};
+    fields.insert(fields.end(), std::make_move_iterator(links.begin()), std::make_move_iterator(links.end()));
+    return list(std::move(fields));
 }
 
 std::string explicit_string(
@@ -6021,16 +6029,20 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         auto& stored = properties.items[property.storage_slot];
         const auto property_path = std::string(path) + "/" + std::string(property.name);
         std::visit([&](auto member) {
-            const auto& value = column.*member;
-            using Value = std::remove_cvref_t<decltype(value)>;
-            if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
-                if (value) stored = encode_picture_value(*value, document, property_path);
-            } else if constexpr (std::is_same_v<Value, model::FontValue>) {
-                stored = encode_control_font(value, property_path);
-            } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
-                stored = encode_control_color(value, property_path);
+            if constexpr (std::is_same_v<decltype(member), model::metamodel::TableColumnUnsignedField>) {
+                stored = raw(std::to_string(column.*member.member));
             } else {
-                stored = encoded_localized(value);
+                const auto& value = column.*member;
+                using Value = std::remove_cvref_t<decltype(value)>;
+                if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
+                    if (value) stored = encode_picture_value(*value, document, property_path);
+                } else if constexpr (std::is_same_v<Value, model::FontValue>) {
+                    stored = encode_control_font(value, property_path);
+                } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
+                    stored = encode_control_color(value, property_path);
+                } else {
+                    stored = encoded_localized(value);
+                }
             }
         }, property.member);
     }
@@ -15440,11 +15452,16 @@ model::TableColumn decode_table_column(
             {model::ControlRef{model::ObjectId{table_id}}, column.name});
         if (default_system_enum && column.control->extensions.empty())
             normalize_input_field_system_enum_contexts(editor_info.items[3], canonical_editor.items[3]);
-        if (packet.items.size() == 3) {
-            const auto link = table_column_editor_link_record(canonical_editor, editor_kind);
-            if (!link || !same_list_value(packet.items[2], *link))
-                fail("OOF1122", child_path(editor_path, 2), "matching editor link", {},
-                    "Table Column outer link disagrees with its InputField link");
+        if (packet.items.size() > 2) {
+            const auto links = table_column_editor_link_records(canonical_editor, editor_kind);
+            if (packet.items.size() != 2 + links.size())
+                fail("OOF1122", child_path(editor_path, 1), "matching editor link count", {},
+                    "Table Column outer link count disagrees with its InputField links");
+            for (std::size_t index = 0; index < links.size(); ++index) {
+                if (!same_list_value(packet.items[2 + index], links[index]))
+                    fail("OOF1122", child_path(editor_path, 2 + index), "matching editor link", {},
+                        "Table Column outer link disagrees with its InputField link");
+            }
         }
         if (editor_kind == model::ControlKind::input_field) {
             auto& contexts = editor_info.items[3];
@@ -15487,23 +15504,23 @@ model::TableColumn decode_table_column(
         const auto property_path = child_path(properties_path, slot);
         try {
             std::visit([&](auto member) {
-                auto& target = column.*member;
-                using Value = std::remove_cvref_t<decltype(target)>;
-                if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
+                if constexpr (std::is_same_v<decltype(member), model::metamodel::TableColumnUnsignedField>) {
+                    column.*member.member = integer_atom<std::uint32_t>(properties.items[slot], property_path);
+                } else if constexpr (std::is_same_v<decltype(member), model::metamodel::TableColumnPictureMember>) {
                     auto decoded = decode_button_picture(properties.items[slot], property_path);
                     if (!decoded) return;
-                    if (decoded->reference) target = std::move(decoded->reference);
+                    if (decoded->reference) column.*member = std::move(decoded->reference);
                     else column_pictures.push_back({ordinal, member, model::PictureAsset{
                         {}, "Columns/" + column.name + "/" + std::string(property.name) + "." +
                             std::string(picture_format_extension(decoded->format)),
                         decoded->format, std::move(decoded->bytes), decoded->transparent,
                         decoded->transparent_x, decoded->transparent_y, std::move(decoded->uuid)}});
-                } else if constexpr (std::is_same_v<Value, model::FontValue>) {
-                    target = decode_control_font(properties.items[slot], property_path);
-                } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
-                    target = decode_control_color(properties.items[slot], property_path);
+                } else if constexpr (std::is_same_v<decltype(member), model::FontValue model::TableColumn::*>) {
+                    column.*member = decode_control_font(properties.items[slot], property_path);
+                } else if constexpr (std::is_same_v<decltype(member), model::ColorValue model::TableColumn::*>) {
+                    column.*member = decode_control_color(properties.items[slot], property_path);
                 } else {
-                    target = read_column_text(slot, property.name);
+                    column.*member = read_column_text(slot, property.name);
                 }
             }, property.member);
             normalized_properties[slot] = canonical_properties[slot];

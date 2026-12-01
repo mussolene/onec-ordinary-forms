@@ -2670,15 +2670,18 @@ void test_table_columns_named_profile() {
   <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
   <ChildItems><Table id="3" name="Rows"><DataPath attributeId="2"/><Position/><Columns>
     <Column name="Code"><DataPath>Code</DataPath><Header><Item language="ru">Код</Item></Header>
+      <CellHeight>0</CellHeight>
       <Control type="InputField"><ValueType><Entry term="date" date="true" time="false"/></ValueType><Enabled>false</Enabled><ReadOnly>true</ReadOnly></Control>
     </Column>
     <Column name="CodeCopy"><DataPath>Code</DataPath><Header><Item language="en">Code copy</Item></Header>
       <Control type="InputField"/>
     </Column>
     <Column name="ChoiceCopy"><DataPath>Code</DataPath><Header><Item language="en">Choice copy</Item></Header>
+      <CellHeight>2</CellHeight><AutoCellHeight>true</AutoCellHeight>
       <Control type="ChoiceField"><Enabled>true</Enabled><ToolTip/></Control>
     </Column>
     <Column name="CheckCopy"><DataPath>Code</DataPath><Header><Item language="en">Check copy</Item></Header>
+      <CellHeight>11</CellHeight>
       <Control type="CheckBox"><Enabled>true</Enabled><Caption/><ToolTip/><Font kind="automatic"/></Control>
     </Column>
   </Columns></Table></ChildItems>
@@ -2692,6 +2695,9 @@ void test_table_columns_named_profile() {
     const auto& columns = std::get<model::TablePayload>(table->payload).columns;
     expect(std::ranges::all_of(columns, [](const auto& column) { return column.control.has_value(); }),
         "explicit Column Control nodes must materialize editors");
+    expect(columns[0].cell_height == 0 && columns[1].cell_height == 1 && columns[2].cell_height == 2 &&
+            columns[3].cell_height == 11 && columns[2].auto_cell_height && !columns[3].auto_cell_height,
+        "CellHeight keeps the stored value independently of AutoCellHeight");
     expect(columns[0].control->value_type.has_value() && columns[0].control->value_type->entries.size() == 1 &&
                columns[0].control->value_type->entries[0].term == model::TypeDomainTerm::date &&
                columns[0].control->value_type->entries[0].date == model::DateQualifiers{true, false} &&
@@ -2772,7 +2778,7 @@ void test_table_columns_named_profile() {
     const auto named = source::serialize_form_xml(restored.value());
     const auto expected = source::serialize_form_xml(appearance.value());
     expect(named.ok() && expected.ok() && named.value() == expected.value(),
-        "Table ChoiceField must preserve its named colors, style, font, tooltip and Enabled");
+        "Table Column height and ChoiceField appearance must survive the named roundtrip");
 
     std::string wrong_source(valid);
     const auto type_pos = wrong_source.find("term=\"valueTable\"");
@@ -3231,6 +3237,15 @@ void test_table_editor_links_roundtrip() {
             </CatalogInputFieldExtension>
           </Control>
         </Column>
+        <Column name="Both" id="2"><Source><MetadataField name="Description"/></Source><Header/>
+          <Control type="InputField">
+            <ValueType><Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/></ValueType>
+            <TypeLink attributeId="2"/>
+            <CatalogInputFieldExtension>
+              <ChoiceByOwner tableId="3"><Member uuid="44444444-4444-4444-8444-444444444444"/></ChoiceByOwner>
+            </CatalogInputFieldExtension>
+          </Control>
+        </Column>
       </Columns>
       <CatalogListTableExtension/>
     </Table>
@@ -3265,14 +3280,29 @@ void test_table_editor_links_roundtrip() {
     auto& cols = table->items.at(2).items.at(2).items.at(1).items.at(23).items;
     auto& first = cols.at(1).items.at(1).items.at(1).items.at(1).items.at(39);
     auto& second = cols.at(2).items.at(1).items.at(1).items.at(1).items.at(39);
+    auto& both = cols.at(3).items.at(1).items.at(1).items.at(1).items.at(39);
     expect(first.items.at(2).items.at(0).atom == "0" && second.items.at(2).items.at(0).atom == "1",
         "the binary writer derives the two Designer roles from their typed editor link");
+    using oof::storage::list_stream::dump_listout;
+    expect(both.items.size() == 4 && both.items[1].atom == "2" &&
+        dump_listout(both.items[2]) == dump_listout(second.items[2]) &&
+        dump_listout(both.items[3]) == dump_listout(first.items[2]),
+        "Designer order is ChoiceByOwner followed by TypeLink");
+    const auto type_link = both.items[3];
+    both.items[3] = both.items[2];
+    expect(!oof::storage::form_stream::decode_document(stripped, "EditorLinks"),
+        "a repeated external role must not override its editor link");
+    both.items[3] = type_link;
+    both.items[1].atom = "1";
+    expect(!oof::storage::form_stream::decode_document(stripped, "EditorLinks"),
+        "the external link count must match the record size");
+    both.items[1].atom = "2";
     second.items.at(2).items.at(2).items.at(3).items.at(0).atom = "9";
     expect(!oof::storage::form_stream::decode_document(stripped, "EditorLinks"),
         "a conflicting external path must not override its editor link");
-    for (auto* packet : {&first, &second}) {
+    for (auto* packet : {&first, &second, &both}) {
         packet->items[1].atom = "0";
-        packet->items.pop_back();
+        packet->items.resize(2);
     }
     verify(stripped);
 }

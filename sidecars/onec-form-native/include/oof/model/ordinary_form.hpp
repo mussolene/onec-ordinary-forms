@@ -1605,6 +1605,7 @@ struct TableStandardPictureColumn : TableMetadataColumnField {
 using TableColumnSource = std::variant<TableMetadataColumnField, TableStandardPictureColumn>;
 
 struct TableColumn {
+    static constexpr std::uint32_t default_cell_height = 1;
     std::string name;
     std::optional<std::uint32_t> local_id;
     std::string data_path;
@@ -1620,6 +1621,7 @@ struct TableColumn {
     // Ширина сохраняемого макета в единицах формы; API Width использует символы.
     std::optional<DecimalValue> layout_width;
     std::uint32_t position = 0;
+    std::uint32_t cell_height = default_cell_height;
     FontValue text_font;
     FontValue header_font;
     FontValue footer_font;

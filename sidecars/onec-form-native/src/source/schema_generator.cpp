@@ -1759,7 +1759,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     for (const auto& property : model::metamodel::table_column_presentation_descriptors()) {
         output += "      <xs:element";
         append_attribute(output, "name", property.name);
-        append_attribute(output, "type", xsd_type(property.value_codec));
+        append_attribute(output, "type", std::holds_alternative<model::metamodel::TableColumnUnsignedField>(property.member)
+            ? "xs:unsignedInt" : xsd_type(property.value_codec));
         output += " minOccurs=\"0\" maxOccurs=\"1\"/>\n";
     }
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {
@@ -2357,6 +2358,11 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         append_attribute(output, "russianName", as_utf8(property.russian_name));
         append_attribute(output, "russianType", as_utf8(property.platform_type));
         append_attribute(output, "valueCodec", model::metamodel::value_codec_name(property.value_codec));
+        if (const auto* integer = std::get_if<model::metamodel::TableColumnUnsignedField>(&property.member)) {
+            append_attribute(output, "designerOnly", "true");
+            append_attribute(output, "authoringId", std::to_string(integer->authoring_id));
+            append_attribute(output, "default", std::to_string(integer->default_value));
+        }
         output += "/>\n";
     }
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {

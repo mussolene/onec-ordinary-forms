@@ -1845,6 +1845,7 @@
           <Property name="Format" russianName="Формат"/>
           <Property name="Width" russianName="Ширина" russianType="Число" unit="form"/>
           <Property name="Position" russianName="Положение" russianType="Число" valueCodec="integer" designerOnly="true" authoringId="15"/>
+          <Property name="CellHeight" apiName="CellHeight" russianName="ВысотаЯчейки" russianType="Число" valueCodec="integer" designerOnly="true" authoringId="42" default="1"/>
           <Property name="TextFont" apiName="TextFont" russianName="ШрифтТекста" russianType="Шрифт" valueCodec="font"/>
           <Property name="HeaderFont" apiName="HeaderFont" russianName="ШрифтШапки" russianType="Шрифт" valueCodec="font"/>
           <Property name="FooterFont" apiName="FooterFont" russianName="ШрифтПодвала" russianType="Шрифт" valueCodec="font"/>

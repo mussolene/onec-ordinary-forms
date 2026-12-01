@@ -3870,6 +3870,9 @@ std::span<const TableColumnBooleanDescriptor> table_column_boolean_descriptors()
 
 std::span<const TableColumnPresentationDescriptor> table_column_presentation_descriptors() noexcept {
     static constexpr std::array descriptors{
+        TableColumnPresentationDescriptor{"CellHeight", u8"ВысотаЯчейки",
+            TableColumnUnsignedField{&TableColumn::cell_height, TableColumn::default_cell_height, 42},
+            ValueCodec::integer, u8"Число", 37},
         TableColumnPresentationDescriptor{"TextFont", u8"ШрифтТекста", &TableColumn::text_font, ValueCodec::font, u8"Шрифт", 22},
         TableColumnPresentationDescriptor{"HeaderFont", u8"ШрифтШапки", &TableColumn::header_font, ValueCodec::font, u8"Шрифт", 23},
         TableColumnPresentationDescriptor{"FooterFont", u8"ШрифтПодвала", &TableColumn::footer_font, ValueCodec::font, u8"Шрифт", 24},

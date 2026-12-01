@@ -2576,6 +2576,7 @@
       <xs:element name="Format" type="LocalizedStringValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Width" type="TableColumnWidthType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Position" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="CellHeight" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextFont" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HeaderFont" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FooterFont" type="FontValueType" minOccurs="0" maxOccurs="1"/>

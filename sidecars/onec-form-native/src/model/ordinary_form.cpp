@@ -5258,8 +5258,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (column.control->kind != ControlKind::input_field ||
                         (links.choice_by_owner && !has_input_field_extension(column.control->extensions, InputFieldExtensionKind::catalog)))
                         invalid_table("Table Column link is incompatible with its editor");
-                    if (links.type_link && links.choice_by_owner)
-                        invalid_table("Table Column cannot store both TypeLink and ChoiceByOwner");
                     if (links.type_link) validate_input_field_link(control.id, *links.type_link, true);
                     if (links.choice_by_owner) validate_input_field_link(control.id, *links.choice_by_owner, false);
                 }
