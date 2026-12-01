@@ -31765,6 +31765,63 @@ void test_table_check_data_index() {
     }
 }
 
+void test_draft_table_column_source_fields() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="DraftColumnSource" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueList"/></TypeDomain>
+        </Attribute></Attributes>
+        <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Choice" id="11"><Source>
+            <MetadataField name="Presentation"/><CheckData name="Check"/><PictureData name="Picture"/>
+          </Source><Header/><Control type="InputField">
+            <DefaultStringLength>31</DefaultStringLength><Events><OnChange id="12">ChoiceChanged</OnChange></Events>
+          </Control></Column>
+        </Columns><ValueListTableExtension/></Table></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto decoded = form_stream::decode_document(encoded.value(), "DraftColumnSource");
+    expect(decoded && decoded.value().reconstruction_complete(), "complete ValueList column must decode");
+    const auto original = source::serialize_form_xml(decoded.value());
+    expect(original.ok(), "named ValueList column must serialize");
+    constexpr std::array fields{
+        std::pair{"MetadataField", R"(<MetadataField name="Presentation"/>)"},
+        std::pair{"CheckData", R"(<CheckData name="Check"/>)"},
+        std::pair{"PictureData", R"(<PictureData name="Picture"/>)"},
+    };
+    for (unsigned mask = 1; mask < (1U << fields.size()); ++mask) {
+        auto stream = encoded.value();
+        auto* table = find_record_with_guid(stream, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+        auto& info = table->items[2].items[2].items[1].items[23].items[1].items[1];
+        auto expected = original.value();
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            if ((mask & (1U << i)) == 0) continue;
+            info.items[i + 2] = list_stream::parse("{-100}");
+            const std::string_view element = fields[i].second;
+            expected.erase(expected.find(element), element.size());
+        }
+        expect(!form_stream::decode_document(stream, "DraftColumnSource").ok(),
+            "strict read must reject unknown column field identities");
+        const auto draft = form_stream::decode_document(stream, "DraftColumnSource", {}, oof::FormReadMode::draft);
+        expect(draft && !draft.value().reconstruction_complete(), "unknown bindings must leave the form incomplete");
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            const auto issues = std::ranges::count_if(draft.diagnostics(), [&](const auto& issue) {
+                return issue.code == "OOF1122" && issue.severity == oof::DiagnosticSeverity::warning &&
+                    issue.object_id == "3" && issue.property == std::string("TableColumn/Source/") + fields[i].first;
+            });
+            expect(issues == ((mask & (1U << i)) != 0), "diagnose exactly the unknown column bindings");
+        }
+        auto expected_model = source::parse_form_xml(expected);
+        expect(expected_model.ok(), "named model with only readable column bindings must parse");
+        expected_model.value().set_reconstruction_complete(false);
+        const auto actual = source::serialize_form_xml(draft.value());
+        expect(actual && actual.value() == source::serialize_form_xml(expected_model.value()).value(),
+            "draft must preserve column identity, editor, handler and independent bindings");
+        expect(!form_stream::encode_document(draft.value()).ok(), "strict write must reject the incomplete form");
+    }
+}
+
 void test_table_current_data_binding_round_trip() {
     const model::UuidValue list_id{"11111111-1111-4111-8111-111111111111"};
     const model::UuidValue owner_id{"22222222-2222-4222-8222-222222222222"};
@@ -32322,6 +32379,7 @@ int main() {
         test_composite_editor_active_types_and_column_length();
         test_data_composition_field_column_editor();
         test_table_check_data_index();
+        test_draft_table_column_source_fields();
         test_metadata_member_binding_shared_round_trip();
         test_constants_form_content_and_events();
         test_table_current_data_binding_round_trip();

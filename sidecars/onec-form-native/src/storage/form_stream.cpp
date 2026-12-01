@@ -15271,7 +15271,7 @@ DecodedControl decode_input_field(
 
 model::TableColumn decode_table_column(
     const LV& value, std::string_view path, std::uint64_t table_id,
-    Diagnostics& warnings, bool& reconstruction_complete, bool tree_source, std::size_t ordinal,
+    FormReadMode mode, Diagnostics& warnings, bool& reconstruction_complete, bool tree_source, std::size_t ordinal,
     std::vector<DecodedTableColumnEvent>& column_events, std::vector<DecodedTableColumnPicture>& column_pictures,
     const model::OrdinaryFormDocument& document,
     std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt) {
@@ -15335,17 +15335,33 @@ model::TableColumn decode_table_column(
         std::ranges::find(source_fields, 0, &model::metamodel::TableSourceFieldDescriptor::storage_identity) ==
             source_fields.end();
     bool source_resolves_check_data = false;
+    std::array<bool, 3> omitted_source_fields{};
     if (metadata_column) {
         const bool picture = !value_list_column && bool_atom(body.items[2], child_path(body_path, 2));
-        const auto field_path = child_path(info_path, 2);
-        model::TableMetadataColumnField source{
-            decode_table_column_field(info.items[2], field_path, source_extension)};
+        const auto read_source_field = [&](std::size_t slot, std::string_view property) -> model::DataPathMember {
+            const auto field_path = child_path(info_path, slot);
+            try {
+                return decode_table_column_field(info.items[slot], field_path, source_extension);
+            } catch (const DecodeFailure& error) {
+                if (mode != FormReadMode::draft) throw;
+                auto diagnostic = error.diagnostic();
+                diagnostic.severity = DiagnosticSeverity::warning;
+                diagnostic.object_id = std::to_string(table_id);
+                diagnostic.property = property;
+                diagnostic.message = "Column source field omitted from draft: " + diagnostic.message;
+                warnings.push_back(std::move(diagnostic));
+                reconstruction_complete = false;
+                omitted_source_fields[slot - 2] = true;
+                return {};
+            }
+        };
+        model::TableMetadataColumnField source{read_source_field(2, "TableColumn/Source/MetadataField")};
         if (!legacy_empty_check_data) {
-            auto check_data = decode_table_column_field(info.items[3], child_path(info_path, 3), source_extension);
+            auto check_data = read_source_field(3, "TableColumn/Source/CheckData");
             if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
         }
         if (value_list_column) {
-            auto picture_data = decode_table_column_field(info.items[4], child_path(info_path, 4), source_extension);
+            auto picture_data = read_source_field(4, "TableColumn/Source/PictureData");
             if (picture_data != model::DataPathMember{}) source.picture_data = std::move(picture_data);
         }
         source_resolves_check_data = source.check_data && (value_list_column || (row_fields_column && source.check_data->uuid));
@@ -15666,6 +15682,9 @@ model::TableColumn decode_table_column(
     }
     if (legacy_empty_check_data)
         normalized_info.items[3] = canonical_info.items[3];
+    for (std::size_t field = 0; field < omitted_source_fields.size(); ++field) {
+        if (omitted_source_fields[field]) normalized_info.items[field + 2] = canonical_info.items[field + 2];
+    }
     if (has_editor)
         normalized_properties[39] = canonical_properties[39];
     report_unrepresented_fields(normalized, canonical, path, "TableColumn", table_id, warnings, reconstruction_complete);
@@ -15832,7 +15851,7 @@ DecodedControl decode_table(
         const auto picture_count = column_pictures.size();
         auto read = capture_decode_failure<model::TableColumn>([&] {
             auto column = decode_table_column(stored_columns.items[index], column_path, raw_id,
-                warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
+                mode, warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
                 document, source_extension);
             if (column.name.empty() || !column_names.insert(column.name).second)
                 fail("OOF1122", column_path, "non-empty unique Table Column name", column.name,
