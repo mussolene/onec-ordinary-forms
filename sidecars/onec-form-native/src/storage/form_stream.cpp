@@ -2943,6 +2943,8 @@ bool is_supported_input_date_type_domain(const model::TypeDomainPatternValue& va
         (value.entries.front().date.date || value.entries.front().date.time);
 }
 
+constexpr unsigned input_field_numeric_capacity = 64;
+
 bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& value, bool allow_value_list = false) {
     return !value.entries.empty() && std::ranges::all_of(value.entries, [allow_value_list](const auto& entry) {
         switch (entry.term) {
@@ -2950,7 +2952,7 @@ bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& valu
             case model::TypeDomainTerm::boolean:
                 return true;
             case model::TypeDomainTerm::numeric:
-                return entry.numeric.length <= 64 &&
+                return entry.numeric.length <= input_field_numeric_capacity &&
                     (entry.numeric.length == 0 || entry.numeric.precision <= entry.numeric.length);
             case model::TypeDomainTerm::date:
                 return entry.date.date || entry.date.time;
@@ -3365,31 +3367,56 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         const auto term = entry.term;
+        auto& mode = payload.items[input_field_mode_slot];
         const bool qualifier = bool_atom(payload.items[input_field_sign_slot], child_path(payload_path, input_field_sign_slot));
-        if ((entry.term == model::TypeDomainTerm::numeric && entry.numeric.non_negative) ||
+        if ((term == model::TypeDomainTerm::numeric && entry.numeric.non_negative &&
+                (owner == InputFieldOwner::spreadsheet_cell || same_list_value(mode, raw("0")))) ||
             (entry.term == model::TypeDomainTerm::string && !entry.string.variable && qualifier))
             payload.items[input_field_sign_slot] = canonical.items[input_field_sign_slot];
-        auto& mode = payload.items[input_field_mode_slot];
         auto& date_parts = payload.items[input_field_date_parts_slot];
         auto& length = payload.items[input_field_length_slot];
         auto& precision = payload.items[input_field_precision_slot];
-        if (owner == InputFieldOwner::table_column &&
+        const bool column_scalar = owner == InputFieldOwner::table_column &&
             (term == model::TypeDomainTerm::string || term == model::TypeDomainTerm::numeric ||
-                term == model::TypeDomainTerm::date)) {
-            // Rebinding initializes the active scalar editor from metadata. Inactive
-            // number and date settings can remain in Edit across that transition.
-            if (term != model::TypeDomainTerm::numeric) {
-                static_cast<void>(integer_atom<std::uint32_t>(precision, child_path(payload_path, input_field_precision_slot)));
-                precision = canonical.items[input_field_precision_slot];
-                payload.items[input_field_sign_slot] = canonical.items[input_field_sign_slot];
-            }
-            if (term != model::TypeDomainTerm::date &&
-                integer_atom<std::uint32_t>(date_parts, child_path(payload_path, input_field_date_parts_slot)) <= 2)
-                date_parts = canonical.items[input_field_date_parts_slot];
-            if (term == model::TypeDomainTerm::string &&
-                (same_list_value(mode, raw("1")) || same_list_value(mode, raw("2"))))
-                mode = canonical.items[input_field_mode_slot];
-        }
+                term == model::TypeDomainTerm::date);
+        if (column_scalar && term == model::TypeDomainTerm::string &&
+            (same_list_value(mode, raw("1")) || same_list_value(mode, raw("2"))))
+            mode = canonical.items[input_field_mode_slot];
+
+        const auto& contexts = expected.items[3].items;
+        const bool reference_editor = term == model::TypeDomainTerm::object && contexts.size() == 2 &&
+            std::ranges::any_of(model::metamodel::input_field_extensions, [&](const auto& extension) {
+                return !extension.nominal_type_prefix.empty() && contexts[1].items[0].atom == extension.guid;
+            });
+        const bool text_editor = owner != InputFieldOwner::spreadsheet_cell && same_list_value(mode, raw("0")) &&
+            same_list_value(info.items[9], raw("0")) &&
+            (term == model::TypeDomainTerm::string || reference_editor);
+        const auto bounded_setting = [&](std::size_t slot, std::uint32_t maximum) {
+            const auto& item = payload.items[slot];
+            if (column_scalar)
+                return integer_atom<std::uint32_t>(item, child_path(payload_path, slot)) <= maximum;
+            if (item.is_list || item.atom_kind != LV::AtomKind::raw) return false;
+            std::uint32_t value{};
+            const auto end = item.atom.data() + item.atom.size();
+            const auto parsed = std::from_chars(item.atom.data(), end, value);
+            return parsed.ec == std::errc{} && parsed.ptr == end && value <= maximum;
+        };
+        // A text or reference controller can inherit inactive settings from an
+        // earlier number or date controller. The declared domain remains authoritative.
+        if ((column_scalar || text_editor) && term != model::TypeDomainTerm::numeric &&
+            bounded_setting(input_field_precision_slot,
+                column_scalar ? std::numeric_limits<std::uint32_t>::max() : input_field_numeric_capacity))
+            precision = canonical.items[input_field_precision_slot];
+        if ((column_scalar || text_editor) && term != model::TypeDomainTerm::date &&
+            bounded_setting(input_field_date_parts_slot, 2))
+            date_parts = canonical.items[input_field_date_parts_slot];
+        if ((column_scalar || text_editor) && term != model::TypeDomainTerm::numeric)
+            payload.items[input_field_sign_slot] = canonical.items[input_field_sign_slot];
+        // Reference activation clears the Edit constructor length of 255.
+        // The column's separate length is still gathered by its owning column record.
+        if (text_editor && reference_editor && owner == InputFieldOwner::form &&
+            same_list_value(length, raw("255")))
+            length = canonical.items[input_field_length_slot];
         if (owner != InputFieldOwner::spreadsheet_cell &&
             (term == model::TypeDomainTerm::numeric || term == model::TypeDomainTerm::date)) {
             if (same_list_value(mode, raw("0"))) {

@@ -21084,12 +21084,12 @@ void test_canonical_unbound_input_fields_round_trip() {
     expect(rebuilt_unbound_bounds.ok() && list_stream::dump_compact(rebuilt_unbound_bounds.value()) == list_stream::dump_compact(unbound_with_bounds),
         "complete unbound numeric bounds must rebuild their canonical stream");
     residual_precision.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[15] =
-        list_stream::ListValue::raw_atom("3");
+        list_stream::ListValue::raw_atom("65");
     const auto partial = form_stream::decode_document(residual_precision, "StandaloneInput");
     expect(partial.ok() && !partial.value().reconstruction_complete() &&
         std::any_of(partial.diagnostics().begin(), partial.diagnostics().end(), [](const auto& diagnostic) {
             return diagnostic.code == "OOF1140" && diagnostic.path == "$/1/2/2/1/2/2/0/15";
-        }), "the observed residual precision in an unbound String InputField must remain explicitly incomplete");
+        }), "precision beyond the supported numeric editor capacity must remain explicitly incomplete");
 }
 
 void test_input_field_masks() {
@@ -31482,6 +31482,70 @@ void test_default_choice_lists_in_report_editors() {
     }
 }
 
+void test_input_editors_after_type_change() {
+    const std::string catalog = "<CatalogInputFieldExtension/>";
+    const std::string reference = R"XML(<Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>)XML";
+    const std::string string = R"XML(<Entry term="string" length="24"/>)XML";
+    const std::string number = R"XML(<Entry term="numeric" length="8" precision="2" nonNegative="true"/>)XML";
+    for (const auto* entry : {&string, &reference, &number}) {
+        const bool is_reference = entry == &reference;
+        const std::string domain = "<ValueType>" + *entry + "</ValueType>";
+        const std::string extension = is_reference ? catalog : "";
+        const auto xml = std::string(R"XML(
+      <Form id="1" name="Rebound" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+        <ChildItems><InputField id="3" name="Field">)XML") + extension + domain + R"XML(<Position/></InputField>
+          <Table id="4" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Item"><DataPath>Item</DataPath><Header/><Control type="InputField">)XML" +
+            domain + (is_reference ? "<DefaultStringLength>73</DefaultStringLength>" : "") + extension +
+            "</Control></Column></Columns></Table></ChildItems></Form>";
+        const auto parsed = source::parse_form_xml(xml);
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        auto encoded = form_stream::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+        const auto expected = source::serialize_form_xml(parsed.value());
+        expect(expected.ok(), expected ? "" : expected.diagnostics().front().message);
+        auto* field = find_record_with_guid(encoded.value(),
+            model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+        expect(field != nullptr, "fixture must contain an InputField");
+        auto& payload = field->items[2].items[2].items[0].items;
+        if (entry == &number) {
+            payload[15].atom = "3";
+            payload[22].atom = "1";
+            const auto incomplete = form_stream::decode_document(encoded.value(), "Rebound");
+            expect(!incomplete && std::ranges::any_of(incomplete.diagnostics(), [](const auto& diagnostic) {
+                return diagnostic.code == "OOF1114" &&
+                    diagnostic.message.find("numeric payload qualifiers") != std::string::npos;
+            }),
+                "a precision mismatch in an active number editor must remain visible");
+            payload[15].atom = "2";
+            payload[16].atom = "0";
+            const auto sign_mismatch = form_stream::decode_document(encoded.value(), "Rebound");
+            expect(sign_mismatch && !sign_mismatch.value().reconstruction_complete() &&
+                std::ranges::any_of(sign_mismatch.diagnostics(), [](const auto& diagnostic) {
+                    return diagnostic.code == "OOF1140" && diagnostic.path.ends_with("/16");
+                }), "a sign mismatch in an active number editor must remain visible");
+            continue;
+        }
+
+        payload[15].atom = "2";
+        payload[16].atom = "1";
+        payload[30].atom = "2";
+        if (is_reference) payload[14].atom = "255";
+        auto editor = table_column_editor_info(encoded.value(), 0);
+        editor.items[2].items[0].items[15].atom = "2";
+        editor.items[2].items[0].items[16].atom = "1";
+        editor.items[2].items[0].items[30].atom = "2";
+        replace_table_column_editor_info(encoded.value(), 0, editor);
+        const auto restored = form_stream::decode_document(encoded.value(), "Rebound");
+        expect(restored && restored.value().reconstruction_complete(),
+            restored ? "dormant number and date fields must not leave the editor incomplete" : restored.diagnostics().front().message);
+        const auto named = source::serialize_form_xml(restored.value());
+        expect(named && named.value() == expected.value(),
+            "rebinding must preserve the declared type and the separate length of a detached column");
+    }
+}
+
 void test_composite_editor_active_types_and_column_length() {
     constexpr std::string_view type = R"XML(<ValueType>
         <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
@@ -32191,6 +32255,7 @@ int main() {
         test_attribute_id_zero_form_bin_round_trip();
         test_platform_member_binding_round_trip();
         test_default_choice_lists_in_report_editors();
+        test_input_editors_after_type_change();
         test_composite_editor_active_types_and_column_length();
         test_data_composition_field_column_editor();
         test_table_check_data_index();
