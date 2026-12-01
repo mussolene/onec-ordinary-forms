@@ -1906,6 +1906,7 @@ enum class CommonControlBaseStatePolicy {
     legacy_panel_defaults,
     strict_default_layouts,
     strict_default_layouts_with_constructor_first,
+    choice_editor_window,
 };
 
 struct StateLayout {
@@ -1986,6 +1987,12 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
         });
     const auto copied_end = legacy_zero_state ? base.items.begin() + 16 : base.items.end();
     std::copy(base.items.begin() + 1, copied_end, current.items.begin() + 1);
+    if (legacy_interface_state && !legacy_zero_state &&
+        read_context.state_policy == CommonControlBaseStatePolicy::choice_editor_window) {
+        // WinControl::Load zeroes window state that the historical base did not store.
+        for (const auto slot : state_slots)
+            if (slot >= base.items.size()) current.items[slot] = raw("0");
+    }
     base = std::move(current);
     normalize_common_base_value_encodings(base, path);
     if (legacy_zero_state) {
@@ -3300,7 +3307,7 @@ void normalize_editor_window_context(LV& payload, const LV& canonical, model::Co
     const auto& default_mirror = canonical.items[editor_interface_variant_slot];
     const bool classic_variant = same_list_value(base.items[variant], raw("1"));
     const bool known_context = kind == model::ControlKind::choice_field
-        ? ((classic_variant || base_zero(variant)) && base_zero(os)) ||
+        ? ((classic_variant || base_zero(variant) || base_matches(variant)) && base_zero(os)) ||
             (base_matches(variant) && base_matches(os))
         : (classic_variant || base_matches(variant)) && (base_zero(os) || base_matches(os));
     const bool known_mirror = kind == model::ControlKind::choice_field || detached_column
@@ -5699,7 +5706,8 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
             auto standard = prototype();
             return kind == model::ControlKind::choice_field ? standard.items[1].items[0] :
                 standard.items[1].items[0].items[0];
-        }, {warnings, owner_id, descriptor->public_name, CommonControlBaseStatePolicy::strict_default_layouts});
+        }, {warnings, owner_id, descriptor->public_name, kind == model::ControlKind::choice_field
+            ? CommonControlBaseStatePolicy::choice_editor_window : CommonControlBaseStatePolicy::strict_default_layouts});
         decode_embedded_editor_base(*base, kind, control.properties, path);
         set_boolean("Transparent", base->items[control_base_transparent.slot]);
         for (auto& event : decode_control_event_collection(info.items[2], path, kind))
@@ -12937,7 +12945,7 @@ DecodedControl decode_choice_field(
     const auto base_path = child_path(info_properties_path, 0);
     read_common_control_base(base_properties, base_path, [&] {
         return canonical_choice_field_info(true, std::string{}, {}).items[1].items[0];
-    }, {warnings, raw_id, "ChoiceField", CommonControlBaseStatePolicy::strict_default_layouts});
+    }, {warnings, raw_id, "ChoiceField", CommonControlBaseStatePolicy::choice_editor_window});
     const auto common = decode_common_control_base(base_properties, base_path,
         CommonControlBaseCapabilities{true, true, model::ControlKind::choice_field, model::ControlKind::choice_field,
             model::ControlKind::choice_field});
@@ -15540,7 +15548,7 @@ model::TableColumn decode_table_column(
                 const auto base_path = child_path(embedded_payload_path, 0);
                 read_common_control_base(payload.items[0], base_path, [&] {
                     return canonical_choice_field_info(true, std::string{}, {}).items[1].items[0];
-                }, {warnings, table_id, "TableColumn.ChoiceField", CommonControlBaseStatePolicy::strict_default_layouts});
+                }, {warnings, table_id, "TableColumn.ChoiceField", CommonControlBaseStatePolicy::choice_editor_window});
                 decode_embedded_editor_base(payload.items[0], editor_kind, column.control->properties, base_path);
             } else {
                 auto& properties = payload.items[0];

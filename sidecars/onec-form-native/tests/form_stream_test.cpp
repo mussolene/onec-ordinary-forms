@@ -5498,6 +5498,21 @@ void test_choice_field_static_profile_round_trip_and_validation() {
                 "historical ChoiceField layout must rebuild to the same current record");
         }
     }
+    for (const auto* variant : {"1", "2"}) {
+        auto legacy = empty_type_encoded.value();
+        auto& properties = legacy.items[1].items[2].items[2].items[1].items[2].items[1].items;
+        auto& base = properties[0].items;
+        base[0].atom = "15";
+        base[16].atom = variant;
+        base.resize(17);
+        properties[1].atom = "30";
+        properties[43].atom = variant;
+        properties.resize(44);
+        const auto decoded = form_stream::decode_document(legacy, "ChoiceFieldEmptyType");
+        expect(decoded && decoded.value().reconstruction_complete() &&
+            source::serialize_form_xml(decoded.value()).value() == empty_type_xml.value(),
+            "ChoiceField generation 15 must load absent window context before applying the editor defaults");
+    }
     auto unsupported_legacy = empty_type_encoded.value();
     auto& unsupported_properties = unsupported_legacy.items[1].items[2].items[2].items[1].items[2].items[1];
     unsupported_properties.items[1] = list_stream::ListValue::raw_atom("30");
