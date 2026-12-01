@@ -4982,7 +4982,8 @@ void test_form_close_strict_action_guards() {
     }
     auto overflow = encoded.value();
     overflow.items[1].items[1].items[1] = list_stream::ListValue::raw_atom("18446744073709551615");
-    expect_failure(form_stream::decode_document(overflow, "CloseProbe"), "OOF1120", "$/4", "event ID boundary must reject before unsigned allocation wraps");
+    expect_failure(form_stream::decode_document(overflow, "CloseProbe"), "OOF1120", "$/1/1/1",
+        "overflowing platform object bounds must be rejected at the form header");
     for (const auto& event : std::vector<model::Event>{
         {model::ObjectId{2}, "Unknown", "OpenHandler", model::FormRef{model::ObjectId{1}}},
         {model::ObjectId{2}, "OnClose", "", model::FormRef{model::ObjectId{1}}},
@@ -29156,7 +29157,9 @@ void test_page_table_codec() {
     embedded_form.properties.set_explicit(model::PropertyId::from_name("Width"), std::int64_t{400});
     embedded_form.properties.set_explicit(model::PropertyId::from_name("Height"), std::int64_t{300});
     embedded_form.children = {model::PageRef{model::ObjectId{2}}};
+    embedded_form.events = {model::EventRef{model::ObjectId{19}}};
     model::OrdinaryFormDocument embedded_document(std::move(embedded_form));
+    embedded_document.add_event({model::ObjectId{19}, "OnOpen", "OpenForm", model::FormRef{model::ObjectId{1}}});
     auto picture_page = page;
     picture_page.id = model::ObjectId{2};
     picture_page.title_picture = model::PictureRef{model::PictureAssetRef{model::ObjectId{20}}};
@@ -29186,6 +29189,25 @@ void test_page_table_codec() {
         oof::source::verify_form_xml_readback(embedded_document, reopened_page.value(),
             oof::source::FormXmlMetadataAnnotations::omit).ok(),
         "Page TitlePicture and image bytes must survive an independent document readback");
+
+    auto with_other_page = embedded_document;
+    auto other_page = *embedded_document.find_page(model::ObjectId{2});
+    other_page.id = model::ObjectId{7};
+    other_page.name = "OtherPage";
+    other_page.title_picture.reset();
+    auto form_with_other_page = with_other_page.form();
+    form_with_other_page.children.insert(form_with_other_page.children.begin(), model::PageRef{other_page.id});
+    with_other_page.set_form(std::move(form_with_other_page));
+    with_other_page.add_page(std::move(other_page));
+    const auto encoded_two_pages = form_stream::encode_document(with_other_page);
+    expect(encoded_two_pages.ok(), encoded_two_pages ? "" : encoded_two_pages.diagnostics().front().message);
+    const auto reopened_two_pages = form_stream::decode_document(encoded_two_pages.value(), "EmbeddedPagePicture");
+    expect(reopened_two_pages.ok() && reopened_two_pages.value().assets().size() == 1,
+        "an unrelated preceding Page must preserve the neighboring picture");
+    expect(reopened_two_pages.value().form().events == reopened_page.value().form().events &&
+        reopened_two_pages.value().assets().front().id == reopened_page.value().assets().front().id &&
+        reopened_two_pages.value().assets().front().relative_path == "Panel/Pages/2/TitlePicture.gif",
+        "event and picture identities must survive a change in Page ordinal");
 
     auto unobserved_legacy_style = legacy_v3;
     unobserved_legacy_style.items[2].items[2] = list_stream::parse("{3,0,0}");
@@ -32755,12 +32777,11 @@ void test_constants_form_content_and_events() {
     const auto saved_content = form.get_prop_val(owner, content);
     expect(saved_content.status == model::PropertyReadStatus::explicit_value &&
         form.get_prop_val(owner, all).value == model::PropertyValue{false}, "explicit content excludes the all-constants mode");
-    const auto expected = source::serialize_form_xml(form);
     const auto stream = form_stream::encode_document(form);
     expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
     const auto loaded = form_stream::decode_document(stream.value(), "Constants");
     expect(loaded && loaded.value().reconstruction_complete() &&
-        source::serialize_form_xml(loaded.value()).value() == expected.value() &&
+        source::verify_form_xml_readback(form, loaded.value(), source::FormXmlMetadataAnnotations::omit).ok() &&
         loaded.value().get_prop_val(owner, content).value == saved_content.value,
         "content order and write handlers must survive independent storage and XML round trips");
 

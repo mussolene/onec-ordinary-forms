@@ -5776,14 +5776,17 @@ private:
         }
         writer_.open(container_name);
         for (const auto& [descriptor, event] : ordered) {
+            // При сравнении событие определяется владельцем и именем в дереве.
+            // Номер из XML не переносится в платформенный поток.
+            XmlAttributes attributes{{"id", picture_occurrences_ ? "1" : object_id_text(event->id)}};
             if (event->standard_action) {
-                writer_.open(descriptor->xml_name, {{"id", object_id_text(event->id)}});
+                writer_.open(descriptor->xml_name, attributes);
                 write_standard_action(*event->standard_action);
                 writer_.close(descriptor->xml_name);
                 continue;
             }
             write_event_handler(descriptor->xml_name, event->handler, event->action_metadata,
-                {{"id", object_id_text(event->id)}}, owner_id);
+                attributes, owner_id);
         }
         writer_.close(container_name);
     }

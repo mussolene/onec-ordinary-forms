@@ -18930,8 +18930,6 @@ Result<model::OrdinaryFormDocument> decode_document(
         const std::uint64_t stored_max_id = integer_atom<std::uint64_t>(header.items[1], "$/1/1/1");
         const auto default_owner_id = integer_atom<std::uint32_t>(header.items[2], "$/1/1/2");
         if (default_owner_id == 0) fail("OOF1114", "$/1/1/2", "default owner ID or uint32 sentinel", "0", "Default action owner is invalid");
-        if (!form_named_events.empty() && stored_max_id == std::numeric_limits<std::uint64_t>::max())
-            fail("OOF1120", "$/4", "allocatable Form.OnClose ID", "uint64 max", "Synthetic event ID overflows");
         if (stored_max_id >= std::numeric_limits<std::uint32_t>::max())
             fail("OOF1120", "$/1/1/1", "object-ID bound below uint32 max", std::to_string(stored_max_id),
                 "Form header object-ID bound exceeds the supported allocator range");
@@ -19836,18 +19834,35 @@ Result<model::OrdinaryFormDocument> decode_document(
         } else {
             for (const auto& page : root_pages) form.children.push_back(model::PageRef{page.id});
         }
-        std::uint64_t synthetic_event_offset = 0;
-        const std::uint64_t event_id_base = std::max(actual_max_id, next_page_id - 1);
-        std::vector<model::PictureAsset> decoded_picture_assets;
+        // Идентификаторы проекции отделены от 32-битных идентификаторов платформы
+        // и порядковых номеров страниц. Оба диапазона точно представимы в JSON.
+        constexpr std::uint64_t projection_id_start = 1ULL << 52;
+        constexpr std::uint64_t picture_id_bit = 1ULL << 51;
+        constexpr std::uint64_t projection_id_mask = picture_id_bit - 1;
+        std::unordered_set<std::uint64_t> projection_ids;
+        const auto projection_id = [&](std::uint64_t category, std::string_view key) {
+            auto slot = model::PropertyId::from_name(key).value() & projection_id_mask;
+            while (!projection_ids.insert(category | slot).second) slot = (slot + 1) & projection_id_mask;
+            return model::ObjectId{category | slot};
+        };
+        const auto event_id_for = [&](model::ObjectId owner, std::string_view name, std::string_view column = {}) {
+            auto key = std::to_string(owner.value());
+            key.append(1, '\0').append(column).append(1, '\0').append(name);
+            return projection_id(projection_id_start, key);
+        };
+        const auto add_picture = [&](model::PictureAsset asset, std::optional<std::string_view> key = {}) {
+            const auto id = projection_id(projection_id_start | picture_id_bit, key.value_or(asset.relative_path));
+            asset.id = id;
+            document.add_asset(std::move(asset));
+            return model::PictureAssetRef{id};
+        };
         const auto append_page = [&](model::Page& page) {
             if (page.title_picture && page.title_picture->asset.id()) {
                 auto asset = pending_page_assets.extract(page.title_picture->asset.id().value());
                 if (asset.empty()) throw std::logic_error("Page title picture asset was not staged");
-                if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                    fail("OOF1120", "$/Page/TitlePicture", "allocatable picture ID", "uint64 max", "Page picture ID overflows");
-                asset.mapped().id = model::ObjectId{event_id_base + ++synthetic_event_offset};
-                page.title_picture->asset = model::PictureAssetRef{asset.mapped().id};
-                decoded_picture_assets.push_back(std::move(asset.mapped()));
+                auto key = asset.mapped().relative_path.substr(0, asset.mapped().relative_path.rfind("/Pages/"));
+                key.append(1, '\0').append(page.name);
+                page.title_picture->asset = add_picture(std::move(asset.mapped()), key);
             }
             document.add_page(std::move(page));
         };
@@ -19855,27 +19870,22 @@ Result<model::OrdinaryFormDocument> decode_document(
             for (auto& page : root_pages) append_page(page);
         for (auto& page : nested_pages) append_page(page);
         const auto materialize_form_picture = [&](const std::optional<DecodedPictureDescriptor>& picture,
-            model::PropertySet& properties, std::string_view name, std::string_view path, std::string_view file_stem) {
+            model::PropertySet& properties, std::string_view name, std::string_view file_stem) {
             if (!picture) return;
             const auto property = model::PropertyId::from_name(name);
             if (picture->reference) {
                 properties.set_explicit(property, *picture->reference);
                 return;
             }
-            if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                fail("OOF1120", std::string(path), "allocatable picture ID", "uint64 max", "Form picture ID overflows");
-            const model::ObjectId asset_id{event_id_base + ++synthetic_event_offset};
-            decoded_picture_assets.push_back(model::PictureAsset{asset_id,
+            const auto asset = add_picture(model::PictureAsset{{},
                 std::string(file_stem) + "." + std::string(picture_format_extension(picture->format)),
                 picture->format, picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid});
-            properties.set_explicit(property, model::PictureRef{model::PictureAssetRef{asset_id}});
+            properties.set_explicit(property, model::PictureRef{asset});
         };
-        materialize_form_picture(caption_picture, form.properties, "CaptionPicture", "$/13/2", "CaptionPicture");
-        materialize_form_picture(root_panel_picture, form.panel.properties, "Picture", "$/Form/Panel/Picture", "Panel/Picture");
+        materialize_form_picture(caption_picture, form.properties, "CaptionPicture", "CaptionPicture");
+        materialize_form_picture(root_panel_picture, form.panel.properties, "Picture", "Panel/Picture");
         for (const auto& named_event : form_named_events) {
-            if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                fail("OOF1120", "$/4", "allocatable Form event ID", "uint64 max", "Synthetic event ID overflows");
-            const model::ObjectId event_id{event_id_base + ++synthetic_event_offset};
+            const auto event_id = event_id_for(form.id, named_event.name);
             form.events.push_back(model::EventRef{event_id});
             document.add_event(model::Event{event_id, named_event.name, named_event.handler, model::FormRef{form.id}, named_event.action_metadata});
         }
@@ -19990,11 +20000,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                 pending_table_bindings.emplace_back(model::ControlRef{decoded_control.control.id},
                     std::move(decoded_control.table_source_bindings));
             for (const auto& named_event : decoded_control.named_events) {
-                if (synthetic_event_offset >=
-                    std::numeric_limits<std::uint64_t>::max() - event_id_base) {
-                    fail("OOF1120", "$/1/1/1", "allocatable event ID", "uint64 max", "Synthetic event ID overflows");
-                }
-                const model::ObjectId event_id{event_id_base + ++synthetic_event_offset};
+                const auto event_id = event_id_for(decoded_control.control.id, named_event.name);
                 decoded_control.control.events.push_back(model::EventRef{event_id});
                 document.add_event(model::Event{
                     event_id,
@@ -20009,11 +20015,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (!click->standard_action) click.reset();
             }
             if (decoded_control.click_handler) {
-                if (synthetic_event_offset >=
-                    std::numeric_limits<std::uint64_t>::max() - event_id_base) {
-                    fail("OOF1120", "$/1/1/1", "allocatable event ID", "uint64 max", "Synthetic event ID overflows");
-                }
-                const model::ObjectId event_id{event_id_base + ++synthetic_event_offset};
+                const auto event_id = event_id_for(decoded_control.control.id, "Click");
                 decoded_control.control.events.push_back(model::EventRef{event_id});
                 document.add_event(model::Event{
                     event_id,
@@ -20025,9 +20027,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                 });
             }
             for (const auto& entry : decoded_control.column_events) {
-                if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                    fail("OOF1120", "$/Table/Columns/Events", "allocatable event ID", "overflow", "Synthetic event ID overflows");
-                const model::ObjectId id{event_id_base + ++synthetic_event_offset};
+                const auto id = event_id_for(decoded_control.control.id, entry.event.name, entry.column);
                 auto& columns = std::get<model::TablePayload>(decoded_control.control.payload).columns;
                 const auto column = std::ranges::find(columns, entry.column, &model::TableColumn::name);
                 if (column == columns.end() || !column->control)
@@ -20038,45 +20038,26 @@ Result<model::OrdinaryFormDocument> decode_document(
                     entry.event.action_metadata, entry.event.standard_action});
             }
             if (decoded_control.picture_asset) {
-                if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base) {
-                    fail("OOF1120", "$/1/1/1", "allocatable picture asset ID", "uint64 max", "Synthetic picture asset ID overflows");
-                }
-                const model::ObjectId asset_id{event_id_base + ++synthetic_event_offset};
-                decoded_control.picture_asset->id = asset_id;
                 decoded_control.control.properties().set_explicit(
                     model::PropertyId::from_name("Picture"),
-                    model::PictureRef{model::PictureAssetRef{asset_id}});
-                decoded_picture_assets.push_back(std::move(*decoded_control.picture_asset));
+                    model::PictureRef{add_picture(std::move(*decoded_control.picture_asset))});
             }
             for (auto& picture : decoded_control.picture_property_assets) {
-                if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                    fail("OOF1120", "$/1/1/1", "allocatable picture asset ID", "uint64 max", "Synthetic picture asset ID overflows");
-                const model::ObjectId asset_id{event_id_base + ++synthetic_event_offset};
-                picture.asset.id = asset_id;
                 decoded_control.control.properties().set_explicit(
                     model::PropertyId::from_name(picture.property_name),
-                    model::PictureRef{model::PictureAssetRef{asset_id}});
-                decoded_picture_assets.push_back(std::move(picture.asset));
+                    model::PictureRef{add_picture(std::move(picture.asset))});
             }
             for (auto& picture : decoded_control.column_pictures) {
                 auto& owner = decoded_control.control;
-                if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                    fail("OOF1120", "$/Table/Columns", "allocatable picture ID", "overflow", "Column picture ID overflows");
-                const model::ObjectId asset_id{event_id_base + ++synthetic_event_offset};
-                picture.asset.id = asset_id;
                 picture.asset.relative_path = "Items/" + owner.name + "/" + picture.asset.relative_path;
                 auto& column = std::get<model::TablePayload>(owner.payload).columns.at(picture.column_ordinal);
-                column.*picture.member = model::PictureRef{model::PictureAssetRef{asset_id}};
-                decoded_picture_assets.push_back(std::move(picture.asset));
+                column.*picture.member = model::PictureRef{add_picture(std::move(picture.asset))};
             }
             if (!decoded_control.format_assets.empty()) {
                 std::unordered_map<std::uint64_t, model::ObjectId> asset_ids;
                 for (auto& asset : decoded_control.format_assets) {
-                    if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                        fail("OOF1120", "$/Document/Format/Picture", "allocatable picture ID", {}, "Picture ID overflows");
-                    const model::ObjectId id{event_id_base + ++synthetic_event_offset};
-                    asset_ids.emplace(asset.id.value(), id); asset.id = id;
-                    decoded_picture_assets.push_back(std::move(asset));
+                    const auto previous = asset.id.value();
+                    asset_ids.emplace(previous, add_picture(std::move(asset)).id());
                 }
                 auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(decoded_control.control.payload);
                 const auto remap_picture = [&](model::PictureRef& picture) {
@@ -20093,12 +20074,8 @@ Result<model::OrdinaryFormDocument> decode_document(
             if (!decoded_control.menu_assets.empty()) {
                 std::unordered_map<std::uint64_t, model::ObjectId> asset_ids;
                 for (auto& asset : decoded_control.menu_assets) {
-                    if (synthetic_event_offset >= std::numeric_limits<std::uint64_t>::max() - event_id_base)
-                        fail("OOF1120", "$/Button/Buttons/Picture", "allocatable picture ID", "overflow", "Picture ID overflows");
-                    const model::ObjectId id{event_id_base + ++synthetic_event_offset};
-                    asset_ids.emplace(asset.id.value(), id);
-                    asset.id = id;
-                    decoded_picture_assets.push_back(std::move(asset));
+                    const auto previous = asset.id.value();
+                    asset_ids.emplace(previous, add_picture(std::move(asset)).id());
                 }
                 std::function<void(std::vector<model::CommandBarButton>&)> update;
                 update = [&](auto& entries) {
@@ -20128,7 +20105,6 @@ Result<model::OrdinaryFormDocument> decode_document(
             }
             document.add_control(std::move(decoded_control.control));
         }
-        for (auto& asset : decoded_picture_assets) document.add_asset(std::move(asset));
         document.set_form(std::move(form));
         for (const auto& [owner, bindings] : pending_table_bindings) {
             auto* control = const_cast<model::ControlNode*>(document.find_control(owner.id()));

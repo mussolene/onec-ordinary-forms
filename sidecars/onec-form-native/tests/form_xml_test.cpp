@@ -3432,8 +3432,19 @@ void test_catalog_list_table_source_matrix() {
         expect(encoded.ok(), encoded ? "CatalogList matrix encodes" : encoded.diagnostics().front().message);
         const auto decoded = oof::storage::form_stream::decode_document(encoded.value(), "CatalogRows");
         expect(decoded.ok() && decoded.value().reconstruction_complete(), decoded ? "CatalogList matrix is complete" : decoded.diagnostics().front().message);
-        const auto rebuilt_xml = source::serialize_form_xml(decoded.value());
-        expect(rebuilt_xml.ok() && rebuilt_xml.value() == xml.value(), "CatalogList properties, events and family column identities survive XML-only roundtrip");
+        expect(source::verify_form_xml_readback(reparsed.value(), decoded.value(),
+            source::FormXmlMetadataAnnotations::omit).ok(),
+            "CatalogList properties, events and family column identities survive XML-only roundtrip with legacy event IDs");
+        if (index == 10) {
+            auto changed = xml.value();
+            const auto handler = changed.find("ParentHandler");
+            expect(handler != std::string::npos, "the event variant must include its named handler");
+            changed.replace(handler, std::string_view("ParentHandler").size(), "DifferentHandler");
+            const auto wrong = source::parse_form_xml(changed);
+            expect(wrong.ok() && !source::verify_form_xml_readback(wrong.value(), decoded.value(),
+                source::FormXmlMetadataAnnotations::omit),
+                "readback must reject a different event handler even when event IDs are canonicalized");
+        }
         const auto& columns = std::get<model::TablePayload>(decoded.value().find_control(model::ObjectId{3})->payload).columns;
         expect(std::get<model::TableMetadataColumnField>(*columns[1].source).field.name == "Code" &&
             std::get<model::TableMetadataColumnField>(*columns[2].source).field.name == "Description" &&
@@ -3446,8 +3457,8 @@ void test_catalog_list_table_source_matrix() {
             body.items.resize(10);
             const auto old = oof::storage::form_stream::decode_document(legacy, "CatalogRows");
             expect(old.ok() && old.value().reconstruction_complete(), "CatalogList v10 decodes completely");
-            const auto old_xml = source::serialize_form_xml(old.value());
-            expect(old_xml.ok() && old_xml.value() == xml.value(),
+            expect(source::verify_form_xml_readback(reparsed.value(), old.value(),
+                source::FormXmlMetadataAnnotations::omit).ok(),
                 "CatalogList v10 fills Designer defaults and preserves the other properties and events");
             const auto rebuilt = oof::storage::form_stream::encode_document(old.value());
             expect(rebuilt.ok() && oof::storage::list_stream::dump_compact(rebuilt.value()) ==
