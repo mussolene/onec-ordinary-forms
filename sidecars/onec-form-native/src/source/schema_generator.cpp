@@ -1465,33 +1465,39 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     <xs:element name="Events" type="SpreadsheetCellEditorEventsType" minOccurs="0"/>
   </xs:sequence><xs:attribute name="type" type="SpreadsheetDocumentCellControlKindType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentFormatPictureType"><xs:simpleContent><xs:extension base="PictureReferenceValueType"><xs:attribute name="empty" type="xs:boolean" fixed="true"/></xs:extension></xs:simpleContent></xs:complexType>
-  <xs:complexType name="SpreadsheetDocumentFormatType"><xs:sequence>
 )XSD";
-    for (const auto& property : model::metamodel::spreadsheet_format_properties()) {
-        if (property.value_codec == ValueCodec::picture) {
+    const auto append_spreadsheet_format = [&](std::string_view name, model::metamodel::SpreadsheetFormatRole role) {
+        output += "  <xs:complexType";
+        append_attribute(output, "name", name);
+        output += "><xs:sequence>\n";
+        for (const auto& property : model::metamodel::spreadsheet_format_properties(role)) {
+            if (property.value_codec == ValueCodec::picture) {
+                output += "    <xs:element";
+                append_attribute(output, "name", property.xml_name);
+                output += " type=\"SpreadsheetDocumentFormatPictureType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+                continue;
+            }
+            if (property.value_codec != ValueCodec::enumeration) {
+                append_property_element(output, property, "    ");
+                continue;
+            }
             output += "    <xs:element";
             append_attribute(output, "name", property.xml_name);
-            output += " type=\"SpreadsheetDocumentFormatPictureType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
-            continue;
+            output += " minOccurs=\"0\" maxOccurs=\"1\"><xs:complexType><xs:attribute name=\"type\" type=\"NonEmptyTokenType\" use=\"required\"";
+            append_attribute(output, "fixed", property.enumeration_type);
+            output += "/><xs:attribute name=\"member\" use=\"required\"><xs:simpleType><xs:restriction base=\"xs:string\">";
+            for (const auto member : property.enumeration_members) {
+                output += "<xs:enumeration";
+                append_attribute(output, "value", member);
+                output += "/>";
+            }
+            output += "</xs:restriction></xs:simpleType></xs:attribute></xs:complexType></xs:element>\n";
         }
-        if (property.value_codec != ValueCodec::enumeration) {
-            append_property_element(output, property, "    ");
-            continue;
-        }
-        output += "    <xs:element";
-        append_attribute(output, "name", property.xml_name);
-        output += " minOccurs=\"0\" maxOccurs=\"1\"><xs:complexType><xs:attribute name=\"type\" type=\"NonEmptyTokenType\" use=\"required\"";
-        append_attribute(output, "fixed", property.enumeration_type);
-        output += "/><xs:attribute name=\"member\" use=\"required\"><xs:simpleType><xs:restriction base=\"xs:string\">";
-        for (const auto member : property.enumeration_members) {
-            output += "<xs:enumeration";
-            append_attribute(output, "value", member);
-            output += "/>";
-        }
-        output += "</xs:restriction></xs:simpleType></xs:attribute></xs:complexType></xs:element>\n";
-    }
-    output += R"XSD(  </xs:sequence></xs:complexType>
-  <xs:complexType name="SpreadsheetDocumentIndexedFormatType"><xs:sequence><xs:element name="Format" type="SpreadsheetDocumentFormatType"/></xs:sequence><xs:attribute name="index" type="SpreadsheetCoordinateType" use="required"/></xs:complexType>
+        output += "  </xs:sequence></xs:complexType>\n";
+    };
+    append_spreadsheet_format("SpreadsheetDocumentFormatType", model::metamodel::SpreadsheetFormatRole::area);
+    append_spreadsheet_format("SpreadsheetDrawingFormatType", model::metamodel::SpreadsheetFormatRole::drawing);
+    output += R"XSD(  <xs:complexType name="SpreadsheetDocumentIndexedFormatType"><xs:sequence><xs:element name="Format" type="SpreadsheetDocumentFormatType"/></xs:sequence><xs:attribute name="index" type="SpreadsheetCoordinateType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentStoredValueType" mixed="true"><xs:choice minOccurs="0"><xs:element name="String" type="xs:string"/><xs:element name="Number" type="xs:decimal"/><xs:element name="Boolean" type="xs:boolean"/><xs:element name="Date" type="xs:dateTime"/></xs:choice></xs:complexType>
   <xs:complexType name="SpreadsheetCellNoteType"><xs:sequence><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="Drawing" type="SpreadsheetDrawingType" minOccurs="0"/></xs:sequence></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentCellType"><xs:sequence><xs:choice minOccurs="0"><xs:sequence><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="DetailParameter" type="xs:string" minOccurs="0"/></xs:sequence><xs:sequence><xs:element name="ContainsValue" type="xs:boolean" fixed="true"/><xs:element name="ValueType" type="TypeDomainValueType"/><xs:element name="Value" type="SpreadsheetDocumentStoredValueType" minOccurs="0"/><xs:element name="Control" type="SpreadsheetDocumentCellControlType" minOccurs="0"/><xs:element name="DetailParameter" type="xs:string" minOccurs="0"/></xs:sequence><xs:element name="DetailParameter" type="xs:string"/></xs:choice><xs:element name="Note" type="SpreadsheetCellNoteType" minOccurs="0"/><xs:element name="Format" type="SpreadsheetDocumentFormatType" minOccurs="0"/></xs:sequence><xs:attribute name="row" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="column" type="SpreadsheetCoordinateType" use="required"/></xs:complexType>
@@ -1519,7 +1525,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   </xs:complexType>
   <xs:complexType name="SpreadsheetDrawingType"><xs:sequence>
     <xs:element name="Begin" type="SpreadsheetDrawingAnchorType"/><xs:element name="End" type="SpreadsheetDrawingAnchorType"/>
-    <xs:element name="Format" type="SpreadsheetDocumentFormatType" minOccurs="0"/>
+    <xs:element name="Format" type="SpreadsheetDrawingFormatType" minOccurs="0"/>
     <xs:choice minOccurs="0"><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="Value" type="TypedValueType"/></xs:choice>
     <xs:element name="DetailParameter" type="xs:string" minOccurs="0"/><xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0"/>
     <xs:element name="Drawing" type="SpreadsheetDrawingType" minOccurs="0" maxOccurs="unbounded"/>
@@ -2465,6 +2471,11 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"SpreadsheetDocumentFormat\" russianName=\"ФорматЯчейкиТабличногоДокумента\"><Properties>\n";
     append_palette_properties(output, model::metamodel::spreadsheet_format_properties(), "          ");
+    output +=
+        "        </Properties></NamedConcept>\n"
+        "        <NamedConcept name=\"SpreadsheetDrawingFormat\" russianName=\"ФорматРисункаТабличногоДокумента\"><Properties>\n";
+    append_palette_properties(output, model::metamodel::spreadsheet_format_properties(
+        model::metamodel::SpreadsheetFormatRole::drawing), "          ");
     output +=
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"SpreadsheetLanguageSettings\" russianName=\"ЯзыковыеНастройкиТабличногоДокумента\"><Properties>\n"

@@ -3980,9 +3980,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 check_typed_value(language.code);
                 check_typed_value(language.description);
             }
-            const auto check_format = [&](const SpreadsheetDocumentFormat& format) {
-                check_property_values(format.properties, [](PropertyId id) -> const metamodel::PropertyDescriptor* {
-                    const auto descriptors = metamodel::spreadsheet_format_properties();
+            const auto check_format = [&](const SpreadsheetDocumentFormat& format,
+                                          metamodel::SpreadsheetFormatRole role = metamodel::SpreadsheetFormatRole::area) {
+                check_property_values(format.properties, [role](PropertyId id) -> const metamodel::PropertyDescriptor* {
+                    const auto descriptors = metamodel::spreadsheet_format_properties(role);
                     const auto found = std::ranges::find(descriptors, id, &metamodel::PropertyDescriptor::id);
                     return found == descriptors.end() ? nullptr : &*found;
                 });
@@ -4000,7 +4001,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 for (const auto& column : set.columns) check_format(column.format);
             }
             visit_spreadsheet_document_drawings(*spreadsheet, [&](const auto& drawing) {
-                check_format(drawing.format);
+                check_format(drawing.format, metamodel::SpreadsheetFormatRole::drawing);
                 if (drawing.text) check_composite_value(*drawing.text);
                 if (drawing.value) check_typed_value(*drawing.value);
                 if (drawing.detail_parameter) check_typed_value(*drawing.detail_parameter);
@@ -5097,7 +5098,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
                 if (!valid) invalid_print_setting();
             });
-            const auto validate_format = [&](const SpreadsheetDocumentFormat& format) {
+            const auto validate_format = [&](const SpreadsheetDocumentFormat& format,
+                                             metamodel::SpreadsheetFormatRole role = metamodel::SpreadsheetFormatRole::area) {
                 std::optional<PropertySet> referenced_properties;
                 const auto picture_id = PropertyId::from_name("Picture");
                 if (const auto* entry = format.properties.find(picture_id))
@@ -5106,8 +5108,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         referenced_properties->unset(picture_id);
                     }
                 validate_property_set(control.id, referenced_properties ? *referenced_properties : format.properties,
-                    [](PropertyId id) -> const metamodel::PropertyDescriptor* {
-                        const auto descriptors = metamodel::spreadsheet_format_properties();
+                    [role](PropertyId id) -> const metamodel::PropertyDescriptor* {
+                        const auto descriptors = metamodel::spreadsheet_format_properties(role);
                         const auto found = std::ranges::find(descriptors, id, &metamodel::PropertyDescriptor::id);
                         return found == descriptors.end() ? nullptr : &*found;
                     }, [](const metamodel::PropertyDescriptor&) { return true; });
@@ -5176,7 +5178,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     invalid_spreadsheet("Spreadsheet PictureSize is invalid");
                 if (drawing.kind != SpreadsheetDrawingKind::group && !drawing.drawings.empty())
                     invalid_spreadsheet("Spreadsheet nested drawings require a group");
-                validate_format(drawing.format);
+                validate_format(drawing.format, metamodel::SpreadsheetFormatRole::drawing);
             };
             visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
                 if (drawing.id == 0 || !drawing_ids.insert(drawing.id).second)

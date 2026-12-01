@@ -915,6 +915,40 @@ void test_spreadsheet_format_fields() {
     }
 }
 
+void test_spreadsheet_drawing_format() {
+    using oof::storage::list_stream::dump_compact;
+    using oof::storage::list_stream::parse;
+    using Kind = model::SpreadsheetDrawingKind;
+    codec::SpreadsheetFormatResources resources;
+    const auto legacy = parse("{24,15,1}");
+    expect_rejected([&] { (void)codec::decode_spreadsheet_format(legacy, resources); },
+        "area format resolves its right border through the line registry");
+    expect(codec::decode_spreadsheet_format(parse("{12,1,6}"), resources, Kind::text) ==
+        codec::decode_spreadsheet_format(parse("{8,6}"), resources, Kind::text),
+        "legacy Text drawing line reference must have no effect on its named borders");
+    for (const auto kind : {Kind::comment, Kind::rectangle}) {
+        for (unsigned mask = 0; mask < 16; ++mask) {
+            const auto upper_bits = kind == Kind::rectangle ? 240U : 0U;
+            const auto wire = "{24," + std::to_string(upper_bits | mask) + ",1}";
+            auto format = codec::decode_spreadsheet_format(parse(wire), resources, kind);
+            for (const auto& edge : model::metamodel::spreadsheet_drawing_borders) {
+                const auto* property = format.properties.find(model::PropertyId::from_name(edge.name));
+                expect(property && std::get<bool>(property->value) == ((mask & edge.mask) != 0),
+                    "each drawing edge must decode independently of its line");
+            }
+            expect(!std::get<bool>(format.properties.find(model::PropertyId::from_name("Print"))->value) &&
+                dump_compact(codec::encode_spreadsheet_format(format, resources, kind)) == wire,
+                "the drawing print flag must survive without reading a line index");
+            const model::LineValue line{{"SpreadsheetDocumentDrawingLineType", "Solid"}, 3, false};
+            format.properties.set_explicit(model::PropertyId::from_name("Line"), line);
+            const auto stored = codec::encode_spreadsheet_format(format, resources, kind);
+            expect(resources.lines.size() == 1 && resources.lines.front() == line &&
+                codec::decode_spreadsheet_format(stored, resources, kind) == format,
+                "one independent line must be shared across all drawing edge combinations");
+        }
+    }
+}
+
 void test_spreadsheet_format_enums() {
     namespace stream = oof::storage::list_stream;
     using Member = std::pair<std::string_view, int>;
@@ -1221,6 +1255,7 @@ int main() {
         test_font();
         test_shortcut();
         test_spreadsheet_format_fields();
+        test_spreadsheet_drawing_format();
         test_spreadsheet_format_enums();
         test_spreadsheet_format_rejections();
         test_native_absolute_font_hints();

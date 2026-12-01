@@ -3003,10 +3003,10 @@ private:
         if (const auto width = optional_attribute(child, "width"))
             spreadsheet.width = parse_integer<std::uint32_t>(*width, child, "width", id_text);
         auto& cells = spreadsheet.cells;
-        const auto parse_format = [&](xmlNodePtr format_node) {
+        const auto parse_format = [&](xmlNodePtr format_node, mm::SpreadsheetFormatRole role = mm::SpreadsheetFormatRole::area) {
             require_typed_container(format_node, id_text);
             model::SpreadsheetDocumentFormat format;
-            const auto descriptors = mm::spreadsheet_format_properties();
+            const auto descriptors = mm::spreadsheet_format_properties(role);
             for (xmlNodePtr property_node : element_children(format_node)) {
                 const auto name = node_name(property_node);
                 const auto property = std::ranges::find(descriptors, name, &mm::PropertyDescriptor::xml_name);
@@ -3071,7 +3071,7 @@ private:
                 const auto property = node_name(item);
                 if (property == "Begin") { drawing.begin = parse_spreadsheet_anchor(item, id_text); begin = true; }
                 else if (property == "End") { drawing.end = parse_spreadsheet_anchor(item, id_text); end = true; }
-                else if (property == "Format") drawing.format = parse_format(item);
+                else if (property == "Format") drawing.format = parse_format(item, mm::SpreadsheetFormatRole::drawing);
                 else if (property == "Text") drawing.text = parse_property_value(item, mm::ValueCodec::localized_text, id_text, typed_budget_);
                 else if (property == "Value") drawing.value = parse_typed_value(item, id_text, typed_budget_);
                 else if (property == "DetailParameter") drawing.detail_parameter = node_text(item);
@@ -6609,14 +6609,21 @@ private:
             spreadsheet.default_view == model::SpreadsheetViewSettings{} &&
             spreadsheet.language_settings == model::SpreadsheetLanguageSettings{} &&
             std::ranges::none_of(spreadsheet.header_footer_parts, [](const auto& part) { return part.format || part.text; })) return;
-        const auto write_format = [&](std::string_view name, const model::SpreadsheetDocumentFormat& format) {
+        const auto write_format = [&](std::string_view name, const model::SpreadsheetDocumentFormat& format,
+                                      mm::SpreadsheetFormatRole role = mm::SpreadsheetFormatRole::area) {
             writer_.open(name);
-            for (const auto& property : mm::spreadsheet_format_properties()) {
+            const bool drawing_borders_present = role == mm::SpreadsheetFormatRole::drawing &&
+                std::ranges::any_of(mm::spreadsheet_drawing_borders, [&](const auto& edge) {
+                    return format.properties.contains(model::PropertyId::from_name(edge.name));
+                });
+            for (const auto& property : mm::spreadsheet_format_properties(role)) {
                 if (const auto* entry = format.properties.find(property.id)) {
                     const auto* picture = std::get_if<model::PictureRef>(&entry->value);
                     if (property.value_codec == mm::ValueCodec::picture && picture && *picture == model::PictureRef{})
                         writer_.empty(property.xml_name, {{"empty", "true"}});
                     else write_property(property, entry->value, id);
+                } else if (drawing_borders_present && property.order == 3) {
+                    write_property(property, true, id);
                 }
             }
             writer_.close(name);
@@ -6673,7 +6680,7 @@ private:
             writer_.open("Drawing", properties);
             write_spreadsheet_anchor("Begin", drawing.begin);
             write_spreadsheet_anchor("End", drawing.end);
-            if (!drawing.format.properties.empty()) write_format("Format", drawing.format);
+            if (!drawing.format.properties.empty()) write_format("Format", drawing.format, mm::SpreadsheetFormatRole::drawing);
             if (drawing.text) write_property(
                 mm::PropertyDescriptor{.xml_name = "Text", .value_codec = mm::ValueCodec::localized_text}, *drawing.text, id);
             if (drawing.value) {

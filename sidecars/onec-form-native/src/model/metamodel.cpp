@@ -2495,7 +2495,7 @@ std::span<const EventDescriptor> spreadsheet_cell_editor_events() {
     return events;
 }
 
-std::span<const PropertyDescriptor> spreadsheet_format_properties() {
+std::span<const PropertyDescriptor> spreadsheet_format_properties(SpreadsheetFormatRole role) {
     static constexpr std::array<std::string_view, 5> HorizontalAlign_members{"Auto", "Center", "Justify", "Left", "Right"};
     static constexpr std::array<std::string_view, 8> PictureSize_members{"AutoSize", "AutoSizeIgnoreScale", "ByFontSize", "Proportionally", "RealSize", "RealSizeIgnoreScale", "Stretch", "Tile"};
     static constexpr std::array<std::string_view, 2> SizeChangeMode_members{"Normal", "QuickChange"};
@@ -2559,7 +2559,29 @@ std::span<const PropertyDescriptor> spreadsheet_format_properties() {
         result[47] = PropertyDescriptor{.id = PropertyId::from_name("ShowEditMode"), .control_kind = ControlKind::spreadsheet_document_field, .order = 47, .xml_name = "ShowEditMode", .api_name = "ShowEditMode", .russian_name = u8"ТипОтображенияРедактируемойЯчейки", .value_codec = ValueCodec::enumeration, .api_access = ApiAccess::read_write, .version_mask = VersionMask::platform_8_5, .enumeration_type = "SpreadsheetDocumentEditableCellShowType", .enumeration_members = SpreadsheetDocumentEditableCellShowType_members};
         return result;
     }();
-    return descriptors;
+    if (role == SpreadsheetFormatRole::area) return descriptors;
+    static const auto drawing = [] {
+        std::vector<PropertyDescriptor> result;
+        result.reserve(descriptors.size() + 2);
+        result.push_back(descriptors.front());
+        const auto append = [&](std::size_t slot, std::string_view name, std::u8string_view russian, ValueCodec codec) {
+            auto property = descriptors[slot];
+            property.id = PropertyId::from_name(name);
+            property.xml_name = name;
+            property.api_name = name;
+            property.russian_name = russian;
+            property.value_codec = codec;
+            result.push_back(property);
+        };
+        append(1, "Line", u8"Линия", ValueCodec::line);
+        for (const auto& border : spreadsheet_drawing_borders)
+            append(3, border.name, border.russian_name, ValueCodec::boolean);
+        append(4, "Print", u8"ВыводитьНаПечать", ValueCodec::boolean);
+        append(5, "LineColor", u8"ЦветЛинии", ValueCodec::color);
+        result.insert(result.end(), descriptors.begin() + 6, descriptors.end());
+        return result;
+    }();
+    return drawing;
 }
 
 struct Metamodel::Impl {

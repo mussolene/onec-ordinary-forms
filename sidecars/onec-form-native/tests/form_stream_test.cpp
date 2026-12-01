@@ -19083,6 +19083,12 @@ void test_input_field_date_type_domain_round_trip() {
     expect(date_time_decoded.ok() && date_time_decoded.value().reconstruction_complete() &&
                date_time_decoded.value().find_attribute(model::ObjectId{3})->type == date_time,
         "DateTime InputField must decode completely with its distinct date qualifiers");
+    auto date_with_previous_precision = date_time_encoded.value();
+    date_with_previous_precision.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[15].atom = "4";
+    const auto restored_date = form_stream::decode_document(date_with_previous_precision, "DateTimeInput");
+    expect(restored_date && restored_date.value().reconstruction_complete() &&
+        source::serialize_form_xml(restored_date.value()).value() == source::serialize_form_xml(date_time_decoded.value()).value(),
+        "date activation must preserve the named domain and discard a previous numeric precision");
     const auto date_time_xml = source::serialize_form_xml(date_time_decoded.value());
     expect(date_time_xml.ok(), date_time_xml ? "" : date_time_xml.diagnostics().front().message);
     const auto date_time_reparsed = source::parse_form_xml(date_time_xml.value());
@@ -19091,11 +19097,11 @@ void test_input_field_date_type_domain_round_trip() {
     expect(date_time_rebuilt.ok() && list_stream::dump_compact(date_time_rebuilt.value()) ==
                list_stream::dump_compact(date_time_encoded.value()),
         "DateTime InputField must rebuild the same native stream after public XML editing");
-    auto nonzero_date_time_payload = date_time_encoded.value();
-    nonzero_date_time_payload.items[1].items[2].items[2].items[1]
-        .items[2].items[2].items[0].items[15] = list_stream::ListValue::raw_atom("1");
-    expect_failure(form_stream::decode_document(nonzero_date_time_payload, "DateTimeInput"), "OOF1114",
-        "$/1/2/2/1/2/2/0", "DateTime InputField reader must require payload slot 15 to be zero");
+    auto invalid_date_time_precision = date_time_encoded.value();
+    invalid_date_time_precision.items[1].items[2].items[2].items[1]
+        .items[2].items[2].items[0].items[15] = list_stream::ListValue::raw_atom("99");
+    expect_failure(form_stream::decode_document(invalid_date_time_precision, "DateTimeInput"), "OOF1114",
+        "$/1/2/2/1/2/2/0", "DateTime InputField reader must reject precision outside the editor capacity");
 
     const std::array additional_types{
         make_type(model::TypeDomainTerm::date, {false, true}),
@@ -19407,6 +19413,15 @@ void test_input_field_numeric_type_domain_round_trip() {
         const auto rebuilt = form_stream::encode_document(parsed.value());
         expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
             "numeric InputField XML and stream must round-trip");
+        if (qualifiers.length == 0) {
+            auto saved = runtime;
+            auto& cache = saved.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items;
+            cache[14].atom = "15";
+            cache[15].atom = "2";
+            const auto prior = form_stream::decode_document(saved, "NumericInput");
+            expect(prior && prior.value().reconstruction_complete() && source::serialize_form_xml(prior.value()).value() == xml.value(),
+                "activation of an unqualified Number must reset the previous length and precision");
+        }
         for (const auto slot : {14, 15}) {
             auto corrupt = encoded.value();
             corrupt.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[slot] =
@@ -20669,7 +20684,9 @@ void test_spreadsheet_cell_notes() {
           <Note><Text>Typed note</Text><Drawing id="0" kind="Comment">
             <Begin row="1" column="3" rowOffset="7" columnOffset="9"/>
             <End row="1" column="3" rowOffset="52" columnOffset="170"/>
-            <Format><ContainsValue>true</ContainsValue><ValueType><Entry term="string" length="20" variable="true"/></ValueType></Format>
+            <Format><Line type="SpreadsheetDocumentDrawingLineType" member="Solid" width="3" gap="false"/>
+              <RightBorder>false</RightBorder><Print>true</Print>
+              <ContainsValue>true</ContainsValue><ValueType><Entry term="string" length="20" variable="true"/></ValueType></Format>
           </Drawing></Note>
         </Cell>
       </Document></SpreadsheetDocumentField>
@@ -20703,6 +20720,10 @@ void test_spreadsheet_cell_notes() {
         named.value().find("Formatted note") != std::string::npos &&
         named.value().find("Formatted note") == named.value().rfind("Formatted note"),
         "named XML preserves signed geometry and exposes the authoritative note text once");
+    expect(named.value().find("<LeftBorder>true</LeftBorder>") != std::string::npos &&
+        named.value().find("<RightBorder>false</RightBorder>") != std::string::npos &&
+        named.value().find("<Print>true</Print>") != std::string::npos,
+        "the note drawing must retain separate named borders, line and print flag");
     const auto detached = source::parse_form_xml(named.value());
     expect(detached.ok(), "named note XML parses without the original stream");
     const auto rebuilt = form_stream::encode_document(detached.value());
@@ -31483,12 +31504,14 @@ void test_input_field_value_list_contexts() {
     constexpr std::string_view reference =
         R"XML(<Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>)XML";
     constexpr std::string_view string = R"XML(<Entry term="string" length="25"/>)XML";
+    constexpr std::string_view numeric = R"XML(<Entry term="numeric" length="15" precision="3"/>)XML";
     constexpr std::string_view list = R"XML(<Entry term="valueList"/>)XML";
     constexpr std::string_view item_type =
         R"XML(<ValueListItemType><Entry term="numeric" length="12" precision="2"/><Entry term="boolean"/></ValueListItemType>)XML";
     for (const auto& [entries, extension, count] : std::array{
         std::tuple{std::string(list), "", 1U},
         std::tuple{std::string(list) + std::string(string), "", 2U},
+        std::tuple{std::string(list) + std::string(numeric), "", 2U},
         std::tuple{std::string(reference) + std::string(list), "<CatalogInputFieldExtension/>", 2U},
         std::tuple{std::string(string) + std::string(list) + std::string(reference), "<CatalogInputFieldExtension/>", 3U},
     }) {
@@ -31507,6 +31530,11 @@ void test_input_field_value_list_contexts() {
         if (entries == std::string(list) + std::string(string))
             reordered.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[14] =
                 list_stream::ListValue::raw_atom("25");
+        if (entries == std::string(list) + std::string(numeric)) {
+            auto& cache = reordered.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items;
+            cache[14].atom = "15";
+            cache[15].atom = "3";
+        }
         const auto decoded = form_stream::decode_document(reordered, "Choices");
         expect(decoded.ok() && decoded.value().reconstruction_complete(),
             decoded ? "reordered editor contexts must decode completely" : decoded.diagnostics().front().message);

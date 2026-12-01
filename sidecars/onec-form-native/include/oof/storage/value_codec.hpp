@@ -29,9 +29,11 @@ struct SpreadsheetFormatResources {
 };
 
 [[nodiscard]] list_stream::ListValue encode_spreadsheet_format(
-    const model::SpreadsheetDocumentFormat& value, SpreadsheetFormatResources& resources);
+    const model::SpreadsheetDocumentFormat& value, SpreadsheetFormatResources& resources,
+    std::optional<model::SpreadsheetDrawingKind> drawing = std::nullopt);
 [[nodiscard]] model::SpreadsheetDocumentFormat decode_spreadsheet_format(
-    const list_stream::ListValue& value, const SpreadsheetFormatResources& resources);
+    const list_stream::ListValue& value, const SpreadsheetFormatResources& resources,
+    std::optional<model::SpreadsheetDrawingKind> drawing = std::nullopt);
 
 // Calendar dates use 1C's local, second-precision YYYYMMDDHHMMSS atoms.
 [[nodiscard]] std::string date_to_platform(std::string_view canonical);

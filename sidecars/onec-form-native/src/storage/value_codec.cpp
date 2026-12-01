@@ -1168,18 +1168,35 @@ void require_spreadsheet_scalar_range(std::size_t bit, std::int64_t value, std::
 }  // namespace
 
 list_stream::ListValue encode_spreadsheet_format(
-    const model::SpreadsheetDocumentFormat& value, SpreadsheetFormatResources& resources) {
+    const model::SpreadsheetDocumentFormat& value, SpreadsheetFormatResources& resources,
+    std::optional<model::SpreadsheetDrawingKind> drawing) {
+    using model::metamodel::SpreadsheetFormatRole;
     using model::metamodel::ValueCodec;
-    const auto descriptors = model::metamodel::spreadsheet_format_properties();
-    if (descriptors.size() != 48) throw std::logic_error("invalid Spreadsheet Format descriptor count");
+    const auto descriptors = model::metamodel::spreadsheet_format_properties(
+        drawing ? SpreadsheetFormatRole::drawing : SpreadsheetFormatRole::area);
     value.properties.for_each_explicit([&](const model::PropertyEntry& entry) {
         if (std::ranges::find(descriptors, entry.id, &model::metamodel::PropertyDescriptor::id) == descriptors.end())
             throw std::runtime_error("Spreadsheet Format contains an unknown property");
     });
     std::uint64_t mask = 0;
     std::vector<list_stream::ListValue> fields{list_stream::ListValue::raw_atom("0")};
-    for (std::size_t bit = 0; bit < descriptors.size(); ++bit) {
-        const auto& descriptor = descriptors[bit];
+    for (const auto& descriptor : descriptors) {
+        const auto bit = descriptor.order;
+        if (drawing && bit == 3) {
+            const auto& borders = model::metamodel::spreadsheet_drawing_borders;
+            if (descriptor.xml_name != borders.front().name) continue;
+            unsigned edges = *drawing == model::SpreadsheetDrawingKind::rectangle ? 0xf0 : 0;
+            bool explicit_edges = false;
+            for (const auto& edge : borders) {
+                const auto* entry = value.properties.find(model::PropertyId::from_name(edge.name));
+                explicit_edges = explicit_edges || entry != nullptr;
+                if (!entry || spreadsheet_typed_value<bool>(entry->value, edge.name)) edges |= edge.mask;
+            }
+            if (!explicit_edges) continue;
+            mask |= std::uint64_t{1} << bit;
+            fields.push_back(list_stream::ListValue::raw_atom(std::to_string(edges)));
+            continue;
+        }
         const auto* entry = value.properties.find(descriptor.id);
         if (!entry) continue;
         const auto name = descriptor.xml_name;
@@ -1230,7 +1247,7 @@ list_stream::ListValue encode_spreadsheet_format(
                 break;
             }
             case ValueCodec::boolean:
-                encoded = spreadsheet_typed_value<bool>(entry->value, name) != (bit == 16);
+                encoded = spreadsheet_typed_value<bool>(entry->value, name) != (bit == 16 || (drawing && bit == 4));
                 break;
             case ValueCodec::decimal: {
                 const auto& decimal = spreadsheet_typed_value<model::DecimalValue>(entry->value, name);
@@ -1260,7 +1277,9 @@ list_stream::ListValue encode_spreadsheet_format(
 }
 
 model::SpreadsheetDocumentFormat decode_spreadsheet_format(
-    const list_stream::ListValue& value, const SpreadsheetFormatResources& resources) {
+    const list_stream::ListValue& value, const SpreadsheetFormatResources& resources,
+    std::optional<model::SpreadsheetDrawingKind> drawing) {
+    using model::metamodel::SpreadsheetFormatRole;
     using model::metamodel::ValueCodec;
     if (!value.is_list || value.items.empty()) throw std::runtime_error("Spreadsheet Format must be a nonempty list");
     const auto& mask_atom = value.items.front();
@@ -1270,13 +1289,32 @@ model::SpreadsheetDocumentFormat decode_spreadsheet_format(
     if ((mask >> 48) != 0) throw std::runtime_error("Spreadsheet Format contains unsupported property bits");
     if (value.items.size() != 1 + static_cast<std::size_t>(std::popcount(mask)))
         throw std::runtime_error("Spreadsheet Format field count disagrees with its mask");
-    const auto descriptors = model::metamodel::spreadsheet_format_properties();
-    if (descriptors.size() != 48) throw std::logic_error("invalid Spreadsheet Format descriptor count");
+    const auto descriptors = model::metamodel::spreadsheet_format_properties(
+        drawing ? SpreadsheetFormatRole::drawing : SpreadsheetFormatRole::area);
     model::SpreadsheetDocumentFormat result;
     std::size_t cursor = 1;
-    for (std::size_t bit = 0; bit < descriptors.size(); ++bit) {
+    for (std::size_t bit = 0; bit < 48; ++bit) {
         if ((mask & (std::uint64_t{1} << bit)) == 0) continue;
-        const auto& descriptor = descriptors[bit];
+        // Text drawings can store an unused second line reference. The live
+        // Line and the four border switches are independent of this entry.
+        if (drawing == model::SpreadsheetDrawingKind::text && bit == 2) {
+            const auto reference = spreadsheet_integer(value.items[cursor++], "Legacy Text drawing line");
+            if (reference < 0 || reference > UINT8_MAX)
+                throw std::runtime_error("Legacy Text drawing line reference exceeds uint8");
+            continue;
+        }
+        if (drawing && bit == 3) {
+            const auto edges = spreadsheet_integer(value.items[cursor++], "Drawing Borders");
+            if (edges < 0 || edges > 0xff || ((edges & 0xf0) != 0 && (edges & 0xf0) != 0xf0))
+                throw std::runtime_error("Spreadsheet drawing border flags are unsupported");
+            for (const auto& edge : model::metamodel::spreadsheet_drawing_borders)
+                result.properties.set_explicit(model::PropertyId::from_name(edge.name), (edges & edge.mask) != 0);
+            continue;
+        }
+        const auto entry = drawing ? std::ranges::find(descriptors, bit, &model::metamodel::PropertyDescriptor::order) :
+            descriptors.begin() + static_cast<std::ptrdiff_t>(bit);
+        if (entry == descriptors.end()) throw std::runtime_error("Spreadsheet drawing Format contains an unsupported field");
+        const auto& descriptor = *entry;
         const auto name = descriptor.xml_name;
         const auto encoded = spreadsheet_integer(value.items[cursor++], name);
         require_spreadsheet_scalar_range(bit, encoded, name);
@@ -1301,7 +1339,7 @@ model::SpreadsheetDocumentFormat decode_spreadsheet_format(
                 decoded = spreadsheet_resource(resources.pictures, encoded - 1, name); break;
             case ValueCodec::boolean:
                 if (encoded != 0 && encoded != 1) throw std::runtime_error("Spreadsheet Format Boolean must be 0 or 1: " + std::string(name));
-                decoded = (encoded != 0) != (bit == 16);
+                decoded = (encoded != 0) != (bit == 16 || (drawing && bit == 4));
                 break;
             case ValueCodec::decimal: decoded = model::DecimalValue{std::to_string(encoded)}; break;
             case ValueCodec::enumeration: {

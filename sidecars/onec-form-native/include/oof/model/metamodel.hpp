@@ -829,7 +829,20 @@ struct TableColumnEnumerationMember {
 };
 
 // Один именованный контракт для форматирования документа, строк, колонок и ячеек.
-[[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_format_properties();
+enum class SpreadsheetFormatRole { area, drawing };
+struct SpreadsheetDrawingBorderDescriptor {
+    std::string_view name;
+    std::u8string_view russian_name;
+    unsigned mask;
+};
+inline constexpr std::array spreadsheet_drawing_borders{
+    SpreadsheetDrawingBorderDescriptor{"LeftBorder", u8"ГраницаСлева", 1},
+    SpreadsheetDrawingBorderDescriptor{"TopBorder", u8"ГраницаСверху", 2},
+    SpreadsheetDrawingBorderDescriptor{"RightBorder", u8"ГраницаСправа", 4},
+    SpreadsheetDrawingBorderDescriptor{"BottomBorder", u8"ГраницаСнизу", 8},
+};
+[[nodiscard]] std::span<const PropertyDescriptor> spreadsheet_format_properties(
+    SpreadsheetFormatRole role = SpreadsheetFormatRole::area);
 template<class Value>
 struct SpreadsheetViewProperty {
     std::string_view name;

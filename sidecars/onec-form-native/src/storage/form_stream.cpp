@@ -3664,9 +3664,10 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
             const auto parsed = std::from_chars(item.atom.data(), end, value);
             return parsed.ec == std::errc{} && parsed.ptr == end && value <= maximum;
         };
-        // A text or reference controller can inherit inactive settings from an
-        // earlier number or date controller. The declared domain remains authoritative.
-        if ((column_scalar || text_editor) && term != model::TypeDomainTerm::numeric &&
+        // Date and text controllers retain numeric precision until the next
+        // numeric activation, which takes both qualifiers from ValueType.
+        const bool date_editor = owner == InputFieldOwner::form && term == model::TypeDomainTerm::date;
+        if ((column_scalar || text_editor || date_editor) && term != model::TypeDomainTerm::numeric &&
             bounded_setting(input_field_precision_slot,
                 column_scalar ? std::numeric_limits<std::uint32_t>::max() : input_field_numeric_capacity))
             precision = canonical.items[input_field_precision_slot];
@@ -3682,6 +3683,13 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
             length = canonical.items[input_field_length_slot];
         if (owner != InputFieldOwner::spreadsheet_cell &&
             (term == model::TypeDomainTerm::numeric || term == model::TypeDomainTerm::date)) {
+            if (owner == InputFieldOwner::form && term == model::TypeDomainTerm::numeric &&
+                entry.numeric.length == 0 && bounded_setting(input_field_length_slot, input_field_numeric_capacity) &&
+                bounded_setting(input_field_precision_slot, input_field_numeric_capacity) &&
+                integer_atom<std::uint32_t>(precision, payload_path) <= integer_atom<std::uint32_t>(length, payload_path)) {
+                length = canonical.items[input_field_length_slot];
+                precision = canonical.items[input_field_precision_slot];
+            }
             if (same_list_value(mode, raw("0"))) {
                 if (term == model::TypeDomainTerm::date && same_list_value(date_parts, raw("0")))
                     date_parts = canonical.items[input_field_date_parts_slot];
@@ -3706,6 +3714,18 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
         if (std::ranges::any_of(type.entries, [stored_length](const auto& entry) {
             return entry.term == model::TypeDomainTerm::string && entry.string.length == stored_length;
         })) length = canonical.items[input_field_length_slot];
+    }
+    if (owner == InputFieldOwner::form && type.entries.size() == 2 &&
+        input_type_has_term(type, model::TypeDomainTerm::value_list)) {
+        auto& mode = payload.items[input_field_mode_slot];
+        const auto numeric = std::ranges::find(type.entries, model::TypeDomainTerm::numeric, &model::TypeDomainEntry::term);
+        if (numeric != type.entries.end() && (same_list_value(mode, raw("0")) || same_list_value(mode, raw("1"))) &&
+            same_list_value(payload.items[input_field_length_slot], raw(std::to_string(numeric->numeric.length))) &&
+            same_list_value(payload.items[input_field_precision_slot], raw(std::to_string(numeric->numeric.precision))) &&
+            same_list_value(payload.items[input_field_sign_slot], raw(numeric->numeric.non_negative ? "1" : "0"))) {
+            for (const auto slot : {input_field_length_slot, input_field_precision_slot, input_field_sign_slot, input_field_mode_slot})
+                payload.items[slot] = canonical.items[slot];
+        }
     }
     if (bool_atom(info.items[9], child_path(path, 9))) {
         static_cast<void>(integer_atom<std::uint32_t>(payload.items[input_field_length_slot],
@@ -14339,7 +14359,7 @@ LV encode_spreadsheet_drawing(const model::SpreadsheetDrawing& drawing,
         if (!contains || !std::get<bool>(contains->value)) text = note_text;
     }
     const auto flags = (text ? 16 : 0) | (drawing.value ? 2 : 0) | (drawing.detail_parameter ? 8 : 0);
-    std::vector<LV> content{raw(std::to_string(flags)), raw(std::to_string(format_index(drawing.format)))};
+    std::vector<LV> content{raw(std::to_string(flags)), raw(std::to_string(format_index(drawing.format, false, drawing.kind)))};
     if (text) {
         if (drawing.detail_parameter) content.push_back(string_value(*drawing.detail_parameter));
         content.push_back(encoded_localized_text(*text, path));
@@ -14397,7 +14417,7 @@ model::SpreadsheetDrawing decode_spreadsheet_drawing(const LV& record, std::stri
 
     const auto& content = record.items[0];
     const auto flags = integer_atom<unsigned>(at(content, 0, path), path);
-    drawing.format = resolve_format(integer_atom<std::uint32_t>(at(content, 1, path), path));
+    drawing.format = resolve_format(integer_atom<std::uint32_t>(at(content, 1, path), path), drawing.kind);
     std::size_t cursor = 2;
     if (flags == 16 || flags == 24) {
         if (flags & 8) drawing.detail_parameter = string_atom(at(content, cursor++, path), path);
@@ -14714,9 +14734,10 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     document_info.items[4] = value_codec::encode_spreadsheet_format(default_format, resources);
     std::vector<LV> formats;
     std::unordered_map<std::string, std::uint64_t> format_ids;
-    const auto format_reference = [&](const model::SpreadsheetDocumentFormat& format, bool explicit_format = false) {
+    const auto format_reference = [&](const model::SpreadsheetDocumentFormat& format, bool explicit_format = false,
+                                      std::optional<model::SpreadsheetDrawingKind> drawing = std::nullopt) {
         if (format.properties.empty() && !explicit_format) return std::uint64_t{0};
-        auto encoded = value_codec::encode_spreadsheet_format(format, resources);
+        auto encoded = value_codec::encode_spreadsheet_format(format, resources, drawing);
         const auto [entry, inserted] = format_ids.try_emplace(
             list_stream::dump_compact(encoded), static_cast<std::uint64_t>(formats.size() + 1));
         if (inserted) formats.push_back(std::move(encoded));
@@ -15313,8 +15334,15 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     // The format registry can retain entries without any owner in the sheet.
     std::vector<std::optional<model::SpreadsheetDocumentFormat>> formats(std::size_t(format_count) + 1);
     formats.front().emplace();
-    const auto resolve = [&](std::uint32_t index) -> const model::SpreadsheetDocumentFormat& {
+    std::unordered_map<std::uint32_t, model::SpreadsheetDocumentFormat> drawing_formats;
+    const auto resolve = [&](std::uint32_t index, std::optional<model::SpreadsheetDrawingKind> drawing = std::nullopt)
+        -> const model::SpreadsheetDocumentFormat& {
         if (index >= formats.size()) fail("OOF1114", document_path, "existing format reference", {}, "Spreadsheet format reference is dangling");
+        if (drawing && index != 0) {
+            if (const auto found = drawing_formats.find(index); found != drawing_formats.end()) return found->second;
+            auto format = value_codec::decode_spreadsheet_format(document_info.items[formats_start + index], resources, drawing);
+            return drawing_formats.emplace(index, std::move(format)).first->second;
+        }
         auto& format = formats[index];
         if (!format)
             format = value_codec::decode_spreadsheet_format(document_info.items[formats_start + index], resources);
@@ -15793,25 +15821,6 @@ DecodedControl decode_input_field(
         !retain_editor && !list_choice_mode && input_extensions.empty() && scalar_pair_present, info_path);
     const auto stored_length = integer_atom<std::uint32_t>(payload.items[14], child_path(payload_path, 14));
     const bool independent_length = is_single_string_type_domain(control_type) && !list_choice_mode && mask.empty();
-    // Draft compares unresolved settings after constructing the editor. In list
-    // choice mode the shared normalizer accounts for the inactive length.
-    if (mode == FormReadMode::strict) {
-        if (is_single_string_type_domain(control_type) && !list_choice_mode && !mask.empty() && stored_length != 0)
-            fail("OOF1114", info_path, "zero length for masked String InputField", {},
-                "InputField payload length differs from its named String type");
-        if (is_supported_input_date_type_domain(control_type) &&
-            (stored_length != 0 || integer_atom<std::uint32_t>(payload.items[15], child_path(payload_path, 15)) != 0))
-            fail("OOF1114", payload_path, "zero Date InputField payload slots 14 and 15", {},
-                "Date InputField payload qualifiers must be zero");
-        if (is_single_numeric_type_domain(control_type)) {
-            const auto stored_precision = integer_atom<std::uint32_t>(payload.items[15], child_path(payload_path, 15));
-            const auto& numeric = control_type.entries.front().numeric;
-            if ((!list_choice_mode && stored_length != numeric.length) ||
-                stored_precision != (numeric.length == 0 ? 0 : numeric.precision))
-                fail("OOF1114", payload_path, "numeric qualifiers matching the active editor", {},
-                    "InputField numeric payload qualifiers differ from its named Numeric type");
-        }
-    }
     const auto common = decode_common_control_base(
         base_info, base_info_path, CommonControlBaseCapabilities{true, true, model::ControlKind::input_field,
             model::ControlKind::input_field});
@@ -15905,6 +15914,21 @@ DecodedControl decode_input_field(
         expected_payload.items[0].items[control_base_tool_tip.slot];
     normalized_payload.items[34] = expected_payload.items[34];
     normalize_input_field_runtime_state(normalized_info, expected_info, control_type, info_path, InputFieldOwner::form);
+    if (!retain_editor) {
+        const bool length_matches = same_list_value(normalized_payload.items[input_field_length_slot],
+            expected_payload.items[input_field_length_slot]);
+        const bool precision_matches = same_list_value(normalized_payload.items[input_field_precision_slot],
+            expected_payload.items[input_field_precision_slot]);
+        if (is_single_string_type_domain(control_type) && !list_choice_mode && !mask.empty() && !length_matches)
+            fail("OOF1114", info_path, "zero length for masked String InputField", {},
+                "InputField payload length differs from its named String type");
+        if (is_supported_input_date_type_domain(control_type) && (!length_matches || !precision_matches))
+            fail("OOF1114", payload_path, "zero Date InputField payload qualifiers", {},
+                "Date InputField payload qualifiers must be zero");
+        if (is_single_numeric_type_domain(control_type) && (!length_matches || !precision_matches))
+            fail("OOF1114", payload_path, "numeric qualifiers matching the active editor", {},
+                "InputField numeric payload qualifiers differ from its named Numeric type");
+    }
     std::optional<std::uint32_t> default_string_length;
     if (independent_length) {
         default_string_length = read_default_string_length(expected_info, normalized_info, info_path);
