@@ -8885,9 +8885,9 @@ struct DecodedChartInfo {
     std::vector<DecodedControlEvent> events;
 };
 
-DecodedChartInfo decode_chart_info(const LV& info, const std::string& info_path,
-    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t* collection_items = nullptr,
-    bool pivot_renderer = false);
+DecodedChartInfo decode_chart_info(const LV& header, const LV& info, const std::string& path, std::string_view header_path,
+    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t& collection_items,
+    model::ControlKind kind = model::ControlKind::chart);
 std::size_t chart_info_item_count(std::size_t series_count, std::size_t point_count, std::string_view path, std::size_t trendline_owners = 0, bool source_mode = false);
 std::size_t chart_data_end(std::size_t series_count, std::size_t point_count, std::string_view path, bool source_mode = false);
 static std::vector<ls::ListValue> canonical_chart_middle_defaults();
@@ -8945,10 +8945,7 @@ ChartStorageLayout read_chart_storage_layout(const LV& info, const std::string& 
         source_mode, owner_count_slot, trendline_owners};
 }
 
-void restore_chart_color_footer(LV& info, const ChartStorageLayout& layout, const std::string& path) {
-    if (layout.has_color_footer) return;
-    const auto defaults = canonical_chart_tail_defaults();
-    info.items.insert(info.items.end(), defaults.end() - chart_extended_footer_size, defaults.end());
+void fill_chart_color_footer(LV& info, const ChartStorageLayout& layout, const std::string& path) {
     const auto mirror_color = [&](std::size_t field, std::size_t mirror, const model::ColorValue& default_value) {
         const auto color_path = child_path(path, field);
         const auto value = decode_control_color(at(info, field, path), color_path);
@@ -8967,53 +8964,20 @@ void restore_chart_color_footer(LV& info, const ChartStorageLayout& layout, cons
     mirror_color(layout.middle + 8, info.items.size() - 1, label_default);
 }
 
-struct EmbeddedChartEvents {
-    std::vector<DecodedControlEvent> events;
-    model::ColorValue back_color;
-};
-
-EmbeddedChartEvents extract_embedded_chart_events(
-    LV& chart, const std::string& path, model::ControlKind kind) {
-    require_arity(chart, 3, path);
-    auto& info = chart.items[2];
-    const auto info_path = child_path(path, 2);
-    const auto layout = read_chart_storage_layout(info, info_path);
-    const auto flag = layout.event_flag;
-    std::vector<DecodedControlEvent> events;
-    if (layout.has_events) {
-        events = decode_control_event_collection(at(info, flag + 1, info_path), child_path(info_path, flag + 1), kind);
-        if (events.empty()) fail("OOF1114", child_path(info_path, flag + 1), "nonempty event collection", "empty", "Embedded Chart event flag requires events");
-        info.items.erase(info.items.begin() + static_cast<std::ptrdiff_t>(flag + 1));
-        info.items[flag] = raw("0");
-    }
-    const auto [first, second] = chart_back_color_slots(layout.series, layout.points, layout.trendline_owners, layout.source_mode);
-    auto color = layout.has_color_footer ? decode_chart_back_color(info, first, second, info_path) :
-        decode_control_color(at(info, first, info_path), child_path(info_path, first));
-    return {std::move(events), std::move(color)};
-}
-
 // ChartExtensionBase агрегирует Chart и делегирует ему IPersistableObject::Load/Save.
-model::ChartPayload decode_owned_chart(const LV& actual, const std::string& path,
+DecodedChartInfo decode_owned_chart(const LV& actual, const std::string& path,
     std::uint64_t owner_id, Diagnostics& warnings, bool& reconstruction_complete,
-    std::size_t& collection_items, model::ColorValue* pivot_back_color = nullptr) {
+    std::size_t& collection_items, model::ControlKind kind, model::ColorValue& back_color) {
     require_arity(actual, 3, path);
     require_exact(actual.items[0], raw("0"), child_path(path, 0),
         "Embedded Chart marker is unsupported");
-    require_exact(actual.items[1], list({raw("11")}), child_path(path, 1),
-        "Embedded Chart geometry header is unsupported");
-    auto decoded = decode_chart_info(actual.items[2], child_path(path, 2), owner_id,
-        warnings, reconstruction_complete, &collection_items, pivot_back_color != nullptr);
-    // События извлекает интерфейс владельца до загрузки агрегата.
-    if (!decoded.events.empty())
-        fail("OOF1114", path, "events on the owning control", "Chart events",
-            "Owned Chart events must belong to its control");
+    auto decoded = decode_chart_info(actual.items[1], actual.items[2], child_path(path, 2), child_path(path, 1), owner_id,
+        warnings, reconstruction_complete, collection_items, kind);
     const auto color_id = model::PropertyId::from_name("BackColor");
-    if (pivot_back_color) {
-        if (const auto* color = decoded.payload.properties.find(color_id))
-            *pivot_back_color = std::get<model::ColorValue>(color->value);
-    }
+    if (const auto* color = decoded.payload.properties.find(color_id))
+        back_color = std::get<model::ColorValue>(color->value);
     decoded.payload.properties.unset(color_id);
-    return std::move(decoded.payload);
+    return decoded;
 }
 
 LV encode_owned_chart(const std::optional<model::ChartPayload>& stored_chart,
@@ -9119,8 +9083,12 @@ DecodedControl decode_default_complex_control(
         if (pivot_chart_type < 0 || pivot_chart_type > 1)
             fail("OOF1114", child_path(info_path, 6), "PivotChartType ordinal 0 or 1", {}, "Unknown PivotChartType");
         const auto renderer_path = child_path(info_path, 1);
-        pivot_renderer = decode_owned_chart(normalized_info.items[1], renderer_path, id, warnings,
-            reconstruction_complete, chart_collection_items, &back_color);
+        auto renderer = decode_owned_chart(normalized_info.items[1], renderer_path, id, warnings,
+            reconstruction_complete, chart_collection_items, kind, back_color);
+        if (!renderer.events.empty())
+            fail("OOF1114", renderer_path, "empty PivotChart renderer events", "Chart events",
+                "PivotChart renderer events are unsupported");
+        pivot_renderer = std::move(renderer.payload);
         const auto type_id = model::PropertyId::from_name("ChartType");
         const auto* type = pivot_renderer->properties.find(type_id);
         const auto renderer_type = type ? std::string_view(std::get<model::EnumerationValue>(type->value).member) : std::string_view("Column");
@@ -9670,10 +9638,10 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
         fail("OOF1102", info_path, "33 + 2*N + 2*U fields", std::to_string(info.items.size()), "Gantt dynamic info cursor differs from the supported profile");
     bool auto_full = bool_atom(info.items[11 + shift], child_path(info_path, 11 + shift));
     model::ControlNode control{model::ObjectId{id}, "", std::move(payload)};
-    auto event_normalized = info;
-    auto embedded = extract_embedded_chart_events(event_normalized.items[1], child_path(info_path, 1),
-        model::ControlKind::gantt_chart);
-    auto named_events = std::move(embedded.events);
+    auto back_color = chart_back_color_default();
+    auto renderer = decode_owned_chart(info.items[1], child_path(info_path, 1), id, warnings,
+        reconstruction_complete, collection_items, model::ControlKind::gantt_chart, back_color);
+    auto named_events = std::move(renderer.events);
     const auto unit_path = child_path(info_path, 9 + shift);
     const auto unit_code = integer_atom<std::int32_t>(info.items[9 + shift], unit_path);
     const auto unit = std::ranges::find_if(gantt_periodic_units, [&](const auto& item) { return item.second == unit_code; });
@@ -9683,7 +9651,6 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     const auto repetition = integer_atom<std::int32_t>(info.items[10 + shift], repetition_path);
     if (repetition < 1) fail("OOF1114", repetition_path, "positive int32", std::to_string(repetition), "Invalid Gantt periodic repetition");
     if (repetition != 1) control.properties().set_explicit(model::PropertyId::from_name("PeriodicVariantRepetition"), model::DecimalValue{std::to_string(repetition)});
-    const auto& back_color = embedded.back_color;
     if (back_color != chart_back_color_default()) control.properties().set_explicit(model::PropertyId::from_name("BackColor"), back_color);
     if (!auto_full) control.properties().set_explicit(model::PropertyId::from_name("AutoFullInterval"), false);
     if (!auto_full) {
@@ -9692,9 +9659,7 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
         control.properties().set_explicit(model::PropertyId::from_name("FullIntervalEnd"),
             model::DateValue{value_codec::date_from_platform(raw_atom(info.items[13 + shift], child_path(info_path, 13 + shift)))});
     }
-    std::get<model::GanttChartPayload>(control.payload).chart = decode_owned_chart(
-        event_normalized.items[1], child_path(info_path, 1), id, warnings,
-        reconstruction_complete, collection_items);
+    std::get<model::GanttChartPayload>(control.payload).chart = std::move(renderer.payload);
     const LV expected = encode_gantt_chart_info(control);
     require_gantt_dimension_table_match(info.items[2], expected.items[2], child_path(info_path, 2), id,
         warnings, reconstruction_complete);
@@ -11222,7 +11187,11 @@ std::uint32_t chart_color_rgb(const model::ColorValue& value, std::string_view p
 }
 
 LV encode_chart_color_property(const model::ColorValue& value, std::string_view path) {
-    if (value.kind != model::ColorKind::automatic) (void)chart_color_rgb(value, path);
+    if (value.kind == model::ColorKind::absolute) (void)chart_color_rgb(value, path);
+    if (value.kind != model::ColorKind::automatic && value.kind != model::ColorKind::absolute &&
+        value.kind != model::ColorKind::style_reference)
+        fail("OOF1122", std::string(path), "automatic, RGB or style Chart Point Color", "unsupported ColorValue",
+            "Chart Point Color is outside the supported profile");
     return encode_control_color(value, path);
 }
 
@@ -12106,9 +12075,193 @@ LV encode_chart(const model::OrdinaryFormDocument& document, const model::Contro
         list({raw("0")})});
 }
 
-DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& info_path,
-    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t* collection_items, bool pivot_renderer) {
+// До цветного суффикса Chart.Load использовал те же оси и таблицу значений,
+// а поздние записи свойств строил из сохранённых значений и умолчаний.
+LV read_early_chart(const LV& stored, const LV& header, std::uint32_t generation,
+    const std::string& path, std::string_view header_path, const std::size_t available_items,
+    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete) {
+    using namespace model;
+    const auto series = integer_atom<std::size_t>(at(stored, 4, path), child_path(path, 4));
+    if (series > available_items)
+        fail("OOF1102", child_path(path, 4), "bounded Chart Series", {}, "Chart Series exceeds the collection budget");
+    const auto points_slot = 17 + 11 * series;
+    const auto points = integer_atom<std::size_t>(at(stored, points_slot, path), child_path(path, points_slot));
+    if (points > available_items - series || (series != 0 && points > (available_items - series - points) / series))
+        fail("OOF1102", child_path(path, points_slot), "bounded Chart dimensions", {}, "Chart dimensions exceed the collection budget");
+    const auto middle = points_slot + 1 + 11 * points;
+    const auto field = [&](std::size_t offset) -> const LV& { return at(stored, middle + offset, path); };
+    const auto flag = [&](std::size_t offset) { return bool_atom(field(offset), child_path(path, middle + offset)); };
+    const bool oldest = generation == 38;
+    const auto geometry_slot = middle + (oldest ? 81U : 82U);
+    const auto event_slot = middle + (oldest ? 93U : 95U);
+    const bool event_table = oldest || flag(94);
+    const auto source_slot = middle + (oldest ? 94U : 97U + event_table);
+    const auto data_start = source_slot + 3;
+    const auto data_size = 3 * series * points;
+    const auto data_end = data_start + data_size;
+    const std::size_t option_count = generation == 54 ? 23U : generation == 47 ? 10U : 0U;
+    require_raw_constant(at(stored, source_slot + 1, path), "0", child_path(path, source_slot + 1));
+    require_arity(stored, data_end + option_count, path);
+    const auto option = [&](std::size_t offset) -> const LV& { return stored.items[data_end + offset]; };
+
+    ChartPayload chart;
+    PropertySet properties;
+    const auto palette = option_count != 0 ?
+        integer_atom<std::size_t>(option(0), child_path(path, data_end)) : 0U;
+    if (palette > 1)
+        fail("OOF1115", child_path(path, data_end), "legacy Chart palette 0 or 1", std::to_string(palette),
+            "Legacy Chart palette is unsupported");
+    properties.set_explicit(PropertyId::from_name("ColorPalette"),
+        EnumerationValue{"ChartColorPalette", std::string(detail::chart_color_palette[palette == 1 ? 14 : 0])});
+    const auto type_value = integer_atom<int>(field(2), child_path(path, middle + 2));
+    const auto type = std::ranges::find(detail::chart_type_members, type_value,
+        &decltype(detail::chart_type_members)::value_type::second);
+    if (type == detail::chart_type_members.end())
+        fail("OOF1115", child_path(path, middle + 2), "known ChartType ordinal", std::to_string(type_value),
+            "Legacy ChartType is unsupported");
+    properties.set_explicit(PropertyId::from_name("ChartType"), EnumerationValue{"ChartType", std::string(type->first)});
+    properties.set_explicit(PropertyId::from_name("AutoMaxValue"), flag(77));
+    properties.set_explicit(PropertyId::from_name("AutoMinValue"), flag(79));
+    for (const auto& [name, offset] : {std::pair{"BaseValue", 49U}, std::pair{"MaxValue", 78U}, std::pair{"MinValue", 80U}}) {
+        const auto value_path = child_path(path, middle + offset);
+        const auto source = raw_atom(field(offset), value_path);
+        try {
+            properties.set_explicit(PropertyId::from_name(name), DecimalValue{value_codec::canonical_platform_decimal(source)});
+        } catch (const std::exception& error) {
+            fail("OOF1115", value_path, "decimal Chart limit", source, error.what());
+        }
+    }
+
+    auto& plot = chart.plot_area.emplace();
+    plot.values_scale.label_format = decoded_localized_text(field(39), child_path(path, middle + 39), false);
+    const auto set_scale_enum = [&](ChartScale& scale, std::string_view name, std::size_t ordinal) {
+        const auto fields = metamodel::chart_scale_property_descriptors();
+        const auto descriptor = std::ranges::find(fields, name, &metamodel::ChartScalePropertyDescriptor::name);
+        if (ordinal >= descriptor->members.size())
+            fail("OOF1115", path, std::string(descriptor->enumeration_type), std::to_string(ordinal),
+                "Legacy Chart scale enumeration is unsupported");
+        metamodel::set_chart_scale_property_value(scale, *descriptor,
+            EnumerationValue{std::string(descriptor->enumeration_type), std::string(descriptor->members[ordinal])});
+    };
+    set_scale_enum(plot.points_scale, "ScaleLabelLocation", flag(37) ? 0 : 1);
+    set_scale_enum(plot.values_scale, "ScaleLabelLocation", flag(38) ? 0 : 1);
+    set_scale_enum(plot.series_scale, "ScaleLabelLocation", flag(36) ? 0 : 1);
+    set_scale_enum(plot.values_scale, "GridLinesShowMode", flag(35) ? 2 : 1);
+    const auto orientation = option_count != 0 ?
+        integer_atom<std::size_t>(option(1), child_path(path, data_end + 1)) : static_cast<std::size_t>(flag(40));
+    set_scale_enum(plot.points_scale, "LabelOrientation", orientation);
+
+    chart.series.reserve(series);
+    for (std::size_t index = 0; index <= series; ++index) {
+        const auto row = 5 + 11 * index;
+        auto color = decode_control_color(stored.items[row], child_path(path, row));
+        const auto marker_path = child_path(path, row + 2);
+        auto marker = decode_chart_marker(integer_atom<std::uint32_t>(stored.items[row + 2], marker_path), marker_path);
+        if (index == series) {
+            chart.summary_series.color = std::move(color);
+            chart.summary_series.marker = std::move(marker);
+        } else {
+            auto& target = chart.series.emplace_back();
+            target.id = ObjectId{integer_atom<std::uint64_t>(stored.items[row + 7], child_path(path, row + 7))};
+            target.color = std::move(color);
+            target.marker = std::move(marker);
+        }
+    }
+    chart.points.reserve(points);
+    for (std::size_t index = 0; index < points; ++index) {
+        const auto row = points_slot + 1 + 11 * index;
+        auto& target = chart.points.emplace_back();
+        target.id = ObjectId{integer_atom<std::uint64_t>(stored.items[row + 2], child_path(path, row + 2))};
+        target.color = decode_control_color(stored.items[row + 3], child_path(path, row + 3));
+    }
+    chart.values.reserve(series * points);
+    for (const auto& row : chart.series) for (const auto& point : chart.points) {
+        const auto index = data_start + 3 * chart.values.size();
+        auto& cell = chart.values.emplace_back();
+        cell.series_ref = row.id;
+        cell.point_ref = point.id;
+        cell.value = decoded_typed_value(stored.items[index], child_path(path, index)).value_or(UndefinedValue{});
+        cell.details = decoded_typed_value(stored.items[index + 1], child_path(path, index + 1)).value_or(UndefinedValue{});
+        cell.tooltip = string_atom(stored.items[index + 2], child_path(path, index + 2));
+    }
+
+    auto translated = encode_chart_info(chart, decoded_localized_text(field(11), child_path(path, middle + 11), false), properties);
+    const auto copy_fields = [&](std::size_t before, std::size_t count, std::size_t after) {
+        std::copy_n(stored.items.begin() + static_cast<std::ptrdiff_t>(before), count,
+            translated.items.begin() + static_cast<std::ptrdiff_t>(after));
+    };
+    copy_fields(1, middle - 1 + (oldest ? 81U : 94U), 1);
+    copy_fields(geometry_slot, 12, middle + 82);
+    for (const auto offset : {31U, 32U, 33U}) {
+        const auto font_path = child_path(path, middle + offset);
+        translated.items[middle + offset] = encode_control_font(decode_control_font(field(offset), font_path), font_path);
+    }
+    if (oldest) {
+        // Для отсутствующего поля штатный Load оставляет единицу.
+        translated.items[middle + 81] = raw("1");
+        auto expected_header = parse_constant("{10,1,{3,4,{0}},{3,4,{0}},{6,3,0,1},0,{3,3,{-22}},"
+            "{3,4,{0}},{3,4,{0}},{3,3,{-7}},{3,3,{-21}},{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},{1,0}}");
+        require_arity(header, expected_header.items.size(), header_path);
+        require_raw_constant(header.items[0], "10", child_path(header_path, 0));
+        translated.items[middle + 95] = expected_header.items[6] = header.items[6];
+        translated.items[middle + 96] = expected_header.items[11] = header.items[11];
+        report_unrepresented_fields(header, expected_header, header_path, "Chart", id, warnings, reconstruction_complete);
+    } else {
+        copy_fields(event_slot + event_table, 2, middle + 95);
+    }
+    constexpr std::size_t gauge_bands_offset = 69;
+    if (list_stream::dump_compact(field(gauge_bands_offset)) == "{0,0}")
+        translated.items[middle + gauge_bands_offset] = encode_chart_gauge_bands({}, path);
+    constexpr std::size_t scale_color_offset = 42;
+    const auto color_path = child_path(path, middle + scale_color_offset);
+    const auto scale_color = decode_control_color(field(scale_color_offset), color_path);
+    // В ранней записи автоматический цвет шкалы сохранялся как RGB(169,169,169).
+    if (scale_color.kind == ColorKind::absolute && chart_color_rgb(scale_color, color_path) == 11119017)
+        translated.items[middle + scale_color_offset] = encode_control_color(ColorValue{}, color_path);
+
+    const auto cells_end = chart_data_end(series, points, path);
+    copy_fields(source_slot, 3 + data_size, cells_end - data_size - 3);
+    if (option_count != 0) {
+        copy_fields(data_end + 3, option_count - 3, cells_end + 3);
+        const auto font_path = child_path(path, data_end + 2);
+        translated.items[cells_end + 2] = encode_control_font(decode_control_font(option(2), font_path), font_path);
+    }
+    const auto render_start = cells_end + canonical_chart_data_defaults().size() +
+        canonical_chart_style_defaults().size() + 2 * (series + 1) + points;
+    translated.items[render_start + 12] = raw("1");
+    translated.items[render_start + 13] = raw(flag(13) ? "5" : "6");
+    translated.items[render_start + 14] = raw(flag(12) ? "1" : "8");
+    for (std::size_t offset = 0; offset < 12; ++offset) {
+        const auto coordinate_path = child_path(path, geometry_slot + offset);
+        translated.items[render_start + 15 + offset] = raw(chart_area_fraction(
+            raw_atom(stored.items[geometry_slot + offset], coordinate_path), coordinate_path));
+    }
+
+    if (event_table && !same_list_value(stored.items[event_slot], list({raw("0")}))) {
+        translated.items[middle + 94] = raw("1");
+        translated.items.insert(translated.items.begin() + static_cast<std::ptrdiff_t>(middle + 95),
+            stored.items[event_slot]);
+    }
+    fill_chart_color_footer(translated, read_chart_storage_layout(translated, path), path);
+    return translated;
+}
+
+DecodedChartInfo decode_chart_info(const LV& header, const LV& original_info, const std::string& info_path, std::string_view header_path,
+    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t& decoded_collection_items,
+    model::ControlKind kind) {
+    const auto generation_path = child_path(info_path, 0);
+    const auto generation = integer_atom<std::uint32_t>(at(original_info, 0, info_path), generation_path);
+    const bool early = generation == 38 || generation == 40 || generation == 42 || generation == 47 || generation == 54;
+    if (generation != 38)
+        require_exact(header, list({raw("11")}), header_path, "Chart geometry header is unsupported");
+    const auto available_items = model::max_chart_collection_items - decoded_collection_items;
+    std::optional<LV> historical;
+    if (early) historical = read_early_chart(original_info, header, generation, info_path, header_path,
+        available_items, id, warnings, reconstruction_complete);
+    const auto& stored_info = historical ? *historical : original_info;
     const auto layout = read_chart_storage_layout(stored_info, info_path);
+    const bool historical_values = early || !layout.has_color_footer;
+    const bool pivot_renderer = kind == model::ControlKind::pivot_chart;
     const auto series_size = layout.series;
     const auto series_count = series_size;
     const auto point_count = layout.points;
@@ -12117,10 +12270,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
     const auto source_mode = layout.source_mode;
     const auto owner_count_slot = layout.owner_count_slot;
     auto trendline_owners = layout.trendline_owners;
-    std::size_t local_collection_items = 0;
-    auto& decoded_collection_items = collection_items ? *collection_items : local_collection_items;
     const auto dimension_items = series_size + static_cast<std::size_t>(point_count) + (source_mode ? 0 : series_size * point_count);
-    const auto available_items = model::max_chart_collection_items - decoded_collection_items;
     if (dimension_items > available_items)
         fail("OOF1102", info_path, "bounded document Chart collections", {}, "Chart dimensions exceed the shared document collection budget");
     auto chart_collection_items = dimension_items;
@@ -12158,8 +12308,12 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
     auto gauge_bands = decode_chart_gauge_bands(at(stored_info, band_slot, info_path),
         child_path(info_path, band_slot), available_items - chart_collection_items);
     decoded_collection_items += chart_collection_items + gauge_bands.size();
-    LV info = stored_info;
-    restore_chart_color_footer(info, layout, info_path);
+    LV info = historical ? std::move(*historical) : stored_info;
+    if (!layout.has_color_footer) {
+        const auto defaults = canonical_chart_tail_defaults();
+        info.items.insert(info.items.end(), defaults.end() - chart_extended_footer_size, defaults.end());
+        fill_chart_color_footer(info, layout, info_path);
+    }
     info.items[0] = raw("75");
     if (empty_owners != 0) {
         // Designer иногда сохраняет пустые коллекции линий тренда у любой серии.
@@ -12172,7 +12326,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
     std::vector<DecodedControlEvent> chart_events;
     if (layout.has_events) {
         chart_events = decode_control_event_collection(at(info, event_flag_index + 1, info_path),
-            child_path(info_path, event_flag_index + 1), model::ControlKind::chart);
+            child_path(info_path, event_flag_index + 1), kind);
         if (chart_events.empty()) fail("OOF1114", child_path(info_path, event_flag_index + 1),
             "nonempty Chart event collection", "empty", "Chart event flag requires events");
         info.items.erase(info.items.begin() + static_cast<std::ptrdiff_t>(event_flag_index + 1));
@@ -12275,12 +12429,20 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         const auto& point_style = at(info, point_styles_start + point, info_path);
         require_arity(point_style, 1, style_path);
         auto color = decode_control_color(point_style.items[0], child_path(style_path, 0));
-        if (color.kind != model::ColorKind::automatic && color.kind != model::ColorKind::absolute)
-            fail("OOF1122", style_path, "automatic or absolute Chart Point Color", "unsupported ColorValue", "Chart Point Color is outside the supported profile");
         const auto row_offset = points_start + point * 11;
-        const auto row_color = decode_chart_color_property(at(info, row_offset + 3, info_path), child_path(info_path, row_offset + 3));
-        if (color.kind == model::ColorKind::absolute && chart_color_rgb(color, child_path(style_path, 0)) != chart_color_rgb(row_color, child_path(info_path, row_offset + 3))) {
-            fail("OOF1115", style_path, "Point Color matching resolved RGB", "mismatch", "Chart Point Color differs from its resolved native RGB");
+        const auto row_path = child_path(info_path, row_offset + 3);
+        const auto row_color = decode_control_color(at(info, row_offset + 3, info_path), row_path);
+        if (color.kind == model::ColorKind::absolute) {
+            if (chart_color_rgb(color, child_path(style_path, 0)) != chart_color_rgb(row_color, row_path))
+                fail("OOF1115", style_path, "Point Color matching resolved RGB", "mismatch",
+                    "Chart Point Color differs from its resolved native RGB");
+        } else if (color.kind == model::ColorKind::style_reference) {
+            if (color != row_color)
+                fail("OOF1115", style_path, "matching Chart Point Color style", "mismatch",
+                    "Chart Point Color differs from the native style reference");
+        } else if (color.kind != model::ColorKind::automatic || row_color.kind != model::ColorKind::absolute) {
+            fail("OOF1122", style_path, "automatic Point Color with resolved RGB", "unsupported ColorValue",
+                "Chart Point Color is outside the supported profile");
         }
         payload.points[point].color = color;
     }
@@ -12727,7 +12889,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         }
     }
     auto expected_info = encode_chart_info(payload, title, properties, model::ObjectId{id});
-    if (!layout.has_color_footer) {
+    if (historical_values) {
         normalize_legacy_chart_values(info, expected_info, info_path);
         normalize_legacy_chart_values(scale_normalized_info, expected_info, info_path);
     }
@@ -12806,7 +12968,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         static_cast<void>(decode_control_font(at(info, index, info_path), child_path(info_path, index)));
         shape_info.items[index] = normalized_expected_info.items[index];
     }
-    if (layout.has_color_footer) {
+    if (!historical_values) {
         require_list_stream_shape(shape_info, normalized_expected_info, info_path,
             "Chart profile with valid record arity and atom types");
     }
@@ -12821,11 +12983,10 @@ DecodedControl decode_chart(const LV& record, std::string_view path, const Geome
     Diagnostics& warnings, bool& reconstruction_complete, std::size_t& collection_items) {
     require_arity(record, 7, path);
     require_raw_constant(at(record, 0, path), model::metamodel::descriptor_for(model::ControlKind::chart).guid, child_path(path, 0));
-    require_exact(at(record, 2, path), list({raw("11")}), child_path(path, 2), "Chart geometry header is unsupported");
     require_exact(at(record, 6, path), list({raw("0")}), child_path(path, 6), "Chart child-record section is unsupported");
     const auto id = integer_atom<std::uint64_t>(at(record, 1, path), child_path(path, 1));
-    auto decoded = decode_chart_info(at(record, 3, path), child_path(path, 3), id,
-        warnings, reconstruction_complete, &collection_items);
+    auto decoded = decode_chart_info(at(record, 2, path), at(record, 3, path), child_path(path, 3), child_path(path, 2), id,
+        warnings, reconstruction_complete, collection_items);
     model::ControlNode control{model::ObjectId{id},
         string_atom(at(at(record, 5, path), 1, child_path(path, 5)), child_path(child_path(path, 5), 1)),
         std::move(decoded.payload)};
@@ -14088,13 +14249,11 @@ DecodedControl decode_dendrogram(
     validate_dendrogram_graph(graph, child_path(data_path, 2));
     normalized_data.items[2] = expected_data.items[2];
     normalized_data.items[3] = expected_data.items[3];
-    auto embedded_chart = record.items[2].items[1];
-    const auto embedded_path = child_path(data_path, 1);
-    auto embedded = extract_embedded_chart_events(embedded_chart, embedded_path, model::ControlKind::dendrogram);
-    auto named_events = std::move(embedded.events);
-    const auto& back_color = embedded.back_color;
-    graph.chart = decode_owned_chart(embedded_chart, embedded_path, raw_id,
-        warnings, reconstruction_complete, collection_items);
+    auto back_color = chart_back_color_default();
+    auto renderer = decode_owned_chart(record.items[2].items[1], child_path(data_path, 1), raw_id,
+        warnings, reconstruction_complete, collection_items, model::ControlKind::dendrogram, back_color);
+    auto named_events = std::move(renderer.events);
+    graph.chart = std::move(renderer.payload);
     normalized_data.items[1] = expected_data.items[1];
     require_exact(normalized_data, expected_data, data_path,
         "Dendrogram contains unsupported tree style or extension values");

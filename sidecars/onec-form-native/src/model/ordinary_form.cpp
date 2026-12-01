@@ -5964,8 +5964,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 const bool absolute_color = point.color.kind == ColorKind::absolute && point.color.alpha == 255 &&
                     std::holds_alternative<std::monostate>(point.color.style);
                 const bool automatic_color = point.color == ColorValue{};
-                if (!absolute_color && !automatic_color) {
-                    invalid_chart("Chart Point Color must be automatic or an absolute opaque RGB value");
+                const bool style_color = point.color.kind == ColorKind::style_reference &&
+                    valid_chart_style(metamodel::ValueCodec::color, PropertyValue{point.color});
+                if (!absolute_color && !automatic_color && !style_color) {
+                    invalid_chart("Chart Point Color must be automatic, an absolute opaque RGB value or a style reference");
                 }
             }
             if (const auto* active_point = chart->properties.find(PropertyId::from_name("ActivePoint")); active_point != nullptr) {

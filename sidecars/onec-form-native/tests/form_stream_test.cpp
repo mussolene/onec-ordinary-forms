@@ -32232,6 +32232,75 @@ void test_pivot_chart_default_factory_round_trip_and_rejections() {
 }
 
 
+void test_early_chart_sections_read_and_rebuild() {
+    using list_stream::ListValue;
+    const auto source = source::parse_form_xml(R"XML(
+      <Form id="1" name="LegacyChart" ordinaryFormVersion="2.1"><ChildItems>
+        <Chart id="2" name="Chart"><Position/><BaseValue>5.5</BaseValue>
+          <Series><ChartSeries id="2"><Text>Sales</Text><Color kind="absolute" red="8"/><Marker type="ChartMarkerType" member="Circle"/></ChartSeries></Series>
+          <Points><ChartPoint id="1"><Text>January</Text><Color kind="styleReference" styleName="StyleColors.FormTextColor"/></ChartPoint></Points>
+          <Values><ChartValue seriesRef="2" pointRef="1"><Number>7</Number><ToolTip>Estimate</ToolTip></ChartValue></Values>
+        </Chart>
+      </ChildItems></Form>)XML");
+    expect(source.ok(), source ? "" : source.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(source.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+
+    for (const auto generation : {38, 40, 42, 47, 54}) {
+        auto old_stream = encoded.value();
+        auto* record = find_record_with_guid(old_stream, model::metamodel::descriptor_for(model::ControlKind::chart).guid);
+        auto& info = record->items[3].items;
+        constexpr std::size_t middle = 18 + 11 * 2;
+        constexpr std::size_t cells_end = middle + 100 + 3;
+        const std::size_t options = generation == 54 ? 23U : generation == 47 ? 10U : 0U;
+        info.resize(cells_end + options);
+        info[0] = ListValue::raw_atom(std::to_string(generation));
+        info[middle + 77] = ListValue::raw_atom("0");
+        info[middle + 78] = ListValue::raw_atom("20");
+        info[middle + 79] = ListValue::raw_atom("0");
+        info[middle + 80] = ListValue::raw_atom("-2");
+        if (options != 0) info[cells_end] = ListValue::raw_atom("1");
+        if (generation == 38) {
+            record->items[2] = list_stream::parse("{10,1,{3,4,{0}},{3,4,{0}},{6,3,0,1},0,{3,3,{-22}},"
+                "{3,4,{0}},{3,4,{0}},{3,3,{-7}},{3,3,{-21}},{3,0,{0},1,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{1,0}}");
+            info[middle + 94] = list_stream::parse("{0}");
+            info.erase(info.begin() + middle + 95, info.begin() + middle + 97);
+            info.erase(info.begin() + middle + 81);
+        } else {
+            info[middle + 94] = ListValue::raw_atom("1");
+            info.insert(info.begin() + middle + 95, list_stream::parse("{0}"));
+        }
+
+        const auto decoded = form_stream::decode_document(old_stream, "LegacyChart");
+        expect(decoded.ok(), decoded ? "" : decoded.diagnostics().front().message);
+        const auto named = source::serialize_form_xml(decoded.value());
+        expect(named.ok(), named ? "" : named.diagnostics().front().message);
+        auto xml = named.value();
+        for (const auto value : {"<BaseValue>5.5</BaseValue>", "<MaxValue>20</MaxValue>", "<MinValue>-2</MinValue>",
+                 "<Text>January</Text>", "<ToolTip>Estimate</ToolTip>", "styleName=\"StyleColors.FormTextColor\""})
+            expect(xml.find(value) != std::string::npos, value);
+        if (generation == 38)
+            expect(xml.find("<Border kind=\"absolute\" borderType=\"Single\" width=\"1\"") != std::string::npos,
+                "generation 38 Border must move from the common header to the named Chart");
+        xml.replace(xml.find("January"), std::string_view("January").size(), "February");
+        auto edited = source::parse_form_xml(xml);
+        expect(edited.ok(), edited ? "" : edited.diagnostics().front().message);
+        if (generation == 38) {
+            expect(!form_stream::encode_document(edited.value()).ok(),
+                "generation 38 has an unrepresented native constructor setting");
+            // Check the available named values after the strict completeness guard.
+            edited.value().set_reconstruction_complete(true);
+        }
+        const auto updated = form_stream::encode_document(edited.value());
+        expect(updated.ok(), updated ? "" : updated.diagnostics().front().message);
+        const auto readback = form_stream::decode_document(updated.value(), "LegacyChart");
+        expect(readback.ok() && readback.value().reconstruction_complete(), "edited early Chart must produce a complete modern Chart");
+        const auto equivalent = source::verify_form_xml_readback(edited.value(), readback.value(),
+            source::FormXmlMetadataAnnotations::omit);
+        expect(equivalent.ok(), equivalent ? "" : equivalent.diagnostics().front().message);
+    }
+}
+
 void test_platform_member_binding_round_trip() {
     const std::string xml = R"XML(<Form id="1" name="PlatformBindings" ordinaryFormVersion="2.1">
   <Attributes>
@@ -33412,6 +33481,7 @@ int main() {
         test_pivot_chart_types();
         test_complex_chart_back_color_pairs();
         test_pivot_chart_default_factory_round_trip_and_rejections();
+        test_early_chart_sections_read_and_rebuild();
         test_default_schema_fields_fresh_xml_geometry_and_rejections();
         test_partial_complex_and_spreadsheet_profiles_reject_build_from_xml();
         test_command_bar_owner_pair_and_strict_profile();
