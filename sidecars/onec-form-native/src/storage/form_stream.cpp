@@ -3017,14 +3017,8 @@ bool is_single_track_bar_type_domain(const model::TypeDomainPatternValue& value)
     return value.entries.size() == 1 && value.entries.front() == expected;
 }
 
-struct CatalogInputFieldSettings {
-    bool quick_choice = false;
-    std::int32_t choice_folders_and_items = 2;
-    std::optional<LV> owner_link{};
-};
-
 LV input_field_reference_pair(const model::InputFieldExtension& extension,
-    CatalogInputFieldSettings catalog_settings = {}) {
+    const std::optional<LV>& catalog_owner_link = {}) {
     const auto kind = extension.kind;
     const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, kind,
         &model::metamodel::InputFieldExtensionDescriptor::kind);
@@ -3034,16 +3028,14 @@ LV input_field_reference_pair(const model::InputFieldExtension& extension,
     LV settings;
     switch (kind) {
         case model::InputFieldExtensionKind::catalog:
-            settings = parse_constant("{5,0,2,00000000-0000-0000-0000-000000000000,{1,0}}");
-            settings.items[1] = raw(catalog_settings.quick_choice ? "1" : "0");
-            settings.items[2] = raw(std::to_string(catalog_settings.choice_folders_and_items));
-            if (catalog_settings.owner_link)
-                settings.items[4] = list({raw("1"), raw("1"), *catalog_settings.owner_link});
+        case model::InputFieldExtensionKind::chart_of_characteristic_types:
+            settings = list({raw(std::to_string(*descriptor->selection_generation)), raw("0"), raw("2"),
+                raw(std::string(null_uuid)), list({raw("1"), raw("0")})});
+            if (kind == model::InputFieldExtensionKind::catalog && catalog_owner_link)
+                settings.items[4] = list({raw("1"), raw("1"), *catalog_owner_link});
             break;
         case model::InputFieldExtensionKind::chart_of_accounts:
             settings = parse_constant("{1,0,00000000-0000-0000-0000-000000000000,{1,0}}"); break;
-        case model::InputFieldExtensionKind::chart_of_characteristic_types:
-            settings = parse_constant("{0,0,2,00000000-0000-0000-0000-000000000000,{1,0}}"); break;
         case model::InputFieldExtensionKind::enumeration:
             settings = parse_constant("{1,1,00000000-0000-0000-0000-000000000000}"); break;
         case model::InputFieldExtensionKind::document:
@@ -3061,63 +3053,86 @@ LV input_field_reference_pair(const model::InputFieldExtension& extension,
         case model::InputFieldExtensionKind::business_process_route_point:
             settings = list({raw("0")}); break;
     }
-    if (descriptor->quick_choice_storage_slot)
-        settings.items.at(*descriptor->quick_choice_storage_slot) = raw(extension.quick_choice ? "1" : "0");
-    return list({raw(std::string(descriptor->guid)), std::move(settings)});
-}
-
-CatalogInputFieldSettings decode_input_field_reference_pair(const LV& pair,
-    const model::InputFieldExtension& extension, const model::OrdinaryFormDocument& document,
-    model::InputFieldLinks& links, std::string_view path) {
-    CatalogInputFieldSettings settings;
-    if (extension.kind == model::InputFieldExtensionKind::catalog) {
-        const auto settings_path = child_path(path, 1);
-        const auto& stored = at(pair, 1, path);
-        require_arity(stored, 5, settings_path);
-        settings.quick_choice = bool_atom(at(stored, 1, settings_path), child_path(settings_path, 1));
-        settings.choice_folders_and_items = integer_atom<std::int32_t>(
-            at(stored, 2, settings_path), child_path(settings_path, 2));
-        if (settings.choice_folders_and_items < 0 || settings.choice_folders_and_items > 2)
-            fail("OOF1114", child_path(settings_path, 2), "Items, Folders or FoldersAndItems ordinal", {},
-                "Catalog InputField ChoiceFoldersAndItems is unsupported");
-        const auto link_path = child_path(settings_path, 4);
-        links.choice_by_owner = decode_input_field_link_collection(stored.items[4], document, link_path);
-        if (links.choice_by_owner)
-            settings.owner_link = encode_input_field_link(*links.choice_by_owner, document, link_path);
+    for (const auto& property : model::metamodel::input_field_extension_property_descriptors(kind)) {
+        const auto* entry = extension.properties.find(property.id);
+        if (!entry) continue;
+        auto& slot = settings.items.at(property.order + 1);
+        switch (property.value_codec) {
+            case model::metamodel::ValueCodec::boolean:
+                slot = raw(std::get<bool>(entry->value) ? "1" : "0");
+                break;
+            case model::metamodel::ValueCodec::enumeration: {
+                const auto& value = std::get<model::EnumerationValue>(entry->value);
+                const auto member = std::ranges::find(property.enumeration_members, value.member);
+                if (member == property.enumeration_members.end() || value.type_name != property.enumeration_type)
+                    fail("OOF1122", "$/InputField", "known controller enumeration", {},
+                        "InputField extension enumeration is invalid");
+                slot = raw(std::to_string(member - property.enumeration_members.begin()));
+                break;
+            }
+            case model::metamodel::ValueCodec::uuid:
+                slot = raw(uuid_atom(raw(std::get<model::UuidValue>(entry->value).canonical), "$/InputField/ChoiceForm").canonical);
+                break;
+            default:
+                throw std::logic_error("Unknown InputField extension property codec");
+        }
     }
-    require_exact(pair, input_field_reference_pair(extension, settings), path,
-        "Reference InputField extension settings are not represented by the named model");
-    return settings;
+    return list({raw(std::string(descriptor->guid)), std::move(settings)});
 }
 
 void read_input_field_reference_context(const LV& pair, std::string_view guid, std::string_view path,
     bool table_column, const model::OrdinaryFormDocument& document, model::InputFieldLinks& links,
-    model::InputFieldExtensions& extensions, CatalogInputFieldSettings& catalog) {
+    model::InputFieldExtensions& extensions, std::optional<LV>& catalog_owner_link) {
     const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, guid,
         &model::metamodel::InputFieldExtensionDescriptor::guid);
     if (descriptor == std::end(model::metamodel::input_field_extensions) ||
         (descriptor->column_only && !table_column) || model::has_input_field_extension(extensions, descriptor->kind))
         fail("OOF1122", std::string(path), "unique reference controller available for this editor", std::string(guid),
             "InputField reference controller is unknown, unavailable, or duplicated");
+    const auto settings_path = child_path(path, 1);
+    const auto& stored = at(pair, 1, path);
     model::InputFieldExtension extension{descriptor->kind};
-    if (const auto slot = descriptor->quick_choice_storage_slot) {
-        const auto settings_path = child_path(path, 1);
-        extension.quick_choice = bool_atom(at(pair.items[1], *slot, settings_path), child_path(settings_path, *slot));
+    if (descriptor->selection_generation) {
+        require_arity(stored, 5, settings_path);
+        require_raw_constant(stored.items[0], std::to_string(*descriptor->selection_generation), child_path(settings_path, 0));
     }
-    auto settings = decode_input_field_reference_pair(pair, extension, document, links, path);
-    extensions.push_back(extension);
-    if (descriptor->kind == model::InputFieldExtensionKind::catalog) catalog = std::move(settings);
-}
-
-void apply_catalog_input_field_settings(model::PropertySet& properties, const CatalogInputFieldSettings& settings) {
-    if (settings.quick_choice)
-        properties.set_explicit(model::PropertyId::from_name("QuickChoice"), true);
-    if (settings.choice_folders_and_items != 2) {
-        constexpr std::array<std::string_view, 3> members{"Items", "Folders", "FoldersAndItems"};
-        properties.set_explicit(model::PropertyId::from_name("ChoiceFoldersAndItems"),
-            model::EnumerationValue{"FoldersAndItemsUse",
-                std::string(members[static_cast<std::size_t>(settings.choice_folders_and_items)])});
+    for (const auto& property : model::metamodel::input_field_extension_property_descriptors(extension.kind)) {
+        const auto slot = property.order + 1;
+        const auto slot_path = child_path(settings_path, slot);
+        const auto& item = at(stored, slot, settings_path);
+        switch (property.value_codec) {
+            case model::metamodel::ValueCodec::boolean:
+                if (bool_atom(item, slot_path)) extension.properties.set_explicit(property.id, true);
+                break;
+            case model::metamodel::ValueCodec::enumeration: {
+                const auto number = integer_atom<std::size_t>(item, slot_path);
+                if (number >= property.enumeration_members.size())
+                    fail("OOF1114", slot_path, "known controller enumeration ordinal", {}, "InputField extension enumeration is unsupported");
+                const auto member = property.enumeration_members[number];
+                if (member != "FoldersAndItems")
+                    extension.properties.set_explicit(property.id,
+                        model::EnumerationValue{std::string(property.enumeration_type), std::string(member)});
+                break;
+            }
+            case model::metamodel::ValueCodec::uuid: {
+                auto value = uuid_atom(item, slot_path);
+                if (value.canonical != property.default_value.canonical)
+                    extension.properties.set_explicit(property.id, std::move(value));
+                break;
+            }
+            default:
+                throw std::logic_error("Unknown InputField extension property codec");
+        }
     }
+    if (extension.kind == model::InputFieldExtensionKind::catalog) {
+        const auto link_path = child_path(settings_path, 4);
+        links.choice_by_owner = decode_input_field_link_collection(stored.items[4], document, link_path);
+        if (links.choice_by_owner)
+            catalog_owner_link = encode_input_field_link(*links.choice_by_owner, document, link_path);
+    }
+    require_exact(pair, input_field_reference_pair(extension, catalog_owner_link), path,
+        "Reference InputField extension settings are not represented by the named model");
+    extensions.push_back(std::move(extension));
 }
 
 LV canonical_input_field_scalar_pair(const InputFieldFlagValues& flags, std::string_view mask) {
@@ -3512,7 +3527,7 @@ LV canonical_input_field_info(
     const model::ColorValue* border_color = nullptr,
     const model::ShortcutValue& shortcut = {},
     const model::InputFieldExtensions& extensions = {},
-    CatalogInputFieldSettings catalog_settings = {}, InputFieldOwner owner = InputFieldOwner::form,
+    const std::optional<LV>& catalog_owner_link = {}, InputFieldOwner owner = InputFieldOwner::form,
     const model::TypeDomainPatternValue& value_list_item_type = {}) {
     auto value = parse_constant(R"OOF(
 {9,{"Pattern",{"S",10,1}},{{{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},{3,1,{-18},0,0,0},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}},31,0,0,1,0,0,0,0,0,0,1,0,0,10,0,0,4,0,{"U"},{"U"},"",0,1,0,0,0,0,{4,0,{0},"",-1,-1,1,0,""},{4,0,{0},"",-1,-1,1,0,""},0,0,0,{0,0,0},{1,0},0,0,0,0,0,0,0,16777215,2,0,0}},{0},{0},0,1,0,{1,0},0}
@@ -3572,7 +3587,7 @@ LV canonical_input_field_info(
             contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
         if (!data_composition_field)
             for (const auto& extension : extensions)
-                contexts.push_back(input_field_reference_pair(extension, catalog_settings));
+                contexts.push_back(input_field_reference_pair(extension, catalog_owner_link));
         if (value_list_context) contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
     }
     contexts[0] = raw(std::to_string(contexts.size() - 1));
@@ -4622,25 +4637,6 @@ InputFieldLayoutValues explicit_input_field_layout(const model::PropertySet& pro
         explicit_integer(properties, "ChoiceListWidth", 0, std::string(path) + "/ChoiceListWidth"),
         explicit_enum_storage_value(properties, "InputField", "IncompleteChoiceMode", "IncompleteChoiceMode", 0,
             {{"OnEnterPressed", 0}, {"OnActivate", 1}})};
-}
-
-CatalogInputFieldSettings catalog_input_settings_from_properties(
-    const model::PropertySet& properties,
-    const model::InputFieldExtensions& extensions,
-    std::string_view path) {
-    const bool has_quick_choice = properties.contains(model::PropertyId::from_name("QuickChoice"));
-    const bool has_folder_choice = properties.contains(model::PropertyId::from_name("ChoiceFoldersAndItems"));
-    if (!model::has_input_field_extension(extensions, model::InputFieldExtensionKind::catalog)) {
-        if (has_quick_choice || has_folder_choice)
-            fail("OOF1122", std::string(path), "CatalogInputFieldExtension for catalog settings", {},
-                "Catalog InputField settings require their named extension");
-        return {};
-    }
-    return CatalogInputFieldSettings{
-        explicit_bool(properties, "QuickChoice", false),
-        explicit_enum_storage_value(properties, "CatalogInputFieldExtension", "ChoiceFoldersAndItems",
-            "FoldersAndItemsUse", 2, {{"Items", 0}, {"Folders", 1}, {"FoldersAndItems", 2}}),
-    };
 }
 
 LV encode_owner_pages(
@@ -5854,17 +5850,11 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
     if (!document && !control.events.empty())
         fail("OOF1123", std::string(path), "document context for editor events", "missing", "Editor event references require their document");
     if (control.kind == model::ControlKind::input_field) {
-        std::vector<std::string_view> allowed(model::metamodel::table_column_input_properties.begin(),
-            model::metamodel::table_column_input_properties.end());
-        if (model::has_input_field_extension(control.extensions, model::InputFieldExtensionKind::catalog)) {
-            allowed.push_back("QuickChoice");
-            allowed.push_back("ChoiceFoldersAndItems");
-        }
-        require_allowed_properties(control.properties, allowed, path);
-        auto catalog_settings = catalog_input_settings_from_properties(control.properties, control.extensions, path);
+        require_allowed_properties(control.properties, model::metamodel::table_column_input_properties, path);
+        std::optional<LV> catalog_owner_link;
         if (control.links.choice_by_owner) {
             if (!document) fail("OOF1123", std::string(path), "document for ChoiceByOwner", {}, "Editor link context is missing");
-            catalog_settings.owner_link = encode_input_field_link(*control.links.choice_by_owner, *document, path);
+            catalog_owner_link = encode_input_field_link(*control.links.choice_by_owner, *document, path);
         }
         InputFieldFlagValues flags{};
         for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
@@ -5899,7 +5889,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const auto item_type = explicit_value_list_item_type(control.properties, path);
         LV info = canonical_input_field_info(
             value_type, enabled, read_only, flags, text,
-            layout, &font, &border_color, {}, control.extensions, catalog_settings, InputFieldOwner::table_column, item_type);
+            layout, &font, &border_color, {}, control.extensions, catalog_owner_link, InputFieldOwner::table_column, item_type);
         if (control.default_string_length)
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
@@ -14946,7 +14936,7 @@ DecodedControl decode_input_field(
     const bool default_system_enum = !list_choice_mode && model::input_field_has_default_system_enum(control_type);
     const bool value_list_type = input_type_has_term(control_type, model::TypeDomainTerm::value_list);
     model::InputFieldExtensions input_extensions;
-    CatalogInputFieldSettings catalog_settings;
+    std::optional<LV> catalog_owner_link;
     model::InputFieldLinks links;
     auto& pairs = info.items[3];
     bool scalar_pair_present = false;
@@ -14987,7 +14977,7 @@ DecodedControl decode_input_field(
                     "InputField TypeDescription context has independent settings");
             } else {
                 read_input_field_reference_context(pair, guid, pair_path, false, document, links, input_extensions,
-                    catalog_settings);
+                    catalog_owner_link);
             }
     });
     if (value_list_pair_present) {
@@ -15104,7 +15094,7 @@ DecodedControl decode_input_field(
             expected_contexts.push_back(std::move(scalar_pair));
         }
         for (const auto& extension : input_extensions)
-            expected_contexts.push_back(input_field_reference_pair(extension, catalog_settings));
+            expected_contexts.push_back(input_field_reference_pair(extension, catalog_owner_link));
         if (value_list_type) expected_contexts.push_back(value_list_input_field_context(value_list_item_type, child_path(info_path, 3)));
         if (list_choice_mode)
             expected_contexts.push_back(parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"));
@@ -15138,7 +15128,7 @@ DecodedControl decode_input_field(
         child_path(child_path(child_path(info_path, 2), 0), 0));
     auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
-        input_extensions, catalog_settings, InputFieldOwner::form, value_list_item_type);
+        input_extensions, catalog_owner_link, InputFieldOwner::form, value_list_item_type);
     for (const auto& spec : model::detail::input_field_scroll_bar_specs)
         expected_info.items[2].items[0].items[spec.slot] = write_control_enumeration(scroll_bars, spec, "InputField");
     auto& normalized_payload = normalized_info.items[2].items[0];
@@ -15168,7 +15158,6 @@ DecodedControl decode_input_field(
     std::get<model::InputFieldPayload>(control.payload).extensions = input_extensions;
     if (!value_list_item_type.entries.empty())
         control.properties().set_explicit(model::PropertyId::from_name("ValueListItemType"), std::move(value_list_item_type));
-    apply_catalog_input_field_settings(control.properties(), catalog_settings);
     decode_control_metadata(metadata, metadata_path, control);
     if (linked_attribute == nullptr || linked_attribute->type != control_type)
         control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), control_type);
@@ -15393,7 +15382,7 @@ model::TableColumn decode_table_column(
             bool value_list_present = false;
             const bool value_list = input_type_has_term(editor_type, model::TypeDomainTerm::value_list) &&
                 (default_system_enum || editor_type.entries.size() == 1);
-            CatalogInputFieldSettings catalog_settings;
+            std::optional<LV> catalog_owner_link;
             read_input_field_contexts(editor_info.items[3], paired_path,
                 [&](LV& pair, const std::string& guid, const std::string& pair_path) {
                     if (list_choice) {
@@ -15434,9 +15423,8 @@ model::TableColumn decode_table_column(
                         return;
                     }
                     read_input_field_reference_context(pair, guid, pair_path, true, document, column.control->links,
-                        column.control->extensions, catalog_settings);
+                        column.control->extensions, catalog_owner_link);
                 });
-            apply_catalog_input_field_settings(column.control->properties, catalog_settings);
             if (!column.control->extensions.empty() &&
                 !model::input_field_reference_type_compatible(editor_type, column.control->extensions, false,
                     document.metadata_context().get()))
@@ -17038,7 +17026,7 @@ LV encode_input_field(
         "Enabled", "ReadOnly", "ToolTip", "Format", "Wrap", "ChooseType", "MarkNegatives", "ChoiceButton", "OpenButton",
         "ClearButton", "SpinButton", "ChoiceListButton", "ListChoiceMode", "Transparent", "MultiLine",
         "ExtendedEdit", "PasswordMode", "AutoChoiceIncomplete", "AutoMarkIncomplete", "Border", "Picture", "ChoiceButtonPicture",
-        "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "QuickChoice", "ChoiceFoldersAndItems", "ValueListItemType"}, "$/InputField");
+        "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "ValueListItemType"}, "$/InputField");
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
     if (control.data_path && !attribute) {
         fail("OOF1123", "$/InputField/DataPath", "existing linked Attribute", std::to_string(control.data_path->attribute().id().value()), "InputField DataPath does not resolve");
@@ -17052,12 +17040,12 @@ LV encode_input_field(
     if (!effective_type)
         fail("OOF1122", "$/InputField/ValueType", "explicit editor ValueType or a resolved binding type", "absent",
             "InputField requires its own ValueType when the type of its binding is unavailable");
-    const auto& input_extensions = std::get<model::InputFieldPayload>(control.payload).extensions;
-    auto catalog_settings = catalog_input_settings_from_properties(
-        control.properties(), input_extensions, "$/InputField/CatalogInputFieldExtension");
-    const auto& links = std::get<model::InputFieldPayload>(control.payload).links;
+    const auto& input = std::get<model::InputFieldPayload>(control.payload);
+    const auto& input_extensions = input.extensions;
+    const auto& links = input.links;
+    std::optional<LV> catalog_owner_link;
     if (links.choice_by_owner)
-        catalog_settings.owner_link = encode_input_field_link(*links.choice_by_owner, document, "$/InputField/ChoiceByOwner");
+        catalog_owner_link = encode_input_field_link(*links.choice_by_owner, document, "$/InputField/ChoiceByOwner");
     const bool list_choice_mode = explicit_bool(control.properties(), "ListChoiceMode", false);
     if ((!input_extensions.empty() && list_choice_mode) ||
         !is_supported_form_input_field_domain(*effective_type, input_extensions, list_choice_mode,
@@ -17088,7 +17076,7 @@ LV encode_input_field(
     }
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::input_field);
     auto input_info = canonical_input_field_info(*effective_type, enabled, read_only, input_field_flags,
-        text_values, layout_values, &font, &border_color, shortcut, input_extensions, catalog_settings,
+        text_values, layout_values, &font, &border_color, shortcut, input_extensions, catalog_owner_link,
         InputFieldOwner::form, explicit_value_list_item_type(control.properties(), "$/InputField"));
     for (const auto& spec : model::detail::input_field_scroll_bar_specs)
         input_info.items[2].items[0].items[spec.slot] = write_control_enumeration(control.properties(), spec, "InputField");

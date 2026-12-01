@@ -331,7 +331,9 @@ bool property_value_matches(
             } else if constexpr (std::is_same_v<Value, DateValue>) {
                 return expected == metamodel::ValueCodec::date;
             } else if constexpr (std::is_same_v<Value, UuidValue>) {
-                return expected == metamodel::ValueCodec::uuid;
+                return expected == metamodel::ValueCodec::uuid &&
+                    (canonical_nonzero_uuid(typed_value.canonical) ||
+                     typed_value.canonical == "00000000-0000-0000-0000-000000000000");
             } else if constexpr (std::is_same_v<Value, StyleValue>) {
                 return expected == metamodel::ValueCodec::style &&
                     (!typed_value.configuration_style ||
@@ -813,6 +815,8 @@ std::optional<PropertyValue> materialize_default(
         case DefaultKind::shortcut:
             if (value.canonical == "None") return PropertyValue{ShortcutValue{}};
             return std::nullopt;
+        case DefaultKind::uuid:
+            return PropertyValue{UuidValue{std::string(value.canonical)}};
         case DefaultKind::style:
             if (value.canonical == "auto" && descriptor.value_codec == metamodel::ValueCodec::style)
                 return PropertyValue{StyleValue{}};
@@ -1364,14 +1368,14 @@ bool input_field_reference_type_compatible(
         const auto extension = extensions.front().kind;
         if (extension == InputFieldExtensionKind::type_description ||
             extension == InputFieldExtensionKind::data_composition_appearance_fields) {
-            if (extensions.front().quick_choice) return false;
+            if (!extensions.front().properties.empty()) return false;
             const auto guid = extension == InputFieldExtensionKind::type_description
                 ? metamodel::type_description_value_guid : metamodel::data_composition_appearance_fields_value_guid;
             return type.entries.size() == 1 && is_nominal(type.entries.front()) &&
                 type.entries.front().type_uuid->canonical == guid;
         }
         if (extension == InputFieldExtensionKind::data_composition_field) {
-            if (extensions.front().quick_choice) return false;
+            if (!extensions.front().properties.empty()) return false;
             const auto is_field = [&](const TypeDomainEntry& entry) {
                 return is_nominal(entry) && entry.type_uuid->canonical == metamodel::data_composition_field_value_guid;
             };
@@ -1401,7 +1405,7 @@ bool input_field_reference_type_compatible(
     for (const auto& extension : extensions) {
         const auto family = std::ranges::find(families, extension.kind, &InputFieldExtensionDescriptor::kind);
         if (family == families.end() || family->nominal_type_prefix.empty() ||
-            declared[family - families.begin()] || (extension.quick_choice && !family->quick_choice_storage_slot)) return false;
+            declared[family - families.begin()]) return false;
         declared[family - families.begin()] = true;
     }
     std::array<bool, families.size()> matched{};
@@ -1899,6 +1903,28 @@ bool list_item_type_applicable(const TypeDomainPatternValue& type, const Propert
         std::ranges::find(type.entries, TypeDomainTerm::value_list, &TypeDomainEntry::term) != type.entries.end();
 }
 
+bool valid_input_extension_scope(const OrdinaryFormDocument::ObjectKey& owner) {
+    return !owner.input_field_extension ||
+        (owner.category == ObjectCategory::control && owner.chart_area == ChartAreaKind::none &&
+         owner.chart_scale == ChartScaleKind::none && !owner.chart_series &&
+         !owner.chart_trendline && !owner.chart_equation_area);
+}
+
+template <typename Control>
+auto input_extension_property(Control& control, std::optional<InputFieldExtensionKind> kind, PropertyId property) {
+    auto* input = std::get_if<InputFieldPayload>(&control.payload);
+    using Properties = decltype(&input->extensions.front().properties);
+    std::pair<Properties, const metamodel::PropertyDescriptor*> result{};
+    if (!input) return result;
+    const auto selected = kind.value_or(InputFieldExtensionKind::catalog);
+    const auto extension = std::ranges::find(input->extensions, selected, &InputFieldExtension::kind);
+    if (extension == input->extensions.end()) return result;
+    const auto descriptors = metamodel::input_field_extension_property_descriptors(selected);
+    const auto descriptor = std::ranges::find(descriptors, property, &metamodel::PropertyDescriptor::id);
+    if (descriptor == descriptors.end()) return result;
+    return decltype(result){&extension->properties, &*descriptor};
+}
+
 bool input_typed_property_applicable(const OrdinaryFormDocument& document, const ControlNode& control,
     const metamodel::PropertyDescriptor& descriptor) {
     if (control.kind() == ControlKind::input_field && descriptor.api_name == "ValueListItemType") {
@@ -2100,6 +2126,7 @@ const DecimalValue* chart_area_coordinate(const ChartArea& area, PropertyId prop
 }
 
 PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyId property) const {
+    if (!valid_input_extension_scope(owner)) return {PropertyReadStatus::unknown_owner, std::nullopt};
     if (owner.chart_series || owner.chart_trendline || owner.chart_equation_area) {
         if (owner.category != ObjectCategory::control || !owner.chart_series || owner.chart_area != ChartAreaKind::none || owner.chart_scale != ChartScaleKind::none || (owner.chart_equation_area && !owner.chart_trendline)) return {PropertyReadStatus::unknown_owner, std::nullopt};
         const auto* control = find_control(owner.id);
@@ -2290,6 +2317,9 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
         const auto location = find_location(ObjectCategory::control, owner.id);
         if (!location) return {PropertyReadStatus::unknown_owner, std::nullopt};
         const auto& control = collections_.controls[location->index];
+        const auto [extension_properties, extension_descriptor] =
+            input_extension_property(control, owner.input_field_extension, property);
+        if (owner.input_field_extension && !extension_descriptor) return {PropertyReadStatus::unknown_property, std::nullopt};
         if (control.kind() == ControlKind::list_box && property == PropertyId::from_name("CurrentRow")) {
             const auto selected = runtime_list_current_rows_.find(control.id);
             if (selected != runtime_list_current_rows_.end() && control.data_path && control.data_path->members.empty()) {
@@ -2377,7 +2407,7 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
             const auto kind = property == PropertyId::from_name("PlotArea") ? ChartAreaKind::plot : property == PropertyId::from_name("TitleArea") ? ChartAreaKind::title : ChartAreaKind::legend;
             return {PropertyReadStatus::computed_value, PropertyValue{ChartAreaRef{control.id, kind}}};
         }
-        descriptor = metamodel::find_property(control, property);
+        descriptor = extension_descriptor ? extension_descriptor : metamodel::find_property(control, property);
         if (descriptor == nullptr) return {PropertyReadStatus::unknown_property, std::nullopt};
         if (descriptor->surface == metamodel::PropertySurface::control_extension && descriptor->api_name == "Value")
             return {PropertyReadStatus::unsupported_surface, std::nullopt};
@@ -2486,7 +2516,7 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
         if (descriptor->surface == metamodel::PropertySurface::panel_placement) {
             position_control = &control;
         } else if (descriptor->surface == metamodel::PropertySurface::control_payload) {
-            properties = &control.properties();
+            properties = extension_properties ? extension_properties : &control.properties();
         } else if (descriptor->surface == metamodel::PropertySurface::control_extension) {
             properties = &control.extension_properties;
         } else {
@@ -2562,6 +2592,7 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
     ObjectKey owner,
     PropertyId property,
     PropertyValue value) {
+    if (!valid_input_extension_scope(owner)) return PropertyMutationStatus::unknown_owner;
     if (owner.chart_series || owner.chart_trendline || owner.chart_equation_area) {
         if (owner.category != ObjectCategory::control || !owner.chart_series || owner.chart_area != ChartAreaKind::none || owner.chart_scale != ChartScaleKind::none || (owner.chart_equation_area && !owner.chart_trendline)) return PropertyMutationStatus::unknown_owner;
         const auto location = find_location(ObjectCategory::control, owner.id);
@@ -2811,6 +2842,9 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         const auto location = find_location(ObjectCategory::control, owner.id);
         if (!location) return PropertyMutationStatus::unknown_owner;
         auto& control = collections_.controls[location->index];
+        const auto [extension_properties, extension_descriptor] =
+            input_extension_property(control, owner.input_field_extension, property);
+        if (owner.input_field_extension && !extension_descriptor) return PropertyMutationStatus::unknown_property;
         property_control = &control;
         if (control.kind() == ControlKind::table && property == PropertyId::from_name("Columns"))
             return PropertyMutationStatus::read_only;
@@ -2846,7 +2880,7 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         }
         if (control.kind() == ControlKind::chart && property == PropertyId::from_name("ActivePoint"))
             return PropertyMutationStatus::unsupported_surface;
-        descriptor = metamodel::find_property(control, property);
+        descriptor = extension_descriptor ? extension_descriptor : metamodel::find_property(control, property);
         if (descriptor == nullptr) return PropertyMutationStatus::unknown_property;
         if (descriptor->surface == metamodel::PropertySurface::control_extension && descriptor->api_name == "Value")
             return PropertyMutationStatus::unsupported_surface;
@@ -3032,7 +3066,7 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         if (descriptor->surface == metamodel::PropertySurface::panel_placement) {
             position_control = &control;
         } else if (descriptor->surface == metamodel::PropertySurface::control_payload) {
-            properties = &control.properties();
+            properties = extension_properties ? extension_properties : &control.properties();
         } else if (descriptor->surface == metamodel::PropertySurface::control_extension) {
             properties = &control.extension_properties;
         } else {
@@ -3219,6 +3253,7 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
 }
 
 PropertyMutationStatus OrdinaryFormDocument::reset_prop_val(ObjectKey owner, PropertyId property) {
+    if (!valid_input_extension_scope(owner)) return PropertyMutationStatus::unknown_owner;
     if (owner.chart_series || owner.chart_trendline || owner.chart_equation_area) {
         if (owner.category != ObjectCategory::control || !owner.chart_series || owner.chart_area != ChartAreaKind::none || owner.chart_scale != ChartScaleKind::none || (owner.chart_equation_area && !owner.chart_trendline)) return PropertyMutationStatus::unknown_owner;
         const auto location = find_location(ObjectCategory::control, owner.id);
@@ -3384,6 +3419,9 @@ PropertyMutationStatus OrdinaryFormDocument::reset_prop_val(ObjectKey owner, Pro
         const auto location = find_location(ObjectCategory::control, owner.id);
         if (!location) return PropertyMutationStatus::unknown_owner;
         auto& control = collections_.controls[location->index];
+        const auto [extension_properties, extension_descriptor] =
+            input_extension_property(control, owner.input_field_extension, property);
+        if (owner.input_field_extension && !extension_descriptor) return PropertyMutationStatus::unknown_property;
         property_control = &control;
         if (control.kind() == ControlKind::table && property == PropertyId::from_name("Columns"))
             return PropertyMutationStatus::read_only;
@@ -3401,7 +3439,7 @@ PropertyMutationStatus OrdinaryFormDocument::reset_prop_val(ObjectKey owner, Pro
         }
         if (control.kind() == ControlKind::chart && property == PropertyId::from_name("ActivePoint"))
             return PropertyMutationStatus::unsupported_surface;
-        descriptor = metamodel::find_property(control, property);
+        descriptor = extension_descriptor ? extension_descriptor : metamodel::find_property(control, property);
         if (descriptor == nullptr) return PropertyMutationStatus::unknown_property;
         if (descriptor->surface == metamodel::PropertySurface::control_extension && descriptor->api_name == "Value")
             return PropertyMutationStatus::unsupported_surface;
@@ -3447,7 +3485,7 @@ PropertyMutationStatus OrdinaryFormDocument::reset_prop_val(ObjectKey owner, Pro
         if (descriptor->surface == metamodel::PropertySurface::panel_placement) {
             position_control = &control;
         } else if (descriptor->surface == metamodel::PropertySurface::control_payload) {
-            properties = &control.properties();
+            properties = extension_properties ? extension_properties : &control.properties();
         } else if (descriptor->surface == metamodel::PropertySurface::control_extension) {
             properties = &control.extension_properties;
         } else {
@@ -4142,6 +4180,16 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 "event name occurs more than once for the same owner");
         }
     }
+    const auto validate_input_extension_properties = [&](ObjectId owner, const InputFieldExtensions& extensions) {
+        for (const auto& extension : extensions) {
+            const auto descriptors = metamodel::input_field_extension_property_descriptors(extension.kind);
+            validate_property_set(owner, extension.properties, [&](PropertyId id) -> const metamodel::PropertyDescriptor* {
+                const auto descriptor = std::ranges::find(descriptors, id, &metamodel::PropertyDescriptor::id);
+                return descriptor == descriptors.end() ? nullptr : &*descriptor;
+            }, [](const auto&) { return true; });
+        }
+    };
+
     validate_property_set(
         form_.id,
         form_.properties,
@@ -4570,6 +4618,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         "ValueListItemType requires a ValueList editor");
             }
             if (!input->extensions.empty()) {
+                validate_input_extension_properties(control.id, input->extensions);
                 if (std::ranges::any_of(input->extensions, [](const auto& value) {
                     const auto extension = std::ranges::find(metamodel::input_field_extensions, value.kind,
                             &metamodel::InputFieldExtensionDescriptor::kind);
@@ -5262,6 +5311,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (links.choice_by_owner) validate_input_field_link(control.id, *links.choice_by_owner, false);
                 }
                 if (!column.control->extensions.empty()) {
+                    validate_input_extension_properties(control.id, column.control->extensions);
                     const auto& type = column.control->value_type;
                     if (column.control->kind != ControlKind::input_field ||
                         !type || !input_field_reference_type_compatible(*type, column.control->extensions, false,
@@ -5299,17 +5349,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                      !list_item_type_applicable(*column.control->value_type, column.control->properties)))
                     invalid_table("ValueListItemType requires a ValueList editor");
                 column.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
-                    if (column.control->kind == ControlKind::input_field &&
-                        has_input_field_extension(column.control->extensions, InputFieldExtensionKind::catalog)) {
-                        const auto catalog_properties = metamodel::catalog_input_field_property_descriptors();
-                        const auto catalog_property = std::ranges::find(catalog_properties, entry.id,
-                            &metamodel::PropertyDescriptor::id);
-                        if (catalog_property != catalog_properties.end()) {
-                            if (!property_value_matches(*catalog_property, entry.value))
-                                invalid_table("Table Column catalog editor property has an invalid value");
-                            return;
-                        }
-                    }
                     const auto* property = metamodel::find_property(column.control->kind, entry.id);
                     const auto names = metamodel::table_column_editor_property_names(column.control->kind);
                     if (!property || std::ranges::find(names, property->api_name) == names.end() ||
@@ -5343,7 +5382,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
         validate_property_set(
             control.id,
             control.properties(),
-            [&](PropertyId id) { return metamodel::find_property(control, id); },
+            [&](PropertyId id) {
+                return control.kind() == ControlKind::input_field
+                    ? metamodel::find_property(control.kind(), id) : metamodel::find_property(control, id);
+            },
             [](const metamodel::PropertyDescriptor& descriptor) {
                 return descriptor.surface == metamodel::PropertySurface::control_payload;
             });

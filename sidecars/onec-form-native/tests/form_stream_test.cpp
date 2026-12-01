@@ -30161,11 +30161,14 @@ void test_catalog_input_field_named_settings_batch() {
     expect(edited_stream.ok() &&
         edited_stream.value().items[1].items[2].items[2].items[2].items[2].items[3].items[1].items[1].items[1].atom == "0",
         "An XML edit must change the native QuickChoice setting on the selected control");
-    auto unknown_owner = encoded.value();
-    unknown_owner.items[1].items[2].items[2].items[1].items[2].items[3].items[1].items[1].items[3] =
+    auto explicit_choice_form = encoded.value();
+    explicit_choice_form.items[1].items[2].items[2].items[1].items[2].items[3].items[1].items[1].items[3] =
         list_stream::ListValue::raw_atom("33333333-3333-3333-3333-333333333333");
-    expect(!form_stream::decode_document(unknown_owner, "CatalogInputs"),
-        "Unmapped Catalog InputField owner GUID must remain rejected");
+    const auto stored_choice = form_stream::decode_document(explicit_choice_form, "CatalogInputs");
+    expect(stored_choice && stored_choice.value().reconstruction_complete(), "Catalog must decode a persisted choice form UUID");
+    const auto choice_xml = source::serialize_form_xml(stored_choice.value());
+    expect(choice_xml && choice_xml.value().find("<ChoiceForm>33333333-3333-3333-3333-333333333333</ChoiceForm>") !=
+        std::string::npos, "ChoiceForm is a separate editable property inside the reference controller");
     auto unknown_tail = encoded.value();
     unknown_tail.items[1].items[2].items[2].items[1].items[2].items[3].items[1].items[1].items[4].items.push_back(
         list_stream::ListValue::raw_atom("1"));
@@ -30184,10 +30187,15 @@ void test_shared_input_field_reference_controllers_round_trip() {
       <ChartOfAccountsInputFieldExtension/>
       <CatalogInputFieldExtension><QuickChoice>true</QuickChoice></CatalogInputFieldExtension>
       <CalculationKindInputFieldExtension/>
+      <ChartOfCharacteristicTypesInputFieldExtension>
+        <ChoiceFoldersAndItems type="FoldersAndItemsUse" member="Folders"/>
+        <ChoiceForm>55555555-5555-4555-8555-555555555555</ChoiceForm>
+      </ChartOfCharacteristicTypesInputFieldExtension>
       <ValueType>
         <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
         <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
         <Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/>
+        <Entry term="object" typeUuid="66666666-6666-4666-8666-666666666666"/>
         <Entry term="boolean"/>
       </ValueType>
       <Position/>
@@ -30202,11 +30210,16 @@ void test_shared_input_field_reference_controllers_round_trip() {
               <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
               <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
               <Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/>
+              <Entry term="object" typeUuid="66666666-6666-4666-8666-666666666666"/>
               <Entry term="boolean"/>
             </ValueType>
             <ChartOfAccountsInputFieldExtension/>
             <CatalogInputFieldExtension/>
             <CalculationKindInputFieldExtension><QuickChoice>true</QuickChoice></CalculationKindInputFieldExtension>
+            <ChartOfCharacteristicTypesInputFieldExtension><QuickChoice>true</QuickChoice>
+              <ChoiceFoldersAndItems type="FoldersAndItemsUse" member="Items"/>
+              <ChoiceForm>77777777-7777-4777-8777-777777777777</ChoiceForm>
+            </ChartOfCharacteristicTypesInputFieldExtension>
           </Control>
         </Column>
       </Columns>
@@ -30225,6 +30238,35 @@ void test_shared_input_field_reference_controllers_round_trip() {
     expect(before.ok() && after.ok() && before.value() == after.value(),
         "controller ordering, the scalar type, and independent QuickChoice settings must survive autonomous reconstruction");
 
+    auto edited = decoded.value();
+    const model::OrdinaryFormDocument::ObjectKey editor{model::ObjectCategory::control, model::ObjectId{2}};
+    auto characteristic = editor;
+    characteristic.input_field_extension = model::InputFieldExtensionKind::chart_of_characteristic_types;
+    const auto quick_choice = model::PropertyId::from_name("QuickChoice");
+    const auto choice_form = model::PropertyId::from_name("ChoiceForm");
+    const auto choice_list = model::PropertyId::from_name("ChoiceList");
+    expect(edited.get_prop_val(characteristic, choice_list).status == model::PropertyReadStatus::unknown_property &&
+        edited.set_prop_val(characteristic, choice_list, model::UndefinedValue{}) == model::PropertyMutationStatus::unknown_property &&
+        edited.reset_prop_val(characteristic, choice_list) == model::PropertyMutationStatus::unknown_property,
+        "extension addressing must not reach the runtime choice list of the whole editor");
+    auto incorrect_owner = characteristic;
+    incorrect_owner.category = model::ObjectCategory::form;
+    incorrect_owner.id = model::ObjectId{1};
+    expect(edited.get_prop_val(incorrect_owner, model::PropertyId::from_name("Caption")).status ==
+        model::PropertyReadStatus::unknown_owner, "a form cannot own an InputField extension");
+    expect(edited.get_prop_val(editor, quick_choice).value == model::PropertyValue{true} &&
+        edited.get_prop_val(characteristic, quick_choice).value == model::PropertyValue{false},
+        "controller selection must address distinct properties having the same name");
+    expect(edited.set_prop_val(characteristic, choice_form, model::UuidValue{"malformed"}) ==
+        model::PropertyMutationStatus::invalid_value, "a metadata form reference must use a UUID");
+    expect(edited.reset_prop_val(characteristic, choice_form) == model::PropertyMutationStatus::reset &&
+        edited.get_prop_val(characteristic, choice_form).status == model::PropertyReadStatus::proven_default,
+        "reset must clear the selected controller's choice form");
+    const auto edited_xml = source::serialize_form_xml(edited);
+    expect(edited_xml && edited_xml.value().find("55555555-5555-4555-8555-555555555555") == std::string::npos &&
+        edited_xml.value().find("77777777-7777-4777-8777-777777777777") != std::string::npos,
+        "resetting a field extension must not change the column extension");
+
     const model::UuidValue alias_id{"44444444-4444-4444-8444-444444444444"};
     const auto* field = authored.value().find_control(model::ObjectId{2});
     auto expansion = *authored.value().input_field_editor_type(*field);
@@ -30234,6 +30276,7 @@ void test_shared_input_field_reference_controllers_round_trip() {
         {*ids[0].type_uuid, *ids[0].type_uuid, "ChartOfAccountsRef.Accounts", "Ref"},
         {*ids[1].type_uuid, *ids[1].type_uuid, "CatalogRef.Items", "Ref"},
         {*ids[2].type_uuid, *ids[2].type_uuid, "ChartOfCalculationTypesRef.Kinds", "Ref"},
+        {*ids[3].type_uuid, *ids[3].type_uuid, "ChartOfCharacteristicTypesRef.Flags", "Ref"},
         {alias_id, alias_id, "Characteristic.EditorChoices", "Characteristic", expansion}}, {});
     expect(metadata.ok(), metadata ? "" : metadata.diagnostics().front().message);
     const auto context = std::make_shared<oof::MetadataContext>(metadata.take_value());
@@ -30251,7 +30294,7 @@ void test_shared_input_field_reference_controllers_round_trip() {
     const auto rebuilt_bin = oof::save_form_bin(aliased.value());
     expect(rebuilt_bin.ok(), rebuilt_bin ? "" : rebuilt_bin.diagnostics().front().message);
     const auto loaded = oof::load_form_bin(rebuilt_bin.value(), "CompositeEditors", context);
-    expect(loaded && loaded.value().reconstruction_complete(), "one indexed type set must support all three controllers");
+    expect(loaded && loaded.value().reconstruction_complete(), "one indexed type set must support all four controllers");
     const auto named = source::serialize_form_xml(loaded.value());
     const auto standalone_named = source::serialize_form_xml(aliased.value());
     expect(named && standalone_named && named.value() == standalone_named.value(),

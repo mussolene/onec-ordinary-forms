@@ -189,6 +189,7 @@ enum class DefaultKind : std::uint8_t {
     font,
     shortcut,
     style,
+    uuid,
 };
 
 struct DefaultValue {
@@ -361,6 +362,7 @@ struct InputFieldExtensionDescriptor {
     bool column_only = false;
     std::optional<std::size_t> quick_choice_storage_slot = std::nullopt;
     std::string_view nominal_type_prefix{};
+    std::optional<unsigned> selection_generation{};
 };
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
@@ -481,11 +483,11 @@ inline constexpr TableSourceExtensionDescriptor accumulation_register_list_table
 };
 inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::catalog, "8585207b-9ca7-425b-9385-e8fd67c4e148",
-        "CatalogInputFieldExtension", u8"Расширение поля ввода справочника", false, {}, "CatalogRef."},
+        "CatalogInputFieldExtension", u8"Расширение поля ввода справочника", false, 1, "CatalogRef.", 5},
     {InputFieldExtensionKind::chart_of_accounts, "16ab4ef5-818b-4f8a-a958-51ed44e07bda",
         "ChartOfAccountsInputFieldExtension", u8"Расширение поля ввода плана счетов", false, {}, "ChartOfAccountsRef."},
     {InputFieldExtensionKind::chart_of_characteristic_types, "5f656c99-ee3b-4bb7-92a1-e6f5a93c2c9d",
-        "ChartOfCharacteristicTypesInputFieldExtension", u8"Расширение поля ввода вида характеристик", false, {}, "ChartOfCharacteristicTypesRef."},
+        "ChartOfCharacteristicTypesInputFieldExtension", u8"Расширение поля ввода вида характеристик", false, 1, "ChartOfCharacteristicTypesRef.", 0},
     {InputFieldExtensionKind::enumeration, "30ee7b7c-8dac-4e20-b58e-e7f7742ae8d8",
         "EnumInputFieldExtension", u8"Расширение поля ввода перечисления", false, {}, "EnumRef."},
     {InputFieldExtensionKind::document, "11fe1b25-97c5-4d25-ab3f-8c9a5655122e",
@@ -1176,7 +1178,7 @@ inline constexpr std::array<std::string_view, 12> table_column_choice_field_prop
 [[nodiscard]] std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept;
 [[nodiscard]] const TableSourceExtensionDescriptor* find_table_source_extension(TableSourceExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourceExtensionKind kind) noexcept;
-[[nodiscard]] std::span<const PropertyDescriptor> catalog_input_field_property_descriptors() noexcept;
+[[nodiscard]] std::span<const PropertyDescriptor> input_field_extension_property_descriptors(InputFieldExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const EventDescriptor> table_source_event_descriptors(TableSourceExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const StandardPictureDescriptor> standard_picture_descriptors() noexcept;
 [[nodiscard]] const StandardPictureDescriptor* find_standard_picture(std::string_view runtime_name) noexcept;

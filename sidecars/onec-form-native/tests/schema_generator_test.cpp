@@ -848,11 +848,15 @@ void test_document_package_types(
         "standalone InputField must expose its registered reference controller collection");
     const auto catalog_input_properties = direct_children(
         sequence_for_type(schema, "CatalogInputFieldExtensionType"), "element");
-    expect(catalog_input_properties.size() == 3,
-        "CatalogInputFieldExtension must expose its two scalar settings and one named link");
+    const auto characteristic_input_properties = direct_children(
+        sequence_for_type(schema, "ChartOfCharacteristicTypesInputFieldExtensionType"), "element");
+    expect(catalog_input_properties.size() == 4 && characteristic_input_properties.size() == 3,
+        "both controllers must expose their settings and Catalog must also expose its owner link");
     expect_element_shape(catalog_input_properties[0], "QuickChoice", "xs:boolean", "0", "1");
     expect_element_shape(catalog_input_properties[1], "ChoiceFoldersAndItems", "FoldersAndItemsUseValueType", "0", "1");
-    expect_element_shape(catalog_input_properties[2], "ChoiceByOwner", "DataPathType", "0", "1");
+    expect_element_shape(catalog_input_properties[2], "ChoiceForm", "UuidValueType", "0", "1");
+    expect_element_shape(characteristic_input_properties[2], "ChoiceForm", "UuidValueType", "0", "1");
+    expect_element_shape(catalog_input_properties[3], "ChoiceByOwner", "DataPathType", "0", "1");
     const auto input_extensions = direct_children(input_choices.front(), "element");
     expect(attribute(input_extensions.front(), "type") == "CatalogInputFieldExtensionType",
         "Standalone InputField must reuse the nested catalog extension type");

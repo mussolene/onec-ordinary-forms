@@ -1210,10 +1210,9 @@ enum class InputFieldExtensionKind : std::uint8_t {
 };
 struct InputFieldExtension {
     InputFieldExtensionKind kind;
-    bool quick_choice = false;
+    PropertySet properties;
 
-    InputFieldExtension(InputFieldExtensionKind kind, bool quick_choice = false)
-        : kind(kind), quick_choice(quick_choice) {}
+    InputFieldExtension(InputFieldExtensionKind kind) : kind(kind) {}
     friend bool operator==(const InputFieldExtension&, const InputFieldExtension&) = default;
 };
 using InputFieldExtensions = std::vector<InputFieldExtension>;
@@ -1932,6 +1931,7 @@ public:
         ObjectId chart_series{};
         ObjectId chart_trendline{};
         bool chart_equation_area = false;
+        std::optional<InputFieldExtensionKind> input_field_extension{};
 
         friend bool operator==(const ObjectKey&, const ObjectKey&) = default;
     };

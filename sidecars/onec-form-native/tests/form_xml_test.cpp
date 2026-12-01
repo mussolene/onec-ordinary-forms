@@ -4725,8 +4725,9 @@ void test_input_field_reference_extension_xml_contract() {
         R"XML(<CatalogInputFieldExtension><QuickChoice>true</QuickChoice><ChoiceFoldersAndItems type="FoldersAndItemsUse" member="Folders"/></CatalogInputFieldExtension>)XML" + end);
     expect(configured.ok(), configured ? "" : configured.diagnostics().front().message);
     const auto* field = configured.value().find_control(model::ObjectId{2});
-    const auto* quick = field->properties().find(model::PropertyId::from_name("QuickChoice"));
-    const auto* folders = field->properties().find(model::PropertyId::from_name("ChoiceFoldersAndItems"));
+    const auto& properties = std::get<model::InputFieldPayload>(field->payload).extensions.front().properties;
+    const auto* quick = properties.find(model::PropertyId::from_name("QuickChoice"));
+    const auto* folders = properties.find(model::PropertyId::from_name("ChoiceFoldersAndItems"));
     expect(quick && std::get<bool>(quick->value) && folders &&
         std::get<model::EnumerationValue>(folders->value) == model::EnumerationValue{"FoldersAndItemsUse", "Folders"},
         "CatalogInputFieldExtension must retain its two named nondefault settings");

@@ -1689,15 +1689,24 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      </xs:extension>\n"
         "    </xs:simpleContent>\n"
         "  </xs:complexType>\n"
-        "  <xs:complexType name=\"CatalogInputFieldExtensionType\"><xs:sequence>\n";
-    for (const auto& property : model::metamodel::catalog_input_field_property_descriptors())
-        append_property_element(output, property, "    ", true);
+        ;
+    const auto input_extension_schema_type = [](const auto& extension) {
+        return extension.selection_generation ? std::string(extension.xml_name) + "Type"
+            : std::string("ReferenceQuickChoiceInputFieldExtensionType");
+    };
+    for (const auto& extension : model::metamodel::input_field_extensions) {
+        const auto properties = model::metamodel::input_field_extension_property_descriptors(extension.kind);
+        if (properties.empty()) continue;
+        output += "  <xs:complexType";
+        append_attribute(output, "name", input_extension_schema_type(extension));
+        output += "><xs:sequence>\n";
+        for (const auto& property : properties)
+            append_property_element(output, property, "    ", true);
+        if (extension.kind == model::InputFieldExtensionKind::catalog)
+            output += "    <xs:element name=\"ChoiceByOwner\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+        output += "  </xs:sequence></xs:complexType>\n";
+    }
     output +=
-        "    <xs:element name=\"ChoiceByOwner\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
-        "  </xs:sequence></xs:complexType>\n"
-        "  <xs:complexType name=\"ReferenceQuickChoiceInputFieldExtensionType\"><xs:sequence>\n"
-        "    <xs:element name=\"QuickChoice\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
-        "  </xs:sequence></xs:complexType>\n"
         "  <xs:complexType name=\"TableColumnControlType\">\n"
         "    <xs:sequence>\n"
         "      <xs:element name=\"ValueType\" type=\"TypeDomainValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
@@ -1708,12 +1717,12 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     const auto append_input_field_extension = [&](const auto& extension) {
         output += "        <xs:element";
         append_attribute(output, "name", extension.xml_name);
-        if (extension.kind == model::InputFieldExtensionKind::catalog)
-            output += " type=\"CatalogInputFieldExtensionType\"/>\n";
-        else if (extension.quick_choice_storage_slot)
-            output += " type=\"ReferenceQuickChoiceInputFieldExtensionType\"/>\n";
-        else
+        if (model::metamodel::input_field_extension_property_descriptors(extension.kind).empty()) {
             output += "><xs:complexType/></xs:element>\n";
+        } else {
+            append_attribute(output, "type", input_extension_schema_type(extension));
+            output += "/>\n";
+        }
     };
     for (const auto& extension : model::metamodel::input_field_extensions)
         append_input_field_extension(extension);
@@ -2113,13 +2122,10 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         output += "        <NamedConcept";
         append_attribute(output, "name", extension.xml_name);
         append_attribute(output, "russianName", as_utf8(extension.russian_name));
-        if (extension.kind == model::InputFieldExtensionKind::catalog) {
+        const auto properties = model::metamodel::input_field_extension_property_descriptors(extension.kind);
+        if (!properties.empty()) {
             output += "><Properties>\n";
-            append_palette_properties(output, model::metamodel::catalog_input_field_property_descriptors(), "          ");
-            output += "        </Properties></NamedConcept>\n";
-        } else if (extension.quick_choice_storage_slot) {
-            output += "><Properties>\n";
-            append_palette_properties(output, model::metamodel::catalog_input_field_property_descriptors().first(1), "          ");
+            append_palette_properties(output, properties, "          ");
             output += "        </Properties></NamedConcept>\n";
         } else {
             output += "/>\n";

@@ -3981,10 +3981,10 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
     return {};
 }
 
-std::span<const PropertyDescriptor> catalog_input_field_property_descriptors() noexcept {
+std::span<const PropertyDescriptor> input_field_extension_property_descriptors(InputFieldExtensionKind kind) noexcept {
     static constexpr std::array<std::string_view, 3> folder_modes{"Items", "Folders", "FoldersAndItems"};
     static const auto properties = [] {
-        std::array<PropertyDescriptor, 2> result{
+        std::array<PropertyDescriptor, 3> result{
             PropertyDescriptor{PropertyId::from_name("QuickChoice"), DescriptorOwner::control,
                 PropertySurface::control_payload, ControlKind::input_field, 0, "QuickChoice", "QuickChoice",
                 u8"БыстрыйВыбор", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
@@ -3995,12 +3995,21 @@ std::span<const PropertyDescriptor> catalog_input_field_property_descriptors() n
                 u8"ВыборГруппИЭлементов", u8"ИспользованиеГруппИЭлементов", ValueKind::enumeration, ValueCodec::enumeration,
                 ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
                 StorageCodec::control_info, {DefaultKind::enumeration, "FoldersAndItemsUse.FoldersAndItems"}},
+            PropertyDescriptor{PropertyId::from_name("ChoiceForm"), DescriptorOwner::control,
+                PropertySurface::control_payload, ControlKind::input_field, 2, "ChoiceForm", "ChoiceForm",
+                u8"ФормаВыбора", u8"УникальныйИдентификатор", ValueKind::identifier, ValueCodec::uuid,
+                ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+                StorageCodec::control_info, {DefaultKind::uuid, "00000000-0000-0000-0000-000000000000"}},
         };
         result[1].enumeration_type = "FoldersAndItemsUse";
         result[1].enumeration_members = folder_modes;
         return result;
     }();
-    return properties;
+    const auto descriptor = std::ranges::find(input_field_extensions, kind, &InputFieldExtensionDescriptor::kind);
+    if (descriptor == std::end(input_field_extensions)) return {};
+    if (descriptor->selection_generation) return properties;
+    if (descriptor->quick_choice_storage_slot) return std::span{properties}.first(1);
+    return {};
 }
 
 std::span<const EventDescriptor> table_source_event_descriptors(TableSourceExtensionKind kind) noexcept {
@@ -4040,7 +4049,7 @@ std::span<const EventDescriptor> table_source_event_descriptors(TableSourceExten
 const PropertyDescriptor* find_property(const ControlNode& control, std::string_view name) noexcept {
     if (const auto* input = std::get_if<InputFieldPayload>(&control.payload);
         input && has_input_field_extension(input->extensions, InputFieldExtensionKind::catalog)) {
-        const auto descriptors = catalog_input_field_property_descriptors();
+        const auto descriptors = input_field_extension_property_descriptors(InputFieldExtensionKind::catalog);
         const auto found = std::ranges::find(descriptors, name, &PropertyDescriptor::api_name);
         if (found != descriptors.end()) return &*found;
     }
@@ -4058,7 +4067,7 @@ const PropertyDescriptor* find_property(const ControlNode& control, std::string_
 const PropertyDescriptor* find_property(const ControlNode& control, PropertyId id) noexcept {
     if (const auto* input = std::get_if<InputFieldPayload>(&control.payload);
         input && has_input_field_extension(input->extensions, InputFieldExtensionKind::catalog)) {
-        const auto descriptors = catalog_input_field_property_descriptors();
+        const auto descriptors = input_field_extension_property_descriptors(InputFieldExtensionKind::catalog);
         const auto found = std::ranges::find(descriptors, id, &PropertyDescriptor::id);
         if (found != descriptors.end()) return &*found;
     }
