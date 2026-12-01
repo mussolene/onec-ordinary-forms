@@ -5320,9 +5320,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const auto* source_descriptor = has_source_extension
                 ? metamodel::find_table_source_extension(*table->source_extension) : nullptr;
             const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
+            const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_category.empty();
             const MetadataTypeDescriptor* column_owner = nullptr;
-            const auto supported_roles = hierarchical_source ? source_descriptor->hierarchical_layout->binding_roles
+            const auto supported_roles = source_descriptor ? source_descriptor->binding_roles()
                 : std::span<const TableSourceBindingRole>{};
+            const auto source_properties = source_descriptor ? metamodel::table_source_property_descriptors(source_descriptor->kind)
+                : std::span<const metamodel::PropertyDescriptor>{};
             std::set<TableSourceBindingRole> binding_roles;
             for (const auto& binding : table->source_bindings) {
                 if (std::ranges::find(supported_roles, binding.role) == supported_roles.end() ||
@@ -5383,11 +5386,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         if (!source_descriptor->generated_type_prefix.empty() && !name.empty() &&
                             !name.starts_with(source_descriptor->generated_type_prefix))
                             invalid_table("Table source requires its matching generated type family");
-                        if (!source_descriptor->column_owner_category.empty() && metadata_context_) {
+                        if (requires_column_owner && metadata_context_) {
                             column_owner = metadata;
                             if (!column_owner || column_owner->category != source_descriptor->column_owner_category)
                                 invalid_table("Table source must match the generated metadata type of its column owner");
-                        }
+                        } else if (source_descriptor->list_layout) column_owner = metadata;
                     }
                 } else if (!type || type->entries.size() != 1 ||
                     (type->entries.front() != value_table && type->entries.front() != value_tree)) {
@@ -5396,7 +5399,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     tree_source = type->entries.front() == value_tree;
                 }
             }
-            if (!tree_source && !hierarchical_source && control.properties().find(PropertyId::from_name("Tree")) != nullptr) {
+            if (!tree_source && !hierarchical_source && control.properties().find(PropertyId::from_name("Tree")) &&
+                std::ranges::find(source_properties, "Tree", &metamodel::PropertyDescriptor::api_name) == source_properties.end()) {
                 invalid_table("Table Tree property requires a hierarchical source");
             }
             const auto change_row_order = PropertyId::from_name(detail::table_change_row_order);
@@ -5460,7 +5464,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 if (column_owner) {
                                     const auto* field = metadata_context_->lookup_member(column_owner->owner_id,
                                         MetadataMemberKey{*member.uuid});
-                                    if (!field || (!member.name.empty() && field->name != member.name))
+                                    if (field ? !member.name.empty() && field->name != member.name :
+                                            requires_column_owner || !member.name.empty())
                                         invalid_table("Table column field must match the metadata owner and name");
                                 }
                             } else if (!source_descriptor || std::ranges::find(

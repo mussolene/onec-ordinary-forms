@@ -170,7 +170,12 @@
         <NamedConcept name="ScalarInputFieldController" russianName="Скалярный контроллер поля ввода"/>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
-        </Properties><Events>
+        </Properties><Fields>
+          <Field name="Number" russianName="Номер"/>
+          <Field name="Date" russianName="Дата"/>
+          <Field name="Posted" russianName="Проведен"/>
+          <Field name="DocumentKind" russianName="ВидДокумента"/>
+        </Fields><Events>
           <Event name="BeforeSetDeletionMark" apiName="BeforeSetDeletionMark" russianName="ПередУстановкойПометкиУдаления"/>
           <Event name="BeforePosting" apiName="BeforePosting" russianName="ПередПроведением"/>
           <Event name="BeforeUndoPosting" apiName="BeforeUndoPosting" russianName="ПередОтменойПроведения"/>
@@ -186,7 +191,12 @@
           <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
           <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
           <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" valueCodec="enumeration"/>
-        </Properties><Events>
+        </Properties><Fields>
+          <Field name="Code" russianName="Код"/>
+          <Field name="Description" russianName="Наименование"/>
+          <Field name="Parent" russianName="Родитель"/>
+          <Field name="Owner" russianName="Владелец"/>
+        </Fields><Events>
           <Event name="BeforeParentChange" apiName="BeforeParentChange" russianName="ПередИзменениемРодителя"/>
           <Event name="BeforeSetDeletionMark" apiName="BeforeSetDeletionMark" russianName="ПередУстановкойПометкиУдаления"/>
           <Event name="BeforeExpand" apiName="BeforeExpand" russianName="ПередРазворачиванием"/>
@@ -195,7 +205,9 @@
         <NamedConcept name="TabularSectionTableExtension" russianName="Расширение табличного поля табличной части"><Properties>
           <Property name="ChangeRowOrder" apiName="ChangeRowOrder" russianName="ИзменятьПорядокСтрок" russianType="Булево" valueCodec="boolean"/>
           <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
-        </Properties><Events>
+        </Properties><Fields>
+          <Field name="LineNumber" russianName="НомерСтроки"/>
+        </Fields><Events>
         </Events></NamedConcept>
         <NamedConcept name="InformationRegisterListTableExtension" russianName="Расширение табличного поля списка записей регистра сведений"><Properties>
           <Property name="EditType" apiName="EditType" russianName="СпособРедактирования" russianType="СпособРедактированияСписка" valueCodec="enumeration"/>
@@ -203,12 +215,22 @@
           <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
           <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
-        </Properties><Events>
+        </Properties><Fields>
+          <Field name="Period" russianName="Период"/>
+          <Field name="Recorder" russianName="Регистратор"/>
+          <Field name="LineNumber" russianName="НомерСтроки"/>
+          <Field name="Active" russianName="Активность"/>
+        </Fields><Events>
         </Events></NamedConcept>
         <NamedConcept name="AccumulationRegisterListTableExtension" russianName="Расширение табличного поля списка записей регистра накопления"><Properties>
           <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
-        </Properties><Events>
+        </Properties><Fields>
+          <Field name="Period" russianName="Период"/>
+          <Field name="Recorder" russianName="Регистратор"/>
+          <Field name="LineNumber" russianName="НомерСтроки"/>
+          <Field name="Active" russianName="Активность"/>
+        </Fields><Events>
         </Events></NamedConcept>
         <NamedConcept name="CharacteristicTypeListTableExtension" russianName="Расширение табличного поля списка видов характеристик"><Properties>
           <Property name="Tree" apiName="Tree" russianName="Дерево" russianType="Булево" valueCodec="boolean"/>
@@ -220,7 +242,120 @@
           <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
           <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
           <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" valueCodec="enumeration"/>
-        </Properties><Events>
+        </Properties><Fields>
+          <Field name="Code" russianName="Код"/>
+          <Field name="Description" russianName="Наименование"/>
+          <Field name="ValueType" russianName="ТипЗначения"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="ExchangePlanListTableExtension" russianName="Расширение табличного поля списка узлов"><Properties>
+          <Property name="EditType" apiName="EditType" russianName="СпособРедактирования" russianType="СпособРедактированияСписка" valueCodec="enumeration"/>
+          <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Code" russianName="Код"/>
+          <Field name="Description" russianName="Наименование"/>
+          <Field name="SentNo" russianName="НомерОтправленного"/>
+          <Field name="ReceivedNo" russianName="НомерПринятого"/>
+        </Fields><Events>
+          <Event name="BeforeSetDeletionMark" apiName="BeforeSetDeletionMark" russianName="ПередУстановкойПометкиУдаления"/>
+        </Events></NamedConcept>
+        <NamedConcept name="ChartOfAccountsListTableExtension" russianName="Расширение табличного поля списка счетов"><Properties>
+          <Property name="Tree" apiName="Tree" russianName="Дерево" russianType="Булево" valueCodec="boolean"/>
+          <Property name="EditType" apiName="EditType" russianName="СпособРедактирования" russianType="СпособРедактированияСписка" valueCodec="enumeration"/>
+          <Property name="HierarchicalView" apiName="HierarchicalView" russianName="ИерархическийПросмотр" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ChangeHierarchicalView" apiName="ChangeHierarchicalView" russianName="ИзменятьИерархическийПросмотр" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ChangeCurrentParent" apiName="ChangeCurrentParent" russianName="ИзменятьТекущегоРодителя" russianType="Булево" valueCodec="boolean"/>
+          <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Code" russianName="Код"/>
+          <Field name="Description" russianName="Наименование"/>
+          <Field name="Type" russianName="Вид"/>
+          <Field name="OffBalance" russianName="Забалансовый"/>
+        </Fields><Events>
+          <Event name="BeforeParentChange" apiName="BeforeParentChange" russianName="ПередИзменениемРодителя"/>
+          <Event name="BeforeSetDeletionMark" apiName="BeforeSetDeletionMark" russianName="ПередУстановкойПометкиУдаления"/>
+          <Event name="BeforeExpand" apiName="BeforeExpand" russianName="ПередРазворачиванием"/>
+          <Event name="BeforeCollapse" apiName="BeforeCollapse" russianName="ПередСворачиванием"/>
+        </Events></NamedConcept>
+        <NamedConcept name="CalculationTypeListTableExtension" russianName="Расширение табличного поля списка видов расчета"><Properties>
+          <Property name="EditType" apiName="EditType" russianName="СпособРедактирования" russianType="СпособРедактированияСписка" valueCodec="enumeration"/>
+          <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Code" russianName="Код"/>
+          <Field name="Description" russianName="Наименование"/>
+        </Fields><Events>
+          <Event name="BeforeSetDeletionMark" apiName="BeforeSetDeletionMark" russianName="ПередУстановкойПометкиУдаления"/>
+        </Events></NamedConcept>
+        <NamedConcept name="TaskListTableExtension" russianName="Расширение табличного поля списка задач"><Properties>
+          <Property name="EditType" apiName="EditType" russianName="СпособРедактирования" russianType="СпособРедактированияСписка" valueCodec="enumeration"/>
+          <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+          <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
+          <Property name="Autonumeration" apiName="Autonumeration" russianName="Автонумерация" russianType="АвтонумерацияВФорме" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Number" russianName="Номер"/>
+          <Field name="Date" russianName="Дата"/>
+          <Field name="BusinessProcess" russianName="БизнесПроцесс"/>
+          <Field name="Description" russianName="Наименование"/>
+          <Field name="Executed" russianName="Выполнена"/>
+        </Fields><Events>
+          <Event name="BeforeSetDeletionMark" apiName="BeforeSetDeletionMark" russianName="ПередУстановкойПометкиУдаления"/>
+        </Events></NamedConcept>
+        <NamedConcept name="BusinessProcessListTableExtension" russianName="Расширение табличного поля списка бизнес-процессов"><Properties>
+          <Property name="EditType" apiName="EditType" russianName="СпособРедактирования" russianType="СпособРедактированияСписка" valueCodec="enumeration"/>
+          <Property name="ChangeEditingMode" apiName="ChangeEditingMode" russianName="ИзменятьСпособРедактирования" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+          <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Fields>
+          <Field name="Number" russianName="Номер"/>
+          <Field name="Date" russianName="Дата"/>
+          <Field name="Completed" russianName="Завершен"/>
+          <Field name="HeadTask" russianName="ВедущаяЗадача"/>
+          <Field name="Started" russianName="Стартован"/>
+        </Fields><Events>
+          <Event name="BeforeSetDeletionMark" apiName="BeforeSetDeletionMark" russianName="ПередУстановкойПометкиУдаления"/>
+        </Events></NamedConcept>
+        <NamedConcept name="AccountingRegisterListTableExtension" russianName="Расширение табличного поля списка записей регистра бухгалтерии"><Properties>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+          <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Fields>
+          <Field name="Period" russianName="Период"/>
+          <Field name="Recorder" russianName="Регистратор"/>
+          <Field name="LineNumber" russianName="НомерСтроки"/>
+          <Field name="Active" russianName="Активность"/>
+          <Field name="AccountDr" russianName="СчетДт"/>
+          <Field name="AccountCr" russianName="СчетКт"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="CalculationRegisterListTableExtension" russianName="Расширение табличного поля списка записей регистра расчета"><Properties>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+          <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
+        </Properties><Fields>
+          <Field name="Recorder" russianName="Регистратор"/>
+          <Field name="LineNumber" russianName="НомерСтроки"/>
+          <Field name="CalculationType" russianName="ВидРасчета"/>
+          <Field name="BegOfActionPeriod" russianName="ПериодДействияНачало"/>
+          <Field name="EndOfActionPeriod" russianName="ПериодДействияКонец"/>
+          <Field name="BegOfBasePeriod" russianName="БазовыйПериодНачало"/>
+          <Field name="EndOfBasePeriod" russianName="БазовыйПериодКонец"/>
+          <Field name="ReversingEntry" russianName="Сторно"/>
+          <Field name="RegistrationPeriod" russianName="ПериодРегистрации"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="FilterCriterionListTableExtension" russianName="Расширение табличного поля списка критерия отбора"><Properties>
+        </Properties><Fields>
+          <Field name="Value" russianName="Значение"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="EnumListTableExtension" russianName="Расширение табличного поля списка перечисления"><Properties>
+          <Property name="UseValueList" apiName="UseValueList" russianName="Использовать список значений" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
+        </Properties><Fields>
+          <Field name="Ref" russianName="Ссылка"/>
+        </Fields><Events>
         </Events></NamedConcept>
         <NamedConcept name="ValueListTableExtension" russianName="Расширение табличного поля списка значений"><Properties>
           <Property name="ValueListItemType" apiName="ValueListItemType" russianName="Тип элементов списка значений" russianType="ОписаниеТипов" designerOnly="true" valueCodec="type-domain"/>

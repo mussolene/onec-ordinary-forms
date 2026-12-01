@@ -2704,16 +2704,24 @@
     <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
 </xs:sequence></xs:complexType>
+  <xs:complexType name="InformationRegisterListTableExtensionBindingsType"><xs:all>
+    <xs:element name="Recorder" type="TableSourceBindingType" minOccurs="0"/>
+  </xs:all></xs:complexType>
   <xs:complexType name="InformationRegisterListTableExtensionType"><xs:sequence>
     <xs:element name="EditType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="SelectSlice" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChangeEditingMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Bindings" type="InformationRegisterListTableExtensionBindingsType" minOccurs="0"/>
 </xs:sequence></xs:complexType>
+  <xs:complexType name="AccumulationRegisterListTableExtensionBindingsType"><xs:all>
+    <xs:element name="Recorder" type="TableSourceBindingType" minOccurs="0"/>
+  </xs:all></xs:complexType>
   <xs:complexType name="AccumulationRegisterListTableExtensionType"><xs:sequence>
     <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Bindings" type="AccumulationRegisterListTableExtensionBindingsType" minOccurs="0"/>
 </xs:sequence></xs:complexType>
   <xs:complexType name="CharacteristicTypeListTableExtensionBindingsType"><xs:all>
     <xs:element name="Parent" type="TableSourceBindingType" minOccurs="0"/>
@@ -2730,6 +2738,97 @@
     <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Autonumeration" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Bindings" type="CharacteristicTypeListTableExtensionBindingsType" minOccurs="0"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="ExchangePlanListTableExtensionEventsType">
+    <xs:sequence>
+      <xs:element name="BeforeSetDeletionMark" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="ExchangePlanListTableExtensionType"><xs:sequence>
+    <xs:element name="EditType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeEditingMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Events" type="ExchangePlanListTableExtensionEventsType" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="ChartOfAccountsListTableExtensionEventsType">
+    <xs:sequence>
+      <xs:element name="BeforeParentChange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeSetDeletionMark" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeExpand" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeCollapse" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="ChartOfAccountsListTableExtensionType"><xs:sequence>
+    <xs:element name="Tree" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="EditType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="HierarchicalView" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeHierarchicalView" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeCurrentParent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeEditingMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Events" type="ChartOfAccountsListTableExtensionEventsType" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="CalculationTypeListTableExtensionEventsType">
+    <xs:sequence>
+      <xs:element name="BeforeSetDeletionMark" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="CalculationTypeListTableExtensionType"><xs:sequence>
+    <xs:element name="EditType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeEditingMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Events" type="CalculationTypeListTableExtensionEventsType" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="TaskListTableExtensionEventsType">
+    <xs:sequence>
+      <xs:element name="BeforeSetDeletionMark" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="TaskListTableExtensionType"><xs:sequence>
+    <xs:element name="EditType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeEditingMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Autonumeration" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Events" type="TaskListTableExtensionEventsType" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="BusinessProcessListTableExtensionEventsType">
+    <xs:sequence>
+      <xs:element name="BeforeSetDeletionMark" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="BusinessProcessListTableExtensionType"><xs:sequence>
+    <xs:element name="EditType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChangeEditingMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Events" type="BusinessProcessListTableExtensionEventsType" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="AccountingRegisterListTableExtensionBindingsType"><xs:all>
+    <xs:element name="Recorder" type="TableSourceBindingType" minOccurs="0"/>
+  </xs:all></xs:complexType>
+  <xs:complexType name="AccountingRegisterListTableExtensionType"><xs:sequence>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Bindings" type="AccountingRegisterListTableExtensionBindingsType" minOccurs="0"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="CalculationRegisterListTableExtensionBindingsType"><xs:all>
+    <xs:element name="Recorder" type="TableSourceBindingType" minOccurs="0"/>
+  </xs:all></xs:complexType>
+  <xs:complexType name="CalculationRegisterListTableExtensionType"><xs:sequence>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Bindings" type="CalculationRegisterListTableExtensionBindingsType" minOccurs="0"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="FilterCriterionListTableExtensionBindingsType"><xs:all>
+    <xs:element name="FilterCriterion" type="TableSourceBindingType" minOccurs="0"/>
+  </xs:all></xs:complexType>
+  <xs:complexType name="FilterCriterionListTableExtensionType"><xs:sequence>
+    <xs:element name="Bindings" type="FilterCriterionListTableExtensionBindingsType" minOccurs="0"/>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="EnumListTableExtensionType"><xs:sequence>
+    <xs:element name="UseValueList" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
 </xs:sequence></xs:complexType>
   <xs:complexType name="ValueListTableExtensionType"><xs:sequence>
     <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
@@ -3604,6 +3703,15 @@
       <xs:element name="InformationRegisterListTableExtension" type="InformationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AccumulationRegisterListTableExtension" type="AccumulationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="CharacteristicTypeListTableExtension" type="CharacteristicTypeListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ExchangePlanListTableExtension" type="ExchangePlanListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ChartOfAccountsListTableExtension" type="ChartOfAccountsListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="CalculationTypeListTableExtension" type="CalculationTypeListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TaskListTableExtension" type="TaskListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BusinessProcessListTableExtension" type="BusinessProcessListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AccountingRegisterListTableExtension" type="AccountingRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="CalculationRegisterListTableExtension" type="CalculationRegisterListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FilterCriterionListTableExtension" type="FilterCriterionListTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="EnumListTableExtension" type="EnumListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ValueListTableExtension" type="ValueListTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="InformationRegisterRecordSetTableExtension" type="InformationRegisterRecordSetTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AccumulationRegisterRecordSetTableExtension" type="AccumulationRegisterRecordSetTableExtensionType" minOccurs="0" maxOccurs="1"/>

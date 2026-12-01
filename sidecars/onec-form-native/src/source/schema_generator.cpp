@@ -1827,11 +1827,12 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     for (const auto& extension : model::metamodel::table_source_extension_descriptors()) {
         const std::string bindings_type = extension.kind == model::TableSourceExtensionKind::catalog_list
             ? "CatalogTableSourceBindingsType" : std::string(extension.xml_name) + "BindingsType";
-        if (extension.hierarchical_layout) {
+        const auto roles = extension.binding_roles();
+        if (!roles.empty()) {
             output += "  <xs:complexType";
             append_attribute(output, "name", bindings_type);
             output += "><xs:all>\n";
-            for (const auto role : extension.hierarchical_layout->binding_roles) {
+            for (const auto role : roles) {
                 output += "    <xs:element";
                 append_attribute(output, "name", model::metamodel::table_source_binding_names[static_cast<std::size_t>(role)]);
                 output += " type=\"TableSourceBindingType\" minOccurs=\"0\"/>\n";
@@ -1845,7 +1846,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         append_attribute(output, "name", std::string(extension.xml_name) + "Type");
         output += "><xs:sequence>\n";
         append_property_elements(output, model::metamodel::table_source_property_descriptors(extension.kind), "    ", false);
-        if (extension.hierarchical_layout) {
+        if (!roles.empty()) {
             output += "    <xs:element name=\"Bindings\"";
             append_attribute(output, "type", bindings_type);
             output += " minOccurs=\"0\"/>\n";
@@ -2156,7 +2157,7 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         output += "><Properties>\n";
         append_palette_properties(output, model::metamodel::table_source_property_descriptors(extension.kind), "          ");
         output += "        </Properties>";
-        if (extension.property_layout) {
+        if (!extension.standard_fields.empty()) {
             output += "<Fields>\n";
             for (const auto& field : extension.standard_fields) {
                 output += "          <Field";

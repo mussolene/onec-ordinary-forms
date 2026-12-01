@@ -6706,44 +6706,106 @@ void decode_tabular_section_table_source(const LV& source, model::PropertySet& p
     }
 }
 
-LV encode_register_list_table_source(const model::PropertySet& properties,
+const model::metamodel::PropertyDescriptor& table_list_source_property(
+    std::span<const model::metamodel::PropertyDescriptor> properties, std::string_view name) {
+    const auto property = std::ranges::find(properties, name, &model::metamodel::PropertyDescriptor::api_name);
+    if (property == properties.end()) throw std::logic_error("Table list source property is not declared");
+    return *property;
+}
+
+LV encode_table_list_source(const model::PropertySet& properties,
     const model::metamodel::TableSourceExtensionDescriptor& source, std::string_view path) {
+    using enum model::metamodel::TableListFieldKind;
     const auto descriptors = model::metamodel::table_source_property_descriptors(source.kind);
-    const auto extra = descriptors.size() - 2;
-    std::vector<LV> values{raw(std::string(source.register_list_generations.back().version))};
-    for (std::size_t i = 0; i < extra; ++i)
-        values.push_back(encode_table_source_property(properties, descriptors[i], child_path(path, values.size())));
-    values.push_back(list({raw("1"), raw("0")}));
-    const auto settings_path = child_path(path, values.size());
-    values.push_back(list({raw("3"), encode_table_source_property(properties, descriptors[extra], child_path(settings_path, 1)),
-        list({raw("0"), encode_table_source_property(properties, descriptors[extra + 1], child_path(child_path(settings_path, 2), 1))})}));
+    const auto& layout = *source.list_layout;
+    std::vector<LV> values{raw(std::string(layout.generations.back().version))};
+    for (const auto& field : layout.fields) {
+        const auto field_path = child_path(path, values.size());
+        const auto encode = [&](std::string_view name) {
+            return encode_table_source_property(properties, table_list_source_property(descriptors, name), field_path);
+        };
+        switch (field.kind) {
+        case property: values.push_back(encode(field.value)); break;
+        case events: values.push_back(list({raw("0")})); break;
+        case bindings: values.push_back(list({raw("1"), raw("0")})); break;
+        case row_check:
+            values.push_back(list({raw(std::string(field.value)), encode("NewRowShowCheck")}));
+            break;
+        case period_settings:
+            values.push_back(list({raw("3"), encode("NewRowShowCheck"),
+                list({raw("0"), encode("EnablePeriodSetting")})}));
+            break;
+        case constant: values.push_back(parse_constant(field.value)); break;
+        }
+    }
     return list(std::move(values));
 }
 
-void decode_register_list_table_source(const LV& source, model::PropertySet& properties,
-    const model::metamodel::TableSourceExtensionDescriptor& extension, std::string_view path) {
-    (void)read_property_record_generation(source, 0, extension.register_list_generations, extension.xml_name, path);
+std::vector<DecodedControlEvent> decode_table_list_source(const LV& source, model::PropertySet& properties,
+    const model::metamodel::TableSourceExtensionDescriptor& extension,
+    std::vector<PendingTableSourceBinding>& source_bindings, std::string_view path,
+    std::uint64_t object_id, Diagnostics& warnings, bool& reconstruction_complete) {
+    using enum model::metamodel::TableListFieldKind;
+    const auto& layout = *extension.list_layout;
+    (void)read_property_record_generation(source, 0, layout.generations, extension.xml_name, path);
+    if (source.items.size() > layout.fields.size() + 1)
+        throw std::logic_error("Table list source generation exceeds its field declarations");
     const auto descriptors = model::metamodel::table_source_property_descriptors(extension.kind);
-    const auto extra = descriptors.size() - 2;
-    for (std::size_t i = 0; i < extra; ++i)
-        decode_table_source_property(source.items[i + 1], properties, descriptors[i], child_path(path, i + 1));
-    require_exact(source.items[extra + 1], list({raw("1"), raw("0")}), child_path(path, extra + 1),
-        "Register list source contains unsupported events");
-    // Older records omit the whole settings block and keep the constructor values.
-    if (source.items.size() == extra + 2) return;
-    const auto settings_path = child_path(path, extra + 2);
-    const auto& settings = source.items[extra + 2];
-    require_arity(settings, 3, settings_path);
-    const auto version = raw_atom(settings.items[0], child_path(settings_path, 0));
-    if (version != "1" && version != "3")
-        fail("OOF1106", settings_path, "register list settings version 1 or 3", version,
-            "Register list settings version is unsupported");
-    decode_table_source_property(settings.items[1], properties, descriptors[extra], child_path(settings_path, 1));
-    const auto period_path = child_path(settings_path, 2);
-    const auto& period = settings.items[2];
-    require_arity(period, 2, period_path);
-    require_raw_constant(period.items[0], "0", child_path(period_path, 0));
-    decode_table_source_property(period.items[1], properties, descriptors[extra + 1], child_path(period_path, 1));
+    std::vector<DecodedControlEvent> named_events;
+    for (std::size_t slot = 1; slot < source.items.size(); ++slot) {
+        const auto field_path = child_path(path, slot);
+        const auto& value = source.items[slot];
+        const auto& field = layout.fields[slot - 1];
+        const auto decode = [&](const LV& atom, std::string_view name) {
+            decode_table_source_property(atom, properties, table_list_source_property(descriptors, name), field_path);
+        };
+        switch (field.kind) {
+        case property: decode(value, field.value); break;
+        case events:
+            named_events = decode_named_control_events(value, field_path,
+                model::metamodel::table_source_event_descriptors(extension.kind));
+            break;
+        case bindings: {
+            auto read = capture_decode_failure<std::vector<PendingTableSourceBinding>>([&] {
+                return decode_table_source_bindings(value, extension.binding_roles(), field_path);
+            });
+            if (read) source_bindings = read.take_value();
+            else {
+                auto diagnostic = read.diagnostics().front();
+                diagnostic.severity = DiagnosticSeverity::warning;
+                diagnostic.object_id = std::to_string(object_id);
+                diagnostic.property = "Table/Source/Bindings";
+                warnings.push_back(std::move(diagnostic));
+                reconstruction_complete = false;
+            }
+            break;
+        }
+        case row_check:
+        case period_settings: {
+            const bool includes_period = field.kind == period_settings;
+            require_arity(value, includes_period ? 3 : 2, field_path);
+            const auto version = raw_atom(value.items[0], child_path(field_path, 0));
+            const auto expected_version = includes_period ? std::string_view{"3"} : field.value;
+            if (version != expected_version && !(includes_period && version == "1"))
+                fail("OOF1106", field_path, std::string(expected_version), version,
+                    "Table list settings generation is unsupported");
+            decode(value.items[1], "NewRowShowCheck");
+            if (includes_period) {
+                const auto period_path = child_path(field_path, 2);
+                const auto& period = value.items[2];
+                require_arity(period, 2, period_path);
+                require_raw_constant(period.items[0], "0", child_path(period_path, 0));
+                decode(period.items[1], "EnablePeriodSetting");
+            }
+            break;
+        }
+        case constant:
+            report_unrepresented_fields(value, parse_constant(field.value), field_path, "Table/Source",
+                object_id, warnings, reconstruction_complete);
+            break;
+        }
+    }
+    return named_events;
 }
 
 LV canonical_table_control_info(
@@ -6801,7 +6863,7 @@ LV canonical_table_control_info(
                 const auto* owner = document->find_control(table_id);
                 if (owner) source.items[1].items[9] = encode_table_source_bindings(
                     std::get<model::TablePayload>(owner->payload).source_bindings,
-                    extension->hierarchical_layout->binding_roles, *document, path);
+                    extension->binding_roles(), *document, path);
             }
         } else if (*source_extension == model::TableSourceExtensionKind::document_list) {
             source = list({raw(std::string(model::metamodel::document_list_table_extension.guid)),
@@ -6811,10 +6873,10 @@ LV canonical_table_control_info(
             const model::PropertySet defaults;
             source = list({raw(std::string(model::metamodel::tabular_section_table_extension.guid)),
                 encode_tabular_section_table_source(source_properties ? *source_properties : defaults, path)});
-        } else if (extension && !extension->register_list_generations.empty()) {
+        } else if (extension && extension->list_layout) {
             const model::PropertySet defaults;
             source = list({raw(std::string(extension->guid)),
-                encode_register_list_table_source(source_properties ? *source_properties : defaults, *extension, path)});
+                encode_table_list_source(source_properties ? *source_properties : defaults, *extension, path)});
         } else fail("OOF1122", std::string(path), "known Table source extension", "unknown kind",
             "Table source extension is unsupported");
     }
@@ -15849,7 +15911,7 @@ DecodedControl decode_table(
     const auto* source_property_layout = source_descriptor && source_descriptor->property_layout
         ? &*source_descriptor->property_layout : nullptr;
     const bool tabular_section_source = source_extension == model::TableSourceExtensionKind::tabular_section;
-    const bool register_list_source = source_descriptor && !source_descriptor->register_list_generations.empty();
+    const bool list_source = source_descriptor && source_descriptor->list_layout;
     const auto& bound_type = linked_attribute.required_type();
     const bool tree_source = is_single_value_tree_type_domain(bound_type);
     const bool supported_source = source_descriptor ? source_descriptor->accepts_type(bound_type)
@@ -15874,7 +15936,7 @@ DecodedControl decode_table(
         const auto source_path = child_path(child_path(info_path, 3), 1);
         decode_hierarchical_table_source(info.items[3].items[1], source_properties, *source_descriptor, source_path);
         source_bindings = decode_table_source_bindings(info.items[3].items[1].items[9],
-            source_descriptor->hierarchical_layout->binding_roles, child_path(source_path, 9));
+            source_descriptor->binding_roles(), child_path(source_path, 9));
         source_events = decode_named_control_events(info.items[3].items[1].items[8], child_path(source_path, 8),
             model::metamodel::table_source_event_descriptors(*source_extension));
     } else if (document_list_source) {
@@ -15893,9 +15955,9 @@ DecodedControl decode_table(
         enable_period_setting = bool_atom(settings.items[2].items[1], source_path);
     } else if (tabular_section_source) {
         decode_tabular_section_table_source(info.items[3].items[1], source_properties, child_path(child_path(info_path, 3), 1));
-    } else if (register_list_source) {
-        decode_register_list_table_source(info.items[3].items[1], source_properties, *source_descriptor,
-            child_path(child_path(info_path, 3), 1));
+    } else if (list_source) {
+        source_events = decode_table_list_source(info.items[3].items[1], source_properties, *source_descriptor, source_bindings,
+            child_path(child_path(info_path, 3), 1), raw_id, warnings, reconstruction_complete);
     } else if (tree_source) {
         const auto mode_path = child_path(info_path, 3);
         require_arity(info.items[3], 2, mode_path);
@@ -15963,7 +16025,7 @@ DecodedControl decode_table(
     std::unordered_set<std::string> column_names;
     table.columns.reserve(stored_columns.items.size() - 1);
     const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_category.empty();
-    const auto* source_type = (requires_column_owner || register_list_source) && metadata_context
+    const auto* source_type = (requires_column_owner || list_source) && metadata_context
         ? metadata_context->lookup_type(*bound_type.entries.front().type_uuid) : nullptr;
     for (std::size_t index = 1; index < stored_columns.items.size(); ++index) {
         const auto column_path = child_path(columns_path, index);
@@ -16061,7 +16123,7 @@ DecodedControl decode_table(
     normalized_info.items[2].items[0] = std::move(base);
     normalized_info.items[4] = list({raw("0")});
     if (document_list_source) normalized_info.items[3].items[1].items[1] = list({raw("0")});
-    if (source_property_layout || hierarchical_source || tabular_section_source || register_list_source)
+    if (source_property_layout || hierarchical_source || tabular_section_source || list_source)
         normalized_info.items[3] = canonical_info.items[3];
     if (!read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
     auto& normalized_table_properties = normalized_info.items[2].items[1];
@@ -17367,7 +17429,9 @@ LV encode_table(
         fail("OOF1122", "$/Table/DataPath", "unqualified ValueTable or ValueTree Attribute", attribute->name,
             "Table DataPath must target a supported named collection type");
     }
-    if (!tree_source && !hierarchical_source && control.properties().find(model::PropertyId::from_name("Tree")))
+    if (!tree_source && !hierarchical_source &&
+        std::ranges::find(source_properties, "Tree", &model::metamodel::PropertyDescriptor::api_name) == source_properties.end() &&
+        control.properties().find(model::PropertyId::from_name("Tree")))
         fail("OOF1122", "$/Table/Tree", "hierarchical source", "other source", "Tree requires a hierarchical Table source");
     if (!tree_source) {
         for (const auto& reference : control.events) {
@@ -17399,6 +17463,19 @@ LV encode_table(
     if (document_list_source || catalog_list_source)
         info.items[3].items[1].items[catalog_list_source ? 8 : 1] = encode_named_control_events(document, model::ControlRef{control.id}, source_events,
             source_descriptors, "$/Table/DocumentListTableExtension/Events");
+    if (source_descriptor && source_descriptor->list_layout) {
+        const auto fields = source_descriptor->list_layout->fields;
+        auto& source = info.items[3].items[1];
+        for (std::size_t index = 0; index < fields.size(); ++index) {
+            if (fields[index].kind == model::metamodel::TableListFieldKind::events) {
+                source.items[index + 1] = encode_named_control_events(document, model::ControlRef{control.id}, source_events,
+                    source_descriptors, "$/Table/Source/Events");
+            } else if (fields[index].kind == model::metamodel::TableListFieldKind::bindings) {
+                source.items[index + 1] = encode_table_source_bindings(table.source_bindings,
+                    source_descriptor->binding_roles(), document, "$/Table/Source/Bindings");
+            }
+        }
+    }
     auto& table_properties = info.items.at(2).items.at(1);
     auto flags = integer_atom<std::uint32_t>(table_properties.items.at(1), "$/Table/Flags");
     for (const auto& spec : table_boolean_flags) {

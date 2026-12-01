@@ -1605,6 +1605,8 @@ enum class TableSourceExtensionKind : std::uint8_t {
     composition_settings, composition_parameters, composition_filter, composition_available_fields,
     composition_selection, composition_order, composition_conditional_appearance, composition_user_fields,
     report_dimensions, value_list, information_register_record_set, accumulation_register_record_set, accounting_register_record_set,
+    exchange_plan_list, chart_of_accounts_list, calculation_type_list, task_list, business_process_list,
+    accounting_register_list, calculation_register_list, filter_criterion_list, enum_list,
 };
 
 struct TableMetadataColumnField {
@@ -1674,7 +1676,7 @@ struct TableColumn {
     bool show_totals_in_footer = false;
 };
 
-enum class TableSourceBindingRole : std::uint8_t { owner, parent, active_row };
+enum class TableSourceBindingRole : std::uint8_t { owner, parent, active_row, recorder, filter_criterion };
 
 struct TableEventSource {
     std::variant<FormRef, ControlRef> owner;

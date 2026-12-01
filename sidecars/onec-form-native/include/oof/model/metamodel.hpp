@@ -407,7 +407,8 @@ struct HierarchicalTableSourceLayout {
     std::span<const StorageRecordLayout> generations;
     std::span<const TableSourceBindingRole> binding_roles;
 };
-inline constexpr std::array<std::string_view, 3> table_source_binding_names{"Owner", "Parent", "ActiveRow"};
+inline constexpr std::array<std::string_view, 5> table_source_binding_names{
+    "Owner", "Parent", "ActiveRow", "Recorder", "FilterCriterion"};
 inline constexpr std::array catalog_list_binding_roles{
     TableSourceBindingRole::owner, TableSourceBindingRole::parent, TableSourceBindingRole::active_row,
 };
@@ -422,6 +423,19 @@ inline constexpr std::array characteristic_type_list_generations{
 };
 enum class TableSourceColumnLayout : std::uint8_t { list, row_fields, value_list };
 
+enum class TableListFieldKind : std::uint8_t { property, events, bindings, row_check, period_settings, constant };
+
+struct TableListField {
+    TableListFieldKind kind;
+    std::string_view value{};
+};
+
+struct TableListSourceLayout {
+    std::span<const StorageRecordLayout> generations;
+    std::span<const TableListField> fields;
+    std::span<const TableSourceBindingRole> binding_roles{};
+};
+
 struct TableSourceExtensionDescriptor {
     TableSourceExtensionKind kind;
     std::string_view guid;
@@ -434,27 +448,32 @@ struct TableSourceExtensionDescriptor {
     TypeDomainTerm source_term = TypeDomainTerm::object;
     TableSourceColumnLayout column_layout = TableSourceColumnLayout::list;
     std::string_view column_owner_category{};
-    std::span<const StorageRecordLayout> register_list_generations{};
+    std::optional<TableListSourceLayout> list_layout{};
     std::uint32_t grid_initial_flags_to_set = 0;
     std::uint32_t grid_initial_flags_to_clear = 0;
 
     [[nodiscard]] bool accepts_type(const TypeDomainPatternValue& type) const noexcept;
+    [[nodiscard]] std::span<const TableSourceBindingRole> binding_roles() const noexcept {
+        if (hierarchical_layout) return hierarchical_layout->binding_roles;
+        if (list_layout) return list_layout->binding_roles;
+        return {};
+    }
 };
 inline constexpr std::array document_list_fields{
-    TableSourceFieldDescriptor{"Number", -2}, TableSourceFieldDescriptor{"Date", -3},
+    TableSourceFieldDescriptor{"Number", -2, u8"Номер"}, TableSourceFieldDescriptor{"Date", -3, u8"Дата"},
     TableSourceFieldDescriptor{"Posted", -7, u8"Проведен"},
     TableSourceFieldDescriptor{"DocumentKind", -60002, u8"ВидДокумента"},
 };
 inline constexpr std::array catalog_list_fields{
-    TableSourceFieldDescriptor{"Code", -2}, TableSourceFieldDescriptor{"Description", -3},
+    TableSourceFieldDescriptor{"Code", -2, u8"Код"}, TableSourceFieldDescriptor{"Description", -3, u8"Наименование"},
     TableSourceFieldDescriptor{"Parent", -4, u8"Родитель"},
     TableSourceFieldDescriptor{"Owner", -5, u8"Владелец"},
 };
 inline constexpr std::array characteristic_type_list_fields{
-    TableSourceFieldDescriptor{"Code", -8}, TableSourceFieldDescriptor{"Description", -9},
-    TableSourceFieldDescriptor{"ValueType", -11},
+    TableSourceFieldDescriptor{"Code", -8, u8"Код"}, TableSourceFieldDescriptor{"Description", -9, u8"Наименование"},
+    TableSourceFieldDescriptor{"ValueType", -11, u8"ТипЗначения"},
 };
-inline constexpr std::array tabular_section_fields{TableSourceFieldDescriptor{"LineNumber", -2}};
+inline constexpr std::array tabular_section_fields{TableSourceFieldDescriptor{"LineNumber", -2, u8"НомерСтроки"}};
 inline constexpr std::array register_list_fields{
     TableSourceFieldDescriptor{"Period", -2, u8"Период"}, TableSourceFieldDescriptor{"Recorder", -3, u8"Регистратор"},
     TableSourceFieldDescriptor{"LineNumber", -4, u8"НомерСтроки"}, TableSourceFieldDescriptor{"Active", -5, u8"Активность"},
@@ -463,6 +482,17 @@ inline constexpr std::array information_register_list_generations{
     StorageRecordLayout{"5", 5}, StorageRecordLayout{"6", 6},
 };
 inline constexpr std::array accumulation_register_list_generations{StorageRecordLayout{"3", 3}};
+inline constexpr std::array register_list_fields_layout{
+    TableListField{TableListFieldKind::bindings},
+    TableListField{TableListFieldKind::period_settings},
+};
+inline constexpr std::array register_list_binding_roles{TableSourceBindingRole::recorder};
+inline constexpr std::array information_register_list_fields_layout{
+    TableListField{TableListFieldKind::property, "EditType"},
+    TableListField{TableListFieldKind::property, "SelectSlice"},
+    TableListField{TableListFieldKind::property, "ChangeEditingMode"},
+    register_list_fields_layout[0], register_list_fields_layout[1],
+};
 inline constexpr TableSourceExtensionDescriptor document_list_table_extension{
     TableSourceExtensionKind::document_list,
     "8d9c2111-ed81-11d5-b9b6-0050bae0a95d",
@@ -498,7 +528,8 @@ inline constexpr TableSourceExtensionDescriptor information_register_list_table_
     "InformationRegisterListTableExtension",
     u8"Расширение табличного поля списка записей регистра сведений",
     register_list_fields, "InformationRegisterList.", {}, {}, TypeDomainTerm::object,
-    TableSourceColumnLayout::list, {}, information_register_list_generations,
+    TableSourceColumnLayout::list, {}, TableListSourceLayout{information_register_list_generations,
+        information_register_list_fields_layout, register_list_binding_roles},
 };
 inline constexpr TableSourceExtensionDescriptor accumulation_register_list_table_extension{
     TableSourceExtensionKind::accumulation_register_list,
@@ -506,7 +537,8 @@ inline constexpr TableSourceExtensionDescriptor accumulation_register_list_table
     "AccumulationRegisterListTableExtension",
     u8"Расширение табличного поля списка записей регистра накопления",
     register_list_fields, "AccumulationRegisterList.", {}, {}, TypeDomainTerm::object,
-    TableSourceColumnLayout::list, {}, accumulation_register_list_generations,
+    TableSourceColumnLayout::list, {}, TableListSourceLayout{accumulation_register_list_generations,
+        register_list_fields_layout, register_list_binding_roles},
 };
 inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::catalog, "8585207b-9ca7-425b-9385-e8fd67c4e148",

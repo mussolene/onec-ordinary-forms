@@ -3742,10 +3742,123 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
         return result;
     }();
     constexpr std::uint32_t record_set_grid_flags_to_clear = 0x20000U;
+    constexpr auto list_extension = [](TableSourceExtensionKind kind, std::string_view guid,
+        std::string_view xml_name, std::u8string_view russian_name, std::string_view type_prefix,
+        std::span<const TableSourceFieldDescriptor> fields, TableListSourceLayout layout) {
+        return TableSourceExtensionDescriptor{.kind = kind, .guid = guid, .xml_name = xml_name,
+            .russian_name = russian_name, .standard_fields = fields, .generated_type_prefix = type_prefix,
+            .list_layout = layout};
+    };
+    using enum TableListFieldKind;
+    using enum TableSourceExtensionKind;
+    static constexpr std::array code_and_description{
+        TableSourceFieldDescriptor{"Code", -2, u8"Код"},
+        TableSourceFieldDescriptor{"Description", -3, u8"Наименование"},
+    };
+    static constexpr std::array exchange_fields{code_and_description[0], code_and_description[1],
+        TableSourceFieldDescriptor{"SentNo", -9, u8"НомерОтправленного"},
+        TableSourceFieldDescriptor{"ReceivedNo", -10, u8"НомерПринятого"},
+    };
+    static constexpr std::array accounts_fields{
+        TableSourceFieldDescriptor{"Code", -7, u8"Код"},
+        TableSourceFieldDescriptor{"Description", -8, u8"Наименование"},
+        TableSourceFieldDescriptor{"Type", -10, u8"Вид"},
+        TableSourceFieldDescriptor{"OffBalance", -11, u8"Забалансовый"},
+    };
+    static constexpr std::array process_fields{
+        TableSourceFieldDescriptor{"Number", -2, u8"Номер"},
+        TableSourceFieldDescriptor{"Date", -3, u8"Дата"},
+        TableSourceFieldDescriptor{"Completed", -7, u8"Завершен"},
+        TableSourceFieldDescriptor{"HeadTask", -8, u8"ВедущаяЗадача"},
+        TableSourceFieldDescriptor{"Started", -9, u8"Стартован"},
+    };
+    static constexpr std::array task_fields{process_fields[0], process_fields[1],
+        TableSourceFieldDescriptor{"BusinessProcess", -7, u8"БизнесПроцесс"},
+        TableSourceFieldDescriptor{"Description", -9, u8"Наименование"},
+        TableSourceFieldDescriptor{"Executed", -10, u8"Выполнена"},
+    };
+    static constexpr std::array accounting_list_fields{register_list_fields[0], register_list_fields[1],
+        register_list_fields[2], register_list_fields[3], accounting_register_record_set_fields[4],
+        accounting_register_record_set_fields[5],
+    };
+    static constexpr std::array calculation_list_fields{
+        TableSourceFieldDescriptor{"Recorder", -2, u8"Регистратор"},
+        TableSourceFieldDescriptor{"LineNumber", -3, u8"НомерСтроки"},
+        TableSourceFieldDescriptor{"CalculationType", -4, u8"ВидРасчета"},
+        TableSourceFieldDescriptor{"BegOfActionPeriod", -6, u8"ПериодДействияНачало"},
+        TableSourceFieldDescriptor{"EndOfActionPeriod", -7, u8"ПериодДействияКонец"},
+        TableSourceFieldDescriptor{"BegOfBasePeriod", -8, u8"БазовыйПериодНачало"},
+        TableSourceFieldDescriptor{"EndOfBasePeriod", -9, u8"БазовыйПериодКонец"},
+        TableSourceFieldDescriptor{"ReversingEntry", -11, u8"Сторно"},
+        TableSourceFieldDescriptor{"RegistrationPeriod", -13, u8"ПериодРегистрации"},
+    };
+    static constexpr std::array criterion_fields{TableSourceFieldDescriptor{"Value", -2, u8"Значение"}};
+    static constexpr std::array enum_fields{TableSourceFieldDescriptor{"Ref", -2, u8"Ссылка"}};
+    static constexpr std::array exchange_plan_generations{StorageRecordLayout{"1", 6}};
+    static constexpr std::array accounts_generations{StorageRecordLayout{"1", 8}, StorageRecordLayout{"2", 9}};
+    static constexpr std::array calculation_type_generations{StorageRecordLayout{"2", 6}};
+    static constexpr std::array task_generations{StorageRecordLayout{"3", 7}};
+    static constexpr std::array process_generations{StorageRecordLayout{"1", 5}};
+    static constexpr std::array register_generations{StorageRecordLayout{"1", 3}};
+    static constexpr std::array criterion_generations{StorageRecordLayout{"2", 2}};
+    static constexpr std::array enum_generations{StorageRecordLayout{"4", 5}};
+    static constexpr std::array edit_mode_fields{
+        TableListField{property, "EditType"}, TableListField{property, "ChangeEditingMode"},
+        TableListField{events},
+    };
+    static constexpr std::array exchange_list_layout{edit_mode_fields[0], edit_mode_fields[1], edit_mode_fields[2],
+        TableListField{constant, "{1,0}"}, TableListField{row_check, "3"},
+    };
+    static constexpr std::array account_list_layout{
+        TableListField{property, "Tree"}, edit_mode_fields[0],
+        TableListField{property, "HierarchicalView"}, TableListField{property, "ChangeHierarchicalView"},
+        TableListField{property, "ChangeCurrentParent"}, edit_mode_fields[1], edit_mode_fields[2],
+        TableListField{row_check, "3"},
+    };
+    static constexpr std::array process_list_layout{edit_mode_fields[0], edit_mode_fields[1], edit_mode_fields[2],
+        TableListField{period_settings},
+    };
+    static constexpr std::array task_list_layout{edit_mode_fields[0], edit_mode_fields[1], edit_mode_fields[2],
+        TableListField{constant, "0"}, TableListField{period_settings}, TableListField{property, "Autonumeration"},
+    };
+    static constexpr std::array criterion_list_layout{register_list_fields_layout[0]};
+    static constexpr std::array criterion_binding_roles{TableSourceBindingRole::filter_criterion};
+    static constexpr std::array enum_list_layout{TableListField{constant, "{1,0}"}, TableListField{property, "UseValueList"},
+        TableListField{constant, "{0,0}"}, TableListField{row_check, "0"},
+    };
     static constexpr std::array descriptors{
         document_list_table_extension, catalog_list_table_extension, tabular_section_table_extension,
         information_register_list_table_extension, accumulation_register_list_table_extension,
         characteristic_type_list_table_extension,
+        list_extension(exchange_plan_list, "ed6303ae-cf75-43a2-a6c9-eba5e30352a7",
+            "ExchangePlanListTableExtension", u8"Расширение табличного поля списка узлов", "ExchangePlanList.",
+            exchange_fields, {exchange_plan_generations, exchange_list_layout}),
+        list_extension(chart_of_accounts_list, "29740085-e60d-473b-9547-7cce00f1a9be",
+            "ChartOfAccountsListTableExtension", u8"Расширение табличного поля списка счетов", "ChartOfAccountsList.",
+            accounts_fields, {accounts_generations, account_list_layout}),
+        list_extension(calculation_type_list, "c6f12194-16b7-44bd-b89f-b20cbf809622",
+            "CalculationTypeListTableExtension", u8"Расширение табличного поля списка видов расчета",
+            "ChartOfCalculationTypesList.", code_and_description, {calculation_type_generations, exchange_list_layout}),
+        list_extension(task_list, "6438f3ff-436d-4690-a134-d62bf247035b",
+            "TaskListTableExtension", u8"Расширение табличного поля списка задач", "TaskList.",
+            task_fields, {task_generations, task_list_layout}),
+        list_extension(business_process_list, "109b0a45-5431-4266-be4a-5c8730d37331",
+            "BusinessProcessListTableExtension", u8"Расширение табличного поля списка бизнес-процессов", "BusinessProcessList.",
+            process_fields, {process_generations, process_list_layout}),
+        list_extension(accounting_register_list, "3d98de7a-e9b4-4676-b7b0-78bf54cea449",
+            "AccountingRegisterListTableExtension", u8"Расширение табличного поля списка записей регистра бухгалтерии",
+            "AccountingRegisterList.", accounting_list_fields,
+            {register_generations, register_list_fields_layout, register_list_binding_roles}),
+        list_extension(calculation_register_list, "9c119911-0df3-493d-a3f3-ffa47201c783",
+            "CalculationRegisterListTableExtension", u8"Расширение табличного поля списка записей регистра расчета",
+            "CalculationRegisterList.", calculation_list_fields,
+            {register_generations, register_list_fields_layout, register_list_binding_roles}),
+        list_extension(filter_criterion_list, "f3e3cfa1-1ae3-11d6-a3c7-0050bae0a776",
+            "FilterCriterionListTableExtension", u8"Расширение табличного поля списка критерия отбора", "FilterCriterionList.",
+            criterion_fields, {criterion_generations, criterion_list_layout, criterion_binding_roles}),
+        list_extension(enum_list, "700565fa-6005-499e-864c-7fd1cbfb38db",
+            "EnumListTableExtension", u8"Расширение табличного поля списка перечисления", "EnumList.",
+            enum_fields, {enum_generations, enum_list_layout}),
         TableSourceExtensionDescriptor{TableSourceExtensionKind::value_list, "1a8e49a1-4dad-4421-8145-6b379f9935c7",
             "ValueListTableExtension", u8"Расширение табличного поля списка значений", value_list_fields, {}, {},
             TableSourcePropertyLayout{{}, 2, value_list_properties}, TypeDomainTerm::value_list, TableSourceColumnLayout::value_list},
@@ -4010,12 +4123,51 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
         for (std::size_t index = 0; index < result.size(); ++index) result[index].order = index;
         return result;
     }();
+    static const auto exchange_properties = [] {
+        std::array result{catalog_properties[1], catalog_properties[6], catalog_properties[7]};
+        result[0].default_value.canonical = "ListEditMode.InList";
+        result[1].default_value.canonical = "true";
+        for (std::size_t index = 0; index < result.size(); ++index) result[index].order = index;
+        return result;
+    }();
+    static const auto accounts_properties = [] {
+        std::array result{catalog_properties[0], catalog_properties[1], catalog_properties[2], catalog_properties[3],
+            catalog_properties[5], catalog_properties[6], catalog_properties[7]};
+        result[1].default_value.canonical = "ListEditMode.InList";
+        result[2].default_value.canonical = "false";
+        result[5].default_value.canonical = "true";
+        for (std::size_t index = 0; index < result.size(); ++index) result[index].order = index;
+        return result;
+    }();
+    static const auto process_properties = [] {
+        std::array result{exchange_properties[0], exchange_properties[1], exchange_properties[2], document_properties[0]};
+        for (std::size_t index = 0; index < result.size(); ++index) result[index].order = index;
+        return result;
+    }();
+    static const auto task_properties = [] {
+        std::array result{process_properties[0], process_properties[1], process_properties[2],
+            process_properties[3], catalog_properties[8]};
+        result[4].order = 4;
+        return result;
+    }();
+    static constexpr std::array enum_properties{
+        source_setting(0, "UseValueList", u8"Использовать список значений", "false"),
+        new_row_show_check,
+    };
     if (kind == TableSourceExtensionKind::document_list) return document_properties;
     if (kind == TableSourceExtensionKind::catalog_list) return catalog_properties;
     if (kind == TableSourceExtensionKind::characteristic_type_list) return characteristic_type_properties;
     if (kind == TableSourceExtensionKind::tabular_section) return tabular_section_properties;
     if (kind == TableSourceExtensionKind::information_register_list) return information_register_properties;
     if (kind == TableSourceExtensionKind::accumulation_register_list) return accumulation_register_properties;
+    if (kind == TableSourceExtensionKind::accounting_register_list || kind == TableSourceExtensionKind::calculation_register_list)
+        return accumulation_register_properties;
+    if (kind == TableSourceExtensionKind::exchange_plan_list || kind == TableSourceExtensionKind::calculation_type_list)
+        return exchange_properties;
+    if (kind == TableSourceExtensionKind::chart_of_accounts_list) return accounts_properties;
+    if (kind == TableSourceExtensionKind::business_process_list) return process_properties;
+    if (kind == TableSourceExtensionKind::task_list) return task_properties;
+    if (kind == TableSourceExtensionKind::enum_list) return enum_properties;
     return {};
 }
 
@@ -4080,7 +4232,11 @@ std::span<const EventDescriptor> table_source_event_descriptors(TableSourceExten
             StorageCodec::event_record, "e1692cc2-605b-4535-84dd-28440238746c", 10003U},
     };
     if (kind == TableSourceExtensionKind::document_list) return document_events;
-    if (kind == TableSourceExtensionKind::catalog_list) return catalog_events;
+    if (kind == TableSourceExtensionKind::catalog_list || kind == TableSourceExtensionKind::chart_of_accounts_list)
+        return catalog_events;
+    if (kind == TableSourceExtensionKind::exchange_plan_list ||
+        kind == TableSourceExtensionKind::calculation_type_list || kind == TableSourceExtensionKind::business_process_list ||
+        kind == TableSourceExtensionKind::task_list) return std::span{document_events}.first(1);
     return {};
 }
 

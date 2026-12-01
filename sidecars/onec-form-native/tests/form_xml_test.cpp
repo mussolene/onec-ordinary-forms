@@ -2986,13 +2986,15 @@ void test_register_record_set_table_sources() {
     }
 }
 
-void test_register_record_set_column_owner() {
+void test_register_table_column_owner() {
     const auto register_metadata = [](std::string_view name, char digit) {
         std::string xml = R"XML(
 <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">
   <InformationRegister uuid="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaX">
     <InternalInfo><xr:GeneratedType name="InformationRegisterRecordSet.PROBE" category="RecordSet">
       <xr:TypeId>bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbX</xr:TypeId>
+    </xr:GeneratedType><xr:GeneratedType name="InformationRegisterList.PROBE" category="List">
+      <xr:TypeId>dddddddd-dddd-4ddd-8ddd-dddddddddddX</xr:TypeId>
     </xr:GeneratedType></InternalInfo>
     <Properties><Name>PROBE</Name></Properties>
     <ChildObjects><Resource uuid="cccccccc-cccc-4ccc-8ccc-cccccccccccX">
@@ -3023,6 +3025,17 @@ void test_register_record_set_column_owner() {
     const auto field = xml.find("ccccccccccc1");
     xml[field + 11] = '2';
     expect(!source::parse_form_xml(xml, context), "column field from another register must be rejected when metadata is available");
+    const std::string record_type = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1";
+    xml.replace(xml.find(record_type), record_type.size(), "dddddddd-dddd-4ddd-8ddd-ddddddddddd1");
+    const std::string record_extension = "InformationRegisterRecordSetTableExtension";
+    xml.replace(xml.find(record_extension), record_extension.size(), "InformationRegisterListTableExtension");
+    expect(!source::parse_form_xml(xml, context), "named list column cannot use a different register's field UUID");
+    xml[field + 11] = '1';
+    expect(source::parse_form_xml(xml, context).ok(), "named list column accepts the matching own field");
+    const auto member_name = xml.find("MetadataField name=\"Measure\"");
+    xml.replace(member_name, std::string_view{"MetadataField name=\"Measure\""}.size(),
+        "MetadataField name=\"Quantity\"");
+    expect(!source::parse_form_xml(xml, context), "named list column cannot contradict the indexed field name");
 }
 
 void test_tabular_section_table_xml_only_roundtrip() {
@@ -3163,6 +3176,59 @@ void test_register_list_table_xml_only_roundtrip() {
             expect(oof::storage::list_stream::dump_compact(modern) == "{6,1,2,0,{1,0},{3,1,{0,1}}}",
                 "generation five must rebuild with known constructor values for both missing settings");
         }
+    }
+}
+
+void test_metadata_list_source_authoring() {
+    namespace mm = oof::model::metamodel;
+    namespace storage = oof::storage::form_stream;
+    for (const auto& descriptor : mm::table_source_extension_descriptors()) {
+        if (!descriptor.list_layout) continue;
+        const auto extension = std::string(descriptor.xml_name);
+        const auto type = std::string(descriptor.generated_type_prefix) + "Probe";
+        const auto column = std::string(descriptor.standard_fields.front().name);
+        std::string xml = R"XML(<Form id="1" name="Source" ordinaryFormVersion="2.1">
+  <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+    <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111" typeName=")XML" + type +
+            R"XML("/></TypeDomain></Attribute></Attributes>
+  <ChildItems><Table id="3" name="Rows"><DataPath attributeId="2"/><Position/>
+    <Columns><Column name="Probe" id="1"><Source><MetadataField name=")XML" + column +
+            R"XML("/></Source><Header/></Column></Columns><)XML" + extension + ">";
+        for (const auto& property : mm::table_source_property_descriptors(descriptor.kind)) {
+            const auto name = std::string(property.xml_name);
+            if (property.value_codec == mm::ValueCodec::boolean) {
+                xml += "<" + name + ">" + (property.default_value.canonical == "true" ? "false" : "true") +
+                    "</" + name + ">";
+            } else {
+                const auto type_name = std::string(property.enumeration_type);
+                const auto first = std::string(property.enumeration_members.front());
+                const auto member = property.default_value.canonical == type_name + "." + first
+                    ? std::string(property.enumeration_members.back()) : first;
+                xml += "<" + name + " type=\"" + type_name + "\" member=\"" + member + "\"/>";
+            }
+        }
+        if (const auto roles = descriptor.binding_roles(); !roles.empty()) {
+            const auto role = std::string(mm::table_source_binding_names[static_cast<std::size_t>(roles.front())]);
+            xml += "<Bindings><" + role + "><EventSource event=\"OnActivateRow\"><ControlRef id=\"3\"/>"
+                "</EventSource></" + role + "></Bindings>";
+        }
+        const auto events = mm::table_source_event_descriptors(descriptor.kind);
+        if (!events.empty()) {
+            const auto event = std::string(events.front().xml_name);
+            xml += "<Events><" + event + " id=\"5\">Probe</" + event + "></Events>";
+        }
+        xml += "</" + extension + "></Table></ChildItems></Form>";
+        const auto parsed = source::parse_form_xml(xml);
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto native = storage::encode_document(parsed.value());
+        expect(native.ok(), native ? "" : native.diagnostics().front().message);
+        const auto loaded = storage::decode_document(native.value(), "Source");
+        expect(loaded && loaded.value().reconstruction_complete(), "metadata list must reconstruct completely");
+        const auto verification = source::verify_form_xml_readback(parsed.value(), loaded.value(),
+            source::FormXmlMetadataAnnotations::omit);
+        expect(verification.ok(), verification ? "" : extension + ": " + verification.diagnostics().front().message);
+        xml.replace(xml.find(type), type.size(), "CatalogRef.Probe");
+        expect(!source::parse_form_xml(xml), "list controller must reject a mismatched generated type family");
     }
 }
 
@@ -6446,9 +6512,10 @@ int main() {
         test_builtin_table_source_matrix();
         test_value_list_table_source();
         test_register_record_set_table_sources();
-        test_register_record_set_column_owner();
+        test_register_table_column_owner();
         test_tabular_section_table_xml_only_roundtrip();
         test_register_list_table_xml_only_roundtrip();
+        test_metadata_list_source_authoring();
         test_characteristic_type_list_table_xml_only_roundtrip();
         test_table_editor_links_roundtrip();
         test_catalog_list_table_source_matrix();

@@ -3560,11 +3560,11 @@ private:
                     if (!seen.insert(property_name).second)
                         fail("OOF2003", property_node, id_text, property_name, "one extension member", "duplicate",
                             "Table source extension member is duplicated");
-                    if (property_name == "Bindings" && extension->hierarchical_layout) {
+                    if (property_name == "Bindings" && !extension->binding_roles().empty()) {
                         require_typed_container(property_node, id_text);
                         std::set<model::TableSourceBindingRole> roles;
                         const auto& names = mm::table_source_binding_names;
-                        const auto supported_roles = extension->hierarchical_layout->binding_roles;
+                        const auto supported_roles = extension->binding_roles();
                         for (auto* role_node : element_children(property_node)) {
                             const auto role = std::ranges::find(names, node_name(role_node));
                             if (role == names.end()) fail("OOF2003", role_node, id_text, "Bindings", "named source binding role",
