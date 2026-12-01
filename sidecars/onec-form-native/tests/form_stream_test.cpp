@@ -31847,6 +31847,54 @@ void test_table_current_data_binding_round_trip() {
         "standard field names must belong to the target Table source");
 }
 
+void test_constants_form_content_and_events() {
+    constexpr std::string_view xml = R"XML(
+<Form id="1" name="Constants" ordinaryFormVersion="2.1">
+  <MainAttribute attributeId="0"/>
+  <ConstantsFormExtension><Content>
+    <Constant uuid="22222222-2222-4222-8222-222222222222"/>
+    <Constant uuid="11111111-1111-4111-8111-111111111111"/>
+  </Content></ConstantsFormExtension>
+  <Events><BeforeWrite id="3">BeforeWriteHandler</BeforeWrite><AfterWrite id="4">AfterWriteHandler</AfterWrite></Events>
+  <Attributes><Attribute id="0" name="Settings"><TypeDomain><Entry term="object" typeUuid="dcfc3784-a14f-4786-ac7b-c82db5ba275f"/></TypeDomain></Attribute></Attributes>
+</Form>)XML";
+    auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto& form = parsed.value();
+    const model::OrdinaryFormDocument::ObjectKey owner{model::ObjectCategory::form, form.form().id};
+    const auto content = model::PropertyId::from_name("Content");
+    const auto all = model::PropertyId::from_name("AllConstants");
+    const auto saved_content = form.get_prop_val(owner, content);
+    expect(saved_content.status == model::PropertyReadStatus::explicit_value &&
+        form.get_prop_val(owner, all).value == model::PropertyValue{false}, "explicit content excludes the all-constants mode");
+    const auto expected = source::serialize_form_xml(form);
+    const auto stream = form_stream::encode_document(form);
+    expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+    const auto loaded = form_stream::decode_document(stream.value(), "Constants");
+    expect(loaded && loaded.value().reconstruction_complete() &&
+        source::serialize_form_xml(loaded.value()).value() == expected.value() &&
+        loaded.value().get_prop_val(owner, content).value == saved_content.value,
+        "content order and write handlers must survive independent storage and XML round trips");
+
+    expect(form.set_prop_val(owner, all, true) == model::PropertyMutationStatus::applied &&
+        form.get_prop_val(owner, all).value == model::PropertyValue{true}, "selecting all constants must clear Content");
+    const auto all_stream = form_stream::encode_document(form);
+    expect(all_stream.ok(), all_stream ? "" : all_stream.diagnostics().front().message);
+    const auto all_loaded = form_stream::decode_document(all_stream.value(), "Constants");
+    expect(all_loaded && all_loaded.value().reconstruction_complete() &&
+        all_loaded.value().get_prop_val(owner, all).value == model::PropertyValue{true} &&
+        all_loaded.value().form().events.size() == 2,
+        "AllConstants and extension write events must survive independently");
+
+    auto duplicates = std::get<model::ArrayValue>(*saved_content.value);
+    duplicates.items.push_back(duplicates.items.front());
+    expect(form.set_prop_val(owner, content, std::move(duplicates)) == model::PropertyMutationStatus::invalid_value &&
+        form.get_prop_val(owner, all).value == model::PropertyValue{true} &&
+        form.set_prop_val(owner, content, *saved_content.value) == model::PropertyMutationStatus::applied &&
+        form.get_prop_val(owner, content).value == saved_content.value,
+        "object property edits must validate Content as an ordered set");
+}
+
 void test_metadata_member_binding_shared_round_trip() {
     const model::UuidValue root_type{"11111111-1111-1111-1111-111111111111"};
     const model::UuidValue child_type{"33333333-3333-3333-3333-333333333333"};
@@ -32260,6 +32308,7 @@ int main() {
         test_data_composition_field_column_editor();
         test_table_check_data_index();
         test_metadata_member_binding_shared_round_trip();
+        test_constants_form_content_and_events();
         test_table_current_data_binding_round_trip();
         test_button_then_label_decoration_round_trip();
         test_legacy_properties_restore_whole_controls();

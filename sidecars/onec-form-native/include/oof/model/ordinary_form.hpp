@@ -1837,9 +1837,11 @@ enum class FormExtensionKind : std::uint8_t {
     information_register_record_set,
     characteristic_item,
     filter_criterion_list,
+    constants,
 };
 
 inline constexpr std::size_t max_saved_value_bindings = 100000;
+inline constexpr std::size_t max_constants_content = 100000;
 
 struct SavedValueBinding {
     UuidValue source_id;
@@ -1858,6 +1860,7 @@ struct Form {
     std::optional<FormExtensionKind> extension;
     PropertySet extension_properties;
     std::vector<SavedValueBinding> saved_values;
+    std::vector<UuidValue> constants_content;
     AttributeRef main_attribute;
     PanelPayload panel;
 };

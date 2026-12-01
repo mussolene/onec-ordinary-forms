@@ -296,6 +296,33 @@ bool test_tabular_section_path_and_field_owner() {
         "information register resource must retain the platform Nonnegative qualifier");
 }
 
+bool test_constants_share_configuration_owner() {
+    const auto constant = [](std::string_view uuid, std::string_view name, std::string_view type) {
+        return "<MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\" "
+            "xmlns:v8=\"http://v8.1c.ru/8.1/data/core\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">"
+            "<Constant uuid=\"" + std::string(uuid) + "\"><Properties><Name>" + std::string(name) +
+            "</Name><Type><v8:Type>" + std::string(type) +
+            "</v8:Type></Type></Properties></Constant></MetaDataObject>";
+    };
+    const UuidValue enabled_id{"11111111-1111-4111-8111-111111111111"};
+    const UuidValue title_id{"22222222-2222-4222-8222-222222222222"};
+    const std::array xml{constant(enabled_id.canonical, "Enabled", "xs:boolean"),
+        constant(title_id.canonical, "Title", "xs:string")};
+    const auto loaded = oof::source::parse_metadata_context(xml);
+    if (!expect(loaded.ok(), "Constant metadata documents must load without generated type declarations")) return false;
+    const auto root = object_type("dcfc3784-a14f-4786-ac7b-c82db5ba275f");
+    const std::array first_key{MetadataMemberKey{enabled_id}};
+    const std::array second_name{std::string{"Title"}};
+    const auto first = loaded.value().resolve_keys(root, first_key);
+    const auto second = loaded.value().resolve_names(root, second_name);
+    return expect(first && first.value().members == std::vector<std::string>{"Enabled"} &&
+        first.value().leaf_type && first.value().leaf_type->entries.front().term == TypeDomainTerm::boolean &&
+        second && second.value().keys == std::vector<MetadataMemberKey>{title_id} &&
+        second.value().leaf_type && second.value().leaf_type->entries.front().term == TypeDomainTerm::string &&
+        !loaded.value().resolve_keys(object_type(title_id.canonical), first_key),
+        "Constant names, UUIDs and types must resolve under the shared platform owner only");
+}
+
 bool test_characteristic_type_set_alias() {
     const std::string chart = "<MetaDataObject xmlns=\"" + std::string(md) + "\" xmlns:xr=\"" + std::string(xr) +
         "\" xmlns:v8=\"" + std::string(core) + "\"><ChartOfCharacteristicTypes uuid=\""
@@ -551,7 +578,7 @@ int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
         test_context_lookup_and_path() && test_list_filter_paths() && test_platform_binding_owners() &&
         test_xml_cross_document_and_shared_owner() &&
-        test_tabular_section_path_and_field_owner() &&
+        test_tabular_section_path_and_field_owner() && test_constants_share_configuration_owner() &&
         test_generated_type_categories_use_nominal_identity() &&
         test_characteristic_type_set_alias() &&
         test_rejections() && test_factory_validation_and_unresolved_type() ? 0 : 1;

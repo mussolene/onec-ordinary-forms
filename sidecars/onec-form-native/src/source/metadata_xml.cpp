@@ -513,6 +513,9 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
         std::vector<PendingMember> pending_members;
         std::unordered_map<std::string, MetadataTypeDescriptor> generated;
         std::unordered_map<std::string, TypeSet> type_sets;
+        // ConstsFormController exposes the configuration's constants on one shared owner.
+        const model::UuidValue constants_owner{std::string(constants_owner_type_id)};
+        bool has_constants = false;
         const auto register_types = [&](xmlNodePtr owner, const model::UuidValue& owner_id) {
             std::vector<MetadataTypeDescriptor> registered;
             const auto info = direct_child(owner, "InternalInfo", md_uri);
@@ -561,6 +564,10 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             xmlNodePtr object_properties = direct_child(metadata_object, "Properties", md_uri);
             const std::string metadata_name = content(direct_child(object_properties, "Name", md_uri));
             const auto object_types = register_types(metadata_object, object_uuid);
+            if (element(metadata_object, "Constant", md_uri)) {
+                register_member(metadata_object, constants_owner);
+                has_constants = true;
+            }
             if (local_name(metadata_object) == "DefinedType" || local_name(metadata_object) == "Characteristic") {
                 xmlNodePtr type_node = direct_child(object_properties, "Type", md_uri);
                 if (!type_node && direct_child_named(object_properties, "Type"))
@@ -619,6 +626,9 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 }
             }
         }
+
+        if (has_constants)
+            types.push_back({constants_owner, constants_owner, "Constants", "Constants"});
 
         TypeParser type_parser{generated, type_sets, {}, {}, 0};
         std::vector<MetadataMemberDescriptor> members;

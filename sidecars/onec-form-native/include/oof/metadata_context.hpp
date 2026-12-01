@@ -16,6 +16,8 @@
 
 namespace oof {
 
+inline constexpr std::string_view constants_owner_type_id = "dcfc3784-a14f-4786-ac7b-c82db5ba275f";
+
 struct MetadataTypeDescriptor {
     model::UuidValue type_id;
     model::UuidValue owner_id;

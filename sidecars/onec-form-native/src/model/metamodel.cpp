@@ -777,7 +777,8 @@ std::vector<EventDescriptor> make_form_event_descriptors() {
     static constexpr std::array object_scope{FormExtensionKind::catalog_item, FormExtensionKind::document,
         FormExtensionKind::characteristic_item, FormExtensionKind::exchange_plan_node,
         FormExtensionKind::business_process, FormExtensionKind::task,
-        FormExtensionKind::information_register_record, FormExtensionKind::information_register_record_set};
+        FormExtensionKind::information_register_record, FormExtensionKind::information_register_record_set,
+        FormExtensionKind::constants};
     static constexpr std::array data_change_scope{FormExtensionKind::catalog_item, FormExtensionKind::document,
         FormExtensionKind::characteristic_item};
     static constexpr std::array settings_scope{FormExtensionKind::data_processor, FormExtensionKind::report};

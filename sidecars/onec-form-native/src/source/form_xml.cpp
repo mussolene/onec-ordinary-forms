@@ -2001,8 +2001,30 @@ public:
                 form.extension = extension->kind;
                 std::set<model::PropertyId> seen_extension_properties;
                 bool saved_values_seen = false;
+                bool constants_content_seen = false;
                 for (xmlNodePtr property_node : element_children(child)) {
                     const auto property_name = node_name(property_node);
+                    if (property_name == "Content" && extension->kind == model::FormExtensionKind::constants) {
+                        if (constants_content_seen)
+                            fail("OOF2003", property_node, form_id, property_name, "one Content collection",
+                                "duplicate", "Duplicate Constants content collection");
+                        constants_content_seen = true;
+                        const model::UuidValue owner{std::string(constants_owner_type_id)};
+                        for (auto* constant_node : element_children(property_node)) {
+                            if (form.constants_content.size() >= model::max_constants_content)
+                                fail("OOF2003", constant_node, form_id, property_name, "bounded Content collection",
+                                    {}, "Constants content exceeds the document resource budget");
+                            model::UuidValue uuid{canonical_uuid(required_attribute(constant_node, "uuid"))};
+                            if (const auto name = optional_attribute(constant_node, "name"); name && metadata_context_) {
+                                if (const auto* constant = metadata_context_->lookup_member(owner, MetadataMemberKey{uuid});
+                                    constant && constant->name != *name)
+                                    fail("OOF2003", constant_node, form_id, property_name, "name matching the constant UUID",
+                                        *name, "Constant name conflicts with its configured identity");
+                            }
+                            form.constants_content.push_back(std::move(uuid));
+                        }
+                        continue;
+                    }
                     if (property_name == "SavedValues" &&
                         (extension->kind == model::FormExtensionKind::data_processor ||
                          extension->kind == model::FormExtensionKind::report)) {
@@ -4679,7 +4701,8 @@ public:
                 const auto* entry = form.extension_properties.find(property.id);
                 return entry != nullptr && !equals_descriptor_default(property, entry->value);
             });
-            if (!has_properties && form.saved_values.empty() && *form.extension != model::FormExtensionKind::catalog_item) {
+            if (!has_properties && form.saved_values.empty() && form.constants_content.empty() &&
+                *form.extension != model::FormExtensionKind::catalog_item) {
                 writer_.empty(extension->xml_name);
             } else {
                 writer_.open(extension->xml_name);
@@ -4694,6 +4717,19 @@ public:
                         writer_.empty("SavedValue", binding_attributes);
                     }
                     writer_.close("SavedValues");
+                }
+                if (!form.constants_content.empty()) {
+                    writer_.open("Content");
+                    const model::UuidValue owner{std::string(constants_owner_type_id)};
+                    const auto* context = metadata_annotations_ == FormXmlMetadataAnnotations::include
+                        ? document_.metadata_context().get() : nullptr;
+                    for (const auto& id : form.constants_content) {
+                        std::vector<std::pair<std::string, std::string>> attributes{{"uuid", id.canonical}};
+                        if (const auto* member = context ? context->lookup_member(owner, MetadataMemberKey{id}) : nullptr)
+                            attributes.emplace_back("name", member->name);
+                        writer_.empty("Constant", attributes);
+                    }
+                    writer_.close("Content");
                 }
                 writer_.close(extension->xml_name);
             }

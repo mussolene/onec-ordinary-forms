@@ -262,6 +262,13 @@ bool canonical_nonzero_uuid(std::string_view uuid) noexcept {
     return nonzero;
 }
 
+bool valid_constants_content(std::span<const UuidValue> constants) {
+    std::unordered_set<std::string_view> ids;
+    return std::ranges::all_of(constants, [&](const auto& constant) {
+        return canonical_nonzero_uuid(constant.canonical) && ids.insert(constant.canonical).second;
+    });
+}
+
 bool has_concrete_member_root(const TypeDomainPatternValue& type) noexcept {
     if (type.entries.size() != 1) return false;
     const auto& entry = type.entries.front();
@@ -2259,6 +2266,17 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
     const ControlNode* position_control = nullptr;
     if (owner.category == ObjectCategory::form) {
         if (owner.id != form_.id) return {PropertyReadStatus::unknown_owner, std::nullopt};
+        if (form_.extension == FormExtensionKind::constants) {
+            if (property == PropertyId::from_name("AllConstants"))
+                return {PropertyReadStatus::computed_value, PropertyValue{form_.constants_content.empty()}};
+            if (property == PropertyId::from_name("Content")) {
+                ArrayValue content;
+                content.items.reserve(form_.constants_content.size());
+                for (const auto& id : form_.constants_content) content.items.emplace_back(id);
+                return {form_.constants_content.empty() ? PropertyReadStatus::proven_default : PropertyReadStatus::explicit_value,
+                    PropertyValue{std::move(content)}};
+            }
+        }
         if (property == PropertyId::from_name("CurrentControl") || property == PropertyId::from_name("FormOwner"))
             return {PropertyReadStatus::unsupported_surface, std::nullopt};
         if (property == PropertyId::from_name("Controls"))
@@ -2756,6 +2774,29 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
     ControlNode* property_control = nullptr;
     if (owner.category == ObjectCategory::form) {
         if (owner.id != form_.id) return PropertyMutationStatus::unknown_owner;
+        if (form_.extension == FormExtensionKind::constants) {
+            if (property == PropertyId::from_name("AllConstants")) {
+                const auto* all = std::get_if<bool>(&value);
+                if (!all || (!*all && form_.constants_content.empty())) return PropertyMutationStatus::invalid_value;
+                if (*all) form_.constants_content.clear();
+                return PropertyMutationStatus::applied;
+            }
+            if (property == PropertyId::from_name("Content")) {
+                const auto* content = std::get_if<ArrayValue>(&value);
+                if (!content) return PropertyMutationStatus::invalid_value;
+                if (content->items.size() > max_constants_content) return PropertyMutationStatus::resource_limit;
+                std::vector<UuidValue> constants;
+                constants.reserve(content->items.size());
+                for (const auto& item : content->items) {
+                    const auto* id = std::get_if<UuidValue>(&item);
+                    if (!id) return PropertyMutationStatus::invalid_value;
+                    constants.push_back(*id);
+                }
+                if (!valid_constants_content(constants)) return PropertyMutationStatus::invalid_value;
+                form_.constants_content = std::move(constants);
+                return PropertyMutationStatus::applied;
+            }
+        }
         if (property == PropertyId::from_name("CurrentControl") || property == PropertyId::from_name("FormOwner")) return PropertyMutationStatus::unsupported_surface;
         if (property == PropertyId::from_name("Controls")) return PropertyMutationStatus::read_only;
         if (property == PropertyId::from_name("UniqueKey") || property == PropertyId::from_name("ChoiceInitialValue")) {
@@ -3378,6 +3419,11 @@ PropertyMutationStatus OrdinaryFormDocument::reset_prop_val(ObjectKey owner, Pro
     ControlNode* property_control = nullptr;
     if (owner.category == ObjectCategory::form) {
         if (owner.id != form_.id) return PropertyMutationStatus::unknown_owner;
+        if (form_.extension == FormExtensionKind::constants &&
+            (property == PropertyId::from_name("Content") || property == PropertyId::from_name("AllConstants"))) {
+            form_.constants_content.clear();
+            return PropertyMutationStatus::reset;
+        }
         if (property == PropertyId::from_name("CurrentControl") || property == PropertyId::from_name("FormOwner")) return PropertyMutationStatus::unsupported_surface;
         if (property == PropertyId::from_name("Controls")) return PropertyMutationStatus::read_only;
         if (property == PropertyId::from_name("UniqueKey") || property == PropertyId::from_name("ChoiceInitialValue")) {
@@ -3760,6 +3806,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
         form_.extension != FormExtensionKind::report)
         add_violation(report, InvariantCode::invalid_property, form_.id, {},
             "saved values require a Report or DataProcessor extension");
+    if (!form_.constants_content.empty() && (form_.extension != FormExtensionKind::constants ||
+        form_.constants_content.size() > max_constants_content || !valid_constants_content(form_.constants_content)))
+        add_violation(report, InvariantCode::invalid_property, form_.id, {}, "Invalid Constants form content");
     if (form_.saved_values.size() > max_saved_value_bindings)
         add_violation(report, InvariantCode::invalid_property, form_.id, {}, "too many saved value bindings");
     for (const auto& saved : form_.saved_values) {

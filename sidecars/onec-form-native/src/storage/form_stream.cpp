@@ -17398,6 +17398,42 @@ LV encode_saved_value_bindings(const std::vector<model::SavedValueBinding>& valu
     return list(std::move(table));
 }
 
+constexpr std::string_view constant_reference_type = "157fa490-4ce9-11d4-9415-008048da11f9";
+
+std::vector<model::UuidValue> decode_constants_content(const LV& collection, std::string_view path) {
+    require_raw_constant(at(collection, 0, path), "0", child_path(path, 0));
+    const auto count = integer_atom<std::uint32_t>(at(collection, 1, path), child_path(path, 1));
+    if (count > model::max_constants_content)
+        fail("OOF1120", std::string(path), "bounded Content count", std::to_string(count),
+            "Constants collection exceeds its resource limit");
+    require_arity(collection, static_cast<std::size_t>(count) + 2, path);
+    std::vector<model::UuidValue> constants;
+    constants.reserve(count);
+    for (std::size_t i = 2; i < collection.items.size(); ++i) {
+        const auto row_path = child_path(path, i);
+        const auto& row = collection.items[i];
+        require_arity(row, 3, row_path);
+        if (string_atom(row.items[0], child_path(row_path, 0)) != "#")
+            fail("OOF1114", row_path, "typed constant reference", {}, "Constant content marker is invalid");
+        require_raw_constant(row.items[1], constant_reference_type, child_path(row_path, 1));
+        const auto body_path = child_path(row_path, 2);
+        const auto& body = row.items[2];
+        require_arity(body, 2, body_path);
+        require_raw_constant(body.items[0], "1", child_path(body_path, 0));
+        constants.push_back(uuid_atom(body.items[1], child_path(body_path, 1)));
+    }
+    return constants;
+}
+
+LV encode_constants_content(const std::vector<model::UuidValue>& constants) {
+    std::vector<LV> collection{raw("0"), raw(std::to_string(constants.size()))};
+    collection.reserve(constants.size() + 2);
+    for (const auto& constant : constants)
+        collection.push_back(list({string_value("#"), raw(std::string(constant_reference_type)),
+            list({raw("1"), raw(constant.canonical)})}));
+    return list(std::move(collection));
+}
+
 std::size_t form_extension_ordinal(model::FormExtensionKind kind,
     const model::PropertySet& properties, std::string_view name,
     std::string_view path) {
@@ -18231,6 +18267,7 @@ Result<model::OrdinaryFormDocument> decode_document(
         std::optional<model::FormExtensionKind> form_extension;
         model::PropertySet form_extension_properties;
         std::vector<model::SavedValueBinding> saved_values;
+        std::vector<model::UuidValue> constants_content;
         std::vector<DecodedControlEvent> extension_named_events;
         const auto read_extension = [&] {
             const auto& extension = payload.items[3];
@@ -18276,6 +18313,15 @@ Result<model::OrdinaryFormDocument> decode_document(
                             model::ControlRef{model::ObjectId{result}});
                 }
                 form_extension = descriptor.kind;
+            } else if (extension_guid == model::metamodel::constants_form_extension.guid) {
+                require_arity(extension, 3, "$/3");
+                require_raw_constant(extension.items[1], "1", "$/3/1");
+                const auto& settings = extension.items[2];
+                require_arity(settings, 3, "$/3/2");
+                require_raw_constant(settings.items[0], "1", "$/3/2/0");
+                constants_content = decode_constants_content(settings.items[1], "$/3/2/1");
+                extension_named_events = decode_form_events(settings.items[2], "$/3/2/2", model::FormExtensionKind::constants);
+                form_extension = model::FormExtensionKind::constants;
             } else if (extension_descriptor != model::metamodel::form_extensions.end()) {
                 const auto& descriptor = *extension_descriptor;
                 using StorageKind = model::metamodel::FormExtensionStorageKind;
@@ -18354,6 +18400,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             form_extension.reset();
             form_extension_properties.clear();
             saved_values.clear();
+            constants_content.clear();
             extension_named_events.clear();
         }
         std::vector<DecodedControlEvent> form_named_events;
@@ -18579,6 +18626,7 @@ Result<model::OrdinaryFormDocument> decode_document(
         form.extension = form_extension;
         form.extension_properties = std::move(form_extension_properties);
         form.saved_values = std::move(saved_values);
+        form.constants_content = std::move(constants_content);
         if (attributes.main_attribute)
             form.main_attribute = model::AttributeRef{model::ObjectId{static_cast<std::uint64_t>(attributes.main_attribute->object_id)}};
         form.name = std::string(form_name);
@@ -20222,6 +20270,11 @@ Result<list_stream::ListValue> encode_document(
                     settings.items.push_back(raw(std::to_string(result)));
                 }
                 encoded_extension = list({raw(std::string(descriptor.guid)), raw("1"), std::move(settings)});
+            } else if (*document.form().extension == model::FormExtensionKind::constants) {
+                const auto& descriptor = model::metamodel::constants_form_extension;
+                encoded_extension = list({raw(std::string(descriptor.guid)), raw("1"),
+                    list({raw("1"), encode_constants_content(document.form().constants_content),
+                        encode_form_events(document, descriptor.kind)})});
             } else if (*document.form().extension == model::FormExtensionKind::document) {
                 const auto kind = model::FormExtensionKind::document;
                 encoded_extension = list({raw(std::string(model::metamodel::document_form_extension.guid)), raw("1"),

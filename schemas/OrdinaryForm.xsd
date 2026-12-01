@@ -2458,6 +2458,14 @@
           <xs:element name="UseForFoldersAndItems" type="FoldersAndItemsUseValueType" minOccurs="0" maxOccurs="1"/>
         </xs:sequence></xs:complexType></xs:element>
         <xs:element name="FilterCriterionListFormExtension"><xs:complexType/></xs:element>
+        <xs:element name="ConstantsFormExtension"><xs:complexType><xs:sequence>
+          <xs:element name="Content" minOccurs="0" maxOccurs="1"><xs:complexType><xs:sequence>
+            <xs:element name="Constant" minOccurs="1" maxOccurs="100000"><xs:complexType>
+              <xs:attribute name="uuid" type="UuidValueType" use="required"/>
+              <xs:attribute name="name" type="NonEmptyTokenType" use="optional"/>
+            </xs:complexType></xs:element>
+          </xs:sequence></xs:complexType></xs:element>
+        </xs:sequence></xs:complexType></xs:element>
       </xs:choice>
       <xs:element name="Events" type="FormEventsType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Attributes" type="AttributesType" minOccurs="0" maxOccurs="1"/>

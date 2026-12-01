@@ -1636,7 +1636,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         const auto properties = metamodel.form_extension_properties(extension.kind);
         const bool supports_saved_values = extension.kind == model::FormExtensionKind::data_processor ||
             extension.kind == model::FormExtensionKind::report;
-        if (properties.empty() && !supports_saved_values) {
+        const bool supports_constants_content = extension.kind == model::FormExtensionKind::constants;
+        if (properties.empty() && !supports_saved_values && !supports_constants_content) {
             output += "><xs:complexType/></xs:element>\n";
             continue;
         }
@@ -1650,6 +1651,16 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
                 "              <xs:attribute name=\"sourceId\" type=\"UuidValueType\" use=\"required\"/>\n"
                 "              <xs:attribute name=\"name\" type=\"NonEmptyTokenType\" use=\"required\"/>\n"
                 "              <xs:attribute name=\"attributeId\" type=\"AttributeIdType\" use=\"optional\"/>\n"
+                "            </xs:complexType></xs:element>\n"
+                "          </xs:sequence></xs:complexType></xs:element>\n";
+        }
+        if (supports_constants_content) {
+            output += "          <xs:element name=\"Content\" minOccurs=\"0\" maxOccurs=\"1\"><xs:complexType><xs:sequence>\n";
+            output += "            <xs:element name=\"Constant\" minOccurs=\"1\" maxOccurs=\"";
+            output += std::to_string(model::max_constants_content);
+            output += "\"><xs:complexType>\n"
+                "              <xs:attribute name=\"uuid\" type=\"UuidValueType\" use=\"required\"/>\n"
+                "              <xs:attribute name=\"name\" type=\"NonEmptyTokenType\" use=\"optional\"/>\n"
                 "            </xs:complexType></xs:element>\n"
                 "          </xs:sequence></xs:complexType></xs:element>\n";
         }
@@ -2115,6 +2126,10 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
             output += "/>\n        <NamedConcept name=\"SavedValue\" russianName=\"Сохраняемое значение\"";
             append_attribute(output, "formExtension", extension.xml_name);
             output += "/>\n";
+        }
+        if (extension.kind == model::FormExtensionKind::constants) {
+            output += "        <NamedConcept name=\"Content\" russianName=\"Состав\" formExtension=\"ConstantsFormExtension\"/>\n"
+                "        <NamedConcept name=\"Constant\" russianName=\"Константа\" formExtension=\"ConstantsFormExtension\"/>\n";
         }
     }
     for (const auto& extension : model::metamodel::input_field_extensions) {

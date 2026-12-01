@@ -316,6 +316,13 @@ inline constexpr FormExtensionDescriptor enumeration_list_form_extension{
     FormExtensionStorageKind::empty,
 };
 
+inline constexpr FormExtensionDescriptor constants_form_extension{
+    FormExtensionKind::constants,
+    "f7676110-1b28-4842-8b33-91d80c5fd724",
+    "ConstantsFormExtension",
+    u8"Расширение формы констант",
+};
+
 inline constexpr std::array form_extensions{
     data_processor_form_extension, catalog_item_form_extension,
     catalog_list_form_extension, report_form_extension,
@@ -352,6 +359,7 @@ inline constexpr std::array form_extensions{
     FormExtensionDescriptor{FormExtensionKind::filter_criterion_list,
         "f3e3cfa0-1ae3-11d6-a3c7-0050bae0a776", "FilterCriterionListFormExtension",
         u8"Расширение формы списка критерия отбора", FormExtensionStorageKind::empty},
+    constants_form_extension,
 };
 
 struct InputFieldExtensionDescriptor {
