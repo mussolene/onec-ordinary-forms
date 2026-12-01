@@ -6817,6 +6817,14 @@ private:
                 extension_properties = &*persisted_editor_properties;
             }
         }
+        if (control.kind() == model::ControlKind::table && control.data_path && extension_properties->contains(value_type)) {
+            const auto bound_type = document_.resolve_data_path_type(*control.data_path);
+            if (bound_type && document_.table_source_type(control) == bound_type) {
+                persisted_editor_properties = *extension_properties;
+                persisted_editor_properties->unset(value_type);
+                extension_properties = &*persisted_editor_properties;
+            }
+        }
         write_property_set(
             *extension_properties,
             metamodel_.control_extension_properties(),

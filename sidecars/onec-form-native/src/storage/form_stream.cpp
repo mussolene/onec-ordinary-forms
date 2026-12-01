@@ -386,8 +386,7 @@ std::optional<ResolvedBinding> resolve_binding(
         if (!table || table->kind() != model::ControlKind::table) return std::nullopt;
         if (const auto& context = document.metadata_context(); context && !path.column &&
             std::ranges::all_of(path.members, [](const auto& member) { return member.uuid.has_value(); })) {
-            const auto type = table->data_path && table->data_path->attribute()
-                ? document.resolve_data_path_type(*table->data_path) : std::nullopt;
+            const auto type = document.table_source_type(*table);
             if (!type) fail("OOF1123", "$/DataPath", "Table with a concrete row source type", table->name,
                 "Cannot resolve the Table row source for DataPath");
             const auto resolved = resolve_table_data_members(*context, *type, path);
@@ -4528,7 +4527,8 @@ LV encode_control_metadata(const model::ControlNode& control, std::string_view p
     const model::OrdinaryFormDocument* document = nullptr) {
     if (control.kind() == model::ControlKind::command_bar)
         require_allowed_properties(control.extension_properties, {"ModifiesData", "SkipOnInput", "FirstInGroup", "AutoContextMenu", "ContextMenu", "ActionSource"}, path);
-    else if (control.kind() == model::ControlKind::radio_button || control.kind() == model::ControlKind::input_field)
+    else if (control.kind() == model::ControlKind::radio_button || control.kind() == model::ControlKind::input_field ||
+             control.kind() == model::ControlKind::table)
         require_allowed_properties(control.extension_properties, {"ModifiesData", "SkipOnInput", "FirstInGroup", "AutoContextMenu", "ContextMenu", "ValueType"}, path);
     else if (control.kind() == model::ControlKind::button)
         require_allowed_properties(control.extension_properties, {"ModifiesData", "SkipOnInput", "FirstInGroup", "AutoContextMenu", "ContextMenu", "DefaultButton", "ActionSource"}, path);
@@ -8877,7 +8877,7 @@ struct DecodedControl {
     std::vector<PendingTableSourceBinding> table_source_bindings{};
     std::vector<model::PictureAsset> format_assets{};
     std::vector<DecodedTableColumnPicture> column_pictures{};
-    std::optional<model::TypeDomainPatternValue> input_value_type{};
+    std::optional<model::TypeDomainPatternValue> unbound_value_type{};
 };
 
 struct DecodedChartInfo {
@@ -13073,7 +13073,7 @@ DecodedControl decode_track_bar(
 DecodedControl decode_list_box(
     const LV& record,
     std::string_view path,
-    const ResolvedBinding& linked_attribute,
+    const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(record, 6, path);
@@ -13084,10 +13084,10 @@ DecodedControl decode_list_box(
         fail("OOF1122", child_path(path, 1), "positive int64 ListBox ID", std::to_string(raw_id),
             "ListBox ID is invalid");
     }
-    if (linked_attribute.required_type().entries.size() != 1 ||
-        linked_attribute.required_type().entries.front().term != model::TypeDomainTerm::value_list ||
-        linked_attribute.required_type().entries.front().type_uuid.has_value()) {
-        fail("OOF1122", "$/2/3", "link to one ValueList Attribute", linked_attribute.name,
+    if (linked_attribute && (linked_attribute->required_type().entries.size() != 1 ||
+        linked_attribute->required_type().entries.front().term != model::TypeDomainTerm::value_list ||
+        linked_attribute->required_type().entries.front().type_uuid.has_value())) {
+        fail("OOF1122", "$/2/3", "link to one ValueList Attribute", linked_attribute->name,
             "ListBox DataPath must target a single ValueList Attribute");
     }
 
@@ -15655,7 +15655,7 @@ DecodedControl decode_input_field(
     DecodedControl decoded{std::move(control), std::nullopt,
         std::nullopt, {}, std::move(named_events)};
     decoded.picture_property_assets = std::move(decoded_picture_assets);
-    if (linked_attribute && linked_attribute->data_path.table()) decoded.input_value_type = control_type;
+    if (linked_attribute && linked_attribute->data_path.table()) decoded.unbound_value_type = control_type;
     return decoded;
 }
 
@@ -16114,7 +16114,7 @@ model::TableColumn decode_table_column(
 DecodedControl decode_table(
     const LV& record,
     std::string_view path,
-    const ResolvedBinding& linked_attribute,
+    const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     const model::OrdinaryFormDocument& document,
     const TableRowProviders& providers,
@@ -16151,13 +16151,13 @@ DecodedControl decode_table(
         ? &*source_descriptor->property_layout : nullptr;
     const bool tabular_section_source = source_extension == model::TableSourceExtensionKind::tabular_section;
     const bool list_source = source_descriptor && source_descriptor->list_layout;
-    const auto& bound_type = linked_attribute.required_type();
-    const bool tree_source = is_single_value_tree_type_domain(bound_type);
-    const bool supported_source = source_descriptor ? source_descriptor->accepts_type(bound_type)
-        : (tree_source || is_single_value_table_type_domain(bound_type));
+    const auto stored_type = type_domain(info.items[1], child_path(info_path, 1));
+    const bool tree_source = is_single_value_tree_type_domain(stored_type);
+    const bool supported_source = source_descriptor ? source_descriptor->accepts_type(stored_type)
+        : (tree_source || is_single_value_table_type_domain(stored_type));
     if (!supported_source)
-        fail("OOF1122", child_path(path, 1), "matching Table source interface and named type domain",
-            linked_attribute.name, "Table DataPath target must have a supported named collection type");
+        fail("OOF1122", child_path(info_path, 1), "matching Table source interface and named type domain",
+            describe(info.items[1]), "Table source must have a supported named collection type");
     require_arity(info.items[2], 2, child_path(info_path, 2));
     const auto table_properties_path = child_path(child_path(info_path, 2), 1);
     const auto upgraded_properties = upgrade_table_properties(info.items[2].items[1], table_properties_path);
@@ -16228,8 +16228,7 @@ DecodedControl decode_table(
     if (!tree_source && std::ranges::any_of(named_events, [](const auto& event) { return event.name == "OnCurrentParentChange"; }))
         fail("OOF1122", child_path(info_path, 4), "ValueTree source for OnCurrentParentChange", "ValueTable",
             "OnCurrentParentChange is unavailable for a ValueTable source");
-    const auto stored_type = type_domain(info.items[1], child_path(info_path, 1));
-    if (stored_type != linked_attribute.required_type()) {
+    if (linked_attribute && stored_type != linked_attribute->required_type()) {
         fail("OOF1122", child_path(info_path, 1), "Table ValueType matching linked ValueTable Attribute",
             describe(info.items[1]), "Table DataPath and ValueType disagree");
     }
@@ -16249,7 +16248,8 @@ DecodedControl decode_table(
     if (name.empty()) fail("OOF1115", child_path(metadata_path, 1), "non-empty Table Name", "empty", "Table Name is required");
 
     model::ControlNode control{model::ObjectId{raw_id}, name, model::TablePayload{}};
-    control.data_path = linked_attribute.data_path;
+    if (!linked_attribute)
+        control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), stored_type);
     control.position = std::move(geometry);
     control.properties() = std::move(source_properties);
     decode_control_metadata(record.items[4], metadata_path, control);
@@ -16263,9 +16263,9 @@ DecodedControl decode_table(
     std::vector<DecodedTableColumnPicture> column_pictures;
     std::unordered_set<std::string> column_names;
     table.columns.reserve(stored_columns.items.size() - 1);
-    const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_category.empty();
+    const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_categories.empty();
     const auto* source_type = (requires_column_owner || list_source) && metadata_context
-        ? metadata_context->lookup_type(*bound_type.entries.front().type_uuid) : nullptr;
+        ? metadata_context->lookup_type(*stored_type.entries.front().type_uuid) : nullptr;
     for (std::size_t index = 1; index < stored_columns.items.size(); ++index) {
         const auto column_path = child_path(columns_path, index);
         const auto event_count = column_events.size();
@@ -16326,7 +16326,7 @@ DecodedControl decode_table(
     const auto flags = integer_atom<std::uint32_t>(properties.items[1],
         child_path(child_path(child_path(info_path, 2), 1), 1));
     const bool read_only = (flags & 0x400U) == 0;
-    const LV canonical_info = canonical_table_control_info(linked_attribute.required_type(), {}, read_only,
+    const LV canonical_info = canonical_table_control_info(stored_type, {}, read_only,
         info_path, tree_mode, source_extension, enable_period_setting, &document, model::ObjectId{raw_id}, &control.properties());
     const auto base_path = child_path(child_path(info_path, 2), 0);
     auto base = info.items[2].items[0];
@@ -16443,6 +16443,7 @@ DecodedControl decode_table(
     decoded.column_events = std::move(column_events);
     decoded.column_pictures = std::move(column_pictures);
     decoded.table_source_bindings = std::move(source_bindings);
+    if (linked_attribute) decoded.unbound_value_type = stored_type;
     return decoded;
 }
 
@@ -17019,24 +17020,24 @@ LV encode_list_box(
         fail("OOF1122", "$/Form/ChildItems", "ListBox with positive int64 ID", control.name,
             "ListBox is outside the supported profile");
     }
-    if (control.name.empty() || !control.data_path ||
+    if (control.name.empty() ||
         !control.children.empty() ||
         control.position.z_order.is_explicit() || control.position.collapse.is_explicit() ||
         !control.position.bindings.dimensions.empty()) {
-        fail("OOF1122", "$/ListBox", "named ListBox with resolved DataPath and ordinary Position",
+        fail("OOF1122", "$/ListBox", "named ListBox with ordinary Position",
             control.name, "ListBox uses a storage concept outside the supported profile");
     }
     require_allowed_properties(control.properties(),
         {"ShowPicture", "ShowCheckBox", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border"},
         "$/ListBox", control.kind());
-    const auto attribute = resolve_binding(document, *control.data_path);
-    if (!attribute) {
+    const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
+    if (control.data_path && !attribute) {
         fail("OOF1123", "$/ListBox/DataPath", "existing linked Attribute",
             std::to_string(control.data_path->attribute().id().value()), "ListBox DataPath does not resolve");
     }
-    if (attribute->required_type().entries.size() != 1 ||
+    if (attribute && (attribute->required_type().entries.size() != 1 ||
         attribute->required_type().entries.front().term != model::TypeDomainTerm::value_list ||
-        attribute->required_type().entries.front().type_uuid.has_value()) {
+        attribute->required_type().entries.front().type_uuid.has_value())) {
         fail("OOF1122", "$/ListBox/DataPath", "single ValueList Attribute", attribute->name,
             "ListBox DataPath must target a single ValueList Attribute");
     }
@@ -17596,20 +17597,24 @@ LV encode_table(
         fail("OOF1122", "$/Table", "Table with positive ID", control.name,
             "Table is outside the supported storage profile");
     }
-    if (control.name.empty() || !control.data_path ||
+    if (control.name.empty() ||
         !control.children.empty() ||
         control.position.z_order.is_explicit() || control.position.collapse.is_explicit() ||
         !control.position.bindings.dimensions.empty()) {
-        fail("OOF1122", "$/Table", "named Table with resolved DataPath and basic Position", control.name,
+        fail("OOF1122", "$/Table", "named Table with basic Position", control.name,
             "Table uses a storage concept outside the supported profile");
     }
     const bool read_only = explicit_bool(control.properties(), "ReadOnly", true);
-    const auto attribute = resolve_binding(document, *control.data_path);
-    if (!attribute) {
+    const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
+    if (control.data_path && !attribute) {
         fail("OOF1123", "$/Table/DataPath", "existing ValueTable Attribute",
             std::to_string(control.data_path->attribute().id().value()), "Table DataPath does not resolve");
     }
-    const bool tree_source = is_single_value_tree_type_domain(attribute->required_type());
+    const auto type = attribute ? attribute->type : document.table_source_type(control);
+    if (!type)
+        fail("OOF1122", "$/Table/ValueType", "named source type", "absent", "Table source ValueType is unavailable");
+    const auto& source_type = *type;
+    const bool tree_source = is_single_value_tree_type_domain(source_type);
     const auto& table = std::get<model::TablePayload>(control.payload);
     const bool document_list_source = table.source_extension == model::TableSourceExtensionKind::document_list;
     const bool catalog_list_source = table.source_extension == model::TableSourceExtensionKind::catalog_list;
@@ -17635,12 +17640,11 @@ LV encode_table(
         if (column.source.has_value() != has_source_extension)
             fail("OOF1122", "$/Table/Columns/Source", "column source matching the selected Table interface", column.name,
                 "Column source does not match its Table source extension");
-    const auto& source_type = attribute->required_type();
     const bool supported_source = has_source_extension ? source_descriptor && source_descriptor->accepts_type(source_type)
         : (tree_source || is_single_value_table_type_domain(source_type));
     if (!supported_source) {
-        fail("OOF1122", "$/Table/DataPath", "unqualified ValueTable or ValueTree Attribute", attribute->name,
-            "Table DataPath must target a supported named collection type");
+        fail("OOF1122", "$/Table/ValueType", "type matching the Table source", control.name,
+            "Table source must have a supported named collection type");
     }
     if (!tree_source && !hierarchical_source &&
         std::ranges::find(source_properties, "Tree", &model::metamodel::PropertyDescriptor::api_name) == source_properties.end() &&
@@ -17657,7 +17661,7 @@ LV encode_table(
     const bool tree_mode = tree_source ? explicit_bool(control.properties(), "Tree", true) : true;
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::table);
     const bool enable_period_setting = explicit_bool(control.properties(), "EnablePeriodSetting", true);
-    auto info = canonical_table_control_info(attribute->required_type(), table.columns, read_only, "$/Table", tree_mode,
+    auto info = canonical_table_control_info(source_type, table.columns, read_only, "$/Table", tree_mode,
         table.source_extension, enable_period_setting, &document, control.id, &control.properties());
     encode_named_control_border(info.items[2].items[0], model::ControlKind::table, control.properties(), "$/Table");
     std::vector<model::EventRef> common_events;
@@ -19213,6 +19217,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                 case model::ControlKind::calendar_field:
                 case model::ControlKind::track_bar:
                 case model::ControlKind::radio_button:
+                case model::ControlKind::list_box:
+                case model::ControlKind::table:
                     return true;
                 default:
                     return false;
@@ -19384,11 +19390,6 @@ Result<model::OrdinaryFormDocument> decode_document(
                         guid == model::metamodel::descriptor_for(model::ControlKind::radio_button).guid;
                     const bool calendar_field_guid = guid == calendar_descriptor.guid;
                     const bool track_bar_guid = guid == track_bar_descriptor.guid;
-                    const bool required_link = guid == list_box_descriptor.guid ||
-                        guid == model::metamodel::descriptor_for(model::ControlKind::table).guid;
-                    if (link_it == links_by_control.end() && required_link) fail("OOF1122", "$/2/3",
-                        "DataPath link for each required linked control", std::to_string(candidate_id),
-                        "Linked control has no attribute link");
                     std::optional<ResolvedBinding> binding;
                     if (link_it != links_by_control.end()) {
                         if (!consumed_link_ids.insert(candidate_key).second) fail("OOF1122", "$/2/3",
@@ -19485,9 +19486,9 @@ Result<model::OrdinaryFormDocument> decode_document(
                     } else if (guid == checkbox_descriptor.guid) {
                         child = decode_check_box(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == list_box_descriptor.guid) {
-                        child = decode_list_box(record, record_path, *linked_attribute, context, warnings, reconstruction_complete);
+                        child = decode_list_box(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
-                        child = decode_table(record, record_path, *linked_attribute, context, document, row_providers, mode,
+                        child = decode_table(record, record_path, linked_attribute, context, document, row_providers, mode,
                             warnings, control_errors, reconstruction_complete);
                     } else {
                         child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
@@ -19618,7 +19619,7 @@ Result<model::OrdinaryFormDocument> decode_document(
             std::unordered_set<std::uint64_t> omitted_controls;
             std::vector<std::uint64_t> omitted_order;
             for (const auto& item : pending_controls) {
-                if (item.control.kind() == model::ControlKind::table && item.control.data_path)
+                if (item.control.kind() == model::ControlKind::table)
                     tables.emplace(item.control.id.value(), &item.control);
             }
             if (mode == FormReadMode::draft) {
@@ -19645,8 +19646,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                 }
                 if (link->members.empty() || !metadata_context)
                     return mode == FormReadMode::strict || table != tables.end();
-                if (table == tables.end() || !table->second->data_path->attribute()) return false;
-                const auto type = document.resolve_data_path_type(*table->second->data_path);
+                if (table == tables.end()) return false;
+                const auto type = document.table_source_type(*table->second);
                 if (!type) return false;
                 const auto resolved = resolve_table_data_members(*metadata_context, *type, *link);
                 if (!resolved) return false;
@@ -19673,9 +19674,9 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (mode == FormReadMode::draft && can_read_without_data_path(kind)) {
                     report_unresolved_data_path(std::move(issue), kind, item.control.id);
                     item.control.data_path.reset();
-                    if (item.input_value_type)
+                    if (item.unbound_value_type)
                         item.control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"),
-                            std::move(*item.input_value_type));
+                            std::move(*item.unbound_value_type));
                     return;
                 }
                 issue.property = std::string(model::metamodel::descriptor_for(kind).public_name) + "/DataPath";
@@ -19690,12 +19691,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                 control_errors.push_back(std::move(issue));
             };
             for (auto& item : pending_controls) {
-                if (!resolve_table_link(item.control.data_path, item.input_value_type.has_value())) {
+                const bool input_type = item.control.kind() == model::ControlKind::input_field && item.unbound_value_type.has_value();
+                if (!resolve_table_link(item.control.data_path, input_type)) {
                     report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
-                } else if (item.input_value_type && item.control.data_path->table() && !item.control.data_path->members.empty() &&
-                           item.control.data_path->members.back().type == item.input_value_type) {
+                } else if (input_type && item.control.data_path->table() && !item.control.data_path->members.empty() &&
+                           item.control.data_path->members.back().type == item.unbound_value_type) {
                     item.control.extension_properties.unset(model::PropertyId::from_name("ValueType"));
                 }
             }

@@ -462,7 +462,7 @@ struct TableSourceExtensionDescriptor {
     std::optional<TableSourcePropertyLayout> property_layout{};
     TypeDomainTerm source_term = TypeDomainTerm::object;
     TableSourceColumnLayout column_layout = TableSourceColumnLayout::list;
-    std::string_view column_owner_category{};
+    std::span<const std::string_view> column_owner_categories{};
     std::optional<TableListSourceLayout> list_layout{};
     std::uint32_t grid_initial_flags_to_set = 0;
     std::uint32_t grid_initial_flags_to_clear = 0;
@@ -535,12 +535,16 @@ inline constexpr TableSourceExtensionDescriptor characteristic_type_list_table_e
     characteristic_type_list_fields, "ChartOfCharacteristicTypesList.",
     HierarchicalTableSourceLayout{characteristic_type_list_generations, characteristic_type_list_binding_roles},
 };
+inline constexpr std::array<std::string_view, 5> tabular_section_column_owners{
+    "TabularSection", "ExtDimensionTypes", "BaseCalculationTypes", "LeadingCalculationTypes", "DisplacingCalculationTypes",
+};
 inline constexpr TableSourceExtensionDescriptor tabular_section_table_extension{
     TableSourceExtensionKind::tabular_section,
     "51d1e122-c0f3-496f-901e-806df8206ba9",
     "TabularSectionTableExtension",
     u8"Расширение табличного поля табличной части",
-    tabular_section_fields, {}, {}, {}, TypeDomainTerm::object, TableSourceColumnLayout::row_fields, "TabularSection",
+    tabular_section_fields, {}, {}, {}, TypeDomainTerm::object, TableSourceColumnLayout::row_fields,
+    tabular_section_column_owners,
 };
 inline constexpr TableSourceExtensionDescriptor information_register_list_table_extension{
     TableSourceExtensionKind::information_register_list,

@@ -3740,6 +3740,7 @@ constexpr std::array composition_grouping_fields{
 }  // namespace
 
 std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept {
+    static constexpr std::array<std::string_view, 1> record_set_column_owners{"RecordSet"};
     static constexpr std::array value_list_fields{
         TableSourceFieldDescriptor{"Value", 0, u8"Значение"}, TableSourceFieldDescriptor{"Presentation", 1, u8"Представление"},
         TableSourceFieldDescriptor{"Check", 2, u8"Пометка", 0}, TableSourceFieldDescriptor{"Picture", 3, u8"Картинка"},
@@ -3898,7 +3899,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             .generated_type_prefix = "InformationRegisterRecordSet.",
             .property_layout = TableSourcePropertyLayout{{}, 7, record_set_properties, 0, 0, 0},
             .column_layout = TableSourceColumnLayout::row_fields,
-            .column_owner_category = "RecordSet",
+            .column_owner_categories = record_set_column_owners,
             .grid_initial_flags_to_clear = record_set_grid_flags_to_clear,
         },
         TableSourceExtensionDescriptor{
@@ -3910,7 +3911,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             .generated_type_prefix = "AccumulationRegisterRecordSet.",
             .property_layout = TableSourcePropertyLayout{{}, 6, record_set_properties, 0, 0, 0},
             .column_layout = TableSourceColumnLayout::row_fields,
-            .column_owner_category = "RecordSet",
+            .column_owner_categories = record_set_column_owners,
             .grid_initial_flags_to_clear = record_set_grid_flags_to_clear,
         },
         TableSourceExtensionDescriptor{
@@ -3922,7 +3923,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             .generated_type_prefix = "AccountingRegisterRecordSet.",
             .property_layout = TableSourcePropertyLayout{{}, 2, record_set_properties, 0, 0, 0},
             .column_layout = TableSourceColumnLayout::row_fields,
-            .column_owner_category = "RecordSet",
+            .column_owner_categories = record_set_column_owners,
             .grid_initial_flags_to_clear = record_set_grid_flags_to_clear,
         },
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_filter, "0e9cdf36-6766-4c9d-b31b-08edb1404abb",

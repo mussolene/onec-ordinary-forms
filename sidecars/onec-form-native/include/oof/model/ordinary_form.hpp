@@ -2056,6 +2056,7 @@ public:
 
     [[nodiscard]] std::optional<TypeDomainPatternValue> resolve_data_path_type(const DataPath& path) const;
     [[nodiscard]] std::optional<TypeDomainPatternValue> input_field_editor_type(const ControlNode& control) const;
+    [[nodiscard]] std::optional<TypeDomainPatternValue> table_source_type(const ControlNode& control) const;
     [[nodiscard]] PropertyMutationStatus assign_input_field_type(ControlRef owner, TypeDomainPatternValue type);
     [[nodiscard]] PropertyMutationStatus assign_input_field_type(TableColumnControlRef owner, TypeDomainPatternValue type);
 

@@ -2080,6 +2080,27 @@ void test_tabular_section_column_resolves_check_data_by_uuid() {
     flags = canonical_flags;
     expect(list_stream::dump_compact(stored.value()) == list_stream::dump_compact(rebuilt.value()),
         "the tabular CheckData and its owner must survive canonicalizing the index and Grid flag");
+    const model::UuidValue source_id{"22222222-2222-4222-8222-222222222222"};
+    const model::UuidValue owner_id{"33333333-3333-4333-8333-333333333333"};
+    const model::UuidValue field_id{"44444444-4444-4444-8444-444444444444"};
+    const model::TypeDomainPatternValue flag_type{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}};
+    for (const auto& [name, category] : {
+             std::pair{"ChartOfAccountsExtDimensionTypes.Accounts", "ExtDimensionTypes"},
+             std::pair{"ChartOfCalculationTypesBaseCalculationTypes.Accruals", "BaseCalculationTypes"},
+             std::pair{"ChartOfCalculationTypesLeadingCalculationTypes.Accruals", "LeadingCalculationTypes"},
+             std::pair{"ChartOfCalculationTypesDisplacingCalculationTypes.Accruals", "DisplacingCalculationTypes"}}) {
+        auto metadata = oof::MetadataContext::create({{source_id, owner_id, name, category}},
+            {{owner_id, "Enabled", field_id, flag_type, {}}});
+        expect(metadata.ok(), "A generated row collection must supply the fields of its owner");
+        const auto context = std::make_shared<oof::MetadataContext>(metadata.take_value());
+        const auto collection = form_stream::decode_document(stored.value(), "TabularCheck", context);
+        expect(collection.ok() && collection.value().reconstruction_complete(),
+            "The tabular row provider must accept the generated collection declared by metadata");
+        const auto collection_xml = source::serialize_form_xml(collection.value());
+        expect(collection_xml.ok() &&
+            collection_xml.value().find("<CheckData name=\"Enabled\" uuid=\"44444444-4444-4444-8444-444444444444\"/>") != std::string::npos,
+            "Column references must use the named field of their actual metadata owner");
+    }
 }
 
 void test_table_column_choice_and_check_box_profiles() {
@@ -3721,6 +3742,44 @@ void test_table_current_data_column_roles() {
         named.value().find("<Column name=\"First\" role=\"CheckData\"/>") != std::string::npos &&
         named.value().find("<Column name=\"Second\" role=\"DataPath\"/>") != std::string::npos,
         "all named roles must retain their column identity when two columns share a source field");
+    auto detached_xml = xml;
+    constexpr std::string_view table_link = R"XML(<DataPath attributeId="2"/>)XML";
+    detached_xml.replace(detached_xml.find(table_link), table_link.size(),
+        R"XML(<ValueType><Entry term="valueTree"/></ValueType>)XML");
+    auto detached = source::parse_form_xml(detached_xml);
+    expect(detached.ok(), detached ? "" : detached.diagnostics().front().message);
+    const model::OrdinaryFormDocument::ObjectKey table_key{model::ObjectCategory::control, model::ObjectId{3}};
+    const auto value_type = model::PropertyId::from_name("ValueType");
+    const model::TypeDomainPatternValue tree_type{{model::TypeDomainEntry{.term = model::TypeDomainTerm::value_tree}}};
+    expect(detached.value().get_prop_val(table_key, value_type).value == model::PropertyValue{tree_type} &&
+        detached.value().set_prop_val(table_key, value_type, tree_type) == model::PropertyMutationStatus::applied &&
+        detached.value().set_prop_val(table_key, value_type, model::TypeDomainPatternValue{}) ==
+            model::PropertyMutationStatus::invalid_value,
+        "A detached Table must expose its source type through the object property API");
+    const auto detached_stream = form_stream::encode_document(detached.value());
+    expect(detached_stream.ok(), detached_stream ? "" : detached_stream.diagnostics().front().message);
+    const auto detached_reloaded = form_stream::decode_document(detached_stream.value(), "CurrentDataRoles");
+    expect(detached_reloaded.ok() && detached_reloaded.value().reconstruction_complete(),
+        "A table's row and editor links must survive without an external DataPath");
+    const auto detached_reencoded = form_stream::encode_document(detached_reloaded.value());
+    expect(detached_reencoded.ok() &&
+        list_stream::dump_compact(detached_reencoded.value()) == list_stream::dump_compact(detached_stream.value()),
+        "The detached table, its provider, and all dependent links must round-trip");
+
+    auto broken = encoded.value();
+    auto broken_attributes = form_stream::decode_attributes(broken.items[2]);
+    expect(broken_attributes.ok(), "The linked fixture must encode its binding table");
+    auto broken_link = std::ranges::find(broken_attributes.value().links, 3, &form_stream::AttributeLink::control_id);
+    expect(broken_link != broken_attributes.value().links.end(), "The linked table must have its explicit binding");
+    broken_link->attribute_id.object_id = 999;
+    broken.items[2] = form_stream::encode_attributes(broken_attributes.value()).take_value();
+    expect(!form_stream::decode_document(broken, "CurrentDataRoles"), "Strict read must report a dangling binding");
+    const auto broken_draft = form_stream::decode_document(broken, "CurrentDataRoles", nullptr, oof::FormReadMode::draft);
+    expect(broken_draft.ok() && !broken_draft.value().reconstruction_complete() &&
+        broken_draft.value().find_control(model::ObjectId{3}) &&
+        !broken_draft.value().find_control(model::ObjectId{3})->data_path &&
+        broken_draft.value().find_control(model::ObjectId{5})->data_path,
+        "Draft read must retain the table, its provider, and dependent controls when the outer binding fails");
     auto invalid = xml;
     invalid.replace(invalid.find("id=\"41\""), 7, "id=\"1\"");
     expect(!source::parse_form_xml(invalid), "a reference must reject a duplicate local key");
@@ -17805,6 +17864,19 @@ void test_list_box_value_list_data_path_and_supported_properties() {
     expect(reencoded.ok() && list_stream::dump_compact(reencoded.value()) ==
                list_stream::dump_compact(encoded.value()),
         "ListBox ValueList link, properties, and geometry must round-trip exactly");
+    auto detached = std::string(xml);
+    constexpr std::string_view link = R"XML(<DataPath attributeId="5"/>)XML";
+    detached.erase(detached.find(link), link.size());
+    const auto detached_form = source::parse_form_xml(detached);
+    expect(detached_form.ok(), "Standalone ListBox must parse from named XML");
+    const auto detached_stream = form_stream::encode_document(detached_form.value());
+    expect(detached_stream.ok(), "Standalone ListBox must write its control independently of DataPath");
+    const auto detached_loaded = form_stream::decode_document(detached_stream.value(), "ListBoxForm");
+    expect(detached_loaded.ok() && detached_loaded.value().reconstruction_complete() &&
+        !detached_loaded.value().find_control(model::ObjectId{7})->data_path &&
+        source::verify_form_xml_readback(detached_form.value(), detached_loaded.value(),
+            source::FormXmlMetadataAnnotations::include).ok(),
+        "Standalone ListBox properties must survive a complete XML and BIN round trip");
 
     const auto rejects = [](std::string_view source) {
         const auto candidate = oof::source::parse_form_xml(source);

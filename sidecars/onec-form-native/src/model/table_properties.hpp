@@ -22,8 +22,8 @@ inline bool table_tree_appearance_property(PropertyId id) {
 
 inline bool table_tree_appearance_default(const OrdinaryFormDocument& document, const ControlNode& control) {
     const auto* tree = control.properties().find(PropertyId::from_name("Tree"));
-    if (tree == nullptr || tree->value != PropertyValue{false} || !control.data_path) return true;
-    const auto type = document.resolve_data_path_type(*control.data_path);
+    if (tree == nullptr || tree->value != PropertyValue{false}) return true;
+    const auto type = document.table_source_type(control);
     return !type || type->entries.size() != 1 || type->entries.front().term != TypeDomainTerm::value_tree;
 }
 

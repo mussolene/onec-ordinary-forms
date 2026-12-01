@@ -1545,9 +1545,9 @@ OrdinaryFormDocument::OrdinaryFormDocument(
 std::optional<TableColumnDataTarget> OrdinaryFormDocument::find_current_data_column(
     const ControlNode& owner, std::string_view name) const {
     const auto* table = std::get_if<TablePayload>(&owner.payload);
-    if (!table || table->source_extension || name.empty() || !owner.data_path || !owner.data_path->attribute())
+    if (!table || table->source_extension || name.empty())
         return std::nullopt;
-    const auto source = resolve_data_path_type(*owner.data_path);
+    const auto source = table_source_type(owner);
     if (!source || source->entries.size() != 1) return std::nullopt;
     const auto term = source->entries.front().term;
     if (term != TypeDomainTerm::value_table && term != TypeDomainTerm::value_tree) return std::nullopt;
@@ -1582,8 +1582,7 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
         }
         if (!table || table->kind() != ControlKind::table || path.members.empty()) return std::nullopt;
         if (path.members.back().type) return path.members.back().type;
-        if (!table->data_path || !table->data_path->attribute()) return std::nullopt;
-        table_source = resolve_data_path_type(*table->data_path);
+        table_source = table_source_type(*table);
     }
     const auto* source_type = attribute ? &attribute->type : table_source ? &*table_source : nullptr;
     if (!source_type) return std::nullopt;
@@ -1616,6 +1615,15 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::input_field_editor_t
         return type ? std::optional{*type} : std::nullopt;
     }
     return control.data_path ? resolve_data_path_type(*control.data_path) : std::nullopt;
+}
+
+std::optional<TypeDomainPatternValue> OrdinaryFormDocument::table_source_type(const ControlNode& control) const {
+    if (control.kind() != ControlKind::table) return std::nullopt;
+    if (const auto* local = control.extension_properties.find(PropertyId::from_name("ValueType"))) {
+        const auto* type = std::get_if<TypeDomainPatternValue>(&local->value);
+        return type ? std::optional{*type} : std::nullopt;
+    }
+    return control.data_path && control.data_path->attribute() ? resolve_data_path_type(*control.data_path) : std::nullopt;
 }
 
 void OrdinaryFormDocument::set_form(Form form) {
@@ -2138,7 +2146,7 @@ bool table_tree_property_available(const OrdinaryFormDocument& document, const C
         const auto* extension = metamodel::find_table_source_extension(*table->source_extension);
         if (extension && extension->hierarchical_layout) return true;
     }
-    const auto type = control.data_path ? document.resolve_data_path_type(*control.data_path) : std::nullopt;
+    const auto type = document.table_source_type(control);
     TypeDomainEntry expected;
     expected.term = TypeDomainTerm::value_tree;
     return type && type->entries.size() == 1 && type->entries.front() == expected;
@@ -2700,7 +2708,8 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
             }
             if (control.kind() == ControlKind::choice_field)
                 return {PropertyReadStatus::computed_value, PropertyValue{TypeDomainPatternValue{}}};
-            if (control.kind() == ControlKind::input_field || control.kind() == ControlKind::radio_button) {
+            if (control.kind() == ControlKind::input_field || control.kind() == ControlKind::radio_button ||
+                control.kind() == ControlKind::table) {
                 const auto* local = control.extension_properties.find(property);
                 if (local && std::holds_alternative<TypeDomainPatternValue>(local->value))
                     return {PropertyReadStatus::computed_value, local->value};
@@ -3316,10 +3325,21 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         if (descriptor->api_name == "Data") return PropertyMutationStatus::unsupported_surface;
         if (descriptor->api_name == "ValueType") {
             if (control.data_path) return PropertyMutationStatus::read_only;
-            if (control.kind() != ControlKind::choice_field) return PropertyMutationStatus::unsupported_surface;
+            if (control.kind() != ControlKind::choice_field && control.kind() != ControlKind::table)
+                return PropertyMutationStatus::unsupported_surface;
             TypedValueBudget budget;
             if (!std::holds_alternative<TypeDomainPatternValue>(value) || !validate_typed_value(value, budget))
                 return PropertyMutationStatus::invalid_value;
+            if (control.kind() == ControlKind::table) {
+                const auto& type = std::get<TypeDomainPatternValue>(value);
+                const auto& table = std::get<TablePayload>(control.payload);
+                const auto* source = table.source_extension ? metamodel::find_table_source_extension(*table.source_extension) : nullptr;
+                const bool valid = source ? source->accepts_type(type) :
+                    type.entries.size() == 1 && (type.entries.front() == TypeDomainEntry{.term = TypeDomainTerm::value_table} ||
+                        type.entries.front() == TypeDomainEntry{.term = TypeDomainTerm::value_tree});
+                if (!valid) return PropertyMutationStatus::invalid_value;
+                control.extension_properties.set_explicit(property, std::move(value));
+            }
             return PropertyMutationStatus::applied;
         }
         if (control.kind() == ControlKind::table && descriptor->api_name == "Tree" &&
@@ -5482,7 +5502,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const auto* source_descriptor = has_source_extension
                 ? metamodel::find_table_source_extension(*table->source_extension) : nullptr;
             const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
-            const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_category.empty();
+            const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_categories.empty();
             const MetadataTypeDescriptor* column_owner = nullptr;
             const auto supported_roles = source_descriptor ? source_descriptor->binding_roles()
                 : std::span<const TableSourceBindingRole>{};
@@ -5530,10 +5550,16 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (has_source_extension && !source_descriptor) {
                 invalid_table("Table source extension is not declared");
             }
-            if (!control.data_path) {
-                invalid_table("Table requires a DataPath to its supported source value");
+            auto type = table_source_type(control);
+            if (control.data_path) {
+                const auto bound_type = resolve_data_path_type(*control.data_path);
+                if (!bound_type || (type && *type != *bound_type))
+                    invalid_table("Table DataPath must agree with the source ValueType");
+                if (!type) type = bound_type;
+            }
+            if (!type) {
+                invalid_table("Table requires a supported source ValueType");
             } else {
-                const auto type = resolve_data_path_type(*control.data_path);
                 const TypeDomainEntry value_table{.term = TypeDomainTerm::value_table};
                 const TypeDomainEntry value_tree{.term = TypeDomainTerm::value_tree};
                 if (has_source_extension) {
@@ -5550,7 +5576,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                             invalid_table("Table source requires its matching generated type family");
                         if (requires_column_owner && metadata_context_) {
                             column_owner = metadata;
-                            if (!column_owner || column_owner->category != source_descriptor->column_owner_category)
+                            if ((!column_owner && control.data_path) ||
+                                (column_owner && std::ranges::find(source_descriptor->column_owner_categories,
+                                    column_owner->category) == source_descriptor->column_owner_categories.end()))
                                 invalid_table("Table source must match the generated metadata type of its column owner");
                         } else if (source_descriptor->list_layout) column_owner = metadata;
                     }
