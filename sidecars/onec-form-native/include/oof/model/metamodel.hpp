@@ -238,6 +238,7 @@ struct FormExtensionDescriptor {
     std::string_view xml_name;
     std::u8string_view russian_name;
     FormExtensionStorageKind storage = FormExtensionStorageKind::custom_settings;
+    std::uint32_t event_settings_version = 1;
 };
 
 inline constexpr FormExtensionDescriptor data_processor_form_extension{
@@ -372,6 +373,12 @@ inline constexpr std::array form_extensions{
     FormExtensionDescriptor{FormExtensionKind::accounting_register_record_list,
         "d856991b-91e0-4274-b9f0-c90695834b01", "AccountingRegisterRecordListFormExtension",
         u8"Расширение формы списка записей регистра бухгалтерии", FormExtensionStorageKind::empty},
+    FormExtensionDescriptor{FormExtensionKind::calculation_type_item,
+        "faa2fe27-9692-4f79-9718-a13331ad1b68", "CalculationTypeItemFormExtension",
+        u8"Расширение формы вида расчета", FormExtensionStorageKind::events, 0},
+    FormExtensionDescriptor{FormExtensionKind::chart_of_accounts_item,
+        "0ee503e2-78fc-4820-a392-752cbb674d38", "ChartOfAccountsItemFormExtension",
+        u8"Расширение формы счета", FormExtensionStorageKind::events, 0},
     constants_form_extension,
 };
 
@@ -491,6 +498,18 @@ inline constexpr std::array catalog_list_fields{
     TableSourceFieldDescriptor{"Code", -2, u8"Код"}, TableSourceFieldDescriptor{"Description", -3, u8"Наименование"},
     TableSourceFieldDescriptor{"Parent", -4, u8"Родитель"},
     TableSourceFieldDescriptor{"Owner", -5, u8"Владелец"},
+};
+inline constexpr std::array business_process_fields{
+    document_list_fields[0], document_list_fields[1],
+    TableSourceFieldDescriptor{"Completed", -7, u8"Завершен"},
+    TableSourceFieldDescriptor{"HeadTask", -8, u8"ВедущаяЗадача"},
+    TableSourceFieldDescriptor{"Started", -9, u8"Стартован"},
+};
+inline constexpr std::array chart_of_accounts_fields{
+    TableSourceFieldDescriptor{"Code", -7, u8"Код"},
+    TableSourceFieldDescriptor{"Description", -8, u8"Наименование"},
+    TableSourceFieldDescriptor{"Type", -10, u8"Вид"},
+    TableSourceFieldDescriptor{"OffBalance", -11, u8"Забалансовый"},
 };
 inline constexpr std::array characteristic_type_list_fields{
     TableSourceFieldDescriptor{"Code", -8, u8"Код"}, TableSourceFieldDescriptor{"Description", -9, u8"Наименование"},

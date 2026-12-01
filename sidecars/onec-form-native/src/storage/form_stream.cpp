@@ -133,20 +133,15 @@ struct ResolvedBinding {
     }
 };
 
-struct StandardMemberDescriptor {
-    std::string_view name;
-    std::int64_t storage_identity;
-    bool can_continue = false;
-};
+using StandardMemberDescriptor = model::metamodel::TableSourceFieldDescriptor;
 
 std::span<const StandardMemberDescriptor> standard_binding_members(
     const model::Form& form, const model::DataPath& path) {
     if (!form.extension || !form.main_attribute || path.attribute() != form.main_attribute) return {};
+    using namespace model::metamodel;
     static constexpr StandardMemberDescriptor catalog[]{
-        {"Code", -2}, {"Description", -3}, {"Parent", -4, true}, {"Owner", -5},
-    };
-    static constexpr StandardMemberDescriptor document[]{
-        {"Number", -2}, {"Date", -3},
+        catalog_list_fields[0], catalog_list_fields[1], catalog_list_fields[2], catalog_list_fields[3],
+        {"DeletionMark", -7, u8"ПометкаУдаления"}, {"Ref", -8, u8"Ссылка"},
     };
     static constexpr StandardMemberDescriptor exchange_plan[]{
         {"Code", -2}, {"Description", -3}, {"SentNo", -9}, {"ReceivedNo", -10},
@@ -160,14 +155,29 @@ std::span<const StandardMemberDescriptor> standard_binding_members(
     static constexpr StandardMemberDescriptor register_record[]{
         {"Period", -2},
     };
+    static constexpr StandardMemberDescriptor calculation_type[]{
+        catalog_list_fields[0], catalog_list_fields[1],
+        {"ActionPeriodIsBasic", -4, u8"ПериодДействияБазовый"},
+        {"DeletionMark", -5, u8"ПометкаУдаления"}, {"Ref", -6, u8"Ссылка"},
+        {"Predefined", -8, u8"Предопределенный"}, {"PredefinedDataName", -11, u8"ИмяПредопределенныхДанных"},
+        {"BaseCalculationTypes", -10, u8"БазовыеВидыРасчета"},
+        {"DisplacingCalculationTypes", -20, u8"ВытесняющиеВидыРасчета"},
+        {"LeadingCalculationTypes", -30, u8"ВедущиеВидыРасчета"},
+    };
+    static constexpr StandardMemberDescriptor chart_of_accounts[]{
+        chart_of_accounts_fields[0], chart_of_accounts_fields[1], chart_of_accounts_fields[2], chart_of_accounts_fields[3],
+        {"Parent", -6, u8"Родитель"}, {"ExtDimensionTypes", -12, u8"ВидыСубконто"}, {"Order", -17, u8"Порядок"},
+    };
     switch (*form.extension) {
         case model::FormExtensionKind::catalog_item: return catalog;
-        case model::FormExtensionKind::document:
-        case model::FormExtensionKind::business_process: return document;
+        case model::FormExtensionKind::document: return std::span(document_list_fields).first<2>();
+        case model::FormExtensionKind::business_process: return business_process_fields;
         case model::FormExtensionKind::exchange_plan_node: return exchange_plan;
         case model::FormExtensionKind::characteristic_item: return characteristic_type;
         case model::FormExtensionKind::task: return task;
         case model::FormExtensionKind::information_register_record: return register_record;
+        case model::FormExtensionKind::calculation_type_item: return calculation_type;
+        case model::FormExtensionKind::chart_of_accounts_item: return chart_of_accounts;
         default: return {};
     }
 }
@@ -246,7 +256,9 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
                 fail("OOF1123", std::string(storage_path), "known member of the current owner",
                     std::to_string(identity), "Numeric metadata member has no supported named descriptor");
             name = descriptor->name;
-            if (!descriptor->can_continue && index + 1 != keys.size())
+            const bool catalog_parent = document.form().extension == model::FormExtensionKind::catalog_item &&
+                descriptor->name == "Parent";
+            if (!catalog_parent && index + 1 != keys.size())
                 fail("OOF1123", std::string(storage_path), "terminal standard member or CatalogItem.Parent", name,
                     "Only CatalogItem.Parent can precede another standard member");
         }
@@ -338,7 +350,9 @@ std::vector<MetadataMemberKey> encode_binding_members(
             fail("OOF1123", "$/DataPath/Member", "metadata member UUID or known standard member for this object",
                 member.name, "Named metadata member has no supported serialized identity");
         keys.emplace_back(standard->storage_identity);
-        if (!standard->can_continue && index + 1 != path.members.size())
+        const bool catalog_parent = document.form().extension == model::FormExtensionKind::catalog_item &&
+            standard->name == "Parent";
+        if (!catalog_parent && index + 1 != path.members.size())
             fail("OOF1123", "$/DataPath/Member", "terminal standard member or CatalogItem.Parent", member.name,
                 "Only CatalogItem.Parent can precede another standard member");
     }
@@ -19359,7 +19373,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     require_arity(settings, static_cast<std::size_t>(version) + 2, "$/3/2");
                 } else {
                     require_arity(settings, numbered ? 3 : 2, "$/3/2");
-                    require_raw_constant(settings.items[0], "1", "$/3/2/0");
+                    require_raw_constant(settings.items[0], std::to_string(descriptor.event_settings_version), "$/3/2/0");
                 }
                 const auto read_ordinal = [](const LV& value, const model::metamodel::PropertyDescriptor& property,
                     std::string_view property_path) {
@@ -21399,7 +21413,7 @@ Result<list_stream::ListValue> encode_document(
                     return raw(std::to_string(form_extension_ordinal(descriptor.kind, document.form().extension_properties,
                         name, "$/" + std::string(descriptor.xml_name) + "/" + std::string(name))));
                 };
-                std::vector<LV> settings{raw(hierarchical ? "2" : "1")};
+                std::vector<LV> settings{raw(std::to_string(hierarchical ? 2 : descriptor.event_settings_version))};
                 if (hierarchical) settings.push_back(ordinal("UseForFoldersAndItems"));
                 settings.push_back(encode_form_events(document, descriptor.kind));
                 if (hierarchical || descriptor.storage == StorageKind::events_and_autonumeration)

@@ -31796,12 +31796,25 @@ void test_standard_members_of_main_form_objects() {
         std::string_view extension;
         std::string_view member;
         std::int64_t key;
+        std::string_view term = "string";
     };
     constexpr std::array samples{
         Sample{"CatalogItemFormExtension", "Owner", -5},
+        Sample{"CatalogItemFormExtension", "Ref", -8},
+        Sample{"CatalogItemFormExtension", "DeletionMark", -7, "boolean"},
         Sample{"ExchangePlanNodeFormExtension", "SentNo", -9},
         Sample{"ExchangePlanNodeFormExtension", "ReceivedNo", -10},
         Sample{"BusinessProcessFormExtension", "Number", -2},
+        Sample{"BusinessProcessFormExtension", "Completed", -7, "boolean"},
+        Sample{"BusinessProcessFormExtension", "HeadTask", -8},
+        Sample{"BusinessProcessFormExtension", "Started", -9, "boolean"},
+        Sample{"CalculationTypeItemFormExtension", "Description", -3},
+        Sample{"CalculationTypeItemFormExtension", "BaseCalculationTypes", -10},
+        Sample{"CalculationTypeItemFormExtension", "DisplacingCalculationTypes", -20},
+        Sample{"CalculationTypeItemFormExtension", "LeadingCalculationTypes", -30},
+        Sample{"ChartOfAccountsItemFormExtension", "Description", -8},
+        Sample{"ChartOfAccountsItemFormExtension", "OffBalance", -11, "boolean"},
+        Sample{"ChartOfAccountsItemFormExtension", "ExtDimensionTypes", -12},
         Sample{"CharacteristicTypeItemFormExtension", "Description", -9},
         Sample{"TaskFormExtension", "Description", -9},
         Sample{"InformationRegisterRecordFormExtension", "Period", -2},
@@ -31813,7 +31826,7 @@ void test_standard_members_of_main_form_objects() {
             <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
           </TypeDomain></Attribute></Attributes>
           <ChildItems><InputField id="2" name="LinkedField"><DataPath attributeId="0"><Member name=")XML" +
-          std::string(sample.member) + R"XML("><TypeDomain><Entry term="string"/></TypeDomain></Member></DataPath>
+          std::string(sample.member) + R"XML("><TypeDomain><Entry term=")XML" + std::string(sample.term) + R"XML("/></TypeDomain></Member></DataPath>
           <Position/></InputField></ChildItems></Form>)XML";
         const auto doc = source::parse_form_xml(xml);
         expect(doc.ok(), "standard member fixture must parse");
@@ -31932,6 +31945,7 @@ void test_shared_form_extension_settings_roundtrip() {
         const auto& settings = recorded.items[2];
         expect(recorded.items[0].atom == extension.guid &&
             settings.items.size() == (hierarchical ? 4 : numbered ? 3 : 2) &&
+            settings.items[0].atom == std::to_string(hierarchical ? 2 : extension.event_settings_version) &&
             settings.items[hierarchical ? 2 : 1].items[1].items[0].atom == "80002",
             "extension must encode its declared layout and its own event table");
         const auto restored = form_stream::decode_document(wire.value(), "Form");

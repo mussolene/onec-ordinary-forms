@@ -65,10 +65,10 @@
             <Event name="OnClose" apiName="OnClose" russianName="ПриЗакрытии"/>
             <Event name="OnOpen" apiName="OnOpen" russianName="ПриОткрытии"/>
             <Event name="OnReopen" apiName="OnReopen" russianName="ПриПовторномОткрытии"/>
-            <Event name="BeforeWrite" apiName="BeforeWrite" russianName="ПередЗаписью" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension ConstantsFormExtension"/>
-            <Event name="OnWrite" apiName="OnWrite" russianName="ПриЗаписи" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension ConstantsFormExtension"/>
-            <Event name="AfterWrite" apiName="AfterWrite" russianName="ПослеЗаписи" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension ConstantsFormExtension"/>
-            <Event name="OnDataChange" apiName="OnDataChange" russianName="ПриИзмененииДанных" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension"/>
+            <Event name="BeforeWrite" apiName="BeforeWrite" russianName="ПередЗаписью" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension ConstantsFormExtension CalculationTypeItemFormExtension ChartOfAccountsItemFormExtension"/>
+            <Event name="OnWrite" apiName="OnWrite" russianName="ПриЗаписи" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension ConstantsFormExtension CalculationTypeItemFormExtension ChartOfAccountsItemFormExtension"/>
+            <Event name="AfterWrite" apiName="AfterWrite" russianName="ПослеЗаписи" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension ExchangePlanNodeFormExtension BusinessProcessFormExtension TaskFormExtension InformationRegisterRecordFormExtension InformationRegisterRecordSetFormExtension ConstantsFormExtension CalculationTypeItemFormExtension ChartOfAccountsItemFormExtension"/>
+            <Event name="OnDataChange" apiName="OnDataChange" russianName="ПриИзмененииДанных" formExtensions="CatalogItemFormExtension DocumentFormExtension CharacteristicTypeItemFormExtension BusinessProcessFormExtension"/>
             <Event name="BeforeSaveValues" apiName="BeforeSaveValues" russianName="ПередСохранениемЗначений" formExtensions="DataProcessorFormExtension ReportFormExtension"/>
             <Event name="AfterRestoreValues" apiName="AfterRestoreValues" russianName="ПослеВосстановленияЗначений" formExtensions="DataProcessorFormExtension ReportFormExtension"/>
           </Events>
@@ -146,6 +146,8 @@
         <NamedConcept name="CalculationRegisterRecordListFormExtension" russianName="Расширение формы списка записей регистра расчета"/>
         <NamedConcept name="ChartOfAccountsListFormExtension" russianName="Расширение формы списка счетов"/>
         <NamedConcept name="AccountingRegisterRecordListFormExtension" russianName="Расширение формы списка записей регистра бухгалтерии"/>
+        <NamedConcept name="CalculationTypeItemFormExtension" russianName="Расширение формы вида расчета"/>
+        <NamedConcept name="ChartOfAccountsItemFormExtension" russianName="Расширение формы счета"/>
         <NamedConcept name="ConstantsFormExtension" russianName="Расширение формы констант"/>
         <NamedConcept name="Content" russianName="Состав" formExtension="ConstantsFormExtension"/>
         <NamedConcept name="Constant" russianName="Константа" formExtension="ConstantsFormExtension"/>

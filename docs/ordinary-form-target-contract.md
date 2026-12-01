@@ -732,6 +732,16 @@ OACS `ev_e80684edad1241098ed5c7b2b4f0ace8`.
 восстанавливается дополнительная запись пути. Если во входном BIN есть обе
 записи, их пути должны совпадать.
 
+Стандартные поля основного реквизита определяет его расширение формы.
+`CatalogItemFormExtension` разрешает `Ref` в пути выбора по владельцу
+и в привязке таблицы. `BusinessProcessFormExtension` сохраняет
+`Completed`, `HeadTask`, `Started` и событие `OnDataChange`.
+У `CalculationTypeItemFormExtension` коллекции `BaseCalculationTypes`,
+`DisplacingCalculationTypes` и `LeadingCalculationTypes` могут быть
+источниками таблицы. У `ChartOfAccountsItemFormExtension` таким источником
+может быть `ExtDimensionTypes`. Тип коллекции сохраняется в пути.
+События записи обоих расширений находятся в `Form/Events`.
+
 Именованные семейства источников включают ValueTable, ValueTree,
 ValueList, DocumentList, CatalogList, TabularSection, списки регистров
 сведений и накопления, наборы записей регистров сведений, накопления и

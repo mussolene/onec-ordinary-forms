@@ -1954,6 +1954,8 @@ enum class FormExtensionKind : std::uint8_t {
     calculation_register_record_list,
     chart_of_accounts_list,
     accounting_register_record_list,
+    calculation_type_item,
+    chart_of_accounts_item,
 };
 
 inline constexpr std::size_t max_saved_value_bindings = 100000;

@@ -786,9 +786,9 @@ std::vector<EventDescriptor> make_form_event_descriptors() {
         FormExtensionKind::characteristic_item, FormExtensionKind::exchange_plan_node,
         FormExtensionKind::business_process, FormExtensionKind::task,
         FormExtensionKind::information_register_record, FormExtensionKind::information_register_record_set,
-        FormExtensionKind::constants};
+        FormExtensionKind::constants, FormExtensionKind::calculation_type_item, FormExtensionKind::chart_of_accounts_item};
     static constexpr std::array data_change_scope{FormExtensionKind::catalog_item, FormExtensionKind::document,
-        FormExtensionKind::characteristic_item};
+        FormExtensionKind::characteristic_item, FormExtensionKind::business_process};
     static constexpr std::array settings_scope{FormExtensionKind::data_processor, FormExtensionKind::report};
     for (const auto& event : extension_events) {
         descriptors.push_back({DescriptorOwner::form, ControlKind::panel, descriptors.size(),
@@ -3861,20 +3861,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
         TableSourceFieldDescriptor{"SentNo", -9, u8"НомерОтправленного"},
         TableSourceFieldDescriptor{"ReceivedNo", -10, u8"НомерПринятого"},
     };
-    static constexpr std::array accounts_fields{
-        TableSourceFieldDescriptor{"Code", -7, u8"Код"},
-        TableSourceFieldDescriptor{"Description", -8, u8"Наименование"},
-        TableSourceFieldDescriptor{"Type", -10, u8"Вид"},
-        TableSourceFieldDescriptor{"OffBalance", -11, u8"Забалансовый"},
-    };
-    static constexpr std::array process_fields{
-        TableSourceFieldDescriptor{"Number", -2, u8"Номер"},
-        TableSourceFieldDescriptor{"Date", -3, u8"Дата"},
-        TableSourceFieldDescriptor{"Completed", -7, u8"Завершен"},
-        TableSourceFieldDescriptor{"HeadTask", -8, u8"ВедущаяЗадача"},
-        TableSourceFieldDescriptor{"Started", -9, u8"Стартован"},
-    };
-    static constexpr std::array task_fields{process_fields[0], process_fields[1],
+    static constexpr std::array task_fields{business_process_fields[0], business_process_fields[1],
         TableSourceFieldDescriptor{"BusinessProcess", -7, u8"БизнесПроцесс"},
         TableSourceFieldDescriptor{"Description", -9, u8"Наименование"},
         TableSourceFieldDescriptor{"Executed", -10, u8"Выполнена"},
@@ -3937,7 +3924,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             exchange_fields, {exchange_plan_generations, exchange_list_layout}),
         list_extension(chart_of_accounts_list, "29740085-e60d-473b-9547-7cce00f1a9be",
             "ChartOfAccountsListTableExtension", u8"Расширение табличного поля списка счетов", "ChartOfAccountsList.",
-            accounts_fields, {accounts_generations, account_list_layout}),
+            chart_of_accounts_fields, {accounts_generations, account_list_layout}),
         list_extension(calculation_type_list, "c6f12194-16b7-44bd-b89f-b20cbf809622",
             "CalculationTypeListTableExtension", u8"Расширение табличного поля списка видов расчета",
             "ChartOfCalculationTypesList.", code_and_description, {calculation_type_generations, exchange_list_layout}),
@@ -3946,7 +3933,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             task_fields, {task_generations, task_list_layout}),
         list_extension(business_process_list, "109b0a45-5431-4266-be4a-5c8730d37331",
             "BusinessProcessListTableExtension", u8"Расширение табличного поля списка бизнес-процессов", "BusinessProcessList.",
-            process_fields, {process_generations, process_list_layout}),
+            business_process_fields, {process_generations, process_list_layout}),
         list_extension(accounting_register_list, "3d98de7a-e9b4-4676-b7b0-78bf54cea449",
             "AccountingRegisterListTableExtension", u8"Расширение табличного поля списка записей регистра бухгалтерии",
             "AccountingRegisterList.", accounting_list_fields,

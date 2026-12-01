@@ -813,6 +813,8 @@ void test_document_package_types(
         "CalculationRegisterRecordListFormExtension",
         "ChartOfAccountsListFormExtension",
         "AccountingRegisterRecordListFormExtension",
+        "CalculationTypeItemFormExtension",
+        "ChartOfAccountsItemFormExtension",
         "ConstantsFormExtension",
     };
     expect(extension_elements.size() == expected_form_extensions.size(),
