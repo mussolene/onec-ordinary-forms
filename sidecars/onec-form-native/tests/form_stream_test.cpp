@@ -3898,7 +3898,9 @@ void test_chart_count_mutation() {
             document.set_prop_val(owner, point_count, model::DecimalValue{"2.9"}) == model::PropertyMutationStatus::applied, "count coercion must truncate");
         const auto& grown = std::get<model::ChartPayload>(document.find_control(model::ObjectId{2})->payload);
         expect(grown.series.size() == 2 && grown.points.size() == 2 && grown.series[1].id.value() == 5 && grown.points[1].id.value() == 4 &&
-            grown.series[1].text == model::PropertyValue{std::string{"Серия 2"}} && grown.points[1].text == "Точка 2" && grown.values.size() == 4, "growth must preserve history and generate labels");
+            grown.series[1].text == model::PropertyValue{std::string{"Серия 2"}} &&
+            grown.points[1].text == model::PropertyValue{std::string{"Точка 2"}} && grown.values.size() == 4,
+            "growth must preserve history and generate labels");
         expect(grown.values[0].value == model::PropertyValue{model::DecimalValue{"7.25"}} && grown.values[0].tooltip == "tip" &&
             grown.values[0].details == model::PropertyValue{std::string{"detail"}}, "intersection values and metadata must survive");
         if (i % 2 == 0) expect(std::holds_alternative<model::UndefinedValue>(grown.values[1].value), "explicit new cells are Undefined");
@@ -3937,7 +3939,8 @@ void test_chart_count_mutation() {
         document.reset_prop_val(owner, point_count) == model::PropertyMutationStatus::reset &&
         document.set_prop_val(owner, point_count, std::int64_t{1}) == model::PropertyMutationStatus::applied, "regrowth must succeed");
     const auto& regrown = std::get<model::ChartPayload>(document.find_control(model::ObjectId{2})->payload);
-    expect(regrown.series.back().id.value() == 4 && regrown.points.back().id.value() == 2 && std::get<std::string>(regrown.series.back().text).empty() && regrown.points.back().text.empty() &&
+    expect(regrown.series.back().id.value() == 4 && regrown.points.back().id.value() == 2 &&
+            std::get<std::string>(regrown.series.back().text).empty() && std::get<std::string>(regrown.points.back().text).empty() &&
         std::holds_alternative<model::UndefinedValue>(regrown.values.back().value), "regrowth respects counters and disabled labels");
     const auto encoded = form_stream::encode_document(document);
     expect(encoded.ok(), "selected resized chart must encode");
@@ -27407,7 +27410,7 @@ void test_chart_named_dense_roundtrip_with_sibling_geometry() {
     expect(chart->series[0].color.red == 40 && chart->series[0].color.green == 90 && chart->series[0].color.blue == 120 &&
         chart->points[0].color.red == 20 && chart->points[0].color.green == 30 && chart->points[0].color.blue == 40,
         "Chart RGB channels must preserve platform blue-green-red packing order");
-    expect(chart->series[0].text == model::PropertyValue{std::string{"Повтор"}} && chart->series[1].text == model::PropertyValue{std::string{"Повтор"}} && std::get<std::string>(chart->series[2].text).empty() && chart->points[0].text.empty(),
+    expect(chart->series[0].text == model::PropertyValue{std::string{"Повтор"}} && chart->series[1].text == model::PropertyValue{std::string{"Повтор"}} && std::get<std::string>(chart->series[2].text).empty() && std::get<std::string>(chart->points[0].text).empty(),
         "duplicate and empty Chart captions must survive the stream");
     expect(chart->series[0].value == model::PropertyValue{std::string{"key"}} &&
         chart->series[1].value == model::PropertyValue{model::DecimalValue{"-12.5"}} &&
@@ -32181,6 +32184,51 @@ void test_pivot_chart_default_factory_round_trip_and_rejections() {
     expect(named_empty.ok() && named_empty.value().find("<CircleLabelType") != std::string::npos &&
         named_empty.value().find("<ChartType") == std::string::npos,
         "nested Chart must refer to the Pivot owner's type and retain both named label properties");
+
+    const auto legacy_source = source::parse_form_xml(R"XML(<Form id="1" name="LegacyPivot" ordinaryFormVersion="2.1"><ChildItems>
+      <PivotChart id="77" name="Pivot"><Position/><BackColor kind="absolute" red="17" green="39" blue="81"/>
+        <Chart>
+          <TitleArea><Text>Title</Text><BackColor kind="absolute" red="4" green="8" blue="16"/></TitleArea>
+          <Series/>
+          <Points><ChartPoint id="2"><Text><DefaultText>Universal</DefaultText><Item language="en">English</Item></Text><Color kind="automatic"/></ChartPoint></Points>
+          <Values/>
+        </Chart>
+      </PivotChart>
+    </ChildItems></Form>)XML");
+    expect(legacy_source.ok(), legacy_source ? "" : legacy_source.diagnostics().front().message);
+    const auto current = form_stream::encode_document(legacy_source.value());
+    expect(current.ok(), current ? "" : current.diagnostics().front().message);
+    auto legacy = current.value();
+    auto* pivot_record = find_record_with_guid(legacy, model::metamodel::descriptor_for(model::ControlKind::pivot_chart).guid);
+    auto& renderer = pivot_record->items[2].items[1].items[2];
+    auto& old_chart = renderer.items;
+    old_chart[0] = list_stream::ListValue::raw_atom("73");
+    old_chart.erase(old_chart.end() - 14, old_chart.end());
+    auto& old_back_color = old_chart[39 + 11].items;
+    old_back_color[0] = list_stream::ListValue::raw_atom("3");
+    old_back_color.pop_back();
+    const auto write_legacy_automatic_colors = [&](auto&& recurse, list_stream::ListValue& value) -> void {
+        if (!value.is_list) return;
+        if (value.items.size() == 4 && list_stream::dump_compact(value) == "{4,4,{0},4}") {
+            value = list_stream::parse("{3,4,{0}}");
+            return;
+        }
+        for (auto& child : value.items) recurse(recurse, child);
+    };
+    write_legacy_automatic_colors(write_legacy_automatic_colors, renderer);
+    const auto migrated = form_stream::decode_document(legacy, "LegacyPivot");
+    expect(migrated.ok() && migrated.value().reconstruction_complete(),
+        migrated ? "legacy Chart must preserve the entire named model" : migrated.diagnostics().front().message);
+    const auto migrated_xml = source::serialize_form_xml(migrated.value());
+    expect(migrated_xml.ok() && migrated_xml.value().find("<DefaultText>Universal</DefaultText>") != std::string::npos &&
+        migrated_xml.value().find("<Item language=\"en\">English</Item>") != std::string::npos,
+        "generation 73 must preserve all point labels in named XML");
+    const auto migrated_source = source::parse_form_xml(migrated_xml.value());
+    expect(migrated_source.ok(), migrated_source ? "" : migrated_source.diagnostics().front().message);
+    const auto migrated_stream = form_stream::encode_document(migrated_source.value());
+    expect(migrated_stream.ok() &&
+        list_stream::dump_compact(migrated_stream.value()) == list_stream::dump_compact(current.value()),
+        "generation 73 must rebuild as generation 75 with independently reconstructed color companions");
 }
 
 

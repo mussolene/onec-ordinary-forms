@@ -3936,7 +3936,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 check_series(series);
                 check_composite_value(series.text);
             }
-            for (const auto& point : chart->points) check_typed_value(point.value);
+            for (const auto& point : chart->points) {
+                check_composite_value(point.text);
+                check_typed_value(point.value);
+            }
             for (const auto& cell : chart->values) {
                 check_typed_value(cell.value);
                 check_typed_value(cell.details);
@@ -5952,6 +5955,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
             for (const auto& point : chart->points) {
                 if (!point.id || !point_ids.insert(point.id).second) {
                     invalid_chart("Chart Point IDs must be positive and unique");
+                }
+                if (!std::holds_alternative<std::string>(point.text) &&
+                    !(std::holds_alternative<LocalizedStringValue>(point.text) &&
+                      valid_localized_string(std::get<LocalizedStringValue>(point.text)))) {
+                    invalid_chart("Chart Point Text must be plain or localized text");
                 }
                 const bool absolute_color = point.color.kind == ColorKind::absolute && point.color.alpha == 255 &&
                     std::holds_alternative<std::monostate>(point.color.style);

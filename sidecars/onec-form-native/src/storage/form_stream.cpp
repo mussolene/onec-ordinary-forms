@@ -8891,13 +8891,85 @@ DecodedChartInfo decode_chart_info(const LV& info, const std::string& info_path,
 std::size_t chart_info_item_count(std::size_t series_count, std::size_t point_count, std::string_view path, std::size_t trendline_owners = 0, bool source_mode = false);
 std::size_t chart_data_end(std::size_t series_count, std::size_t point_count, std::string_view path, bool source_mode = false);
 static std::vector<ls::ListValue> canonical_chart_middle_defaults();
+static std::vector<ls::ListValue> canonical_chart_tail_defaults();
 LV encode_chart_info(const model::ChartPayload& chart, const model::PropertyValue& title,
     const model::PropertySet& properties = {}, model::ObjectId owner = {});
 
+struct ChartStorageLayout {
+    bool has_color_footer;
+    std::size_t series;
+    std::size_t points;
+    std::size_t points_count_slot;
+    std::size_t middle;
+    std::size_t event_flag;
+    bool has_events;
+    bool source_mode;
+    std::size_t owner_count_slot;
+    std::size_t trendline_owners;
+};
+
+constexpr std::size_t chart_extended_footer_size = 14;
+
+ChartStorageLayout read_chart_storage_layout(const LV& info, const std::string& path) {
+    require_list(info, path);
+    const auto generation_path = child_path(path, 0);
+    const auto generation = integer_atom<std::uint32_t>(at(info, 0, path), generation_path);
+    if (generation != 73 && generation != 75)
+        fail("OOF1106", generation_path, "Chart generation 73 or 75", std::to_string(generation),
+            "Chart storage generation is unsupported");
+    const bool has_color_footer = generation == 75;
+    const auto series = static_cast<std::size_t>(
+        integer_atom<std::uint32_t>(at(info, 4, path), child_path(path, 4)));
+    if (series > model::max_chart_collection_items)
+        fail("OOF1102", child_path(path, 4), "bounded Chart Series", {}, "Chart Series exceeds the supported count");
+    const auto points_count_slot = 17 + 11 * series;
+    const auto points = static_cast<std::size_t>(
+        integer_atom<std::uint32_t>(at(info, points_count_slot, path), child_path(path, points_count_slot)));
+    if (points > model::max_chart_collection_items)
+        fail("OOF1102", child_path(path, points_count_slot), "bounded Chart Points", {}, "Chart Points exceeds the supported count");
+    const auto middle = points_count_slot + 1 + 11 * points;
+    const auto event_flag = middle + 94;
+    const bool has_events = bool_atom(at(info, event_flag, path), child_path(path, event_flag));
+    const auto source_flag = middle + canonical_chart_middle_defaults().size() + 1 + has_events;
+    const bool source_mode = bool_atom(at(info, source_flag, path), child_path(path, source_flag));
+    const auto owner_count_slot = chart_data_end(series, points, path, source_mode) + 23 + has_events;
+    const auto trendline_owners =
+        integer_atom<std::size_t>(at(info, owner_count_slot, path), child_path(path, owner_count_slot));
+    const auto expected = chart_info_item_count(series, points, path, trendline_owners, source_mode);
+    const auto stored = expected - (has_color_footer ? 0 : chart_extended_footer_size);
+    if ((has_events && stored == std::numeric_limits<std::size_t>::max()) ||
+        info.items.size() != stored + has_events)
+        fail("OOF1102", path, "supported Chart collection cardinality", std::to_string(info.items.size()),
+            "Chart Info dimensions are unsupported");
+    return {has_color_footer, series, points, points_count_slot, middle, event_flag, has_events,
+        source_mode, owner_count_slot, trendline_owners};
+}
+
+void restore_chart_color_footer(LV& info, const ChartStorageLayout& layout, const std::string& path) {
+    if (layout.has_color_footer) return;
+    const auto defaults = canonical_chart_tail_defaults();
+    info.items.insert(info.items.end(), defaults.end() - chart_extended_footer_size, defaults.end());
+    const auto mirror_color = [&](std::size_t field, std::size_t mirror, const model::ColorValue& default_value) {
+        const auto color_path = child_path(path, field);
+        const auto value = decode_control_color(at(info, field, path), color_path);
+        info.items.at(mirror) = encode_control_color(value == default_value ? model::ColorValue{} : value, color_path);
+    };
+    const auto [back, back_mirror] =
+        chart_back_color_slots(layout.series, layout.points, layout.trendline_owners, layout.source_mode);
+    mirror_color(back, back_mirror + layout.has_events, chart_back_color_default());
+    for (const auto& descriptor : model::metamodel::chart_area_color_descriptors()) {
+        if (descriptor.companion_from_end == 0) continue;
+        mirror_color(layout.middle + descriptor.storage_offset, info.items.size() - descriptor.companion_from_end,
+            model::metamodel::chart_area_color_default(descriptor.default_kind));
+    }
+    auto label_default = chart_back_color_default();
+    label_default.style = model::QualifiedName{"StyleColors.FormTextColor"};
+    mirror_color(layout.middle + 8, info.items.size() - 1, label_default);
+}
+
 struct EmbeddedChartEvents {
     std::vector<DecodedControlEvent> events;
-    std::size_t back_first;
-    std::size_t back_second;
+    model::ColorValue back_color;
 };
 
 EmbeddedChartEvents extract_embedded_chart_events(
@@ -8905,33 +8977,19 @@ EmbeddedChartEvents extract_embedded_chart_events(
     require_arity(chart, 3, path);
     auto& info = chart.items[2];
     const auto info_path = child_path(path, 2);
-    require_list(info, info_path);
-    const auto series_count = integer_atom<std::uint32_t>(at(info, 4, info_path), child_path(info_path, 4));
-    const auto series_size = static_cast<std::size_t>(series_count);
-    if (series_size > (std::numeric_limits<std::size_t>::max() - 17) / 11)
-        fail("OOF1102", info_path, "non-overflowing Series count", std::to_string(series_count), "Embedded Chart Series count overflows its offset");
-    const auto points_offset = std::size_t{5} + 11 * (series_size + 1) + 1;
-    const auto point_count = integer_atom<std::uint32_t>(at(info, points_offset, info_path), child_path(info_path, points_offset));
-    const auto flag = points_offset + 1 + 11 * static_cast<std::size_t>(point_count) + 94;
-    const bool has_events = bool_atom(at(info, flag, info_path), child_path(info_path, flag));
-    const auto source_flag = points_offset + 1 + 11 * static_cast<std::size_t>(point_count) +
-        canonical_chart_middle_defaults().size() + 1 + (has_events ? 1U : 0U);
-    const bool source_mode = bool_atom(at(info, source_flag, info_path), child_path(info_path, source_flag));
-    const auto owner_count_slot = chart_data_end(series_size, point_count, info_path, source_mode) + 23 + (has_events ? 1U : 0U);
-    const auto trendline_owners = integer_atom<std::size_t>(at(info, owner_count_slot, info_path), child_path(info_path, owner_count_slot));
-    const auto expected_count = chart_info_item_count(series_size, point_count, info_path, trendline_owners, source_mode);
-    if ((has_events && expected_count == std::numeric_limits<std::size_t>::max()) ||
-        info.items.size() != expected_count + (has_events ? 1U : 0U))
-        fail("OOF1102", info_path, "supported embedded Chart cardinality", std::to_string(info.items.size()), "Embedded Chart Info dimensions are unsupported");
+    const auto layout = read_chart_storage_layout(info, info_path);
+    const auto flag = layout.event_flag;
     std::vector<DecodedControlEvent> events;
-    if (has_events) {
+    if (layout.has_events) {
         events = decode_control_event_collection(at(info, flag + 1, info_path), child_path(info_path, flag + 1), kind);
         if (events.empty()) fail("OOF1114", child_path(info_path, flag + 1), "nonempty event collection", "empty", "Embedded Chart event flag requires events");
         info.items.erase(info.items.begin() + static_cast<std::ptrdiff_t>(flag + 1));
         info.items[flag] = raw("0");
     }
-    const auto [first, second] = chart_back_color_slots(series_size, static_cast<std::size_t>(point_count), trendline_owners, source_mode);
-    return {std::move(events), first, second};
+    const auto [first, second] = chart_back_color_slots(layout.series, layout.points, layout.trendline_owners, layout.source_mode);
+    auto color = layout.has_color_footer ? decode_chart_back_color(info, first, second, info_path) :
+        decode_control_color(at(info, first, info_path), child_path(info_path, first));
+    return {std::move(events), std::move(color)};
 }
 
 // ChartExtensionBase агрегирует Chart и делегирует ему IPersistableObject::Load/Save.
@@ -9625,7 +9683,7 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     const auto repetition = integer_atom<std::int32_t>(info.items[10 + shift], repetition_path);
     if (repetition < 1) fail("OOF1114", repetition_path, "positive int32", std::to_string(repetition), "Invalid Gantt periodic repetition");
     if (repetition != 1) control.properties().set_explicit(model::PropertyId::from_name("PeriodicVariantRepetition"), model::DecimalValue{std::to_string(repetition)});
-    const auto back_color = decode_chart_back_color(event_normalized.items[1].items[2], embedded.back_first, embedded.back_second, child_path(child_path(info_path, 1), 2));
+    const auto& back_color = embedded.back_color;
     if (back_color != chart_back_color_default()) control.properties().set_explicit(model::PropertyId::from_name("BackColor"), back_color);
     if (!auto_full) control.properties().set_explicit(model::PropertyId::from_name("AutoFullInterval"), false);
     if (!auto_full) {
@@ -11231,6 +11289,31 @@ std::size_t chart_data_end(std::size_t series_count, std::size_t point_count, st
         canonical_chart_middle_defaults().size() + (source_mode ? 2 : 3) + (source_mode ? 0 : 3 * series_count * point_count);
 }
 
+void normalize_legacy_chart_values(LV& actual, const LV& expected, const std::string& path) {
+    if (!actual.is_list || !expected.is_list || actual.items.empty() || expected.items.empty()) return;
+    if (actual.items.size() == 3 && actual.items[0].atom == "3" && actual.items[2].is_list &&
+        expected.items.size() == 4 && expected.items[0].atom == "4" && expected.items[2].is_list &&
+        expected.items[1].atom == expected.items[3].atom) {
+        actual = encode_control_color(decode_control_color(actual, path), path);
+        return;
+    }
+    if (expected.items[0].atom == "8" && (actual.items[0].atom == "6" || actual.items[0].atom == "7") &&
+        expected.items.size() >= 9 && actual.items.size() >= 8) {
+        try {
+            const auto font = value_codec::decode_font(list_stream::dump_compact(actual));
+            actual = list_stream::parse(value_codec::encode_font(font));
+            return;
+        } catch (const std::exception&) {
+            // Сравнение ниже оставит неподдержанное значение в диагностике.
+        }
+    }
+    if (actual.items.size() != expected.items.size()) return;
+    for (std::size_t index = 0; index < actual.items.size(); ++index) {
+        if (actual.items[index].is_list && expected.items[index].is_list)
+            normalize_legacy_chart_values(actual.items[index], expected.items[index], child_path(path, index));
+    }
+}
+
 void apply_chart_render_cache(const LV& actual, LV& expected,
     std::size_t middle_start, std::size_t render_start,
     std::string_view path, bool title_geometry) {
@@ -11628,7 +11711,7 @@ LV encode_chart_info(const model::ChartPayload& chart, const model::PropertyValu
     for (std::size_t index = 0; index < point_count; ++index) {
         const auto& item = chart.points[index];
         const auto row = canonical_chart_series_defaults();
-        append({encoded_localized(item.text), raw("1"), raw(std::to_string(item.id.value())), encode_chart_resolved_color(item.color, "$/Chart/Points/Color"), row[1], raw("4"), raw("0"), raw("0"), row[8], encoded_typed_value(item.value, "$/Chart/Points/Value"), raw("0")});
+        append({encoded_localized_text(item.text, "$/Chart/Points/Text"), raw("1"), raw(std::to_string(item.id.value())), encode_chart_resolved_color(item.color, "$/Chart/Points/Color"), row[1], raw("4"), raw("0"), raw("0"), row[8], encoded_typed_value(item.value, "$/Chart/Points/Value"), raw("0")});
     }
     auto middle = canonical_chart_middle_defaults();
     middle[2] = raw(std::to_string(chart_type));
@@ -12025,32 +12108,17 @@ LV encode_chart(const model::OrdinaryFormDocument& document, const model::Contro
 
 DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& info_path,
     std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::size_t* collection_items, bool pivot_renderer) {
-    require_list(stored_info, info_path);
-    if (stored_info.items.size() < 221) fail("OOF1102", info_path, "Chart info base and collection counts", describe(stored_info), "Chart Info is truncated");
-    require_raw_constant(at(stored_info, 0, info_path), "75", child_path(info_path, 0));
-    const auto series_count = integer_atom<std::uint32_t>(at(stored_info, 4, info_path), child_path(info_path, 4));
-    const auto series_size = static_cast<std::size_t>(series_count);
-    if (series_size >= std::numeric_limits<std::size_t>::max() / 11) {
-        fail("OOF1102", info_path, "non-overflowing Series count", std::to_string(series_count), "Chart Series count overflows its record offset");
-    }
-    const auto points_count_offset = std::size_t{5} + (series_size + 1) * 11 + 1;
-    if (points_count_offset >= stored_info.items.size()) fail("OOF1102", info_path, "point count after Series records", describe(stored_info), "Chart Info is truncated");
-    const auto point_count = integer_atom<std::uint32_t>(at(stored_info, points_count_offset, info_path), child_path(info_path, points_count_offset));
-    const auto event_flag_index = points_count_offset + 1 + static_cast<std::size_t>(point_count) * 11 + 94;
-    const bool has_events = bool_atom(at(stored_info, event_flag_index, info_path), child_path(info_path, event_flag_index));
-    const auto middle_offset = points_count_offset + 1 + static_cast<std::size_t>(point_count) * 11;
-    const auto source_flag = middle_offset + canonical_chart_middle_defaults().size() + 1 + (has_events ? 1U : 0U);
-    const bool source_mode = bool_atom(at(stored_info, source_flag, info_path), child_path(info_path, source_flag));
-    const auto owner_count_slot = chart_data_end(series_size, point_count, info_path, source_mode) + 23 + (has_events ? 1U : 0U);
-    auto trendline_owners = integer_atom<std::size_t>(at(stored_info, owner_count_slot, info_path), child_path(info_path, owner_count_slot));
-    const auto expected = chart_info_item_count(series_size, point_count, info_path, trendline_owners, source_mode);
-    if ((has_events && expected == std::numeric_limits<std::size_t>::max()) ||
-        stored_info.items.size() != expected + (has_events ? 1U : 0U))
-        fail("OOF1102", info_path, "supported dense Chart collection cardinality", std::to_string(stored_info.items.size()), "Chart Info dimensions are unsupported");
+    const auto layout = read_chart_storage_layout(stored_info, info_path);
+    const auto series_size = layout.series;
+    const auto series_count = series_size;
+    const auto point_count = layout.points;
+    const auto points_count_offset = layout.points_count_slot;
+    const auto event_flag_index = layout.event_flag;
+    const auto source_mode = layout.source_mode;
+    const auto owner_count_slot = layout.owner_count_slot;
+    auto trendline_owners = layout.trendline_owners;
     std::size_t local_collection_items = 0;
     auto& decoded_collection_items = collection_items ? *collection_items : local_collection_items;
-    if (series_size > model::max_chart_collection_items || point_count > model::max_chart_collection_items)
-        fail("OOF1102", info_path, "bounded Chart collections", {}, "Chart collection dimensions exceed supported limits");
     const auto dimension_items = series_size + static_cast<std::size_t>(point_count) + (source_mode ? 0 : series_size * point_count);
     const auto available_items = model::max_chart_collection_items - decoded_collection_items;
     if (dimension_items > available_items)
@@ -12091,6 +12159,8 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         child_path(info_path, band_slot), available_items - chart_collection_items);
     decoded_collection_items += chart_collection_items + gauge_bands.size();
     LV info = stored_info;
+    restore_chart_color_footer(info, layout, info_path);
+    info.items[0] = raw("75");
     if (empty_owners != 0) {
         // Designer иногда сохраняет пустые коллекции линий тренда у любой серии.
         const auto first = info.items.begin() + static_cast<std::ptrdiff_t>(owner_records_start);
@@ -12100,7 +12170,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         info.items[owner_count_slot] = raw(std::to_string(trendline_owners));
     }
     std::vector<DecodedControlEvent> chart_events;
-    if (has_events) {
+    if (layout.has_events) {
         chart_events = decode_control_event_collection(at(info, event_flag_index + 1, info_path),
             child_path(info_path, event_flag_index + 1), model::ControlKind::chart);
         if (chart_events.empty()) fail("OOF1114", child_path(info_path, event_flag_index + 1),
@@ -12127,7 +12197,7 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         const auto point_id = integer_atom<std::uint64_t>(at(info, row_offset + 2, info_path), child_path(info_path, row_offset + 2));
         model::ChartPoint point;
         point.id = model::ObjectId{point_id};
-        point.text = decoded_single_language_text(at(info, row_offset, info_path), child_path(info_path, row_offset));
+        point.text = decoded_localized_text(at(info, row_offset, info_path), child_path(info_path, row_offset));
         if (auto value = decoded_typed_value(at(info, row_offset + 9, info_path), child_path(info_path, row_offset + 9))) point.value = std::move(*value);
         payload.points.push_back(std::move(point));
     }
@@ -12615,8 +12685,22 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
             } else if (field.value_codec == model::metamodel::ValueCodec::color) value = decode_control_color(stored, path);
             else if (field.value_codec == model::metamodel::ValueCodec::font) value = decode_control_font(stored, path);
             else value = decoded_localized_text(stored, path, false);
-            if (field.value_codec == model::metamodel::ValueCodec::line ? !std::holds_alternative<model::UndefinedValue>(value) :
-                list_stream::dump_compact(stored) != list_stream::dump_compact(defaults.items.at(field.record_offset))) {
+            const auto& default_storage = defaults.items.at(field.record_offset);
+            bool differs;
+            switch (field.value_codec) {
+            case model::metamodel::ValueCodec::line:
+                differs = !std::holds_alternative<model::UndefinedValue>(value);
+                break;
+            case model::metamodel::ValueCodec::color:
+            case model::metamodel::ValueCodec::font:
+                differs = value != decode_chart_label_area_property(default_storage, field, path);
+                scale_normalized_info.items[index].items[field.record_offset] = encode_chart_label_area_property(value, field, path);
+                break;
+            default:
+                differs = list_stream::dump_compact(stored) != list_stream::dump_compact(default_storage);
+                break;
+            }
+            if (differs) {
                 model::metamodel::set_chart_scale_property_value(scale, field, std::move(value));
                 explicit_scale = true;
             }
@@ -12643,6 +12727,10 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         }
     }
     auto expected_info = encode_chart_info(payload, title, properties, model::ObjectId{id});
+    if (!layout.has_color_footer) {
+        normalize_legacy_chart_values(info, expected_info, info_path);
+        normalize_legacy_chart_values(scale_normalized_info, expected_info, info_path);
+    }
     for (const auto& companion : model::metamodel::chart_scale_companion_descriptors()) {
         const auto base = companion.base == model::metamodel::ChartScaleCompanionBase::middle ? middle_start : cells_end;
         const auto index = base + companion.offset;
@@ -12718,8 +12806,10 @@ DecodedChartInfo decode_chart_info(const LV& stored_info, const std::string& inf
         static_cast<void>(decode_control_font(at(info, index, info_path), child_path(info_path, index)));
         shape_info.items[index] = normalized_expected_info.items[index];
     }
-    require_list_stream_shape(shape_info, normalized_expected_info, info_path,
-        "Chart profile with valid record arity and atom types");
+    if (layout.has_color_footer) {
+        require_list_stream_shape(shape_info, normalized_expected_info, info_path,
+            "Chart profile with valid record arity and atom types");
+    }
     report_unrepresented_fields(scale_normalized_info, normalized_expected_info, info_path, "Chart", id, warnings, reconstruction_complete);
     payload.properties = std::move(properties);
     if (!std::holds_alternative<std::string>(title) || !std::get<std::string>(title).empty())
@@ -14002,7 +14092,7 @@ DecodedControl decode_dendrogram(
     const auto embedded_path = child_path(data_path, 1);
     auto embedded = extract_embedded_chart_events(embedded_chart, embedded_path, model::ControlKind::dendrogram);
     auto named_events = std::move(embedded.events);
-    const auto back_color = decode_chart_back_color(embedded_chart.items[2], embedded.back_first, embedded.back_second, child_path(embedded_path, 2));
+    const auto& back_color = embedded.back_color;
     graph.chart = decode_owned_chart(embedded_chart, embedded_path, raw_id,
         warnings, reconstruction_complete, collection_items);
     normalized_data.items[1] = expected_data.items[1];
@@ -17398,7 +17488,7 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
                     : model::ColorValue{model::ColorKind::absolute, 0, 255, 204, 255, std::monostate{}};
                 auto& point = sample.points.emplace_back();
                 point.id = model::ObjectId{index + 1};
-                point.text = elements[index];
+                point.text = std::string(elements[index]);
             }
             for (std::size_t series = 0; series < values.size(); ++series) {
                 for (std::size_t point = 0; point < values[series].size(); ++point) {

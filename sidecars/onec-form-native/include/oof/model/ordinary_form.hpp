@@ -1311,7 +1311,7 @@ struct ChartSeries {
 
 struct ChartPoint {
     ObjectId id{};
-    std::string text;
+    PropertyValue text{std::string{}};
     ColorValue color;
     PropertyValue value{UndefinedValue{}};
 };

@@ -2809,7 +2809,7 @@ private:
                     point.id = parse_object_id(required_attribute(item, "id"), item);
                     for (xmlNodePtr field : element_children(item)) {
                         const std::string field_name = node_name(field);
-                        if (field_name == "Text") point.text = node_text(field);
+                        if (field_name == "Text") point.text = parse_property_value(field, mm::ValueCodec::localized_text, id_text, typed_budget_);
                         else if (field_name == "Color") point.color = parse_color(field);
                         else if (field_name == "Value") point.value = parse_typed_value(field, id_text, typed_budget_);
                         else fail("OOF2003", field, id_text, field_name, "Text or Color", field_name, "Unknown ChartPoint field");
@@ -6455,7 +6455,7 @@ private:
         else writer_.open("Points");
         for (const auto& item : chart->points) {
             writer_.open("ChartPoint", {{"id", object_id_text(item.id)}});
-            writer_.text("Text", item.text);
+            write_localized_text("Text", item.text, object_id_text(item.id));
             write_color("Color", item.color, object_id_text(item.id));
             write_chart_key("Value", item.value, object_id_text(item.id));
             writer_.close("ChartPoint");
