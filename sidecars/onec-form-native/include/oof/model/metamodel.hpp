@@ -1297,7 +1297,7 @@ private:
 [[nodiscard]] std::span<const PropertyDescriptor> property_descriptors(
     ControlKind kind) noexcept;
 [[nodiscard]] std::span<const EventDescriptor> event_descriptors(ControlKind kind) noexcept;
-// Настройки редактора ячейки с подтвержденным общим кодеком InputField.
+// Свойства вложенных редакторов используют дескрипторы исходного контрола.
 inline constexpr std::initializer_list<std::string_view> table_column_input_boolean_properties{
     "Enabled", "ReadOnly", "Wrap", "ChooseType", "ChoiceButton", "OpenButton", "ClearButton",
     "SpinButton", "ChoiceListButton", "MarkNegatives", "AutoMarkIncomplete", "AutoChoiceIncomplete", "Transparent",
@@ -1306,10 +1306,11 @@ inline constexpr std::initializer_list<std::string_view> table_column_input_bool
 inline constexpr std::array<std::string_view, 3> table_column_input_scalar_properties{"Mask", "MinValue", "MaxValue"};
 
 inline constexpr auto table_column_input_properties = [] {
-    constexpr std::array<std::string_view, 18> other_properties{
+    constexpr std::array<std::string_view, 21> other_properties{
         "BorderColor", "Border", "HorizontalAlign", "VerticalAlign", "ChoiceListHeight", "ChoiceListWidth",
         "IncompleteChoiceMode", "Format", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
-        "ButtonBackColor", "ButtonTextColor", "HorizontalScrollBar", "VerticalScrollBar", "ValueListItemType", "TypeLinkItem"};
+        "ButtonBackColor", "ButtonTextColor", "HorizontalScrollBar", "VerticalScrollBar", "ValueListItemType", "TypeLinkItem",
+        "Picture", "ChoiceButtonPicture", "Shortcut"};
     std::array<std::string_view, table_column_input_boolean_properties.size() + other_properties.size() +
         table_column_input_scalar_properties.size() + 2> names{};
     std::size_t index = 0;
@@ -1321,13 +1322,14 @@ inline constexpr auto table_column_input_properties = [] {
     return names;
 }();
 
-inline constexpr std::array<std::string_view, 12> table_column_check_box_properties{
-    "Enabled", "BorderColor", "Border", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
-    "ButtonBackColor", "ButtonTextColor", "Caption", "ToolTip", "Font"};
-inline constexpr std::array<std::string_view, 20> table_column_choice_field_properties{
+inline constexpr std::array<std::string_view, 17> table_column_check_box_properties{
+    "Enabled", "Transparent", "BorderColor", "Border", "HorizontalAlign", "VerticalAlign",
+    "BackColor", "TextColor", "FieldBackColor", "FieldTextColor", "ButtonBackColor", "ButtonTextColor",
+    "TitleLocation", "ThreeState", "Caption", "ToolTip", "Font"};
+inline constexpr std::array<std::string_view, 22> table_column_choice_field_properties{
     "Enabled", "ReadOnly", "ChoiceButton", "OpenButton", "ClearButton", "SpinButton", "Transparent",
     "TextEdit", "BorderColor", "Border", "ChoiceListHeight", "ChoiceListWidth", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
-    "ButtonBackColor", "ButtonTextColor", "ToolTip", "Font"};
+    "ButtonBackColor", "ButtonTextColor", "Picture", "ChoiceButtonPicture", "ToolTip", "Font"};
 
 [[nodiscard]] constexpr std::span<const std::string_view> table_column_editor_property_names(ControlKind kind) noexcept {
     switch (kind) {

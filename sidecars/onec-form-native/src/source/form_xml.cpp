@@ -1918,8 +1918,10 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
     } else if (column_picture) {
         const auto descriptors = mm::table_column_presentation_descriptors();
         const auto property = std::ranges::find(descriptors, name, &mm::TableColumnPresentationDescriptor::name);
-        if (property == descriptors.end() || property->value_codec != mm::ValueCodec::picture) return false;
-    } else if (name != "Picture" && !(parts.size() == 3 && name == "ChoiceButtonPicture")) {
+        if ((property == descriptors.end() || property->value_codec != mm::ValueCodec::picture) &&
+            name != "Picture" && name != "ChoiceButtonPicture") return false;
+    } else if (name != "Picture" &&
+        !(name == "ChoiceButtonPicture" && (parts.size() == 3 || (parts.size() == 5 && parts[2] == "Document")))) {
         return false;
     }
     const auto extension = file.substr(dot + 1);

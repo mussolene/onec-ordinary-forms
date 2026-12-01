@@ -1313,7 +1313,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     xmlNodePtr type = schema_component(schema, "complexType", "TableColumnControlType");
     expect(type != nullptr, "Table Column Control must have its named type");
     const auto elements = direct_children(direct_child(type, "sequence"), "element");
-    const std::array<std::pair<std::string_view, std::string_view>, 47> expected{{
+    const std::array<std::pair<std::string_view, std::string_view>, 52> expected{{
         {"ValueType", "TypeDomainValueType"}, {"DefaultStringLength", "xs:unsignedInt"},
         {"TypeLink", "DataPathType"}, {"Enabled", "xs:boolean"},
         {"ReadOnly", "xs:boolean"}, {"Wrap", "xs:boolean"}, {"ChooseType", "xs:boolean"},
@@ -1330,7 +1330,10 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         {"ButtonBackColor", "ColorValueType"}, {"ButtonTextColor", "ColorValueType"},
         {"HorizontalScrollBar", "EnumerationValueType"}, {"VerticalScrollBar", "EnumerationValueType"},
         {"ValueListItemType", "TypeDomainValueType"}, {"TypeLinkItem", "TypeLinkItemValueType"},
+        {"Picture", "PictureReferenceValueType"}, {"ChoiceButtonPicture", "PictureReferenceValueType"},
+        {"Shortcut", "ShortcutValueType"},
         {"Mask", "xs:string"}, {"MinValue", "TypedValueType"}, {"MaxValue", "TypedValueType"},
+        {"TitleLocation", "IndicatorTitleLocationValueType"}, {"ThreeState", "xs:boolean"},
         {"Caption", "LocalizedTextValueType"},
         {"ToolTip", "LocalizedTextValueType"}, {"Font", "FontValueType"}, {"ChoiceList", "ChoiceFieldListType"},
         {"Events", "TableColumnEditorEventsType"},
@@ -1838,7 +1841,7 @@ void test_palette(const Metamodel& metamodel, xmlNodePtr schema) {
     const auto editor = direct_child_with_attribute(palette, "NamedConcept", "name", "TableColumnControl");
     const auto editor_properties = direct_child(editor, "Properties");
     const auto editor_fields = direct_children(editor_properties, "Property");
-    constexpr std::array other_editor_fields{"Type", "ValueType", "Caption"};
+    constexpr std::array other_editor_fields{"Type", "ValueType", "Caption", "TitleLocation", "ThreeState"};
     expect(editor_fields.size() == oof::model::metamodel::table_column_input_properties.size() + other_editor_fields.size(),
         "editor palette must describe the shared InputField editor contract and its other named fields");
     for (const auto name : other_editor_fields)

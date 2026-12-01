@@ -737,8 +737,9 @@ LV encode_control_color(const model::ColorValue& value, std::string_view path);
 model::ColorValue decode_control_color(const LV& value, std::string_view path);
 LV encode_control_font(const model::FontValue& value, std::string_view path);
 model::FontValue decode_control_font(const LV& value, std::string_view path);
-LV encode_picture_value(const model::PictureRef& reference, const model::OrdinaryFormDocument* document,
-    std::string_view path);
+using PictureAttachmentBytes = std::vector<std::span<const std::uint8_t>>;
+LV encode_picture_value(const model::PictureRef& reference, std::span<const model::PictureAsset> assets,
+    std::string_view path, PictureAttachmentBytes* attachments = nullptr);
 LV encode_control_border(const model::BorderValue& value, std::string_view path, std::optional<model::ControlKind> owner);
 model::BorderValue decode_control_border(const LV& value, std::string_view path, std::optional<model::ControlKind> owner);
 
@@ -1005,7 +1006,8 @@ bool spreadsheet_cell_value_is_default(const model::SpreadsheetDocumentCellValue
     }
 }
 
-LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, std::string_view path);
+LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell,
+    std::span<const model::PictureAsset> assets, std::string_view path);
 
 LV encoded_localized(const model::LocalizedStringValue& value) {
     return list_stream::parse(value_codec::encode_localized_string(value));
@@ -1094,10 +1096,60 @@ struct DecodedPictureDescriptor {
     std::optional<model::UuidValue> uuid;
 };
 
-std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, std::string_view path);
+struct PictureAttachment {
+    std::span<const std::uint8_t> bytes;
+    bool referenced = false;
+};
+
+std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, std::string_view path,
+    std::span<PictureAttachment> attachments = {});
 std::string_view picture_format_extension(model::PictureFormat format);
-LV encode_picture_value(const model::PictureRef& reference, const model::OrdinaryFormDocument* document,
-    std::string_view path);
+constexpr std::array editor_picture_slots{
+    std::pair<std::string_view, std::size_t>{"Picture", 28},
+    std::pair<std::string_view, std::size_t>{"ChoiceButtonPicture", 29},
+};
+
+void read_editor_pictures(LV& payload, model::PropertySet& properties, std::string_view path,
+    std::string_view folder, auto&& add_asset, bool retain_editor = false,
+    std::span<PictureAttachment> attachments = {}) {
+    for (const auto& [name, slot] : editor_picture_slots) {
+        std::optional<DecodedPictureDescriptor> picture;
+        try {
+            picture = decode_button_picture(payload.items[slot], child_path(path, slot), attachments);
+        } catch (const DecodeFailure&) {
+            // The residual check reports the unread picture and keeps the editor.
+            if (!retain_editor) throw;
+            continue;
+        }
+        if (picture) {
+            const auto id = model::PropertyId::from_name(name);
+            if (picture->reference) {
+                properties.set_explicit(id, std::move(*picture->reference));
+            } else {
+                auto asset_path = std::string(folder) + "/" + std::string(name) + "." +
+                    std::string(picture_format_extension(picture->format));
+                add_asset(name, model::PictureAsset{{}, std::move(asset_path), picture->format,
+                    std::move(picture->bytes), picture->transparent, picture->transparent_x,
+                    picture->transparent_y, std::move(picture->uuid)});
+            }
+        }
+        payload.items[slot] = canonical_button_picture();
+    }
+}
+
+void write_editor_pictures(LV& payload, const model::PropertySet& properties,
+    std::span<const model::PictureAsset> assets, std::string_view path,
+    PictureAttachmentBytes* attachments = nullptr) {
+    for (const auto& [name, slot] : editor_picture_slots) {
+        const auto* entry = properties.find(model::PropertyId::from_name(name));
+        if (!entry) continue;
+        const auto property_path = std::string(path) + "/" + std::string(name);
+        const auto* picture = std::get_if<model::PictureRef>(&entry->value);
+        if (!picture)
+            fail("OOF1122", property_path, "PictureRef", {}, "Editor picture has the wrong value type");
+        payload.items[slot] = encode_picture_value(*picture, assets, property_path, attachments);
+    }
+}
 
 using PendingPageAssets = std::unordered_map<std::uint64_t, model::PictureAsset>;
 Result<std::vector<model::Page>> decode_page_table_with_pictures(const LV& table, std::uint64_t starting_id,
@@ -1215,7 +1267,9 @@ LV encode_page_record(const model::Page& page, std::string_view path, const mode
     }
     auto style = canonical_style_record(10);
     if (page.title_picture)
-        style.items[2] = encode_picture_value(*page.title_picture, document, std::string(path) + "/TitlePicture");
+        style.items[2] = encode_picture_value(*page.title_picture,
+            document ? std::span<const model::PictureAsset>{document->assets()} : std::span<const model::PictureAsset>{},
+            std::string(path) + "/TitlePicture");
     return list({
         raw("6"),
         std::move(encoded_title),
@@ -5055,7 +5109,7 @@ LV encode_owner_pages(
         const auto picture_path = std::string(path) + "/Picture";
         if (!reference)
             fail("OOF1122", picture_path, "PictureRef", "different value type", "Owner picture has the wrong value type");
-        envelope.items[1].items[8].items[2] = encode_picture_value(*reference, &document, picture_path);
+        envelope.items[1].items[8].items[2] = encode_picture_value(*reference, document.assets(), picture_path);
     }
     encode_named_control_border(envelope.items[1].items[0], model::ControlKind::panel, properties, path);
     envelope.items[1].items[13] = raw(explicit_bool(properties, "AutoTabOrder", true) ? "1" : "0");
@@ -5707,7 +5761,16 @@ struct DeflateState {
     }
 };
 
-std::vector<std::uint8_t> decode_table_column_editor_packet(
+struct TableColumnEditorPacket {
+    TableColumnEditorPacket() = default;
+    TableColumnEditorPacket(TableColumnEditorPacket&&) = default;
+
+    std::vector<std::uint8_t> content;
+    std::string_view text;
+    std::vector<PictureAttachment> pictures;
+};
+
+TableColumnEditorPacket decode_table_column_editor_packet(
     const LV& encoded_packet,
     std::string_view path) {
     const auto count_path = child_path(path, 1);
@@ -5749,7 +5812,7 @@ std::vector<std::uint8_t> decode_table_column_editor_packet(
         fail("OOF1114", std::string(path), "bounded Table Column InputField packet with version 2.1 header",
             std::to_string(packet.size()), "Table Column editor packet header or size is unsupported");
     }
-    std::vector<std::uint8_t> editor;
+    TableColumnEditorPacket editor;
     std::size_t offset = 0;
     std::size_t remaining_inflated = max_column_editor_packet_size;
     constexpr std::array<std::uint8_t, 3> utf8_bom{0xef, 0xbb, 0xbf};
@@ -5802,13 +5865,37 @@ std::vector<std::uint8_t> decode_table_column_editor_packet(
         std::uint64_t declared_size = 0;
         for (std::size_t index = 0; index < sizeof(declared_size); ++index)
             declared_size |= static_cast<std::uint64_t>(inflated[index]) << (index * 8);
-        if (declared_size != inflated.size() - sizeof(declared_size) ||
+        if (declared_size < utf8_bom.size() || declared_size > inflated.size() - sizeof(declared_size) ||
             !std::equal(utf8_bom.begin(), utf8_bom.end(), inflated.begin() + sizeof(declared_size))) {
-            fail("OOF1114", std::string(path), "matching uncompressed size and UTF-8 BOM", {},
+            fail("OOF1114", std::string(path), "bounded editor text size and UTF-8 BOM", {},
                 "Table Column editor packet envelope is invalid");
         }
-        if (editor.empty()) editor = std::move(inflated);
-        else if (declared_size != utf8_bom.size()) {
+        if (editor.content.empty()) {
+            editor.content = std::move(inflated);
+            // Compressed ListOutStream writes the BOM/text size first. Binary
+            // resources follow as indexed attachments in the same segment.
+            const auto body = std::span<const std::uint8_t>{editor.content}.subspan(sizeof(declared_size));
+            editor.text = {reinterpret_cast<const char*>(body.data() + utf8_bom.size()),
+                static_cast<std::size_t>(declared_size) - utf8_bom.size()};
+            auto attachment = body.subspan(static_cast<std::size_t>(declared_size));
+            while (!attachment.empty()) {
+                constexpr auto prefix_size = sizeof(std::uint32_t) + sizeof(std::uint64_t);
+                if (attachment.size() < prefix_size)
+                    fail("OOF1114", std::string(path), "complete editor picture attachment header", {},
+                        "Table Column editor attachment is truncated");
+                std::uint32_t id{};
+                std::uint64_t length{};
+                for (std::size_t i = 0; i < sizeof(id); ++i) id |= std::uint32_t{attachment[i]} << (i * 8);
+                for (std::size_t i = 0; i < sizeof(length); ++i)
+                    length |= std::uint64_t{attachment[sizeof(id) + i]} << (i * 8);
+                attachment = attachment.subspan(prefix_size);
+                if (id != editor.pictures.size() || !length || length > attachment.size())
+                    fail("OOF1114", std::string(path), "ordered, bounded editor picture attachment", {},
+                        "Table Column editor attachment identity or size is invalid");
+                editor.pictures.push_back({attachment.first(static_cast<std::size_t>(length))});
+                attachment = attachment.subspan(static_cast<std::size_t>(length));
+            }
+        } else if (declared_size != utf8_bom.size() || declared_size != inflated.size() - sizeof(declared_size)) {
             fail("OOF1114", std::string(path), "empty auxiliary editor segments", {},
                 "Table Column editor packet has unrepresented auxiliary data");
         }
@@ -5840,6 +5927,33 @@ void read_embedded_choice_options(const LV& properties, model::PropertySet& name
         const auto value = integer_atom<std::int32_t>(properties.items[slot], child_path(path, slot));
         if (value != 0) named.set_explicit(model::PropertyId::from_name(name), static_cast<std::int64_t>(value));
     }
+}
+
+void read_embedded_check_box_options(LV& payload, model::PropertySet& named, std::string_view path) {
+    auto& fields = payload.items[0];
+    const auto caption = decoded_localized_text(fields.items[2], child_path(path, 2));
+    if (caption != model::PropertyValue{std::string{}})
+        named.set_explicit(model::PropertyId::from_name("Caption"), caption);
+    fields.items[2] = encoded_localized_text(caption, child_path(path, 2));
+    const auto read_enum = [&](std::string_view name, std::size_t slot, unsigned default_value,
+        std::span<const std::string_view> members) {
+        const auto value_path = child_path(path, slot);
+        const auto value = integer_atom<unsigned>(fields.items[slot], value_path);
+        if (value >= members.size())
+            fail("OOF1114", value_path, "known CheckBox enumeration member", std::to_string(value),
+                "CheckBox enumeration is out of range");
+        if (value != default_value)
+            named.set_explicit(model::PropertyId::from_name(name),
+                model::EnumerationValue{std::string(name), std::string(members[value])});
+    };
+    constexpr std::array<std::string_view, 2> locations{"TitleLeft", "TitleRight"};
+    constexpr std::array<std::string_view, 3> horizontal{"Left", "Center", "Right"};
+    constexpr std::array<std::string_view, 3> vertical{"Top", "Center", "Bottom"};
+    read_enum("TitleLocation", 3, 1, locations);
+    read_enum("HorizontalAlign", 4, 0, horizontal);
+    read_enum("VerticalAlign", 5, 1, vertical);
+    if (bool_atom(payload.items[2], child_path(path, 2)))
+        named.set_explicit(model::PropertyId::from_name("ThreeState"), true);
 }
 
 LV named_small_editor_info(model::ControlKind kind, const model::PropertySet& properties, std::string_view path) {
@@ -5887,7 +6001,8 @@ LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
     auto info = canonical_input_field_info(type,
         explicit_bool(properties, "Enabled", true), explicit_bool(properties, "ReadOnly", false), flags,
         InputFieldTextValues{.tool_tip = explicit_localized_text(properties, "ToolTip", path), .format = {}},
-        explicit_input_field_layout(properties, path), &font, &border_color, {}, {}, {}, InputFieldOwner::spreadsheet_cell);
+        explicit_input_field_layout(properties, path), &font, &border_color,
+        explicit_named_shortcut(properties, path), {}, {}, InputFieldOwner::spreadsheet_cell);
     auto& editor = info.items[2].items[0];
     if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
         editor.items[34] = encoded_localized_text(format->value, path);
@@ -5915,7 +6030,8 @@ LV spreadsheet_cell_editor_events(const model::SpreadsheetDocumentCellControl& c
     return list(std::move(events));
 }
 
-LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, std::string_view path) {
+LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell,
+    std::span<const model::PictureAsset> assets, std::string_view path) {
     const auto& control = *cell.control;
     const auto kind = control.kind;
     if (!cell.typed_value || std::ranges::find(model::metamodel::spreadsheet_cell_editor_kinds, kind) ==
@@ -5927,6 +6043,10 @@ LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, 
         ? std::get<model::TypeDomainPatternValue>(value_type->value) : cell.typed_value->type;
     auto info = input ? spreadsheet_input_field_info(editor_type, control, path) :
         named_small_editor_info(kind, control.properties, path);
+    if (input || kind == model::ControlKind::choice_field) {
+        auto& payload = input ? info.items[2].items[0] : info.items[1];
+        write_editor_pictures(payload, control.properties, assets, path);
+    }
     info.items[input ? 4 : 2] = spreadsheet_cell_editor_events(control, path);
     const bool has_choices = control.choices && *control.choices != model::ValueListValue{};
     std::vector<LV> fields{raw("2"), raw("1"), raw(std::string(model::metamodel::descriptor_for(kind).guid)),
@@ -5945,7 +6065,8 @@ LV encoded_spreadsheet_cell_control(const model::SpreadsheetDocumentCell& cell, 
 
 model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     const LV& packet, const model::TypeDomainPatternValue& type, std::string_view path,
-    Diagnostics& warnings, bool& reconstruction_complete, std::uint64_t owner_id) {
+    Diagnostics& warnings, bool& reconstruction_complete, std::uint64_t owner_id,
+    std::string_view picture_folder, std::vector<model::PictureAsset>& assets) {
     require_list(packet, path);
     constexpr std::size_t max_encoded_size = 1024 * 1024;
     if (packet.items.empty() || packet.items.size() > (max_encoded_size + 63) / 64)
@@ -5989,6 +6110,11 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     auto& info = envelope.items[3].items[0];
     model::SpreadsheetDocumentCellControl control;
     control.kind = kind;
+    const auto add_editor_asset = [&](std::string_view name, model::PictureAsset asset) {
+        asset.id = model::ObjectId{assets.size() + 1};
+        control.properties.set_explicit(model::PropertyId::from_name(name), model::PictureRef{model::PictureAssetRef{asset.id}});
+        assets.push_back(std::move(asset));
+    };
     if (has_choices) {
         model::TypedValueBudget budget;
         control.choices = decode_value_list_body(envelope.items[5], path, 0, budget);
@@ -6006,31 +6132,12 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
             read_editor_properties(payload, kind, path);
             base = &payload.items[0];
             read_embedded_choice_options(payload, control.properties, path);
+            read_editor_pictures(payload, control.properties, child_path(path, 1),
+                picture_folder, add_editor_asset, true);
         } else {
             read_check_box_info(info, path);
-            auto& fields = payload.items[0];
-            base = &fields.items[0];
-            const auto caption = decoded_localized_text(fields.items[2], path);
-            if (caption != model::PropertyValue{std::string{}})
-                control.properties.set_explicit(model::PropertyId::from_name("Caption"), caption);
-            fields.items[2] = encoded_localized_text(caption, path);
-            const auto set_enum = [&](std::string_view name, std::size_t slot, int default_value,
-                std::span<const std::string_view> members) {
-                const auto storage = integer_atom<unsigned>(fields.items[slot], path);
-                if (storage >= members.size())
-                    fail("OOF1114", std::string(path), "known editor enumeration member", std::to_string(storage),
-                        "Cell CheckBox enumeration is out of range");
-                if (storage != static_cast<unsigned>(default_value))
-                    control.properties.set_explicit(model::PropertyId::from_name(name),
-                        model::EnumerationValue{std::string(name), std::string(members[storage])});
-            };
-            constexpr std::array<std::string_view, 2> locations{"TitleLeft", "TitleRight"};
-            constexpr std::array<std::string_view, 3> horizontal{"Left", "Center", "Right"};
-            constexpr std::array<std::string_view, 3> vertical{"Top", "Center", "Bottom"};
-            set_enum("TitleLocation", 3, 1, locations);
-            set_enum("HorizontalAlign", 4, 0, horizontal);
-            set_enum("VerticalAlign", 5, 1, vertical);
-            set_boolean("ThreeState", payload.items[2]);
+            base = &payload.items[0].items[0];
+            read_embedded_check_box_options(payload, control.properties, path);
         }
         read_common_control_base(*base, path, [&] {
             auto standard = prototype();
@@ -6082,6 +6189,11 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     apply_input_field_layout(control.properties, decode_input_field_layout(payload, path));
     read_input_field_scroll_bars(payload, control.properties, path);
     control.properties.set_explicit(model::PropertyId::from_name("ReadOnly"), bool_atom(payload.items[13], path));
+    const auto shortcut = decode_named_shortcut(payload.items[33], child_path(path, 33));
+    if (shortcut != model::ShortcutValue{})
+        control.properties.set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
+    read_editor_pictures(payload, control.properties, child_path(child_path(path, 2), 0),
+        picture_folder, add_editor_asset, true);
     const auto format = decoded_localized_text(payload.items[34], path);
     if (format != model::PropertyValue{std::string{}})
         control.properties.set_explicit(model::PropertyId::from_name("Format"), format);
@@ -6125,11 +6237,12 @@ std::vector<LV> table_column_editor_link_records(const LV& info, model::ControlK
     return links;
 }
 
-LV encode_table_column_editor_packet(const LV& info, model::ControlKind kind, std::string_view path) {
+LV encode_table_column_editor_packet(const LV& info, model::ControlKind kind, std::string_view path,
+    const PictureAttachmentBytes& attachments) {
     const std::string text = list_stream::dump_listout(info);
     constexpr std::array<std::uint8_t, 3> utf8_bom{0xef, 0xbb, 0xbf};
     const std::size_t declared_size = utf8_bom.size() + text.size();
-    if (declared_size > max_column_editor_packet_size) {
+    if (declared_size > max_column_editor_packet_size - sizeof(std::uint64_t)) {
         fail("OOF1114", std::string(path), "Table Column editor under 1 MiB", {},
             "Table Column editor payload exceeds the serialization limit");
     }
@@ -6140,6 +6253,20 @@ LV encode_table_column_editor_packet(const LV& info, model::ControlKind kind, st
     }
     std::copy(utf8_bom.begin(), utf8_bom.end(), envelope.begin() + sizeof(size64));
     std::copy(text.begin(), text.end(), envelope.begin() + sizeof(size64) + utf8_bom.size());
+    for (std::uint32_t i = 0; i < attachments.size(); ++i) {
+        const auto image = attachments[i];
+        const auto prefix_size = sizeof(i) + sizeof(std::uint64_t);
+        const auto remaining = max_column_editor_packet_size - envelope.size();
+        if (remaining < prefix_size || image.size() > remaining - prefix_size)
+            fail("OOF1114", std::string(path), "editor with attachments under 1 MiB", {},
+                "Table Column editor attachments exceed the serialization limit");
+        for (std::size_t shift = 0; shift < sizeof(i) * 8; shift += 8)
+            envelope.push_back(static_cast<std::uint8_t>(i >> shift));
+        const auto image_size = static_cast<std::uint64_t>(image.size());
+        for (std::size_t shift = 0; shift < sizeof(image_size) * 8; shift += 8)
+            envelope.push_back(static_cast<std::uint8_t>(image_size >> shift));
+        envelope.insert(envelope.end(), image.begin(), image.end());
+    }
 
     DeflateState state;
     if (deflateInit2(&state.stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8,
@@ -6233,7 +6360,7 @@ std::string_view read_editor_properties(LV& payload, model::ControlKind kind, st
 
 LV canonical_table_column_editor_info(const model::TableColumnControl& control,
     const model::OrdinaryFormDocument* document, model::TableColumnControlRef owner,
-    const TableRowProviders* providers = nullptr) {
+    const TableRowProviders* providers = nullptr, PictureAttachmentBytes* attachments = nullptr) {
     constexpr std::string_view path = "$/Table/Columns/Column/Control";
     if (!document && !control.events.empty())
         fail("OOF1123", std::string(path), "document context for editor events", "missing", "Editor event references require their document");
@@ -6282,7 +6409,8 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const auto item_type = explicit_value_list_item_type(control.properties, path);
         info = canonical_input_field_info(
             value_type, enabled, read_only, flags, text,
-            layout, &font, &border_color, {}, control.extensions, catalog_owner_link,
+            layout, &font, &border_color, explicit_named_shortcut(control.properties, path),
+            control.extensions, catalog_owner_link,
             InputFieldOwner::table_column, item_type, control.scalar_controller);
         write_input_field_scroll_bars(info, control.properties);
         write_input_field_bounds(info, control.properties, value_type, list_choice, path);
@@ -6297,12 +6425,17 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
     } else if (control.kind == model::ControlKind::choice_field || control.kind == model::ControlKind::check_box) {
         require_allowed_properties(control.properties, model::metamodel::table_column_editor_property_names(control.kind), path);
         info = named_small_editor_info(control.kind, control.properties, path);
-        if (control.choices)
-            write_choice_field_list(info.items[1], *control.choices, path);
     } else {
         fail("OOF1122", std::string(path), "InputField, ChoiceField, or CheckBox", "unsupported kind",
             "Table Column editor kind is unsupported");
     }
+    if (control.kind != model::ControlKind::check_box) {
+        auto& payload = control.kind == model::ControlKind::input_field ? info.items[2].items[0] : info.items[1];
+        const auto assets = document ? std::span<const model::PictureAsset>{document->assets()} :
+            std::span<const model::PictureAsset>{};
+        write_editor_pictures(payload, control.properties, assets, path, attachments);
+    }
+    if (control.choices) write_choice_field_list(info.items[1], *control.choices, path);
     if (document) {
         const auto slot = control.kind == model::ControlKind::input_field ? 4U : 2U;
         info.items[slot] = encode_named_control_events(*document, owner, control.events,
@@ -6476,7 +6609,9 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
                 const auto& value = column.*member;
                 using Value = std::remove_cvref_t<decltype(value)>;
                 if constexpr (std::is_same_v<Value, std::optional<model::PictureRef>>) {
-                    if (value) stored = encode_picture_value(*value, document, property_path);
+                    if (value) stored = encode_picture_value(*value,
+                        document ? std::span<const model::PictureAsset>{document->assets()} : std::span<const model::PictureAsset>{},
+                        property_path);
                 } else if constexpr (std::is_same_v<Value, model::FontValue>) {
                     stored = encode_control_font(value, property_path);
                 } else if constexpr (std::is_same_v<Value, model::ColorValue>) {
@@ -6495,9 +6630,11 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         std::string(path) + (shared_type ? "/Control/ValueType" : "/ValueType"));
     if (has_editor) {
         properties.items[38] = raw(std::string(model::metamodel::descriptor_for(column.control->kind).guid));
+        PictureAttachmentBytes attachments;
+        const auto editor = canonical_table_column_editor_info(*column.control, document,
+            {model::ControlRef{table_id}, column.name}, providers, &attachments);
         properties.items[39] = encode_table_column_editor_packet(
-            canonical_table_column_editor_info(*column.control, document, {model::ControlRef{table_id}, column.name}, providers),
-            column.control->kind, std::string(path) + "/Control");
+            editor, column.control->kind, std::string(path) + "/Control", attachments);
     }
     if (column.source) {
         const auto& source = std::visit([](const model::TableMetadataColumnField& bindings)
@@ -7140,7 +7277,8 @@ LV canonical_table_control_info(
         list({raw("0")})});
 }
 
-LV encode_button_picture(const model::PictureAsset& asset, std::string_view path) {
+LV encode_button_picture(const model::PictureAsset& asset, std::string_view path,
+    PictureAttachmentBytes* attachments = nullptr) {
     if (asset.bytes.empty()) fail("OOF1122", std::string(path), "non-empty external picture bytes", "empty", "Button picture asset has no bytes");
     if (asset.transparent_x < -1 || asset.transparent_y < -1)
         fail("OOF1122", std::string(path), "transparency coordinates at least -1", {}, "Invalid picture transparency coordinates");
@@ -7152,11 +7290,16 @@ LV encode_button_picture(const model::PictureAsset& asset, std::string_view path
             actual_format ? std::string(picture_format_extension(*actual_format)) : "unknown",
             "Picture format does not match the image signature");
     }
-    const std::string base64 = encode_base64(asset.bytes);
     std::vector<LV> chunks;
-    for (std::size_t begin = 0; begin < base64.size(); begin += 64) {
-        const std::string chunk = base64.substr(begin, std::min<std::size_t>(64, base64.size() - begin));
-        chunks.push_back(raw((begin == 0 ? "#base64:" : "") + chunk));
+    if (attachments) {
+        chunks.push_back(raw(std::to_string(attachments->size())));
+        attachments->emplace_back(asset.bytes);
+    } else {
+        const std::string base64 = encode_base64(asset.bytes);
+        for (std::size_t begin = 0; begin < base64.size(); begin += 64) {
+            const std::string chunk = base64.substr(begin, std::min<std::size_t>(64, base64.size() - begin));
+            chunks.push_back(raw((begin == 0 ? "#base64:" : "") + chunk));
+        }
     }
     return list({raw("4"), raw("3"), std::move(identity), string_value(""),
         raw(std::to_string(asset.transparent_x)), raw(std::to_string(asset.transparent_y)),
@@ -7194,7 +7337,8 @@ LV encode_picture_reference(const model::PictureRef& reference, std::string_view
     return picture;
 }
 
-std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, std::string_view path) {
+std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, std::string_view path,
+    std::span<PictureAttachment> attachments) {
     std::optional<LV> upgraded;
     if (source.is_list && source.items.size() >= 2 && source.items[0].atom == "3" &&
         (source.items[1].atom == "1" || source.items[1].atom == "3")) {
@@ -7274,22 +7418,32 @@ std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, 
     require_arity(outer_chunks, 1, child_path(path, 7));
     const auto& chunks = outer_chunks.items[0];
     require_list(chunks, child_path(child_path(path, 7), 0));
-    std::string base64;
-    for (std::size_t index = 0; index < chunks.items.size(); ++index) {
-        const auto chunk_path = child_path(child_path(child_path(path, 7), 0), index);
-        const std::string chunk = raw_atom(chunks.items[index], chunk_path);
-        const bool first = index == 0;
-        const std::string_view encoded = first ? std::string_view(chunk).substr(8) : std::string_view(chunk);
-        if ((first && !chunk.starts_with("#base64:")) || (!first && chunk.starts_with("#base64:")) ||
-            encoded.empty() || encoded.size() > 64 || (index + 1 < chunks.items.size() && encoded.size() != 64)) {
-            fail("OOF1114", chunk_path, "canonical 64-character base64 chunk", chunk, "Button picture data is malformed");
-        }
-        base64.append(encoded);
-    }
     require_raw_constant(value.items[8], "0", child_path(path, 8));
     require_exact(value.items[9], string_value(""), child_path(path, 9), "Button picture descriptor is unsupported");
     DecodedPictureDescriptor picture;
-    picture.bytes = decode_base64(base64, child_path(path, 7));
+    if (!attachments.empty() && chunks.items.size() == 1 && !chunks.items[0].atom.starts_with("#base64:")) {
+        const auto index = integer_atom<std::uint32_t>(chunks.items[0], child_path(path, 7));
+        if (index >= attachments.size())
+            fail("OOF1114", child_path(path, 7), "existing editor picture attachment", {},
+                "Editor picture refers to a missing attachment");
+        auto& attachment = attachments[index];
+        picture.bytes.assign(attachment.bytes.begin(), attachment.bytes.end());
+        attachment.referenced = true;
+    } else {
+        std::string base64;
+        for (std::size_t index = 0; index < chunks.items.size(); ++index) {
+            const auto chunk_path = child_path(child_path(child_path(path, 7), 0), index);
+            const std::string chunk = raw_atom(chunks.items[index], chunk_path);
+            const bool first = index == 0;
+            if (first != chunk.starts_with("#base64:"))
+                fail("OOF1114", chunk_path, "one initial base64 picture marker", {}, "Button picture data is malformed");
+            const auto encoded = std::string_view(chunk).substr(first ? 8 : 0);
+            if (encoded.empty() || encoded.size() > 64 || (index + 1 < chunks.items.size() && encoded.size() != 64))
+                fail("OOF1114", chunk_path, "canonical 64-character base64 chunk", {}, "Button picture data is malformed");
+            base64.append(encoded);
+        }
+        picture.bytes = decode_base64(base64, child_path(path, 7));
+    }
     picture.transparent = transparency == 1;
     picture.transparent_x = transparent_x;
     picture.transparent_y = transparent_y;
@@ -7563,15 +7717,15 @@ void write_choice_field_list(LV& properties, const model::ChoiceFieldList& choic
     properties.items.insert(properties.items.begin() + 26, encode_choice_list(choices, path));
 }
 
-LV encode_picture_value(const model::PictureRef& reference, const model::OrdinaryFormDocument* document,
-    std::string_view path) {
+LV encode_picture_value(const model::PictureRef& reference, std::span<const model::PictureAsset> assets,
+    std::string_view path, PictureAttachmentBytes* attachments) {
     if (reference.standard_name || reference.common_picture) return encode_picture_reference(reference, path);
     if (!reference.asset.id())
         fail("OOF1122", std::string(path), "positive asset ID", "0", "Picture asset reference is empty");
-    const auto* asset = document ? document->find_asset(reference.asset.id()) : nullptr;
-    if (asset == nullptr)
+    const auto asset = std::ranges::find(assets, reference.asset.id(), &model::PictureAsset::id);
+    if (asset == assets.end())
         fail("OOF1123", std::string(path), "existing PictureAsset", "missing", "Picture asset reference is dangling");
-    return encode_button_picture(*asset, path);
+    return encode_button_picture(*asset, path, attachments);
 }
 
 LV encode_named_control_picture(
@@ -7584,7 +7738,7 @@ LV encode_named_control_picture(
     const auto* reference = std::get_if<model::PictureRef>(&entry->value);
     if (reference == nullptr)
         fail("OOF1122", std::string(path), "PictureRef", "different value type", "Control picture has the wrong value type");
-    return encode_picture_value(*reference, &document, path);
+    return encode_picture_value(*reference, document.assets(), path);
 }
 
 constexpr std::string_view menu_owner_guid = "31946946-0a9b-40a2-95cf-82f200778341";
@@ -8907,7 +9061,7 @@ struct DecodedTableColumnEvent {
 
 struct DecodedTableColumnPicture {
     std::size_t column_ordinal;
-    model::metamodel::TableColumnPictureMember member;
+    std::variant<model::metamodel::TableColumnPictureMember, model::PropertyId> member;
     model::PictureAsset asset;
 };
 
@@ -13699,21 +13853,10 @@ DecodedControl decode_choice_field(
         model::PropertyId::from_name("ChoiceListHeight"), static_cast<std::int64_t>(choice_list_height));
     if (choice_list_width != 0) control.properties().set_explicit(
         model::PropertyId::from_name("ChoiceListWidth"), static_cast<std::int64_t>(choice_list_width));
-    for (const auto& [property_name, slot] : std::array{
-            std::pair<std::string_view, std::size_t>{"Picture", 28}, std::pair<std::string_view, std::size_t>{"ChoiceButtonPicture", 29}}) {
-        const auto picture_path = child_path(info_properties_path, slot);
-        const auto picture = decode_button_picture(info_properties.items[slot], picture_path);
-        if (!picture) continue;
-        if (picture->reference) {
-            control.properties().set_explicit(model::PropertyId::from_name(property_name),
-                *picture->reference);
-        } else {
-            decoded_picture_assets.push_back({std::string(property_name), model::PictureAsset{
-                {}, "Items/" + name + "/" + std::string(property_name) + "." +
-                    std::string(picture_format_extension(picture->format)), picture->format,
-                picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
-        }
-    }
+    read_editor_pictures(info_properties, control.properties(), info_properties_path, "Items/" + name,
+        [&](std::string_view property, model::PictureAsset asset) {
+            decoded_picture_assets.push_back({std::string(property), std::move(asset)});
+        });
     control.position = std::move(decoded_geometry);
     DecodedControl decoded{std::move(control), std::nullopt,
         std::nullopt, {}, std::move(named_events)};
@@ -14798,7 +14941,8 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
                 if (cell->control) {
                     flags |= 1U;
                     values.push_back(raw("1"));
-                    values.push_back(encoded_spreadsheet_cell_control(*cell, "$/SpreadsheetDocumentField/Document/Cell/Control"));
+                    values.push_back(encoded_spreadsheet_cell_control(
+                        *cell, assets, "$/SpreadsheetDocumentField/Document/Cell/Control"));
                 }
                 if (!default_value) {
                     flags |= 2U;
@@ -15435,10 +15579,14 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
                 else if (term == model::TypeDomainTerm::date) cell.typed_value->value = model::DateValue{"0001-01-01T00:00:00"};
                 else fail("OOF1114", document_path, "supported default typed value", {}, "Spreadsheet typed cell default is unsupported");
             }
-            if (flags & 1U) cell.control = decoded_spreadsheet_cell_control(
-                document_info.items[record_index].items[3], cell.typed_value->type,
-                child_path(child_path(document_path, record_index), 3), warnings,
-                reconstruction_complete, raw_id);
+            if (flags & 1U) {
+                const auto folder = "Items/" + std::string(control_name) + "/Document/Cell-" +
+                    std::to_string(cell.row) + "-" + std::to_string(cell.column);
+                cell.control = decoded_spreadsheet_cell_control(
+                    document_info.items[record_index].items[3], cell.typed_value->type,
+                    child_path(child_path(document_path, record_index), 3), warnings,
+                    reconstruction_complete, raw_id, folder, format_assets);
+            }
             const auto kind = cell.control ? cell.control->kind : model::ControlKind::input_field;
             const model::UuidValue control_type{std::string(model::metamodel::descriptor_for(kind).guid)};
             for (const auto name : {"ContainsValue", "ValueType", "ControlType"}) {
@@ -15982,20 +16130,10 @@ DecodedControl decode_input_field(
                 model::PropertyId::from_name(input_field_flag_mappings[index].name), input_field_flags[index]);
         }
     }
-    for (const auto& [property_name, slot] : std::array{
-            std::pair<std::string_view, std::size_t>{"Picture", 28}, std::pair<std::string_view, std::size_t>{"ChoiceButtonPicture", 29}}) {
-        const auto picture = decode_button_picture(payload.items[slot], child_path(payload_path, slot));
-        if (!picture) continue;
-        if (picture->reference) {
-            control.properties().set_explicit(model::PropertyId::from_name(property_name),
-                *picture->reference);
-        } else {
-            decoded_picture_assets.push_back({std::string(property_name), model::PictureAsset{
-                {}, "Items/" + name + "/" + std::string(property_name) + "." +
-                    std::string(picture_format_extension(picture->format)), picture->format,
-                picture->bytes, picture->transparent, picture->transparent_x, picture->transparent_y, picture->uuid}});
-        }
-    }
+    read_editor_pictures(payload, control.properties(), payload_path, "Items/" + name,
+        [&](std::string_view property, model::PictureAsset asset) {
+            decoded_picture_assets.push_back({std::string(property), std::move(asset)});
+        });
     control.position = std::move(decoded_geometry);
     DecodedControl decoded{std::move(control), std::nullopt,
         std::nullopt, {}, std::move(named_events)};
@@ -16146,14 +16284,10 @@ model::TableColumn decode_table_column(
                 describe(editor_guid), "Table Column editor kind is unsupported");
         }
         const auto& packet = properties.items[39];
-        const auto inflated = decode_table_column_editor_packet(packet, child_path(properties_path, 39));
-        constexpr std::size_t envelope_prefix_size = sizeof(std::uint64_t) + 3;
-        const std::string_view editor_text(
-            reinterpret_cast<const char*>(inflated.data() + envelope_prefix_size),
-            inflated.size() - envelope_prefix_size);
+        auto inflated = decode_table_column_editor_packet(packet, child_path(properties_path, 39));
         LV editor_info;
         try {
-            editor_info = list_stream::parse(editor_text);
+            editor_info = list_stream::parse(inflated.text);
         } catch (const std::exception& error) {
             fail("OOF1114", child_path(properties_path, 39), "valid embedded Table Column editor ListStream", {}, error.what());
         }
@@ -16192,6 +16326,9 @@ model::TableColumn decode_table_column(
             if (!format.empty())
                 column.control->properties.set_explicit(model::PropertyId::from_name("Format"), format);
             payload.items[34] = encoded_localized(format);
+            const auto shortcut = decode_named_shortcut(payload.items[33], child_path(payload_path, 33));
+            if (shortcut != model::ShortcutValue{})
+                column.control->properties.set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
             const auto type_path = child_path(editor_path, 1);
             auto stored_type = type_domain(editor_info.items[1], type_path);
             // ValueTable and ValueTree seed the editor from the enclosing column on load.
@@ -16333,11 +16470,9 @@ model::TableColumn decode_table_column(
                     return canonical_check_box_info(true, std::string{}, std::string{}).items[1].items[0].items[0];
                 }, {warnings, table_id, "TableColumn.CheckBox", CommonControlBaseStatePolicy::strict_default_layouts});
                 decode_embedded_editor_base(properties.items[0], editor_kind, column.control->properties, base_path);
-                const auto caption_path = child_path(properties_path, 2);
-                const auto caption = decoded_localized_text(properties.items[2], caption_path);
-                if (caption != model::PropertyValue{std::string{}})
-                    column.control->properties.set_explicit(model::PropertyId::from_name("Caption"), caption);
-                properties.items[2] = encoded_localized_text(caption, caption_path);
+                if (bool_atom(properties.items[0].items[control_base_transparent.slot], base_path))
+                    column.control->properties.set_explicit(model::PropertyId::from_name("Transparent"), true);
+                read_embedded_check_box_options(payload, column.control->properties, properties_path);
             }
         }
         const auto event_slot = editor_kind == model::ControlKind::input_field ? 4U : 2U;
@@ -16346,6 +16481,16 @@ model::TableColumn decode_table_column(
         editor_info.items[event_slot] = list({raw("0")});
         LV canonical_editor = canonical_table_column_editor_info(*column.control, &document,
             {model::ControlRef{model::ObjectId{table_id}}, column.name}, &providers);
+        if (editor_kind == model::ControlKind::input_field || editor_kind == model::ControlKind::choice_field) {
+            const bool input = editor_kind == model::ControlKind::input_field;
+            auto& payload = input ? editor_info.items[2].items[0] : editor_info.items[1];
+            read_editor_pictures(payload, column.control->properties, editor_path + (input ? "/2/0" : "/1"),
+                "Columns/" + column.name, [&](std::string_view name, model::PictureAsset asset) {
+                    column_pictures.push_back({ordinal, model::PropertyId::from_name(name), std::move(asset)});
+                }, mode == FormReadMode::draft, inflated.pictures);
+        }
+        if (std::ranges::any_of(inflated.pictures, [](const auto& attachment) { return !attachment.referenced; }))
+            warn_incomplete_profile(warnings, reconstruction_complete, table_id, editor_path, "TableColumn");
         if (default_system_enum && column.control->extensions.empty())
             normalize_input_field_system_enum_contexts(editor_info.items[3], canonical_editor.items[3]);
         if (packet.items.size() > 2) {
@@ -17512,9 +17657,7 @@ LV encode_choice_field(
         control.properties(), "$/ChoiceField");
     encode_named_control_border(choice_info.items[1].items[0], model::ControlKind::choice_field,
         control.properties(), "$/ChoiceField");
-    choice_info.items[1].items[28] = encode_named_control_picture(document, control, "Picture", "$/ChoiceField/Picture");
-    choice_info.items[1].items[29] = encode_named_control_picture(
-        document, control, "ChoiceButtonPicture", "$/ChoiceField/ChoiceButtonPicture");
+    write_editor_pictures(choice_info.items[1], control.properties(), document.assets(), "$/ChoiceField");
     if (choices) write_choice_field_list(choice_info.items[1], *choices, "$/ChoiceField/ChoiceList");
     return list({
         raw(std::string(descriptor.guid)),
@@ -17960,10 +18103,7 @@ LV encode_input_field(
         control.properties(), "$/InputField");
     encode_named_control_border(input_info.items[2].items[0].items[0], model::ControlKind::input_field,
         control.properties(), "$/InputField");
-    input_info.items[2].items[0].items[28] = encode_named_control_picture(
-        document, control, "Picture", "$/InputField/Picture");
-    input_info.items[2].items[0].items[29] = encode_named_control_picture(
-        document, control, "ChoiceButtonPicture", "$/InputField/ChoiceButtonPicture");
+    write_editor_pictures(input_info.items[2].items[0], control.properties(), document.assets(), "$/InputField");
     return list({
         raw(std::string(descriptor.guid)),
         raw(std::to_string(control.id.value())),
@@ -20466,7 +20606,11 @@ Result<model::OrdinaryFormDocument> decode_document(
                 auto& owner = decoded_control.control;
                 picture.asset.relative_path = "Items/" + owner.name + "/" + picture.asset.relative_path;
                 auto& column = std::get<model::TablePayload>(owner.payload).columns.at(picture.column_ordinal);
-                column.*picture.member = model::PictureRef{add_picture(std::move(picture.asset))};
+                const model::PictureRef reference{add_picture(std::move(picture.asset))};
+                if (const auto* property = std::get_if<model::PropertyId>(&picture.member))
+                    column.control->properties.set_explicit(*property, reference);
+                else
+                    column.*std::get<model::metamodel::TableColumnPictureMember>(picture.member) = reference;
             }
             if (!decoded_control.format_assets.empty()) {
                 std::unordered_map<std::uint64_t, model::ObjectId> asset_ids;
@@ -20482,6 +20626,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (auto* entry = format.properties.find(model::PropertyId::from_name("Picture")))
                         remap_picture(std::get<model::PictureRef>(entry->value));
                 });
+                for (auto& cell : sheet.document.cells) {
+                    if (!cell.control) continue;
+                    for (const auto& [name, slot] : editor_picture_slots) {
+                        if (auto* entry = cell.control->properties.find(model::PropertyId::from_name(name)))
+                            remap_picture(std::get<model::PictureRef>(entry->value));
+                    }
+                }
                 model::visit_spreadsheet_document_drawings(sheet.document, [&](auto& drawing) {
                     if (drawing.picture) remap_picture(*drawing.picture);
                 });
@@ -20630,6 +20781,14 @@ Result<list_stream::ListValue> encode_document(
         });
         const bool reserve_missing_source = event_needs_source_reservation || control_needs_source_reservation;
         std::unordered_set<std::uint64_t> referenced_picture_ids;
+        const auto collect_editor_pictures = [&](const model::PropertySet& properties) {
+            for (const auto& [name, slot] : editor_picture_slots) {
+                if (const auto* entry = properties.find(model::PropertyId::from_name(name))) {
+                    const auto& picture = std::get<model::PictureRef>(entry->value);
+                    if (picture.asset.id()) referenced_picture_ids.insert(picture.asset.id().value());
+                }
+            }
+        };
         for (const auto& [properties, name] : {
                 std::pair{&document.form().properties, "CaptionPicture"},
                 std::pair{&document.form().panel.properties, "Picture"}}) {
@@ -20642,6 +20801,7 @@ Result<list_stream::ListValue> encode_document(
         for (const auto& control : document.collections().controls) {
             if (const auto* table = std::get_if<model::TablePayload>(&control.payload)) {
                 for (const auto& column : table->columns) {
+                    if (column.control) collect_editor_pictures(column.control->properties);
                     for (const auto& property : model::metamodel::table_column_presentation_descriptors()) {
                         const auto member = std::get_if<model::metamodel::TableColumnPictureMember>(&property.member);
                         if (member == nullptr) continue;
@@ -20685,6 +20845,8 @@ Result<list_stream::ListValue> encode_document(
         }
         for (const auto& control : document.collections().controls) {
             if (const auto* sheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload)) {
+                for (const auto& cell : sheet->document.cells)
+                    if (cell.control) collect_editor_pictures(cell.control->properties);
                 visit_spreadsheet_formats(sheet->document, [&](const auto& format) {
                     if (const auto* entry = format.properties.find(model::PropertyId::from_name("Picture"))) {
                         const auto& picture = std::get<model::PictureRef>(entry->value);

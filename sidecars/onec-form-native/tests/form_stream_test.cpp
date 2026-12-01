@@ -2162,6 +2162,33 @@ void test_table_column_choice_and_check_box_profiles() {
         {1, std::string("First"), {{{"en", "First"}}}}};
     choice_editor.properties.set_explicit(model::PropertyId::from_name("ClearButton"), true);
     choice_editor.properties.set_explicit(model::PropertyId::from_name("ChoiceListWidth"), std::int64_t{17});
+    const std::vector<std::uint8_t> bytes{
+        'G','I','F','8','9','a',0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41};
+    const auto file = model::ObjectId{20};
+    localized_editor_tooltip.add_asset({file, "Items/Rows/Columns/ChoiceCode/Picture.gif",
+        model::PictureFormat::gif, bytes, true, 2, 5});
+    auto other_bytes = bytes;
+    other_bytes.back() = 90;
+    const auto button_file = model::ObjectId{21};
+    localized_editor_tooltip.add_asset({button_file, "Items/Rows/Columns/ChoiceCode/ChoiceButtonPicture.gif",
+        model::PictureFormat::gif, other_bytes});
+    choice_editor.properties.set_explicit(model::PropertyId::from_name("Picture"),
+        model::PictureRef{model::PictureAssetRef{file}});
+    choice_editor.properties.set_explicit(model::PropertyId::from_name("ChoiceButtonPicture"),
+        model::PictureRef{model::PictureAssetRef{button_file}});
+    auto& input_editor = *std::get<model::TablePayload>(localized_editor_table->payload).columns[0].control;
+    input_editor.properties.set_explicit(model::PropertyId::from_name("Shortcut"),
+        model::ShortcutValue{"F2", true, false, false});
+    input_editor.properties.set_explicit(model::PropertyId::from_name("Picture"),
+        model::PictureRef{model::PictureAssetRef{}, std::nullopt, model::UuidValue{"11111111-2222-4333-8444-555555555555"}});
+    input_editor.properties.set_explicit(model::PropertyId::from_name("ChoiceButtonPicture"),
+        model::PictureRef{model::PictureAssetRef{}, model::QualifiedName{"PictureLib.ActivateTask"}});
+    auto& check_editor = *std::get<model::TablePayload>(localized_editor_table->payload).columns[2].control;
+    check_editor.properties.set_explicit(model::PropertyId::from_name("ThreeState"), true);
+    check_editor.properties.set_explicit(model::PropertyId::from_name("TitleLocation"),
+        model::EnumerationValue{"TitleLocation", "TitleLeft"});
+    check_editor.properties.set_explicit(model::PropertyId::from_name("HorizontalAlign"),
+        model::EnumerationValue{"HorizontalAlign", "Center"});
     const auto tooltip_encoded = form_stream::encode_document(localized_editor_tooltip);
     expect(tooltip_encoded.ok(), "Table ChoiceField must encode localized ToolTip");
     const auto tooltip_decoded = form_stream::decode_document(tooltip_encoded.value(), "Rows");
@@ -2172,22 +2199,19 @@ void test_table_column_choice_and_check_box_profiles() {
         editor_xml.value().find("<ChoiceListWidth>17</ChoiceListWidth>") != std::string::npos &&
         editor_xml.value().find("<ChoiceList presentationColumnWidth=\"28\" lastAssignedId=\"9\">") != std::string::npos,
         "Table ChoiceField properties and the whole ChoiceList must use the shared embedded editor codec");
-    const auto editor_from_xml = source::parse_form_xml(editor_xml.value());
+    const auto& assets = tooltip_decoded.value().assets();
+    expect(assets.size() == 2 && assets.front().relative_path == "Items/Rows/Columns/ChoiceCode/Picture.gif" &&
+        assets.front().bytes == bytes && assets.front().transparent_x == 2 && assets.front().transparent_y == 5 &&
+        assets.back().relative_path == "Items/Rows/Columns/ChoiceCode/ChoiceButtonPicture.gif" &&
+        assets.back().bytes == other_bytes,
+        "Column editor pictures must retain their owner path, file bytes and transparency");
+    auto editor_from_xml = source::parse_form_xml(editor_xml.value());
     expect(editor_from_xml.ok(), "named Table ChoiceField choices parse from standalone XML");
+    for (const auto& asset : assets) editor_from_xml.value().set_asset_bytes(asset.id, asset.bytes);
     const auto editor_from_xml_wire = form_stream::encode_document(editor_from_xml.value());
     expect(editor_from_xml_wire.ok() &&
         list_stream::dump_compact(editor_from_xml_wire.value()) == list_stream::dump_compact(tooltip_encoded.value()),
         "Table ChoiceField choice ordering, values and properties must rebuild without a baseline");
-    auto three_state_editor = make_document();
-    auto* three_state_table = const_cast<model::ControlNode*>(
-        three_state_editor.find_control(model::ObjectId{3}));
-    expect(three_state_table != nullptr, "ThreeState TableColumnEditor fixture must contain its Table");
-    if (three_state_table != nullptr) {
-        std::get<model::TablePayload>(three_state_table->payload).columns[2].control->properties.set_explicit(
-            model::PropertyId::from_name("ThreeState"), true);
-        expect(!form_stream::encode_document(three_state_editor).ok(),
-            "standalone CheckBox ThreeState support must not expand TableColumnEditor profiles");
-    }
     const auto document = make_document();
     auto encoded = form_stream::encode_document(document);
     expect(encoded.ok(), encoded ? "three named default Table editors must encode" :
@@ -2322,7 +2346,7 @@ void test_table_column_choice_and_check_box_profiles() {
         auto& properties = payload.items[0];
         if (invalid == "version") properties.items[1] = list_stream::ListValue::raw_atom("8");
         else if (invalid == "arity") properties.items.pop_back();
-        else payload.items[2] = list_stream::ListValue::raw_atom("1");
+        else payload.items[2] = list_stream::ListValue::raw_atom("2");
         replace_table_column_editor_info(malformed, 2, editor);
         const auto rejected = form_stream::decode_document(malformed, "InvalidColumnCheckBox");
         expect(!rejected || !rejected.value().reconstruction_complete(),
@@ -20506,6 +20530,10 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         model::EnumerationValue{"ScrollBarUse", "AutoUse"});
     editor.properties.set_explicit(model::PropertyId::from_name("Format"),
         model::LocalizedStringValue{{{"#", "ЧДЦ=2"}}});
+    editor.properties.set_explicit(model::PropertyId::from_name("ChoiceButtonPicture"),
+        model::PictureRef{model::PictureAssetRef{}, model::QualifiedName{"PictureLib.ActivateTask"}});
+    editor.properties.set_explicit(model::PropertyId::from_name("Shortcut"),
+        model::ShortcutValue{"F2", true, false, false});
     editor.events.push_back({"OnChange", "ИзменениеЯчейки", std::nullopt});
     auto& check = *qualified_cells[2].control;
     check.kind = model::ControlKind::check_box;
@@ -20520,6 +20548,8 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     choice.control->kind = model::ControlKind::choice_field;
     choice.control->properties.set_explicit(model::PropertyId::from_name("ChoiceButton"), true);
     choice.control->properties.set_explicit(model::PropertyId::from_name("TextEdit"), false);
+    choice.control->properties.set_explicit(model::PropertyId::from_name("Picture"),
+        model::PictureRef{model::PictureAssetRef{}, std::nullopt, model::UuidValue{"11111111-2222-4333-8444-555555555555"}});
     choice.control->events.push_back({"OnChange", "ИзменениеВыбора", std::nullopt});
     choice.control->choices.emplace();
     choice.control->choices->items.push_back({0, std::string("Код"), std::string("Представление"), true, std::nullopt});

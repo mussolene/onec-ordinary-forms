@@ -1799,6 +1799,11 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         if (!descriptor) throw std::logic_error("missing InputField column editor descriptor");
         append_property_element(output, *descriptor, "      ");
     }
+    for (const auto name : {"TitleLocation", "ThreeState"}) {
+        const auto* descriptor = metamodel.property(model::ControlKind::check_box, name);
+        if (!descriptor) throw std::logic_error("missing CheckBox column editor descriptor");
+        append_property_element(output, *descriptor, "      ");
+    }
     output +=
         "      <xs:element name=\"Caption\" type=\"LocalizedTextValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"ToolTip\" type=\"LocalizedTextValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
@@ -2501,6 +2506,11 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
     for (const auto name : model::metamodel::table_column_input_properties) {
         const auto* descriptor = metamodel.property(model::ControlKind::input_field, name);
         if (descriptor == nullptr) throw std::logic_error("missing InputField column editor descriptor");
+        append_palette_properties(output, std::span{descriptor, 1}, "          ");
+    }
+    for (const auto name : {"TitleLocation", "ThreeState"}) {
+        const auto* descriptor = metamodel.property(model::ControlKind::check_box, name);
+        if (!descriptor) throw std::logic_error("missing CheckBox column editor descriptor");
         append_palette_properties(output, std::span{descriptor, 1}, "          ");
     }
     output +=

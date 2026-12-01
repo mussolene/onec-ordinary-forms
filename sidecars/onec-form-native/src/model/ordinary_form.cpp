@@ -5337,6 +5337,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 (type.term == TypeDomainTerm::numeric && type.numeric.length <= 64) ||
                                 (type.term == TypeDomainTerm::date && (type.date.date || type.date.time)));
                         }
+                        validate_property_value(control.id, entry.value);
                     });
                     const auto events = metamodel::event_descriptors(kind);
                     std::set<std::string> event_names;
@@ -5774,6 +5775,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         invalid_table("Table Column editor has an incompatible property");
                         return;
                     }
+                    validate_property_value(control.id, entry.value);
                 });
                 if (column.control->kind != ControlKind::input_field &&
                     column.control->kind != ControlKind::choice_field &&
@@ -6348,6 +6350,7 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
         if (has_picture(control.properties()) || has_picture(control.extension_properties)) return;
         if (const auto* table = std::get_if<TablePayload>(&control.payload)) {
             for (const auto& column : table->columns) {
+                if (column.control && has_picture(column.control->properties)) return;
                 for (const auto& property : metamodel::table_column_presentation_descriptors()) {
                     const auto member = std::get_if<metamodel::TableColumnPictureMember>(&property.member);
                     if (member && column.*(*member) && matches(*(column.*(*member)))) return;
@@ -6365,7 +6368,9 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
                 if (has_picture(set.default_column_format.properties)) return;
                 for (const auto& column : set.columns) if (has_picture(column.format.properties)) return;
             }
-            for (const auto& cell : spreadsheet->cells) if (has_picture(cell.format.properties)) return;
+            for (const auto& cell : spreadsheet->cells)
+                if (has_picture(cell.format.properties) ||
+                    (cell.control && has_picture(cell.control->properties))) return;
             bool drawing_has_picture = false;
             visit_spreadsheet_document_drawings(*spreadsheet, [&](const auto& drawing) {
                 drawing_has_picture = drawing_has_picture || has_picture(drawing.format.properties) ||

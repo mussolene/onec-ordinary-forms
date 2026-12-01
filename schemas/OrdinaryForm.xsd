@@ -1775,6 +1775,9 @@
     <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="HorizontalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="VerticalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ChoiceButtonPicture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Shortcut" type="ShortcutValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
@@ -2670,9 +2673,14 @@
       <xs:element name="VerticalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TypeLinkItem" type="TypeLinkItemValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ChoiceButtonPicture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Shortcut" type="ShortcutValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Mask" type="xs:string" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MinValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MaxValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TitleLocation" type="IndicatorTitleLocationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ThreeState" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
