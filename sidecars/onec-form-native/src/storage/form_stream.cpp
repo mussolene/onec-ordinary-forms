@@ -6768,7 +6768,8 @@ LV canonical_table_control_info(
         throw std::logic_error("canonical Table common base has the wrong arity");
     const auto* extension = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
     std::uint32_t flags = 117643809U | (!read_only ? 0x400U : 0U);
-    if (extension) flags |= extension->grid_initial_flags;
+    if (extension)
+        flags = (flags & ~extension->grid_initial_flags_to_clear) | extension->grid_initial_flags_to_set;
     if (tree_source && !tree_mode) flags &= ~table_tree_appearance_flags;
     properties.items[1] = raw(std::to_string(flags));
     std::vector<LV> column_records;

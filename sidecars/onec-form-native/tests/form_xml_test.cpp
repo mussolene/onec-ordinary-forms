@@ -2973,6 +2973,14 @@ void test_register_record_set_table_sources() {
             restored.value().find("<ShowTotalsInFooter>true</ShowTotalsInFooter>") != std::string::npos &&
             restored.value().find("member=\"DontCheck\"") != std::string::npos,
             "shared editable flags, footer totals and the nested row check must survive the native cycle");
+        auto other_initial_state = native.value();
+        auto& table_flags = other_initial_state.items[1].items[2].items[2].items[1].items[2].items[2].items[1].items[1];
+        const auto flags = std::stoul(table_flags.atom);
+        expect((flags & 0x20000U) == 0, "Record-set controllers clear the common Grid activation flag");
+        table_flags.atom = std::to_string(flags | 0x20000U);
+        const auto draft = storage::decode_document(other_initial_state, "Records");
+        expect(draft && !draft.value().reconstruction_complete() && draft.value().find_control(model::ObjectId{3}),
+            "A distinct loaded Grid state must remain diagnosed with its table still present");
         xml.replace(xml.find(type_name), type_name.size(), "CatalogList.Probe");
         expect(!source::parse_form_xml(xml), "record set source must reject a foreign generated type");
     }
