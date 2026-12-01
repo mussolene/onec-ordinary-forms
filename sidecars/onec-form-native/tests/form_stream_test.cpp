@@ -3725,6 +3725,53 @@ void test_table_current_data_column_roles() {
     invalid.replace(invalid.find("id=\"41\""), 7, "id=\"1\"");
     expect(!source::parse_form_xml(invalid), "a reference must reject a duplicate local key");
 
+    auto invalid_links = encoded.value();
+    auto* invalid_field = find_record_with_guid(invalid_links,
+        model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+    auto& invalid_info = invalid_field->items.at(2).items;
+    invalid_info.at(7).atom = "1";
+    invalid_info.at(8).items.at(2).items.at(2).items.at(3).items.at(0).atom = "999";
+    auto invalid_editor = table_column_editor_info(invalid_links, 2);
+    const auto catalog = std::ranges::find(model::metamodel::input_field_extensions,
+        model::InputFieldExtensionKind::catalog, &model::metamodel::InputFieldExtensionDescriptor::kind);
+    auto& contexts = invalid_editor.items.at(3).items;
+    auto selection = std::ranges::find_if(contexts, [&](const auto& context) {
+        return context.is_list && context.items.front().atom == catalog->guid;
+    });
+    expect(selection != contexts.end(), "fixture must have a catalog controller");
+    selection->items.at(1).items.at(4).items.at(2).items.at(2).items.at(3).items.at(0).atom = "999";
+    replace_table_column_editor_info(invalid_links, 2, invalid_editor);
+    auto* invalid_table = find_record_with_guid(invalid_links,
+        model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    auto& mirror = invalid_table->items.at(2).items.at(2).items.at(1).items.at(23).items.at(3)
+        .items.at(1).items.at(1).items.at(1).items.at(39).items.at(2).items.at(2).items.at(3).items.at(0);
+    mirror.atom = "999";
+
+    expect(!form_stream::decode_document(invalid_links), "strict decoding must reject unresolved optional links");
+    const auto draft_links = form_stream::decode_document(invalid_links, "CurrentDataRoles", {}, oof::FormReadMode::draft);
+    expect(draft_links && !draft_links.value().reconstruction_complete(),
+        "unresolved optional paths must report incomplete reconstruction");
+    const auto* draft_field = draft_links.value().find_control(model::ObjectId{4});
+    expect(draft_field && !std::get<model::InputFieldPayload>(draft_field->payload).links.type_link &&
+        !draft_field->properties().contains(model::PropertyId::from_name("TypeLinkItem")),
+        "draft must keep standalone InputField and clear both the failed TypeLink and its item");
+    const auto* draft_table = draft_links.value().find_control(model::ObjectId{3});
+    expect(draft_table != nullptr, "draft must retain the grid");
+    const auto& draft_columns = std::get<model::TablePayload>(draft_table->payload).columns;
+    expect(draft_columns.size() == 3 && draft_columns.back().control &&
+        !draft_columns.back().control->links.choice_by_owner && draft_columns.back().control->links.type_link &&
+        model::has_input_field_extension(draft_columns.back().control->extensions, model::InputFieldExtensionKind::catalog),
+        "draft must keep the editor and its independent TypeLink when ChoiceByOwner fails");
+    for (const auto property : {"InputField/TypeLink", "TableColumn/ChoiceByOwner"})
+        expect(std::ranges::find(draft_links.diagnostics(), property, &oof::Diagnostic::property) !=
+            draft_links.diagnostics().end(), "draft must identify the specific lost link");
+
+    mirror.atom = "998";
+    const auto inconsistent = form_stream::decode_document(invalid_links, "CurrentDataRoles", {}, oof::FormReadMode::draft);
+    expect(inconsistent && std::ranges::any_of(inconsistent.diagnostics(), [](const auto& diagnostic) {
+        return diagnostic.message.ends_with("Table Column outer link disagrees with its InputField link");
+    }), "draft must diagnose mismatched external link copies even when the target is unresolved");
+
     auto* damaged_table = find_record_with_guid(encoded.value(),
         model::metamodel::descriptor_for(model::ControlKind::table).guid);
     expect(damaged_table != nullptr, "fixture must contain a source table");
