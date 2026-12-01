@@ -4212,6 +4212,14 @@ std::span<const PropertyDescriptor> input_field_extension_property_descriptors(I
     if (descriptor == std::end(input_field_extensions)) return {};
     if (descriptor->selection_generation) return properties;
     if (descriptor->quick_choice_storage_slot) return std::span{properties}.first(1);
+    if (descriptor->choice_form_only) {
+        static const auto choice_form = [] {
+            auto property = properties.back();
+            property.order = 0;
+            return std::array{property};
+        }();
+        return choice_form;
+    }
     return {};
 }
 

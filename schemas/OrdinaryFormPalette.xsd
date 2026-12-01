@@ -167,10 +167,14 @@
         <NamedConcept name="CalculationKindInputFieldExtension" russianName="Расширение поля ввода вида расчета"><Properties>
           <Property name="QuickChoice" apiName="QuickChoice" russianName="БыстрыйВыбор" russianType="Булево" valueCodec="boolean"/>
         </Properties></NamedConcept>
+        <NamedConcept name="BusinessProcessInputFieldExtension" russianName="Расширение поля ввода бизнес-процесса"><Properties>
+          <Property name="ChoiceForm" apiName="ChoiceForm" russianName="ФормаВыбора" russianType="УникальныйИдентификатор" valueCodec="uuid"/>
+        </Properties></NamedConcept>
         <NamedConcept name="TaskInputFieldExtension" russianName="Расширение поля ввода задачи"/>
         <NamedConcept name="BusinessProcessRoutePointInputFieldExtension" russianName="Расширение поля ввода точки маршрута"/>
         <NamedConcept name="DataCompositionFilterInputFieldExtension" russianName="Расширение ввода отбора компоновки данных"/>
         <NamedConcept name="DataCompositionParametersInputFieldExtension" russianName="Расширение ввода параметров компоновки данных"/>
+        <NamedConcept name="ValueListInputFieldController" russianName="Контроллер ввода списка значений"/>
         <NamedConcept name="ScalarInputFieldController" russianName="Скалярный контроллер поля ввода"/>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>

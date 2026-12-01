@@ -30860,6 +30860,35 @@ void test_input_field_value_list_contexts() {
         <InputField id="2" name="Input"><ValueType><Entry term="string"/></ValueType><Position/>)XML") +
         std::string(item_type) + "</InputField></ChildItems></Form>";
     expect(!source::parse_form_xml(wrong_type), "item type requires a ValueList editor");
+
+    constexpr std::string_view column_xml = R"XML(
+      <Form id="1" name="GridControllers" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+        <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Mixed"><DataPath>Mixed</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
+              <Entry term="valueList"/><Entry term="string"/></ValueType>
+            <BusinessProcessInputFieldExtension><ChoiceForm>33333333-3333-4333-8333-333333333333</ChoiceForm></BusinessProcessInputFieldExtension>
+            <ValueListInputFieldController/><ScalarInputFieldController/>
+            <ValueListItemType><Entry term="numeric" length="12" precision="2"/></ValueListItemType>
+          </Control></Column>
+        </Columns></Table></ChildItems>
+      </Form>)XML";
+    const auto column = source::parse_form_xml(column_xml);
+    expect(column.ok(), column ? "" : column.diagnostics().front().message);
+    auto stored = form_stream::encode_document(column.value());
+    expect(stored.ok(), stored ? "" : stored.diagnostics().front().message);
+    const auto editor = table_column_editor_info(stored.value(), 0);
+    const auto& controllers = editor.items.at(3).items;
+    expect(controllers.size() == 4 && controllers[1].items[0].atom == "d728f45e-e061-4687-9d8b-0abf60804226" &&
+        controllers[1].items[1].items[1].atom == "33333333-3333-4333-8333-333333333333" &&
+        controllers[2].items[0].atom == "83a29520-06e8-4348-989c-abe69e8e33e2" &&
+        controllers[3].items[0].atom == "9a7643d2-19e9-45e2-8893-280bc9195a97",
+        "the Grid must write the choice form and preserve the declared order of all three controllers");
+    const auto reopened = form_stream::decode_document(stored.value(), "GridControllers");
+    expect(reopened && reopened.value().reconstruction_complete(), "mixed Grid controllers must decode completely");
+    expect(source::serialize_form_xml(reopened.value()).value() == source::serialize_form_xml(column.value()).value(),
+        "the named Grid model must preserve controller order, choice form and list item type");
 }
 
 void test_document_form_extension_named_round_trip_and_guards() {

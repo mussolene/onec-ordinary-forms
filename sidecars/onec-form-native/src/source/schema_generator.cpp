@@ -1704,8 +1704,9 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "  </xs:complexType>\n"
         ;
     const auto input_extension_schema_type = [](const auto& extension) {
-        return extension.selection_generation ? std::string(extension.xml_name) + "Type"
-            : std::string("ReferenceQuickChoiceInputFieldExtensionType");
+        return !extension.selection_generation && extension.quick_choice_storage_slot
+            ? std::string("ReferenceQuickChoiceInputFieldExtensionType")
+            : std::string(extension.xml_name) + "Type";
     };
     for (const auto& extension : model::metamodel::input_field_extensions) {
         const auto properties = model::metamodel::input_field_extension_property_descriptors(extension.kind);

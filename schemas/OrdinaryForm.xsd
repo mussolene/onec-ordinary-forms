@@ -2518,6 +2518,9 @@
   <xs:complexType name="ReferenceQuickChoiceInputFieldExtensionType"><xs:sequence>
     <xs:element name="QuickChoice" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
+  <xs:complexType name="BusinessProcessInputFieldExtensionType"><xs:sequence>
+    <xs:element name="ChoiceForm" type="UuidValueType" minOccurs="0" maxOccurs="1"/>
+  </xs:sequence></xs:complexType>
   <xs:complexType name="TableColumnControlType">
     <xs:sequence>
       <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
@@ -2534,10 +2537,12 @@
         <xs:element name="DataCompositionAppearanceFieldsInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataExchangeEndpointInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="CalculationKindInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
+        <xs:element name="BusinessProcessInputFieldExtension" type="BusinessProcessInputFieldExtensionType"/>
         <xs:element name="TaskInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="BusinessProcessRoutePointInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataCompositionFilterInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataCompositionParametersInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="ValueListInputFieldController"><xs:complexType/></xs:element>
         <xs:element name="ScalarInputFieldController"><xs:complexType/></xs:element>
       </xs:choice>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3229,6 +3234,7 @@
         <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataExchangeEndpointInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="CalculationKindInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
+        <xs:element name="BusinessProcessInputFieldExtension" type="BusinessProcessInputFieldExtensionType"/>
         <xs:element name="TaskInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="BusinessProcessRoutePointInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataCompositionFilterInputFieldExtension"><xs:complexType/></xs:element>

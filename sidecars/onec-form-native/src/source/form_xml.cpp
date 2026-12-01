@@ -6417,6 +6417,9 @@ private:
         if (write_scalar && !placement->after)
             writer_.empty(mm::scalar_input_field_controller_xml_name);
         for (const auto& extension : extensions) {
+            if (extension.kind == model::InputFieldExtensionKind::value_list && &extension == &extensions.front() &&
+                (!placement || placement->after != extension.kind))
+                continue;
             write_input_field_extension(extension, links, owner);
             if (write_scalar && placement->after == extension.kind)
                 writer_.empty(mm::scalar_input_field_controller_xml_name);

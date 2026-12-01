@@ -385,6 +385,7 @@ struct InputFieldExtensionDescriptor {
     std::optional<unsigned> selection_generation{};
     std::span<const std::string_view> nominal_type_guids{};
     std::optional<unsigned> empty_record_generation{};
+    bool choice_form_only = false;
 };
 inline constexpr std::string_view scalar_input_field_controller_xml_name = "ScalarInputFieldController";
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
@@ -581,6 +582,9 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
         "DataExchangeEndpointInputFieldExtension", u8"Расширение поля ввода узла плана обмена", false, {}, "ExchangePlanRef."},
     {InputFieldExtensionKind::calculation_kind, "967e026d-d0b9-4997-9f49-10fe10a2b093",
         "CalculationKindInputFieldExtension", u8"Расширение поля ввода вида расчета", false, 1, "ChartOfCalculationTypesRef."},
+    {.kind = InputFieldExtensionKind::business_process, .guid = "d728f45e-e061-4687-9d8b-0abf60804226",
+        .xml_name = "BusinessProcessInputFieldExtension", .russian_name = u8"Расширение поля ввода бизнес-процесса",
+        .nominal_type_prefix = "BusinessProcessRef.", .choice_form_only = true},
     {InputFieldExtensionKind::business_process_task, "0630bf7e-4feb-4e98-88fa-284ff61a27d6",
         "TaskInputFieldExtension", u8"Расширение поля ввода задачи", false, {}, "TaskRef."},
     {InputFieldExtensionKind::business_process_route_point, "17492981-a5c4-4241-83f9-2a2c536d110f",
@@ -592,6 +596,9 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::data_composition_parameters, "dfd7b92f-c491-48ee-9728-c8db8d2b9dc3",
         "DataCompositionParametersInputFieldExtension", u8"Расширение ввода параметров компоновки данных",
         false, {}, {}, {}, data_composition_parameters_editor_types, 1},
+    {.kind = InputFieldExtensionKind::value_list, .guid = "83a29520-06e8-4348-989c-abe69e8e33e2",
+        .xml_name = "ValueListInputFieldController", .russian_name = u8"Контроллер ввода списка значений",
+        .column_only = true},
 };
 
 [[nodiscard]] inline const InputFieldExtensionDescriptor* input_field_controller_for_type(

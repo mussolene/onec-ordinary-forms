@@ -1210,6 +1210,8 @@ enum class InputFieldExtensionKind : std::uint8_t {
     business_process_route_point,
     data_composition_filter,
     data_composition_parameters,
+    business_process,
+    value_list,
 };
 struct InputFieldExtension {
     InputFieldExtensionKind kind;

@@ -1467,6 +1467,13 @@ bool input_field_reference_type_compatible(
     constexpr std::span families{metamodel::input_field_extensions};
     std::array<bool, families.size()> declared{};
     for (const auto& extension : extensions) {
+        if (extension.kind == InputFieldExtensionKind::value_list) {
+            if (!allow_string_context || !extension.properties.empty() ||
+                std::ranges::count(extensions, extension.kind, &InputFieldExtension::kind) != 1 ||
+                std::ranges::find(type.entries, TypeDomainTerm::value_list, &TypeDomainEntry::term) == type.entries.end())
+                return false;
+            continue;
+        }
         const auto family = std::ranges::find(families, extension.kind, &InputFieldExtensionDescriptor::kind);
         if (family == families.end() || family->column_only ||
             declared[family - families.begin()]) return false;
@@ -1991,7 +1998,7 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
             case TypeDomainTerm::date:
                 return entry.date.date || entry.date.time;
             case TypeDomainTerm::value_list:
-                return !list_choice && (!table_column || type.entries.size() == 1 || system_enum);
+                return !list_choice;
             default:
                 return false;
         }
@@ -2000,7 +2007,7 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
         return PropertyMutationStatus::unsupported_surface;
     std::ranges::sort(selected, {}, &Descriptor::guid);
     selected.erase(std::ranges::unique(selected).begin(), selected.end());
-    if (!selected.empty() && (system_enum || (table_column && value_list)))
+    if (!selected.empty() && system_enum)
         return PropertyMutationStatus::unsupported_surface;
     if (const auto* mask = properties.find(PropertyId::from_name("Mask"));
         mask && mask->value != PropertyValue{std::string{}} &&
@@ -2018,7 +2025,7 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
         if (previous != editor.extensions.end()) extensions.push_back(*previous);
         else extensions.emplace_back(descriptor->kind);
     }
-    if (!extensions.empty() && !input_field_reference_type_compatible(type, extensions, !table_column, metadata))
+    if (!extensions.empty() && !input_field_reference_type_compatible(type, extensions, true, metadata))
         return PropertyMutationStatus::unsupported_surface;
     if (!has_input_field_extension(extensions, InputFieldExtensionKind::catalog))
         editor.links.choice_by_owner.reset();
@@ -5570,7 +5577,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     validate_input_extension_properties(control.id, column.control->extensions);
                     const auto& type = column.control->value_type;
                     if (column.control->kind != ControlKind::input_field ||
-                        !type || !input_field_reference_type_compatible(*type, column.control->extensions, false,
+                        !type || !input_field_reference_type_compatible(*type, column.control->extensions, true,
                             metadata_context_.get()))
                         invalid_table("Table Column reference extension requires a compatible nominal ValueType");
                 }

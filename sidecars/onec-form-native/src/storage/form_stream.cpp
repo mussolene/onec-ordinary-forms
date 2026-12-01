@@ -3062,6 +3062,8 @@ LV input_field_reference_pair(const model::InputFieldExtension& extension,
             settings = parse_constant("{1,1,00000000-0000-0000-0000-000000000000}"); break;
         case model::InputFieldExtensionKind::document:
             settings = parse_constant("{3,00000000-0000-0000-0000-000000000000}"); break;
+        case model::InputFieldExtensionKind::business_process:
+            settings = parse_constant("{0,00000000-0000-0000-0000-000000000000}"); break;
         case model::InputFieldExtensionKind::type_description:
             settings = parse_constant("{2,1,0}"); break;
         case model::InputFieldExtensionKind::data_exchange_endpoint:
@@ -3564,7 +3566,10 @@ bool input_field_has_composite_reference(const model::TypeDomainPatternValue& ty
     const model::InputFieldExtensions& extensions, bool explicit_scalar = false) {
     if (model::has_input_field_extension(extensions, model::InputFieldExtensionKind::data_composition_field))
         return false;
-    if (!extensions.empty()) return explicit_scalar || model::input_field_type_has_scalar(type);
+    if (!extensions.empty()) return (explicit_scalar || model::input_field_type_has_scalar(type)) &&
+        std::ranges::any_of(extensions, [](const auto& extension) {
+            return extension.kind != model::InputFieldExtensionKind::value_list;
+        });
     return input_type_has_term(type, model::TypeDomainTerm::string) && model::input_field_reference_type_compatible(type);
 }
 
@@ -3696,12 +3701,17 @@ LV canonical_input_field_info(
     const bool list_choice_mode = flags[static_cast<std::size_t>(list_mode_flag - input_field_flag_mappings.begin())];
     const bool generic_reference = model::input_field_reference_type_compatible(type);
     const bool plain_reference = model::input_field_reference_type_compatible(type, {}, false);
-    const bool has_extensions = !extensions.empty();
+    const bool has_extensions = std::ranges::any_of(extensions, [](const auto& extension) {
+        return extension.kind != model::InputFieldExtensionKind::value_list;
+    });
+    const bool explicit_value_list = model::has_input_field_extension(extensions, model::InputFieldExtensionKind::value_list);
     const bool system_enum_context = !has_extensions && !list_choice_mode && owner != InputFieldOwner::spreadsheet_cell &&
         model::input_field_has_default_system_enum(type);
     const bool value_list_context = input_type_has_term(type, model::TypeDomainTerm::value_list) &&
-        (owner == InputFieldOwner::form ||
-         (owner == InputFieldOwner::table_column && (system_enum_context || type.entries.size() == 1)));
+        owner != InputFieldOwner::spreadsheet_cell;
+    if (explicit_value_list && (!value_list_context || system_enum_context))
+        fail("OOF1122", "$/InputField", "ValueList controller in a compatible editor", "incompatible type",
+            "ValueList controller placement is inapplicable to this ValueType");
     if (((has_extensions || value_list_context) && list_choice_mode) ||
         (owner == InputFieldOwner::form && generic_reference && !plain_reference && !has_extensions &&
          !list_choice_mode && !system_enum_context))
@@ -3741,10 +3751,16 @@ LV canonical_input_field_info(
                 (!value_list_context || type.entries.size() > 1)) || composite_reference ||
             (data_composition_field && type.entries.size() > 1))
             contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
-        if (!data_composition_field)
-            for (const auto& extension : extensions)
+        if (value_list_context && !explicit_value_list && owner == InputFieldOwner::table_column)
+            contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
+        for (const auto& extension : extensions) {
+            if (extension.kind == model::InputFieldExtensionKind::value_list)
+                contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
+            else if (!data_composition_field)
                 contexts.push_back(input_field_reference_pair(extension, catalog_owner_link));
-        if (value_list_context) contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
+        }
+        if (value_list_context && !explicit_value_list && owner == InputFieldOwner::form)
+            contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
     }
     place_input_field_scalar_controller(contexts, scalar_controller);
     contexts[0] = raw(std::to_string(contexts.size() - 1));
@@ -6050,7 +6066,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const bool list_choice = explicit_bool(control.properties, "ListChoiceMode", false);
         const bool default_system_enum = !list_choice && control.extensions.empty() &&
             model::input_field_has_default_system_enum(value_type);
-        if (!value_type.entries.empty() && control.extensions.empty() && !is_scalar_input_field_type_domain(value_type) &&
+        if (!value_type.entries.empty() && control.extensions.empty() && !is_scalar_input_field_type_domain(value_type, true) &&
             !default_system_enum) {
             const auto term = value_type.entries.front().term;
             const bool nominal = (term == model::TypeDomainTerm::object || term == model::TypeDomainTerm::reference) &&
@@ -15693,8 +15709,7 @@ model::TableColumn decode_table_column(
             bool default_system_enum_present = false;
             bool default_type_description_present = false;
             bool value_list_present = false;
-            const bool value_list = input_type_has_term(editor_type, model::TypeDomainTerm::value_list) &&
-                (default_system_enum || editor_type.entries.size() == 1);
+            const bool value_list = input_type_has_term(editor_type, model::TypeDomainTerm::value_list);
             std::optional<LV> catalog_owner_link;
             read_input_field_contexts(editor_info.items[3], paired_path,
                 [&](LV& pair, const std::string& guid, const std::string& pair_path) {
@@ -15708,7 +15723,8 @@ model::TableColumn decode_table_column(
                         if (value_list_present)
                             fail("OOF1122", pair_path, "one ValueList context", "duplicate", "Table Column ValueList context is duplicated");
                         value_list_present = true;
-                        if (!default_system_enum) require_arity(editor_info.items[3], 2, paired_path);
+                        if (!default_system_enum && editor_type.entries.size() > 1)
+                            column.control->extensions.emplace_back(model::InputFieldExtensionKind::value_list);
                         auto item_type = decode_value_list_item_type(pair, pair_path);
                         if (!item_type.entries.empty())
                             column.control->properties.set_explicit(model::PropertyId::from_name("ValueListItemType"), std::move(item_type));
@@ -15750,11 +15766,11 @@ model::TableColumn decode_table_column(
                  column.control->scalar_controller->after == model::default_scalar_controller_anchor(column.control->extensions)))
                 column.control->scalar_controller.reset();
             if (!column.control->extensions.empty() &&
-                !model::input_field_reference_type_compatible(editor_type, column.control->extensions, false,
+                !model::input_field_reference_type_compatible(editor_type, column.control->extensions, true,
                     document.metadata_context().get()))
                 fail("OOF1122", paired_path, "nominal ValueType compatible with the reference editors", "incompatible type",
                     "Table Column reference extensions require their named types");
-            const bool scalar_supported = is_scalar_input_field_type_domain(editor_type) ||
+            const bool scalar_supported = is_scalar_input_field_type_domain(editor_type, true) ||
                 (direct_scalar ? !column.control->extensions.empty()
                     : model::input_field_type_has_scalar(editor_type, document.metadata_context().get(), true));
             if (input_field_scalar_pair && !editor_type.entries.empty() && !default_system_enum && !scalar_supported)
