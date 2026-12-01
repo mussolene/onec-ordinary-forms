@@ -33187,6 +33187,44 @@ void test_draft_table_column_source_fields() {
             "draft must preserve column identity, editor, handler and independent bindings");
         expect(!form_stream::encode_document(draft.value()).ok(), "strict write must reject the incomplete form");
     }
+
+    for (const auto extension : {"AccountingRegisterListTableExtension", "AccountingRegisterRecordSetTableExtension"}) {
+        const auto xml = std::string(R"XML(
+      <Form id="1" name="AccountingColumns" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-2222-4333-8444-555555555555"/></TypeDomain>
+        </Attribute></Attributes>
+        <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="DebitAmount" id="11"><Source>
+            <MetadataField uuid="22222222-2222-4333-8444-555555555555" side="Debit"/>
+          </Source><Header/></Column>
+          <Column name="CreditAmount" id="12"><Source>
+            <MetadataField uuid="22222222-2222-4333-8444-555555555555" side="Credit"/>
+          </Source><Header/></Column>
+          <Column name="FirstDimension" id="13"><Source>
+            <MetadataField name="ExtDimension" side="Debit" dimensionNumber="1"/>
+          </Source><Header/></Column>
+          <Column name="ThirdDimension" id="14"><Source>
+            <MetadataField name="ExtDimension" side="Credit" dimensionNumber="3"/>
+          </Source><Header/></Column>
+        </Columns><)XML") + extension + R"XML(/></Table></ChildItems>
+      </Form>)XML";
+        const auto form = source::parse_form_xml(xml);
+        expect(form.ok(), form ? "" : form.diagnostics().front().message);
+        const auto stream = form_stream::encode_document(form.value());
+        expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+        const auto wire = list_stream::dump_compact(stream.value());
+        expect(wire.find("{2,22222222-2222-4333-8444-555555555555}") != std::string::npos &&
+            wire.find("{3,22222222-2222-4333-8444-555555555555}") != std::string::npos &&
+            wire.find("{0,1ab44b24-3315-40a9-b495-f1f1227ac205}") != std::string::npos &&
+            wire.find("{2,f77758c9-9fcd-490f-9bbd-1e446541f536}") != std::string::npos,
+            "Accounting register list and record set must encode the separate field families");
+        const auto reopened = form_stream::decode_document(stream.value(), "AccountingColumns");
+        expect(reopened && reopened.value().reconstruction_complete(), "accounting fields must decode without a metadata index");
+        const auto expected = source::serialize_form_xml(form.value());
+        const auto actual = source::serialize_form_xml(reopened.value());
+        expect(expected && actual && expected.value() == actual.value(),
+            "The same numeric selector must decode to its named meaning by field family");
+    }
 }
 
 void test_table_current_data_binding_round_trip() {

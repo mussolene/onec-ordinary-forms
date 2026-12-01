@@ -786,6 +786,16 @@ ValueList, DocumentList, CatalogList, TabularSection, списки регист�
 При отсутствии `SizeChange` пакет задает `DontChange` для стандартной
 картинки и `Change` для остальных колонок.
 
+Для списка и набора записей регистра бухгалтерии `MetadataField` может
+задавать сторону проводки `side="Debit"` или `side="Credit"`.
+У прикладного поля сторона дополняет UUID поля. У стандартного поля
+субконто `name="ExtDimension"` сторону дополняет `dimensionNumber`
+с нумерацией от единицы. Например, второе субконто кредита записывается
+как `<MetadataField name="ExtDimension" side="Credit" dimensionNumber="2"/>`.
+При выгрузке с метаданными реквизиты адресации задачи и признаки учёта
+плана счетов разрешаются по своему владельцу. Тип признака учёта
+сохраняется в `DataPath/Member/TypeDomain` для автономной сборки.
+
 `CharacteristicTypeListTableExtension` использует общую модель
 иерархического списка со своим типом коллекции и стандартными полями
 `Code`, `Description` и `ValueType`. Доступны связи `Parent`

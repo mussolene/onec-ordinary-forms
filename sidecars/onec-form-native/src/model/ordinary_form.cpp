@@ -5673,8 +5673,23 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (value_list_column && std::holds_alternative<TableStandardPictureColumn>(*column.source))
                         invalid_table("ValueList column uses PictureData to bind a picture field");
                     std::visit([&](const TableMetadataColumnField& source) {
-                        const auto valid_field = [&](const DataPathMember& member) {
+                        const auto valid_field = [&](const TableColumnSourceMember& member) {
                             if (member.type) invalid_table("Table metadata field type belongs to the column or editor ValueType");
+                            if (member.accounting_side || member.dimension_number) {
+                                if (!metamodel::is_accounting_table_source(table->source_extension) ||
+                                    !member.accounting_side ||
+                                    static_cast<std::size_t>(*member.accounting_side) >= metamodel::accounting_field_side_names.size()) {
+                                    invalid_table("Accounting field qualifiers require an accounting source and a named side");
+                                    return;
+                                }
+                                if (member.dimension_number) {
+                                    if (!*member.dimension_number || member.uuid || member.name != "ExtDimension")
+                                        invalid_table("An accounting dimension requires its name, side, and positive position");
+                                    return;
+                                }
+                                if (!member.uuid)
+                                    invalid_table("A configured debit or credit field requires a metadata UUID");
+                            }
                             if (member.uuid) {
                                 if (value_list_column)
                                     invalid_table("ValueList column source requires a named standard field");
@@ -5693,7 +5708,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 invalid_table("Table metadata field without GUID must match its source family");
                             }
                         };
-                        if (source.field != DataPathMember{}) valid_field(source.field);
+                        if (source.field != TableColumnSourceMember{}) valid_field(source.field);
                         if (source.check_data) valid_field(*source.check_data);
                         if (source.picture_data) {
                             if (!value_list_column) invalid_table("PictureData requires a ValueList column");

@@ -1685,10 +1685,22 @@ enum class TableSourceExtensionKind : std::uint8_t {
     composition_group_fields,
 };
 
+enum class AccountingFieldSide : std::uint8_t { debit, credit };
+
+struct TableColumnSourceMember : DataPathMember {
+    std::optional<AccountingFieldSide> accounting_side;
+    std::optional<std::uint32_t> dimension_number;
+
+    TableColumnSourceMember() = default;
+    TableColumnSourceMember(DataPathMember member) : DataPathMember(std::move(member)) {}
+
+    friend bool operator==(const TableColumnSourceMember&, const TableColumnSourceMember&) = default;
+};
+
 struct TableMetadataColumnField {
-    DataPathMember field;
-    std::optional<DataPathMember> check_data{};
-    std::optional<DataPathMember> picture_data{};
+    TableColumnSourceMember field;
+    std::optional<TableColumnSourceMember> check_data{};
+    std::optional<TableColumnSourceMember> picture_data{};
     friend bool operator==(const TableMetadataColumnField&, const TableMetadataColumnField&) = default;
 };
 struct TableStandardPictureColumn : TableMetadataColumnField {

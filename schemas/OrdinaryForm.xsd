@@ -2692,6 +2692,8 @@
   <xs:complexType name="TableColumnMetadataFieldType">
     <xs:attribute name="name" type="xs:string" use="optional"/>
     <xs:attribute name="uuid" type="UuidValueType" use="optional"/>
+    <xs:attribute name="side" use="optional"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Debit"/><xs:enumeration value="Credit"/></xs:restriction></xs:simpleType></xs:attribute>
+    <xs:attribute name="dimensionNumber" type="xs:unsignedInt" use="optional"/>
   </xs:complexType>
   <xs:complexType name="TableColumnType">
     <xs:sequence>

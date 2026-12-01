@@ -6523,9 +6523,29 @@ constexpr TableColumnRecordDescriptor value_list_column_record{
 constexpr TableColumnRecordDescriptor row_fields_column_record{
     "c2cf1953-2796-4fe2-b78c-ff84140b124e", {"1", 4}, true};
 
-LV encode_table_column_field(const model::DataPathMember& member, std::string_view path,
+// The accounting source uses its two dimension families and a separate
+// debit/credit selector for compound identities of configured register fields.
+constexpr std::array<std::string_view, 2> accounting_dimension_ids{
+    "1ab44b24-3315-40a9-b495-f1f1227ac205",
+    "f77758c9-9fcd-490f-9bbd-1e446541f536",
+};
+
+LV encode_table_column_field(const model::TableColumnSourceMember& member, std::string_view path,
     std::optional<model::TableSourceExtensionKind> source) {
-    if (member == model::DataPathMember{}) return list({raw("-1")});
+    if (member == model::TableColumnSourceMember{}) return list({raw("-1")});
+    if (member.accounting_side) {
+        const auto side = static_cast<std::size_t>(*member.accounting_side);
+        if (model::metamodel::is_accounting_table_source(source) && side < accounting_dimension_ids.size()) {
+            if (member.dimension_number && *member.dimension_number > 0 && !member.uuid && member.name == "ExtDimension")
+                return encoded_composite_id(model::CompositeIdValue{*member.dimension_number - 1,
+                    model::UuidValue{std::string(accounting_dimension_ids[side])}, false}, path);
+            if (!member.dimension_number && member.uuid)
+                return encoded_composite_id(model::CompositeIdValue{
+                    2 + static_cast<std::int64_t>(side), *member.uuid, false}, path);
+        }
+        fail("OOF1122", std::string(path), "accounting field or numbered dimension with Debit or Credit", {},
+            "Accounting field identity is invalid");
+    }
     const auto key = table_field_key(member, source);
     if (!key)
         fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
@@ -6535,15 +6555,29 @@ LV encode_table_column_field(const model::DataPathMember& member, std::string_vi
     return list({raw(std::to_string(std::get<std::int64_t>(*key)))});
 }
 
-model::DataPathMember decode_table_column_field(const LV& value, std::string_view path,
+model::TableColumnSourceMember decode_table_column_field(const LV& value, std::string_view path,
     std::optional<model::TableSourceExtensionKind> source) {
     const auto field = composite_id(value, path);
     if (value.items.size() == 1) {
         if (field.object_id == -1) return {};
         if (const auto member = table_field_member(field.object_id, source)) return *member;
-    } else if (value.items.size() == 2 && field.object_id == 0 && !field.is_null &&
-        field.uuid.canonical != null_uuid) {
-        return *table_field_member(field.uuid, source);
+    } else if (value.items.size() == 2 && !field.is_null && field.uuid.canonical != null_uuid) {
+        if (model::metamodel::is_accounting_table_source(source)) {
+            const auto dimension = std::ranges::find(accounting_dimension_ids, field.uuid.canonical);
+            if (dimension != accounting_dimension_ids.end() && field.object_id >= 0 &&
+                field.object_id < std::numeric_limits<std::uint32_t>::max()) {
+                model::TableColumnSourceMember member{model::DataPathMember{"ExtDimension"}};
+                member.accounting_side = static_cast<model::AccountingFieldSide>(dimension - accounting_dimension_ids.begin());
+                member.dimension_number = static_cast<std::uint32_t>(field.object_id + 1);
+                return member;
+            }
+            if (dimension == accounting_dimension_ids.end() && (field.object_id == 2 || field.object_id == 3)) {
+                model::TableColumnSourceMember member{model::DataPathMember{"", field.uuid}};
+                member.accounting_side = static_cast<model::AccountingFieldSide>(field.object_id - 2);
+                return member;
+            }
+        }
+        if (field.object_id == 0) return *table_field_member(field.uuid, source);
     }
     fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
         describe(value), "Metadata Table column field identity is unsupported");
@@ -6654,7 +6688,7 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         const auto column_layout = descriptor ? descriptor->column_layout : model::metamodel::TableSourceColumnLayout::list;
         LV picture_data = list({raw("-1")});
         if (column_layout == model::metamodel::TableSourceColumnLayout::value_list) {
-            if (source.field != model::DataPathMember{}) properties.items[6] = raw("0");
+            if (source.field != model::TableColumnSourceMember{}) properties.items[6] = raw("0");
             if (source.picture_data) {
                 properties.items[8] = raw("0");
                 picture_data = encode_table_column_field(*source.picture_data, std::string(path) + "/Source/PictureData", source_extension);
@@ -16211,7 +16245,7 @@ model::TableColumn decode_table_column(
     std::array<bool, 3> omitted_source_fields{};
     if (metadata_column) {
         const bool picture = !value_list_column && bool_atom(body.items[2], child_path(body_path, 2));
-        const auto read_source_field = [&](std::size_t slot, std::string_view property) -> model::DataPathMember {
+        const auto read_source_field = [&](std::size_t slot, std::string_view property) -> model::TableColumnSourceMember {
             const auto field_path = child_path(info_path, slot);
             try {
                 return decode_table_column_field(info.items[slot], field_path, source_extension);
@@ -16231,11 +16265,11 @@ model::TableColumn decode_table_column(
         model::TableMetadataColumnField source{read_source_field(2, "TableColumn/Source/MetadataField")};
         if (!legacy_empty_check_data) {
             auto check_data = read_source_field(3, "TableColumn/Source/CheckData");
-            if (check_data != model::DataPathMember{}) source.check_data = std::move(check_data);
+            if (check_data != model::TableColumnSourceMember{}) source.check_data = std::move(check_data);
         }
         if (value_list_column) {
             auto picture_data = read_source_field(4, "TableColumn/Source/PictureData");
-            if (picture_data != model::DataPathMember{}) source.picture_data = std::move(picture_data);
+            if (picture_data != model::TableColumnSourceMember{}) source.picture_data = std::move(picture_data);
         }
         source_resolves_check_data = source.check_data && (value_list_column || (row_fields_column && source.check_data->uuid));
         if (picture) column.source = model::TableStandardPictureColumn{std::move(source)};

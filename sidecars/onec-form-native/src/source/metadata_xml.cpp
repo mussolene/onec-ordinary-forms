@@ -607,13 +607,19 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 const bool register_field = register_owner && (kind == "Dimension" || kind == "Resource");
                 const bool enum_value = object_kind == "Enum" && kind == "EnumValue";
                 const bool journal_column = object_kind == "DocumentJournal" && kind == "Column";
+                const bool addressing_field = object_kind == "Task" && kind == "AddressingAttribute";
+                const bool accounting_flag = object_kind == "ChartOfAccounts" && kind == "AccountingFlag";
                 if (kind != "Attribute" && kind != "TabularSection" &&
-                    !register_field && !enum_value && !journal_column) continue;
+                    !register_field && !enum_value && !journal_column && !addressing_field && !accounting_flag) continue;
                 if (object_types.empty())
                     fail("$/ChildObjects", "GeneratedType for object owner", local_name(metadata_object),
                         "Metadata members have no generated object owner");
                 if (kind != "TabularSection") {
-                    register_member(member, object_uuid);
+                    if (accounting_flag)
+                        register_member(member, object_uuid,
+                            model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}});
+                    else
+                        register_member(member, object_uuid);
                     continue;
                 }
                 constexpr std::string_view section_path = "$/ChildObjects/TabularSection";

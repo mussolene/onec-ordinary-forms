@@ -2396,11 +2396,13 @@ private:
         }
     }
 
-    model::DataPathMember parse_metadata_member(xmlNodePtr member, std::string_view owner_id) {
+    model::DataPathMember parse_metadata_member(xmlNodePtr member, std::string_view owner_id,
+        bool column_source = false) {
         model::DataPathMember descriptor;
         for (xmlAttrPtr attribute = member->properties; attribute != nullptr; attribute = attribute->next) {
             const std::string_view name(reinterpret_cast<const char*>(attribute->name));
-            if (attribute->ns != nullptr || (name != "name" && name != "uuid"))
+            if (attribute->ns != nullptr || (name != "name" && name != "uuid" &&
+                !(column_source && (name == "side" || name == "dimensionNumber"))))
                 fail("OOF2003", member, std::string(owner_id), "Member", "name or uuid", std::string(name),
                     "Data path member contains an unsupported attribute");
         }
@@ -3945,11 +3947,21 @@ private:
                             picture = true;
                             continue;
                         }
-                        auto member = parse_metadata_member(source_node, owner);
+                        model::TableColumnSourceMember member{parse_metadata_member(source_node, owner, true)};
+                        if (const auto side = optional_attribute(source_node, "side")) {
+                            const auto& names = mm::accounting_field_side_names;
+                            const auto found = std::ranges::find(names, *side);
+                            if (found == names.end())
+                                fail("OOF2003", source_node, std::string(owner), "side", "Debit or Credit",
+                                    *side, "Unknown accounting field side");
+                            member.accounting_side = static_cast<model::AccountingFieldSide>(found - names.begin());
+                        }
+                        if (const auto number = optional_attribute(source_node, "dimensionNumber"))
+                            member.dimension_number = parse_integer<std::uint32_t>(*number, source_node, "dimensionNumber", owner);
                         if (member.type)
                             fail("OOF2003", source_node, std::string(owner), name, "field identity only", "TypeDomain",
                                 "Column value type belongs to Column or Control");
-                        if (name == "MetadataField" && source.field == model::DataPathMember{})
+                        if (name == "MetadataField" && source.field == model::TableColumnSourceMember{})
                             source.field = std::move(member);
                         else if (name == "CheckData" && !source.check_data)
                             source.check_data = std::move(member);
@@ -7063,14 +7075,19 @@ private:
                 writer_.open("Source");
                 if (standard_picture) writer_.empty("StandardPicture");
                 std::visit([&](const model::TableMetadataColumnField& bindings) {
-                    const auto write_field = [&](std::string_view tag, const model::DataPathMember& member) {
+                    const auto write_field = [&](std::string_view tag, const model::TableColumnSourceMember& member) {
                         XmlAttributes attributes;
                         if (!member.name.empty() && (!member.uuid || metadata_annotations_ == FormXmlMetadataAnnotations::include))
                             attributes.emplace_back("name", member.name);
                         if (member.uuid) attributes.emplace_back("uuid", canonical_uuid(member.uuid->canonical));
+                        if (member.accounting_side)
+                            attributes.emplace_back("side", mm::accounting_field_side_names.at(
+                                static_cast<std::size_t>(*member.accounting_side)));
+                        if (member.dimension_number)
+                            attributes.emplace_back("dimensionNumber", std::to_string(*member.dimension_number));
                         writer_.empty(tag, attributes);
                     };
-                    if (bindings.field != model::DataPathMember{}) write_field("MetadataField", bindings.field);
+                    if (bindings.field != model::TableColumnSourceMember{}) write_field("MetadataField", bindings.field);
                     if (bindings.check_data) write_field("CheckData", *bindings.check_data);
                     if (bindings.picture_data) write_field("PictureData", *bindings.picture_data);
                 }, *column.source);

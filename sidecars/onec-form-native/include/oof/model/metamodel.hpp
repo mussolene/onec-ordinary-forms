@@ -409,6 +409,13 @@ struct TableSourceFieldDescriptor {
     std::optional<std::uint32_t> check_data_index{};
 };
 inline constexpr std::array<std::string_view, 3> table_column_data_role_names{"DataPath", "CheckData", "PictureData"};
+inline constexpr std::array<std::string_view, 2> accounting_field_side_names{"Debit", "Credit"};
+
+[[nodiscard]] constexpr bool is_accounting_table_source(std::optional<TableSourceExtensionKind> kind) noexcept {
+    return kind == TableSourceExtensionKind::accounting_register_list ||
+        kind == TableSourceExtensionKind::accounting_register_record_set;
+}
+
 struct PropertyDescriptor;
 struct TableSourcePropertyLayout {
     std::array<std::string_view, 2> type_ids;

@@ -365,6 +365,35 @@ bool test_tabular_section_path_and_field_owner() {
         "information register resource must retain the platform Nonnegative qualifier");
 }
 
+bool test_role_specific_exported_metadata_fields() {
+    const std::string flag_id = "33333333-3333-4333-8333-333333333333";
+    const std::string address_id = "44444444-4444-4444-8444-444444444444";
+    const std::array xml{
+        metadata_document("ChartOfAccounts", "Accounts", "99999999-9999-4999-8999-999999999999",
+            "ChartOfAccountsObject.Accounts", "11111111-1111-4111-8111-111111111111",
+            "<ChildObjects><AccountingFlag uuid=\"" + flag_id +
+                "\"><Properties><Name>Currency</Name></Properties></AccountingFlag>"
+                "<ExtDimensionAccountingFlag uuid=\"77777777-7777-4777-8777-777777777777\"><Properties>"
+                "<Name>Currency</Name></Properties></ExtDimensionAccountingFlag></ChildObjects>"),
+        metadata_document("Task", "Jobs", "88888888-8888-4888-8888-888888888888",
+            "TaskObject.Jobs", "22222222-2222-4222-8222-222222222222",
+            "<ChildObjects><AddressingAttribute uuid=\"" + address_id +
+                "\"><Properties><Name>Participant</Name><Type><v8:Type>xs:string</v8:Type></Type>"
+                "</Properties></AddressingAttribute></ChildObjects>")};
+    const auto context = oof::source::parse_metadata_context(xml);
+    if (!expect(context.ok(), "account flags and addressing attributes must index without owner-name collisions"))
+        return false;
+    const auto flag = context.value().resolve_keys(object_type("11111111-1111-4111-8111-111111111111"),
+        std::array{MetadataMemberKey{UuidValue{flag_id}}});
+    const auto address = context.value().resolve_names(object_type("22222222-2222-4222-8222-222222222222"),
+        std::array{std::string{"Participant"}});
+    return expect(flag && flag.value().members == std::vector<std::string>{"Currency"} &&
+        flag.value().leaf_type && flag.value().leaf_type->entries.front().term == TypeDomainTerm::boolean &&
+        address && address.value().keys == std::vector<MetadataMemberKey>{UuidValue{address_id}} &&
+        address.value().leaf_type && address.value().leaf_type->entries.front().term == TypeDomainTerm::string,
+        "account flag and task addressing attribute must resolve with the declared types");
+}
+
 bool test_constants_share_configuration_owner() {
     const auto constant = [](std::string_view uuid, std::string_view name, std::string_view type) {
         return "<MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\" "
@@ -648,7 +677,8 @@ int main() {
         test_context_lookup_and_path() && test_list_filter_paths() && test_register_list_filter_fields() &&
         test_platform_binding_owners() &&
         test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&
-        test_tabular_section_path_and_field_owner() && test_constants_share_configuration_owner() &&
+        test_tabular_section_path_and_field_owner() && test_role_specific_exported_metadata_fields() &&
+        test_constants_share_configuration_owner() &&
         test_generated_type_categories_use_nominal_identity() &&
         test_characteristic_type_set_alias() &&
         test_rejections() && test_factory_validation_and_unresolved_type() ? 0 : 1;
