@@ -3710,6 +3710,16 @@ constexpr std::array composition_user_fields_fields{
     TableSourceFieldDescriptor{"Title", 0, u8"Заголовок"},
 };
 
+constexpr std::array composition_grouping_fields{
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", 0},
+    TableSourceFieldDescriptor{"Field", 1, u8"Поле"},
+    TableSourceFieldDescriptor{"GroupType", 2, u8"ТипГруппировки"},
+    TableSourceFieldDescriptor{"FieldForDate", 3, u8"ПолеДляДаты"},
+    TableSourceFieldDescriptor{"AdditionType", 4, u8"ТипДополнения"},
+    TableSourceFieldDescriptor{"BeginOfPeriod", 5, u8"НачалоПериода"},
+    TableSourceFieldDescriptor{"EndOfPeriod", 6, u8"КонецПериода"},
+};
+
 }  // namespace
 
 std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept {
@@ -3949,6 +3959,9 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_user_fields, "93c7a11a-e116-40d6-a99d-5ef45c7d3ca6",
             "DataCompositionUserFieldsTableExtension", u8"Пользовательские поля компоновки данных", composition_user_fields_fields, {}, {},
             TableSourcePropertyLayout{{"58f85874-8948-4976-b0a6-b1b5fee095ba"}, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_group_fields, "5d52334a-6752-4bd6-9544-f879216de4d9",
+            "DataCompositionGroupFieldsTableExtension", u8"Поля группировки компоновки данных", composition_grouping_fields, {}, {},
+            TableSourcePropertyLayout{{"e2e2f2e9-e309-4212-9c70-3ab32dd93b4d"}, 1}},
     };
     return descriptors;
 }

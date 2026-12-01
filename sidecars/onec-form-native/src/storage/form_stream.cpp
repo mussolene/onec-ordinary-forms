@@ -17548,6 +17548,7 @@ std::vector<model::SavedValueBinding> decode_saved_value_bindings(const LV& tabl
     require_list(table, path);
     if (table.items.size() < 2)
         fail("OOF1102", std::string(path), "saved value table header", describe(table), "SavedValues table is incomplete");
+    if (same_list_value(table, parse_constant("{2,0,0}"))) return {};
     require_raw_constant(table.items[0], "0", child_path(path, 0));
     const auto count = integer_atom<std::uint32_t>(table.items[1], child_path(path, 1));
     if (count > model::max_saved_value_bindings)
@@ -18495,13 +18496,14 @@ Result<model::OrdinaryFormDocument> decode_document(
                 require_list(settings, "$/3/2");
                 if (settings.items.empty()) fail("OOF1102", "$/3/2", "form settings", "empty", "Form settings are missing");
                 const auto version = integer_atom<std::uint32_t>(settings.items[0], "$/3/2/0");
-                if (version != 2 && !(report && version == 1))
+                if (version > 2)
                     fail("OOF1114", "$/3/2/0", "supported Report/DataProcessor settings", std::to_string(version), "Form settings version is unsupported");
-                require_arity(settings, report && version == 2 ? 6 : 5, "$/3/2");
+                require_arity(settings, static_cast<std::size_t>(version) + (report ? 4 : 3), "$/3/2");
                 const bool save = bool_atom(settings.items[1], "$/3/2/1");
                 saved_values = decode_saved_value_bindings(settings.items[2], "$/3/2/2");
-                extension_named_events = decode_form_events(settings.items[3], "$/3/2/3", descriptor.kind);
-                const bool restore = bool_atom(settings.items[4], "$/3/2/4");
+                if (report || version >= 1)
+                    extension_named_events = decode_form_events(settings.items[3], "$/3/2/3", descriptor.kind);
+                const bool restore = version < (report ? 1U : 2U) || bool_atom(settings.items[4], "$/3/2/4");
                 if (save) form_extension_properties.set_explicit(model::PropertyId::from_name("SaveValues"), true);
                 if (!restore) form_extension_properties.set_explicit(model::PropertyId::from_name("RestoreValuesOnOpen"), false);
                 if (report && version == 2) {
@@ -18540,8 +18542,10 @@ Result<model::OrdinaryFormDocument> decode_document(
                             "DocumentFormExtension settings version is unsupported");
                     require_arity(settings, static_cast<std::size_t>(version) + 2, "$/3/2");
                 } else if (hierarchical) {
-                    require_arity(settings, 4, "$/3/2");
-                    require_raw_constant(settings.items[0], "2", "$/3/2/0");
+                    if (version > 2 || (descriptor.kind != model::FormExtensionKind::catalog_item && version != 2))
+                        fail("OOF1114", "$/3/2/0", "supported hierarchical form settings", std::to_string(version),
+                            "Hierarchical form settings version is unsupported");
+                    require_arity(settings, static_cast<std::size_t>(version) + 2, "$/3/2");
                 } else {
                     require_arity(settings, numbered ? 3 : 2, "$/3/2");
                     require_raw_constant(settings.items[0], "1", "$/3/2/0");
@@ -18575,8 +18579,9 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (version >= 4) read_enumeration(5, "Autonumeration");
                 } else if (hierarchical) {
                     read_enumeration(1, "UseForFoldersAndItems");
-                    extension_named_events = decode_form_events(settings.items[2], "$/3/2/2", descriptor.kind);
-                    read_enumeration(3, "Autonumeration");
+                    if (version >= 1)
+                        extension_named_events = decode_form_events(settings.items[2], "$/3/2/2", descriptor.kind);
+                    if (version >= 2) read_enumeration(3, "Autonumeration");
                 } else {
                     extension_named_events = decode_form_events(settings.items[1], "$/3/2/1", descriptor.kind);
                     if (numbered) read_enumeration(2, "Autonumeration");

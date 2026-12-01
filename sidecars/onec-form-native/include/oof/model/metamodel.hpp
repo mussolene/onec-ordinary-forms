@@ -359,6 +359,18 @@ inline constexpr std::array form_extensions{
     FormExtensionDescriptor{FormExtensionKind::filter_criterion_list,
         "f3e3cfa0-1ae3-11d6-a3c7-0050bae0a776", "FilterCriterionListFormExtension",
         u8"Расширение формы списка критерия отбора", FormExtensionStorageKind::empty},
+    FormExtensionDescriptor{FormExtensionKind::calculation_type_list,
+        "ce7350f4-a2a2-4142-b162-3e7049ed634c", "CalculationTypeListFormExtension",
+        u8"Расширение формы списка видов расчета", FormExtensionStorageKind::empty},
+    FormExtensionDescriptor{FormExtensionKind::calculation_register_record_list,
+        "00c367f8-b922-4c3c-83ff-32f998738962", "CalculationRegisterRecordListFormExtension",
+        u8"Расширение формы списка записей регистра расчета", FormExtensionStorageKind::empty},
+    FormExtensionDescriptor{FormExtensionKind::chart_of_accounts_list,
+        "3f3216f1-2f0f-47f4-bb02-fe6c2340e6ac", "ChartOfAccountsListFormExtension",
+        u8"Расширение формы списка счетов", FormExtensionStorageKind::empty},
+    FormExtensionDescriptor{FormExtensionKind::accounting_register_record_list,
+        "d856991b-91e0-4274-b9f0-c90695834b01", "AccountingRegisterRecordListFormExtension",
+        u8"Расширение формы списка записей регистра бухгалтерии", FormExtensionStorageKind::empty},
     constants_form_extension,
 };
 

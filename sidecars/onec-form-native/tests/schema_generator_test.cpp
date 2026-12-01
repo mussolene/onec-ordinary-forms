@@ -809,6 +809,10 @@ void test_document_package_types(
         "InformationRegisterRecordSetFormExtension",
         "CharacteristicTypeItemFormExtension",
         "FilterCriterionListFormExtension",
+        "CalculationTypeListFormExtension",
+        "CalculationRegisterRecordListFormExtension",
+        "ChartOfAccountsListFormExtension",
+        "AccountingRegisterRecordListFormExtension",
         "ConstantsFormExtension",
     };
     expect(extension_elements.size() == expected_form_extensions.size(),

@@ -2891,7 +2891,7 @@ void test_builtin_table_source_matrix() {
             expect(!source::parse_form_xml(xml), "a built-in table source must reject a foreign data type");
         }
     }
-    expect(recognized_sources == 13, "all thirteen observed built-in table controllers should share the codec");
+    expect(recognized_sources == 14, "all fourteen observed built-in table controllers should share the codec");
 }
 
 void test_value_list_table_source() {
@@ -4817,6 +4817,46 @@ void test_saved_values_form_extension_xml_contract() {
             "ReportResult Undefined default is omitted and cannot create an empty ControlRef");
 }
 
+void test_legacy_form_extension_generations() {
+    namespace storage = oof::storage::form_stream;
+    namespace stream = oof::storage::list_stream;
+    constexpr std::string_view save = "<SaveValues>true</SaveValues>";
+    struct Case {
+        std::string_view extension;
+        std::string_view properties;
+        std::string_view legacy_settings;
+    };
+    for (const auto& test : std::array{
+            Case{"DataProcessorFormExtension", save, "{0,1,{0,0}}"},
+            Case{"DataProcessorFormExtension", save, "{1,1,{2,0,0},{0}}"},
+            Case{"ReportFormExtension", save, "{0,1,{2,0,0},{0}}"},
+            Case{"ReportFormExtension", "<SaveValues>true</SaveValues><RestoreValuesOnOpen>false</RestoreValuesOnOpen>",
+                "{1,1,{0,0},{0},0}"},
+            Case{"CatalogItemFormExtension", "<UseForFoldersAndItems type=\"FoldersAndItemsUse\" member=\"FoldersAndItems\"/>",
+                "{0,2}"},
+            Case{"CatalogItemFormExtension", "<UseForFoldersAndItems type=\"FoldersAndItemsUse\" member=\"FoldersAndItems\"/>",
+                "{1,2,{0}}"},
+        }) {
+        const auto extension = std::string(test.extension);
+        const auto xml = std::string(R"XML(<Form id="1" name="Legacy" ordinaryFormVersion="2.1">
+            <MainAttribute attributeId="0"/><)XML") + extension + ">" + std::string(test.properties) +
+            "</" + extension + R"XML(><Attributes><Attribute id="0" name="Object">
+            <TypeDomain><Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/></TypeDomain>
+            <Main>true</Main><StoredData>true</StoredData></Attribute></Attributes></Form>)XML";
+        const auto named = source::parse_form_xml(xml);
+        expect(named.ok(), named ? "" : named.diagnostics().front().message);
+        const auto modern = storage::encode_document(named.value());
+        expect(modern.ok(), modern ? "" : modern.diagnostics().front().message);
+        auto legacy = modern.value();
+        legacy.items.at(3).items.at(2) = stream::parse(test.legacy_settings);
+        const auto loaded = storage::decode_document(legacy, "Legacy");
+        expect(loaded && loaded.value().reconstruction_complete(), "legacy extension must decode with the native constructor defaults");
+        const auto restored = storage::encode_document(loaded.value());
+        expect(restored && stream::dump_compact(restored.value().items.at(3)) ==
+            stream::dump_compact(modern.value().items.at(3)), "legacy extension must rebuild as the current named extension");
+    }
+}
+
 void test_input_field_reference_extension_xml_contract() {
     const std::string begin = R"XML(<Form id="1" name="Ref" ordinaryFormVersion="2.1"><ChildItems><InputField id="2" name="Ref">)XML";
     const std::string end = R"XML(<ValueType><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/></ValueType><Position/></InputField></ChildItems></Form>)XML";
@@ -6459,6 +6499,7 @@ int main() {
         test_reconstruction_completeness_xml_metadata();
         test_data_processor_form_extension_xml_contract();
         test_saved_values_form_extension_xml_contract();
+        test_legacy_form_extension_generations();
         test_catalog_item_form_extension_xml_contract();
         test_document_form_extension_xml_contract();
         test_catalog_list_form_extension_xml_contract();

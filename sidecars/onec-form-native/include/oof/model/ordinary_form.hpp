@@ -1607,6 +1607,7 @@ enum class TableSourceExtensionKind : std::uint8_t {
     report_dimensions, value_list, information_register_record_set, accumulation_register_record_set, accounting_register_record_set,
     exchange_plan_list, chart_of_accounts_list, calculation_type_list, task_list, business_process_list,
     accounting_register_list, calculation_register_list, filter_criterion_list, enum_list,
+    composition_group_fields,
 };
 
 struct TableMetadataColumnField {
@@ -1842,6 +1843,10 @@ enum class FormExtensionKind : std::uint8_t {
     characteristic_item,
     filter_criterion_list,
     constants,
+    calculation_type_list,
+    calculation_register_record_list,
+    chart_of_accounts_list,
+    accounting_register_record_list,
 };
 
 inline constexpr std::size_t max_saved_value_bindings = 100000;

@@ -140,6 +140,10 @@
         <NamedConcept name="InformationRegisterRecordSetFormExtension" russianName="Расширение формы набора записей регистра сведений"/>
         <NamedConcept name="CharacteristicTypeItemFormExtension" russianName="Расширение формы элемента вида характеристик"/>
         <NamedConcept name="FilterCriterionListFormExtension" russianName="Расширение формы списка критерия отбора"/>
+        <NamedConcept name="CalculationTypeListFormExtension" russianName="Расширение формы списка видов расчета"/>
+        <NamedConcept name="CalculationRegisterRecordListFormExtension" russianName="Расширение формы списка записей регистра расчета"/>
+        <NamedConcept name="ChartOfAccountsListFormExtension" russianName="Расширение формы списка счетов"/>
+        <NamedConcept name="AccountingRegisterRecordListFormExtension" russianName="Расширение формы списка записей регистра бухгалтерии"/>
         <NamedConcept name="ConstantsFormExtension" russianName="Расширение формы констант"/>
         <NamedConcept name="Content" russianName="Состав" formExtension="ConstantsFormExtension"/>
         <NamedConcept name="Constant" russianName="Константа" formExtension="ConstantsFormExtension"/>
@@ -566,6 +570,17 @@
         <NamedConcept name="DataCompositionUserFieldsTableExtension" russianName="Пользовательские поля компоновки данных"><Properties>
         </Properties><Fields>
           <Field name="Title" russianName="Заголовок"/>
+        </Fields><Events>
+        </Events></NamedConcept>
+        <NamedConcept name="DataCompositionGroupFieldsTableExtension" russianName="Поля группировки компоновки данных"><Properties>
+        </Properties><Fields>
+          <Field name="Use" russianName="Использование"/>
+          <Field name="Field" russianName="Поле"/>
+          <Field name="GroupType" russianName="ТипГруппировки"/>
+          <Field name="FieldForDate" russianName="ПолеДляДаты"/>
+          <Field name="AdditionType" russianName="ТипДополнения"/>
+          <Field name="BeginOfPeriod" russianName="НачалоПериода"/>
+          <Field name="EndOfPeriod" russianName="КонецПериода"/>
         </Fields><Events>
         </Events></NamedConcept>
         <Controls>

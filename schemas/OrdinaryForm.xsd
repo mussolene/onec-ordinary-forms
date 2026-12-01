@@ -2460,6 +2460,10 @@
           <xs:element name="UseForFoldersAndItems" type="FoldersAndItemsUseValueType" minOccurs="0" maxOccurs="1"/>
         </xs:sequence></xs:complexType></xs:element>
         <xs:element name="FilterCriterionListFormExtension"><xs:complexType/></xs:element>
+        <xs:element name="CalculationTypeListFormExtension"><xs:complexType/></xs:element>
+        <xs:element name="CalculationRegisterRecordListFormExtension"><xs:complexType/></xs:element>
+        <xs:element name="ChartOfAccountsListFormExtension"><xs:complexType/></xs:element>
+        <xs:element name="AccountingRegisterRecordListFormExtension"><xs:complexType/></xs:element>
         <xs:element name="ConstantsFormExtension"><xs:complexType><xs:sequence>
           <xs:element name="Content" minOccurs="0" maxOccurs="1"><xs:complexType><xs:sequence>
             <xs:element name="Constant" minOccurs="1" maxOccurs="100000"><xs:complexType>
@@ -2883,6 +2887,8 @@
     <xs:element name="DetailedView" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
 </xs:sequence></xs:complexType>
   <xs:complexType name="DataCompositionUserFieldsTableExtensionType"><xs:sequence>
+</xs:sequence></xs:complexType>
+  <xs:complexType name="DataCompositionGroupFieldsTableExtensionType"><xs:sequence>
 </xs:sequence></xs:complexType>
   <xs:group name="ChartPropertiesBeforeBackColor"><xs:sequence>
       <xs:element name="AutoMaxValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3729,6 +3735,7 @@
       <xs:element name="DataCompositionOrderTableExtension" type="DataCompositionOrderTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DataCompositionConditionalAppearanceTableExtension" type="DataCompositionConditionalAppearanceTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DataCompositionUserFieldsTableExtension" type="DataCompositionUserFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DataCompositionGroupFieldsTableExtension" type="DataCompositionGroupFieldsTableExtensionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="TableEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
