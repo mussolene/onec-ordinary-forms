@@ -3603,6 +3603,13 @@ bool is_defined_type_value_list_editor(const model::TypeDomainPatternValue& type
         model::input_field_defined_type_value_list(type, metadata);
 }
 
+bool is_nominal_input_field_type_domain(const model::TypeDomainPatternValue& type) {
+    return !type.entries.empty() && std::ranges::all_of(type.entries, [](const auto& entry) {
+        return (entry.term == model::TypeDomainTerm::object || entry.term == model::TypeDomainTerm::reference) &&
+            entry.type_uuid.has_value();
+    });
+}
+
 bool is_supported_form_input_field_domain(const model::TypeDomainPatternValue& type,
     const model::InputFieldExtensions& extensions, bool list_choice_mode, const MetadataContext* metadata) {
     if (!extensions.empty()) return model::input_field_reference_type_compatible(type, extensions, true, metadata);
@@ -3610,6 +3617,7 @@ bool is_supported_form_input_field_domain(const model::TypeDomainPatternValue& t
     return type.entries.empty() ||
         model::input_field_has_default_system_enum(type) ||
         is_scalar_input_field_type_domain(type, InputFieldScalarDomain::value_list) ||
+        is_nominal_input_field_type_domain(type) ||
         model::input_field_reference_type_compatible(type, {}, false);
 }
 
@@ -4404,13 +4412,6 @@ bool input_field_has_composite_reference(const model::TypeDomainPatternValue& ty
     return input_type_has_term(type, model::TypeDomainTerm::string) && model::input_field_reference_type_compatible(type);
 }
 
-bool is_column_nominal_type_domain(const model::TypeDomainPatternValue& type) {
-    return !type.entries.empty() && std::ranges::all_of(type.entries, [](const auto& entry) {
-        return (entry.term == model::TypeDomainTerm::object || entry.term == model::TypeDomainTerm::reference) &&
-            entry.type_uuid.has_value();
-    });
-}
-
 bool normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatternValue& type,
     const InputFieldFlagValues& flags, std::string_view path, bool list_choice_mode) {
     auto& payload = info.items[2].items[0];
@@ -4534,7 +4535,7 @@ LV canonical_input_field_info(
     const bool list_choice_mode = flags[static_cast<std::size_t>(list_mode_flag - input_field_flag_mappings.begin())];
     const bool generic_reference = model::input_field_reference_type_compatible(type);
     const bool plain_reference = model::input_field_reference_type_compatible(type, {}, false) ||
-        (owner == InputFieldOwner::table_column && is_column_nominal_type_domain(type));
+        (owner != InputFieldOwner::spreadsheet_cell && is_nominal_input_field_type_domain(type));
     const bool has_extensions = std::ranges::any_of(extensions, [](const auto& extension) {
         return extension.kind != model::InputFieldExtensionKind::value_list;
     });
@@ -7060,7 +7061,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
                 "Table Column ListChoiceMode cannot represent its ValueType");
         if (!list_choice && !value_type.entries.empty() && control.extensions.empty() &&
             !is_scalar_input_field_type_domain(value_type, InputFieldScalarDomain::table_column) && !default_system_enum &&
-            !is_column_nominal_type_domain(value_type) &&
+            !is_nominal_input_field_type_domain(value_type) &&
             !(value_type.entries.size() == 1 && value_type.entries.front().term == model::TypeDomainTerm::value_list))
             fail("OOF1122", std::string(path) + "/ValueType",
                 "scalar, ValueList, or nominal TypeDomain",
@@ -17732,7 +17733,8 @@ DecodedControl decode_input_field(
             [&](const LV& left, const LV& right) { return rank(left) < rank(right); });
         place_input_field_scalar_controller(pairs.items, scalar_controller);
     }
-    const bool plain_reference = model::input_field_reference_type_compatible(control_type, {}, false);
+    const bool plain_reference = model::input_field_reference_type_compatible(control_type, {}, false) ||
+        is_nominal_input_field_type_domain(control_type);
     const auto* metadata_context = document.metadata_context().get();
     const bool defined_type_value_list = is_defined_type_value_list_editor(control_type, input_extensions,
         list_choice_mode, scalar_pair_present, metadata_context);
@@ -18184,7 +18186,7 @@ model::TableColumn decode_table_column(
             const bool list_choice = bool_atom(editor_info.items[9], child_path(editor_path, 9));
             static const auto list_choice_context = parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}");
             if (legacy_tabular_editor && list_choice && column_type == editor_type &&
-                is_column_nominal_type_domain(editor_type) && contexts.items.size() == 3 &&
+                is_nominal_input_field_type_domain(editor_type) && contexts.items.size() == 3 &&
                 same_list_value(contexts.items[0], raw("2")) &&
                 same_list_value(contexts.items[2], list_choice_context)) {
                 static const model::InputFieldExtensions inactive_enum_extensions = [] {

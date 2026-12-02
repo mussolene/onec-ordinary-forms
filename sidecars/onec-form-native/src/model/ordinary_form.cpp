@@ -1580,6 +1580,8 @@ bool input_field_reference_type_compatible(
             return true;
         }
         if (is_nominal_input_type(entry)) {
+            if (name.starts_with("CatalogObject.") || name.starts_with("DocumentObject."))
+                return true;
             if (system_enumeration && (name.empty() ||
                     input_field_has_default_system_enum(TypeDomainPatternValue{{entry}}))) {
                 matched_system_enumeration = true;

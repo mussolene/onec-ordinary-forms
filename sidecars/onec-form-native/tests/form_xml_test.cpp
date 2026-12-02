@@ -5289,6 +5289,68 @@ void test_input_field_reference_extension_xml_contract() {
         "CatalogInputFieldExtension settings must not appear outside the named extension");
 }
 
+void test_input_field_type_domain_and_active_reference_editors() {
+    using oof::MetadataTypeDescriptor;
+    constexpr std::string_view begin = R"XML(
+<Form id="1" name="NominalEditor" ordinaryFormVersion="2.1">
+  <ChildItems><InputField id="2" name="NominalEditor">)XML";
+    constexpr std::string_view end = R"XML(
+    <ValueType>
+      <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+      <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+      <Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/>
+    </ValueType><Position/>
+  </InputField></ChildItems>
+</Form>)XML";
+    const model::UuidValue catalog{"44444444-4444-4444-8444-444444444444"};
+    const model::UuidValue document{"55555555-5555-4555-8555-555555555555"};
+    const MetadataTypeDescriptor passive{{"11111111-1111-4111-8111-111111111111"}, catalog,
+        "CatalogObject.Items", "Object"};
+    const MetadataTypeDescriptor catalog_ref{{"22222222-2222-4222-8222-222222222222"}, catalog,
+        "CatalogRef.Items", "Ref"};
+    const MetadataTypeDescriptor document_ref{{"33333333-3333-4333-8333-333333333333"}, document,
+        "DocumentRef.Order", "Ref"};
+    constexpr std::string_view catalog_editor = R"XML(<CatalogInputFieldExtension><ChoiceFoldersAndItems type="FoldersAndItemsUse" member="Items"/></CatalogInputFieldExtension>)XML";
+    constexpr std::string_view document_editor = "<DocumentInputFieldExtension/>";
+    const auto xml = [&](bool catalog_active, bool document_active) {
+        std::string result{begin};
+        if (document_active) result += document_editor;
+        if (catalog_active) result += catalog_editor;
+        return result + std::string(end);
+    };
+    const auto context = [](std::vector<MetadataTypeDescriptor> descriptors) {
+        auto value = oof::MetadataContext::create(std::move(descriptors), {});
+        expect(value.ok(), "the nominal type declarations must register");
+        return std::make_shared<const oof::MetadataContext>(value.take_value());
+    };
+    const auto indexed = context({passive, catalog_ref, document_ref});
+    const auto inactive = context({passive});
+    const auto verify = [&](const std::string& named, const std::shared_ptr<const oof::MetadataContext>& metadata) {
+        const auto attached = source::parse_form_xml(named, metadata);
+        const auto detached = source::parse_form_xml(named);
+        expect(attached && detached, "the named domain must parse with and without the metadata index");
+        const auto indexed_binary = oof::save_form_bin(attached.value());
+        const auto detached_binary = oof::save_form_bin(detached.value());
+        expect(indexed_binary && detached_binary && indexed_binary.value() == detached_binary.value(),
+            "both build modes must write the same nominal domain and editor settings");
+        for (const auto& model_context : {metadata, std::shared_ptr<const oof::MetadataContext>{}}) {
+            const auto reopened = oof::load_form_bin(indexed_binary.value(), "NominalEditor", model_context);
+            expect(reopened && reopened.value().reconstruction_complete(), "strict read must retain the whole editor");
+            const auto projected = source::serialize_form_xml(reopened.value());
+            expect(projected && projected.value().find("11111111-1111-4111-8111-111111111111") != std::string::npos &&
+                source::verify_form_xml_readback(detached.value(), reopened.value(), source::FormXmlMetadataAnnotations::omit),
+                "all nominal entries and exactly the authored editor settings must remain in XML");
+        }
+    };
+    verify(xml(true, true), indexed);
+    verify(xml(true, true), inactive);
+    verify(xml(true, false), context({passive, catalog_ref}));
+    verify(xml(false, true), context({passive, document_ref}));
+    verify(xml(false, false), inactive);
+    expect(!source::parse_form_xml(xml(false, true), indexed),
+        "a concrete reference still requires its own compatible editor when extensions are declared");
+}
+
 void test_catalog_list_form_extension_xml_contract() {
     const std::array empty_extensions{
         model::metamodel::catalog_list_form_extension,
@@ -6872,6 +6934,7 @@ int main() {
         test_document_form_extension_xml_contract();
         test_catalog_list_form_extension_xml_contract();
         test_input_field_reference_extension_xml_contract();
+        test_input_field_type_domain_and_active_reference_editors();
         test_chart_base_value_xml();
         test_chart_enum_properties_xml();
         test_chart_type_xml();
