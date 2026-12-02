@@ -3140,8 +3140,12 @@ model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, 
     }
     for (const auto& key : keys.subspan(2)) {
         const auto* uuid = std::get_if<model::UuidValue>(&key);
-        if (!uuid)
+        if (!uuid) {
+            if (owner == providers.end())
+                fail("OOF1123", std::string(path), "CurrentData provider for target control", std::to_string(*table_id),
+                    "Target control has no available CurrentData provider to resolve the saved path");
             fail("OOF1123", std::string(path), "metadata field UUID", {}, "Table data path member is unsupported");
+        }
         result.members.emplace_back("", *uuid);
     }
     return result;

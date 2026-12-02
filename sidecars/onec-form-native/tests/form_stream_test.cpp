@@ -4293,6 +4293,10 @@ void test_table_current_data_column_roles() {
         !draft_columns.back().control->links.choice_by_owner && draft_columns.back().control->links.type_link &&
         model::has_input_field_extension(draft_columns.back().control->extensions, model::InputFieldExtensionKind::catalog),
         "draft must keep the editor and its independent TypeLink when ChoiceByOwner fails");
+    expect(std::ranges::any_of(draft_links.diagnostics(), [](const auto& issue) {
+        return issue.code == "OOF1123" && issue.property == "TableColumn/ChoiceByOwner" &&
+            issue.expected == "CurrentData provider for target control" && issue.actual == "999";
+    }), "draft must identify the target whose CurrentData provider is unavailable");
     for (const auto property : {"InputField/TypeLink", "TableColumn/ChoiceByOwner"})
         expect(std::ranges::find(draft_links.diagnostics(), property, &oof::Diagnostic::property) !=
             draft_links.diagnostics().end(), "draft must identify the specific lost link");
