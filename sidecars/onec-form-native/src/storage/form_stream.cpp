@@ -2916,6 +2916,29 @@ struct TableRowProvider {
 
 using TableRowProviders = std::unordered_map<std::uint64_t, TableRowProvider>;
 
+constexpr std::array<std::string_view, 2> accounting_dimension_ids{
+    "1ab44b24-3315-40a9-b495-f1f1227ac205",
+    "f77758c9-9fcd-490f-9bbd-1e446541f536",
+};
+
+std::optional<model::CompositeIdValue> encode_accounting_dimension(const model::DataPathMember& member) {
+    if (!member.is_accounting_dimension()) return std::nullopt;
+    const auto side = static_cast<std::size_t>(*member.accounting_side);
+    return model::CompositeIdValue{*member.dimension_number - 1,
+        model::UuidValue{std::string(accounting_dimension_ids[side])}, false};
+}
+
+std::optional<model::DataPathMember> decode_accounting_dimension(const model::CompositeIdValue& field) {
+    if (field.is_null || field.object_id < 0 || field.object_id >= std::numeric_limits<std::uint32_t>::max())
+        return std::nullopt;
+    const auto side = std::ranges::find(accounting_dimension_ids, field.uuid.canonical);
+    if (side == accounting_dimension_ids.end()) return std::nullopt;
+    model::DataPathMember member{"ExtDimension"};
+    member.accounting_side = static_cast<model::AccountingFieldSide>(side - accounting_dimension_ids.begin());
+    member.dimension_number = static_cast<std::uint32_t>(field.object_id + 1);
+    return member;
+}
+
 std::optional<TableRowProvider> read_table_row_provider(const LV& record, std::string_view path,
     const MetadataContext* metadata, std::optional<model::FormExtensionKind> main_extension,
     std::string_view main_member) {
@@ -3020,6 +3043,7 @@ model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, 
 struct StoredDataPath {
     std::int64_t root;
     std::vector<MetadataMemberKey> members;
+    std::optional<model::CompositeIdValue> accounting_dimension{};
 };
 
 StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
@@ -3054,6 +3078,13 @@ StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
         return encoded;
     }
     const auto source = provider ? provider->source : table_payload ? table_payload->source_extension : std::nullopt;
+    if (std::ranges::any_of(value.members, &model::DataPathMember::has_accounting_qualifiers)) {
+        if (value.members.size() != 1 || !model::metamodel::is_accounting_table_source(source) ||
+            !(encoded.accounting_dimension = encode_accounting_dimension(value.members.front())))
+            fail("OOF1123", std::string(path), "numbered debit or credit dimension of an accounting row", {},
+                "Accounting dimension link is invalid");
+        return encoded;
+    }
     if (!value.members.empty() && value.members.front().name == "RowFilter" && !value.members.front().uuid) {
         const auto source_type = control ? document.table_source_type(*control) : std::nullopt;
         const auto* row_type = provider && provider->row_type ? &*provider->row_type :
@@ -3113,6 +3144,18 @@ std::optional<model::DataPath> decode_input_field_link(const LV& record,
     try {
         if (!root.is_null || (root.object_id < 0 && root.object_id != form_controls_path_root))
             fail("OOF1122", std::string(path), "Attribute or Table data", {}, "InputField link root is unsupported");
+        if (property == "ChoiceByOwner" && root.object_id == form_controls_path_root && depth == 4) {
+            const auto table = composite_id(value.items[3], path);
+            const auto row = composite_id(value.items[4], path);
+            if (table.is_null && table.object_id > 0 && row.is_null && row.object_id == table_current_data_member) {
+                const auto provider = providers.find(static_cast<std::uint64_t>(table.object_id));
+                if (provider != providers.end() && model::metamodel::is_accounting_table_source(provider->second.source)) {
+                    if (auto dimension = decode_accounting_dimension(composite_id(value.items[5], path)))
+                        return model::DataPath{model::ControlRef{model::ObjectId{
+                            static_cast<std::uint64_t>(table.object_id)}}, {std::move(*dimension)}};
+                }
+            }
+        }
         std::vector<MetadataMemberKey> keys;
         keys.reserve(depth - 1);
         for (std::size_t index = 3; index < value.items.size(); ++index) {
@@ -3148,12 +3191,15 @@ std::optional<model::DataPath> decode_input_field_link(const LV& record,
 LV encode_input_field_link(const model::DataPath& link, const model::OrdinaryFormDocument& document, std::string_view path,
     const TableRowProviders* providers = nullptr) {
     const auto encoded = encode_data_path(document, link, path, providers);
-    std::vector<LV> parts{raw("2"), raw(std::to_string(encoded.members.size() + 1)), list({raw(std::to_string(encoded.root))})};
+    const auto depth = encoded.members.size() + 1 + (encoded.accounting_dimension ? 1 : 0);
+    std::vector<LV> parts{raw("2"), raw(std::to_string(depth)), list({raw(std::to_string(encoded.root))})};
     for (const auto& member : encoded.members) {
         if (const auto* uuid = std::get_if<model::UuidValue>(&member))
             parts.push_back(encoded_composite_id({0, *uuid, false}, path));
         else parts.push_back(list({raw(std::to_string(std::get<std::int64_t>(member)))}));
     }
+    if (encoded.accounting_dimension)
+        parts.push_back(encoded_composite_id(*encoded.accounting_dimension, path));
     return list({raw("0"), raw(std::string(input_type_link_data_source_guid)), list(std::move(parts))});
 }
 
@@ -6878,13 +6924,6 @@ constexpr TableColumnRecordDescriptor value_list_column_record{
 constexpr TableColumnRecordDescriptor row_fields_column_record{
     "c2cf1953-2796-4fe2-b78c-ff84140b124e", {"1", 4}, true};
 
-// The accounting source uses its two dimension families and a separate
-// debit/credit selector for compound identities of configured register fields.
-constexpr std::array<std::string_view, 2> accounting_dimension_ids{
-    "1ab44b24-3315-40a9-b495-f1f1227ac205",
-    "f77758c9-9fcd-490f-9bbd-1e446541f536",
-};
-
 LV encode_table_column_field(const model::TableColumnSourceMember& member, std::string_view path,
     std::optional<model::TableSourceExtensionKind> source,
     std::span<const model::metamodel::TableSourceFieldDescriptor> fields) {
@@ -6892,9 +6931,8 @@ LV encode_table_column_field(const model::TableColumnSourceMember& member, std::
     if (member.accounting_side) {
         const auto side = static_cast<std::size_t>(*member.accounting_side);
         if (model::metamodel::is_accounting_table_source(source) && side < accounting_dimension_ids.size()) {
-            if (member.dimension_number && *member.dimension_number > 0 && !member.uuid && member.name == "ExtDimension")
-                return encoded_composite_id(model::CompositeIdValue{*member.dimension_number - 1,
-                    model::UuidValue{std::string(accounting_dimension_ids[side])}, false}, path);
+            if (const auto dimension = encode_accounting_dimension(member))
+                return encoded_composite_id(*dimension, path);
             if (!member.dimension_number && member.uuid)
                 return encoded_composite_id(model::CompositeIdValue{
                     2 + static_cast<std::int64_t>(side), *member.uuid, false}, path);
@@ -6920,15 +6958,10 @@ model::TableColumnSourceMember decode_table_column_field(const LV& value, std::s
         if (const auto member = table_field_member(field.object_id, fields)) return *member;
     } else if (value.items.size() == 2 && !field.is_null && field.uuid.canonical != null_uuid) {
         if (model::metamodel::is_accounting_table_source(source)) {
-            const auto dimension = std::ranges::find(accounting_dimension_ids, field.uuid.canonical);
-            if (dimension != accounting_dimension_ids.end() && field.object_id >= 0 &&
-                field.object_id < std::numeric_limits<std::uint32_t>::max()) {
-                model::TableColumnSourceMember member{model::DataPathMember{"ExtDimension"}};
-                member.accounting_side = static_cast<model::AccountingFieldSide>(dimension - accounting_dimension_ids.begin());
-                member.dimension_number = static_cast<std::uint32_t>(field.object_id + 1);
-                return member;
-            }
-            if (dimension == accounting_dimension_ids.end() && (field.object_id == 2 || field.object_id == 3)) {
+            if (auto dimension = decode_accounting_dimension(field))
+                return model::TableColumnSourceMember{std::move(*dimension)};
+            if (std::ranges::find(accounting_dimension_ids, field.uuid.canonical) == accounting_dimension_ids.end() &&
+                (field.object_id == 2 || field.object_id == 3)) {
                 model::TableColumnSourceMember member{model::DataPathMember{"", field.uuid}};
                 member.accounting_side = static_cast<model::AccountingFieldSide>(field.object_id - 2);
                 return member;
@@ -20887,6 +20920,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                 }
                 if (table != tables.end()) {
                     const auto source = std::get<model::TablePayload>(table->second->payload).source_extension;
+                    if (link->members.size() == 1 && link->members.front().is_accounting_dimension())
+                        return model::metamodel::is_accounting_table_source(source);
                     if (const auto filter = MetadataContext::resolve_table_row_filter(source, link->members))
                         return filter->ok();
                     if (const auto current = MetadataContext::resolve_table_current_data(source, link->members))
@@ -21886,6 +21921,9 @@ Result<list_stream::ListValue> encode_document(
                 }
                 if (control->data_path) {
                     auto path = encode_data_path(document, *control->data_path, "$/DataPath");
+                    if (path.accounting_dimension)
+                        fail("OOF1123", "$/DataPath", "accounting dimension in an editor link", {},
+                            "A direct control binding cannot represent an accounting dimension");
                     form_stream::AttributeLink link{
                         static_cast<std::int64_t>(control->id.value()),
                         model::CompositeIdValue{path.root, model::UuidValue{std::string(null_uuid)}, true},

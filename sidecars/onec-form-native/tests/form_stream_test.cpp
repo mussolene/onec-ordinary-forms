@@ -3981,6 +3981,99 @@ void test_table_current_data_column_roles() {
     expect(reader && !reader->data_path, "an unknown row provider must remove only the main DataPath");
 }
 
+void test_accounting_dimension_editor_links_round_trip() {
+    const std::string xml = R"XML(
+      <Form id="1" name="AccountingEditorLinks" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+          <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems>
+          <InputField id="4" name="Standalone">
+            <CatalogInputFieldExtension>
+              <ChoiceByOwner tableId="3"><Member name="ExtDimension" side="Credit" dimensionNumber="2"/></ChoiceByOwner>
+            </CatalogInputFieldExtension>
+            <ValueType><Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/></ValueType><Position/>
+          </InputField>
+          <Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Editor" id="11"><Source><MetadataField name="Period"/></Source><Header/>
+              <Control type="InputField">
+                <ValueType><Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/></ValueType>
+                <CatalogInputFieldExtension>
+                  <ChoiceByOwner tableId="3"><Member name="ExtDimension" side="Debit" dimensionNumber="2"/></ChoiceByOwner>
+                </CatalogInputFieldExtension>
+              </Control>
+            </Column>
+          </Columns><AccountingRegisterRecordSetTableExtension/></Table>
+        </ChildItems>
+      </Form>)XML";
+    const auto metadata = oof::MetadataContext::create(
+        {{{"11111111-1111-4111-8111-111111111111"}, {"33333333-3333-4333-8333-333333333333"},
+            "AccountingRegisterRecordSet.Probe", "RecordSet"},
+         {{"22222222-2222-4222-8222-222222222222"}, {"44444444-4444-4444-8444-444444444444"},
+            "CatalogRef.Probe", "Ref"}}, {});
+    expect(metadata.ok(), "accounting link fixture metadata must be valid");
+    const auto context = std::make_shared<const oof::MetadataContext>(metadata.value());
+    const auto detached = source::parse_form_xml(xml);
+    expect(detached.ok(), detached ? "" : detached.diagnostics().front().message);
+    const auto indexed = source::parse_form_xml(xml, context);
+    expect(indexed.ok(), indexed ? "" : indexed.diagnostics().front().message);
+    const auto binary = oof::save_form_bin(detached.value());
+    const auto indexed_binary = oof::save_form_bin(indexed.value());
+    expect(binary && indexed_binary && binary.value() == indexed_binary.value(),
+        "both authoring paths must produce the same BIN with the dimension identity");
+    for (const auto& owner : {std::shared_ptr<const oof::MetadataContext>{}, context}) {
+        const auto reopened = oof::load_form_bin(binary.value(), "AccountingEditorLinks", owner);
+        expect(reopened && reopened.value().reconstruction_complete(),
+            reopened ? "accounting editor links must be complete" : reopened.diagnostics().front().message);
+        const auto named = source::serialize_form_xml(reopened.value());
+        const auto original = source::serialize_form_xml(detached.value());
+        expect(named && original && named.value() == original.value() &&
+            named.value().find(R"(<Member name="ExtDimension" side="Debit" dimensionNumber="2"/>)") != std::string::npos &&
+            named.value().find(R"(<Member name="ExtDimension" side="Credit" dimensionNumber="2"/>)") != std::string::npos,
+            "both exact named dimension identities must survive independent BIN readback");
+    }
+    auto zero = xml;
+    constexpr std::string_view qualifier = R"(dimensionNumber="2")";
+    zero.replace(zero.find(qualifier), qualifier.size(), R"(dimensionNumber="0")");
+    expect(!source::parse_form_xml(zero), "zero is not a named accounting dimension position");
+
+    constexpr std::string_view link = R"(<ChoiceByOwner tableId="3"><Member name="ExtDimension" side="Credit" dimensionNumber="2"/></ChoiceByOwner>)";
+    auto wrong_owner = xml;
+    constexpr std::string_view target = R"(tableId="3")";
+    wrong_owner.replace(wrong_owner.find(link) + link.find(target), target.size(), R"(tableId="4")");
+    expect(!source::parse_form_xml(wrong_owner), "ChoiceByOwner requires an accounting table owner");
+
+    const auto insert_path = [&](std::string_view property) {
+        auto wrong_path = xml;
+        const auto start = wrong_path.find("<CatalogInputFieldExtension>");
+        const auto qualified = link.substr(link.find('>') + 1, link.rfind('<') - link.find('>') - 1);
+        wrong_path.insert(start, "<" + std::string(property) + R"( tableId="3">)" + std::string(qualified) +
+            "</" + std::string(property) + ">");
+        return wrong_path;
+    };
+    expect(!source::parse_form_xml(insert_path("TypeLink")),
+        "A qualified dimension without a leaf TypeDomain cannot be used as TypeLink");
+    expect(!source::parse_form_xml(insert_path("DataPath")),
+        "A qualified accounting dimension cannot be a direct control DataPath");
+
+    const std::string source_xml = R"XML(
+      <Form id="1" name="SourceBinding" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+          <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column name="Code" id="0"><Source><MetadataField name="Code"/></Source><Header/></Column>
+        </Columns><CatalogListTableExtension><Bindings><Owner><DataPath attributeId="2">
+          <Member uuid="22222222-2222-4222-8222-222222222222"/>
+        </DataPath></Owner></Bindings></CatalogListTableExtension></Table></ChildItems>
+      </Form>)XML";
+    expect(source::parse_form_xml(source_xml).ok(), "ordinary catalog source binding must remain valid");
+    auto qualified_source = source_xml;
+    qualified_source.insert(qualified_source.find("<Member uuid=") + std::string_view{"<Member "}.size(),
+        R"(side="Debit" dimensionNumber="2" )");
+    expect(!source::parse_form_xml(qualified_source), "a source binding must reject accounting dimension qualifiers");
+}
+
 void test_geographical_schema_runtime_scale() {
     constexpr std::array<std::string_view, 3> modes{"AllData", "ScaleDefined", "SpecifiedArea"};
     for (std::size_t i = 0; i < 12; ++i) {
@@ -34478,6 +34571,7 @@ int main() {
         test_geographical_schema_runtime_scale();
         test_input_type_link_item_storage();
         test_table_current_data_column_roles();
+        test_accounting_dimension_editor_links_round_trip();
         test_gantt_periodic_properties();
         test_chart_allocator_history();
         test_chart_data_mode();

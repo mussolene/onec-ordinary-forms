@@ -527,10 +527,23 @@ struct FontValue {
     friend bool operator==(const FontValue&, const FontValue&) = default;
 };
 
+enum class AccountingFieldSide : std::uint8_t { debit, credit };
+
 struct DataPathMember {
     std::string name;
     std::optional<UuidValue> uuid;
     std::optional<TypeDomainPatternValue> type;
+    std::optional<AccountingFieldSide> accounting_side;
+    std::optional<std::uint32_t> dimension_number;
+
+    [[nodiscard]] bool has_accounting_qualifiers() const noexcept {
+        return accounting_side.has_value() || dimension_number.has_value();
+    }
+
+    [[nodiscard]] bool is_accounting_dimension() const noexcept {
+        return name == "ExtDimension" && !uuid && !type && dimension_number && *dimension_number > 0 &&
+            (accounting_side == AccountingFieldSide::debit || accounting_side == AccountingFieldSide::credit);
+    }
 
     DataPathMember() = default;
     DataPathMember(std::string name_value) : name(std::move(name_value)) {}
@@ -1743,12 +1756,7 @@ enum class TableSourceExtensionKind : std::uint8_t {
     composition_group_fields, report_conditional_appearance,
 };
 
-enum class AccountingFieldSide : std::uint8_t { debit, credit };
-
 struct TableColumnSourceMember : DataPathMember {
-    std::optional<AccountingFieldSide> accounting_side;
-    std::optional<std::uint32_t> dimension_number;
-
     TableColumnSourceMember() = default;
     TableColumnSourceMember(DataPathMember member) : DataPathMember(std::move(member)) {}
 

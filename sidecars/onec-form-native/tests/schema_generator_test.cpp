@@ -993,6 +993,9 @@ void test_data_path_position_and_bindings(
     expect_element_shape(member_fields[0], "TypeDomain", "TypeDomainValueType", "0", "1");
     expect_type_attribute(schema, "DataPathMemberType", "name", "NonEmptyTokenType", "optional");
     expect_type_attribute(schema, "DataPathMemberType", "uuid", "UuidValueType", "optional");
+    expect_type_attribute(schema, "DataPathMemberType", "side", "AccountingFieldSideType", "optional");
+    expect_type_attribute(schema, "DataPathMemberType", "dimensionNumber", "xs:unsignedInt", "optional");
+    expect_type_attribute(schema, "TableColumnMetadataFieldType", "side", "AccountingFieldSideType", "optional");
     expect_type_attribute(schema, "DataPathType", "attributeId", "AttributeIdType", "optional");
     expect_type_attribute(schema, "DataPathType", "tableId", "ObjectIdType", "optional");
 

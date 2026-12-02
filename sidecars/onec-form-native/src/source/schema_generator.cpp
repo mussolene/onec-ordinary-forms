@@ -1135,12 +1135,17 @@ void append_value_types(std::string& output) {
 
 void append_document_types(std::string& output) {
     output += R"XSD(
+  <xs:simpleType name="AccountingFieldSideType"><xs:restriction base="xs:string">
+    <xs:enumeration value="Debit"/><xs:enumeration value="Credit"/>
+  </xs:restriction></xs:simpleType>
   <xs:complexType name="DataPathMemberType" mixed="true">
     <xs:sequence>
       <xs:element name="TypeDomain" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="uuid" type="UuidValueType" use="optional"/>
     <xs:attribute name="name" type="NonEmptyTokenType" use="optional"/>
+    <xs:attribute name="side" type="AccountingFieldSideType" use="optional"/>
+    <xs:attribute name="dimensionNumber" type="xs:unsignedInt" use="optional"/>
   </xs:complexType>
 
   <xs:simpleType name="TableColumnDataRoleType"><xs:restriction base="xs:string">
@@ -1853,8 +1858,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "  <xs:complexType name=\"TableColumnMetadataFieldType\">\n"
         "    <xs:attribute name=\"name\" type=\"xs:string\" use=\"optional\"/>\n"
         "    <xs:attribute name=\"uuid\" type=\"UuidValueType\" use=\"optional\"/>\n"
-        "    <xs:attribute name=\"side\" use=\"optional\"><xs:simpleType><xs:restriction base=\"xs:string\">"
-        "<xs:enumeration value=\"Debit\"/><xs:enumeration value=\"Credit\"/></xs:restriction></xs:simpleType></xs:attribute>\n"
+        "    <xs:attribute name=\"side\" type=\"AccountingFieldSideType\" use=\"optional\"/>\n"
         "    <xs:attribute name=\"dimensionNumber\" type=\"xs:unsignedInt\" use=\"optional\"/>\n"
         "  </xs:complexType>\n"
         "  <xs:complexType name=\"TableColumnType\">\n"

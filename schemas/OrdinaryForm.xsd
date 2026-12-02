@@ -1542,12 +1542,17 @@
   <xs:simpleType name="PictureReferenceContentType"><xs:union memberTypes="ObjectIdType"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value=""/></xs:restriction></xs:simpleType></xs:union></xs:simpleType>
   <xs:complexType name="PictureReferenceValueType"><xs:simpleContent><xs:extension base="PictureReferenceContentType"><xs:attribute name="standardName" type="StandardPictureNameType" use="optional"/><xs:attribute name="commonPicture" type="UuidValueType" use="optional"/><xs:attribute name="resourceUri" type="xs:anyURI"/><xs:attribute name="fragmentX" type="xs:long"/><xs:attribute name="fragmentY" type="xs:long"/><xs:attribute name="transparentX" type="xs:long"/><xs:attribute name="transparentY" type="xs:long"/><xs:attribute name="transparent" type="xs:boolean"/></xs:extension></xs:simpleContent></xs:complexType>
 
+  <xs:simpleType name="AccountingFieldSideType"><xs:restriction base="xs:string">
+    <xs:enumeration value="Debit"/><xs:enumeration value="Credit"/>
+  </xs:restriction></xs:simpleType>
   <xs:complexType name="DataPathMemberType" mixed="true">
     <xs:sequence>
       <xs:element name="TypeDomain" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="uuid" type="UuidValueType" use="optional"/>
     <xs:attribute name="name" type="NonEmptyTokenType" use="optional"/>
+    <xs:attribute name="side" type="AccountingFieldSideType" use="optional"/>
+    <xs:attribute name="dimensionNumber" type="xs:unsignedInt" use="optional"/>
   </xs:complexType>
 
   <xs:simpleType name="TableColumnDataRoleType"><xs:restriction base="xs:string">
@@ -2745,7 +2750,7 @@
   <xs:complexType name="TableColumnMetadataFieldType">
     <xs:attribute name="name" type="xs:string" use="optional"/>
     <xs:attribute name="uuid" type="UuidValueType" use="optional"/>
-    <xs:attribute name="side" use="optional"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Debit"/><xs:enumeration value="Credit"/></xs:restriction></xs:simpleType></xs:attribute>
+    <xs:attribute name="side" type="AccountingFieldSideType" use="optional"/>
     <xs:attribute name="dimensionNumber" type="xs:unsignedInt" use="optional"/>
   </xs:complexType>
   <xs:complexType name="TableColumnType">

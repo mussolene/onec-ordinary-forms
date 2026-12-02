@@ -1703,6 +1703,7 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
 }
 
 bool OrdinaryFormDocument::supports_table_source_binding_path(const DataPath& path) const {
+    if (std::ranges::any_of(path.members, &DataPathMember::has_accounting_qualifiers)) return false;
     if (path.members.size() < 2 || std::none_of(path.members.begin(), path.members.end() - 1,
         [](const auto& member) { return !member.uuid; })) return true;
     const auto reference = path.attribute();
@@ -4341,7 +4342,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
     };
 
-    const auto validate_data_path_target = [&](ObjectId source, const DataPath& path) {
+    const auto validate_data_path_target = [&](ObjectId source, const DataPath& path, bool choice_by_owner = false) {
         const ControlNode* table = nullptr;
         if (const auto* table_ref = std::get_if<ControlRef>(&path.source)) {
             table = find_control(table_ref->id());
@@ -4361,6 +4362,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 add_violation(report, InvariantCode::invalid_property, source, path.table().id(),
                     "Column data path has an invalid TypeDomain");
             }
+        }
+        if (std::ranges::any_of(path.members, &DataPathMember::has_accounting_qualifiers)) {
+            const auto* payload = table ? std::get_if<TablePayload>(&table->payload) : nullptr;
+            if (!choice_by_owner || path.column || path.members.size() != 1 || !path.members.front().is_accounting_dimension() ||
+                !payload || !metamodel::is_accounting_table_source(payload->source_extension))
+                add_violation(report, InvariantCode::invalid_property, source, path.table().id(),
+                    "Accounting dimension requires a numbered debit or credit ChoiceByOwner link to an accounting table");
+            return true;
         }
         if (table && !path.column) {
             const auto* payload = std::get_if<TablePayload>(&table->payload);
@@ -4382,7 +4391,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
         return false;
     };
     const auto validate_input_field_link = [&](ObjectId source, const DataPath& link, bool type_link) {
-        const bool current_data = validate_data_path_target(source, link);
+        const bool current_data = validate_data_path_target(source, link, !type_link);
         if (!current_data && link.table() && std::ranges::any_of(link.members, [](const auto& member) { return !member.uuid; })) {
             const auto* owner = find_control(link.table().id());
             const auto* payload = owner ? std::get_if<TablePayload>(&owner->payload) : nullptr;
@@ -5784,7 +5793,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                     return;
                                 }
                                 if (member.dimension_number) {
-                                    if (!*member.dimension_number || member.uuid || member.name != "ExtDimension")
+                                    if (!member.is_accounting_dimension())
                                         invalid_table("An accounting dimension requires its name, side, and positive position");
                                     return;
                                 }
