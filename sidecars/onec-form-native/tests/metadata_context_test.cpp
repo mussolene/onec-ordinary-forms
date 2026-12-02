@@ -166,6 +166,50 @@ bool test_list_filter_paths() {
         expect(!context.value().resolve_keys(root, journal), "filter column from another owner must be rejected");
 }
 
+bool test_journal_filter_criteria() {
+    const UuidValue criterion_id{"99999999-9999-4999-8999-999999999999"};
+    const UuidValue journal_id{"88888888-8888-4888-8888-888888888888"};
+    const UuidValue independent_journal_id{"77777777-7777-4777-8777-777777777777"};
+    const auto source = [](std::string xml, std::string_view properties) {
+        xml.insert(xml.find("</Properties>"), properties);
+        return xml;
+    };
+    const std::array xml{
+        source(metadata_document("FilterCriterion", "Customer", criterion_id.canonical,
+            "FilterCriterionList.Customer", "11111111-1111-4111-8111-111111111111", {}, "List"),
+            "<Type><v8:Type>xs:string</v8:Type></Type><Content>"
+            "<xr:Item>Document.Order.Attribute.Customer</xr:Item>"
+            "<xr:Item>Document.Order.Attribute.Payer</xr:Item></Content>"),
+        source(metadata_document("DocumentJournal", "Orders", journal_id.canonical,
+            "DocumentJournalList.Orders", "22222222-2222-4222-8222-222222222222", {}, "List"),
+            "<RegisteredDocuments><xr:Item>Document.Order</xr:Item>"
+            "<xr:Item>Document.Invoice</xr:Item></RegisteredDocuments>"),
+        source(metadata_document("DocumentJournal", "Invoices", independent_journal_id.canonical,
+            "DocumentJournalList.Invoices", "33333333-3333-4333-8333-333333333333", {}, "List"),
+            "<RegisteredDocuments><xr:Item>Document.Invoice</xr:Item></RegisteredDocuments>"),
+    };
+    const auto context = oof::source::parse_metadata_context(xml);
+    if (!expect(context.ok(), "journal and criterion metadata must load")) return false;
+    const auto orders = object_type("22222222-2222-4222-8222-222222222222");
+    const auto invoices = object_type("33333333-3333-4333-8333-333333333333");
+    const std::array<std::string, 3> names{"Filter", "Customer", "Use"};
+    const std::array<MetadataMemberKey, 3> keys{std::int64_t{-60001}, criterion_id, std::int64_t{-3}};
+    const auto by_key = context.value().resolve_keys(orders, keys);
+    const auto by_name = context.value().resolve_names(orders, names);
+    if (!expect(by_key && by_name && by_key.value() == by_name.value(),
+            "a criterion shared by one registered document must resolve by name and UUID")) return false;
+    const std::array<oof::model::DataPathMember, 3> saved_members{
+        oof::model::DataPathMember{"Filter"}, {"Customer", criterion_id}, {"Use"}};
+    const auto portable = MetadataContext::resolve_list_filter(orders, saved_members, false);
+    const std::array<std::string, 1> direct_member{"Customer"};
+    return expect(portable && *portable && portable->value().keys == by_key.value().keys,
+               "the named journal criterion must assemble without metadata") &&
+        expect(!context.value().resolve_keys(invoices, keys) && !context.value().resolve_names(invoices, names),
+               "another journal cannot use a criterion outside its registered documents") &&
+        expect(!context.value().resolve_names(orders, direct_member),
+               "the criterion must be visible only under the journal filter");
+}
+
 bool test_register_list_filter_fields() {
     const UuidValue account_field{"33333333-3333-4333-8333-333333333333"};
     const UuidValue calculation_field{"44444444-4444-4444-8444-444444444444"};
@@ -689,7 +733,8 @@ bool test_configuration_type_schema_rejections() {
 
 int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
-        test_context_lookup_and_path() && test_list_filter_paths() && test_register_list_filter_fields() &&
+        test_context_lookup_and_path() && test_list_filter_paths() && test_journal_filter_criteria() &&
+        test_register_list_filter_fields() &&
         test_platform_binding_owners() &&
         test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&
         test_tabular_section_path_and_field_owner() && test_role_specific_exported_metadata_fields() &&

@@ -31,12 +31,15 @@ struct MetadataTypeDescriptor {
 
 using MetadataMemberKey = std::variant<model::UuidValue, std::int64_t>;
 
+enum class MetadataMemberScope { object, list_filter };
+
 struct MetadataMemberDescriptor {
     model::UuidValue owner_id;
     std::string name;
     MetadataMemberKey key;
     std::optional<model::TypeDomainPatternValue> type;
     std::optional<model::QualifiedName> unresolved_type;
+    MetadataMemberScope scope = MetadataMemberScope::object;
 
     friend bool operator==(const MetadataMemberDescriptor&, const MetadataMemberDescriptor&) = default;
 };
@@ -78,10 +81,10 @@ public:
     [[nodiscard]] const MetadataTypeDescriptor* lookup_type(const model::UuidValue& type_id) const;
     [[nodiscard]] const MetadataMemberDescriptor* lookup_member(
         const model::UuidValue& owner_id,
-        std::string_view name) const;
+        std::string_view name, MetadataMemberScope scope = MetadataMemberScope::object) const;
     [[nodiscard]] const MetadataMemberDescriptor* lookup_member(
         const model::UuidValue& owner_id,
-        const MetadataMemberKey& key) const;
+        const MetadataMemberKey& key, MetadataMemberScope scope = MetadataMemberScope::object) const;
 
     [[nodiscard]] Result<MetadataPath> resolve_names(
         const model::TypeDomainPatternValue& root,

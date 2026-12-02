@@ -44,16 +44,18 @@ bool nonzero_uuid(std::string_view text) noexcept {
     return std::ranges::any_of(text, [](char value) { return value != '0' && value != '-'; });
 }
 
-std::string member_key(const model::UuidValue& owner, std::string_view name) {
+std::string member_key(const model::UuidValue& owner, std::string_view name, MetadataMemberScope scope) {
     std::string key = owner.canonical;
     key.push_back('\0');
+    key.push_back(scope == MetadataMemberScope::object ? 'o' : 'f');
     key.append(name);
     return key;
 }
 
-std::string member_key(const model::UuidValue& owner, const MetadataMemberKey& member) {
+std::string member_key(const model::UuidValue& owner, const MetadataMemberKey& member, MetadataMemberScope scope) {
     std::string key = owner.canonical;
     key.push_back('\0');
+    key.push_back(scope == MetadataMemberScope::object ? 'o' : 'f');
     if (const auto* uuid = std::get_if<model::UuidValue>(&member)) key += "u:" + uuid->canonical;
     else key += "n:" + std::to_string(std::get<std::int64_t>(member));
     return key;
@@ -105,8 +107,17 @@ struct FilterMember {
 Result<MetadataPath> list_filter_path(const MetadataContext* context, const MetadataTypeDescriptor* owner,
     bool catalog_list, FilterMember field, FilterMember property, std::size_t offset = 0) {
     const auto field_path = "$/Path/" + std::to_string(offset + 1);
-    const auto* indexed = owner && context ? (field.key ? context->lookup_member(owner->owner_id, *field.key)
-        : context->lookup_member(owner->owner_id, field.name)) : nullptr;
+    const auto lookup = [&](MetadataMemberScope scope) -> const MetadataMemberDescriptor* {
+        if (!owner || !context) return nullptr;
+        return field.key ? context->lookup_member(owner->owner_id, *field.key, scope)
+                         : context->lookup_member(owner->owner_id, field.name, scope);
+    };
+    const auto* member = lookup(MetadataMemberScope::object);
+    const auto* criterion = lookup(MetadataMemberScope::list_filter);
+    if (member && criterion)
+        return path_failure(field_path, "one list filter field or criterion", field.describe(),
+            "List filter field is ambiguous in its owner");
+    const auto* indexed = member ? member : criterion;
     using model::metamodel::TableSourceFieldDescriptor;
     static constexpr std::array catalog_fields{
         model::metamodel::catalog_list_fields[0], model::metamodel::catalog_list_fields[1],
@@ -257,7 +268,7 @@ Result<MetadataContext> MetadataContext::create(
             return Result<MetadataContext>::failure({error("$/Members/" + std::to_string(index),
                 "nonempty member name", "empty", "Metadata member name is empty")});
         }
-        const std::string scoped_name = member_key(member.owner_id, member.name);
+        const std::string scoped_name = member_key(member.owner_id, member.name, member.scope);
         if (!member_names.insert(scoped_name).second) {
             return Result<MetadataContext>::failure({error("$/Members/" + std::to_string(index),
                 "unique member name per owner", member.name, "Metadata member name is duplicated")});
@@ -268,7 +279,7 @@ Result<MetadataContext> MetadataContext::create(
                     "canonical nonzero UUID member key", uuid->canonical, "Metadata member UUID key is invalid")});
             }
         }
-        const std::string scoped_key = member_key(member.owner_id, member.key);
+        const std::string scoped_key = member_key(member.owner_id, member.key, member.scope);
         if (!member_keys.insert(scoped_key).second) {
             return Result<MetadataContext>::failure({error("$/Members/" + std::to_string(index),
                 "unique member key per owner", key_description(member.key), "Metadata member key is duplicated")});
@@ -295,8 +306,9 @@ Result<MetadataContext> MetadataContext::create(
     member_name_indices.reserve(members.size());
     member_key_indices.reserve(members.size());
     for (std::size_t index = 0; index < members.size(); ++index) {
-        member_name_indices.emplace(member_key(members[index].owner_id, members[index].name), index);
-        member_key_indices.emplace(member_key(members[index].owner_id, members[index].key), index);
+        const auto& member = members[index];
+        member_name_indices.emplace(member_key(member.owner_id, member.name, member.scope), index);
+        member_key_indices.emplace(member_key(member.owner_id, member.key, member.scope), index);
     }
     return Result<MetadataContext>::success(MetadataContext{
         std::move(types), std::move(members), std::move(type_indices), std::move(member_name_indices),
@@ -310,15 +322,15 @@ const MetadataTypeDescriptor* MetadataContext::lookup_type(const model::UuidValu
 
 const MetadataMemberDescriptor* MetadataContext::lookup_member(
     const model::UuidValue& owner_id,
-    std::string_view name) const {
-    const auto found = member_name_indices_.find(member_key(owner_id, name));
+    std::string_view name, MetadataMemberScope scope) const {
+    const auto found = member_name_indices_.find(member_key(owner_id, name, scope));
     return found == member_name_indices_.end() ? nullptr : &members_[found->second];
 }
 
 const MetadataMemberDescriptor* MetadataContext::lookup_member(
     const model::UuidValue& owner_id,
-    const MetadataMemberKey& key) const {
-    const auto found = member_key_indices_.find(member_key(owner_id, key));
+    const MetadataMemberKey& key, MetadataMemberScope scope) const {
+    const auto found = member_key_indices_.find(member_key(owner_id, key, scope));
     return found == member_key_indices_.end() ? nullptr : &members_[found->second];
 }
 

@@ -9,6 +9,7 @@
 #include <set>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <libxml/parser.h>
 #include <libxml/tree.h>
@@ -518,6 +519,9 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
 
         std::vector<MetadataTypeDescriptor> types;
         std::vector<PendingMember> pending_members;
+        std::vector<PendingMember> filter_criteria;
+        std::unordered_map<std::string, std::vector<std::size_t>> criteria_by_document;
+        std::vector<std::pair<model::UuidValue, std::vector<std::string>>> journal_documents;
         std::unordered_map<std::string, MetadataTypeDescriptor> generated;
         std::unordered_map<std::string, TypeSet> type_sets;
         // ConstsFormController exposes the configuration's constants on one shared owner.
@@ -556,7 +560,7 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             }
             return registered;
         };
-        const auto register_member = [&](xmlNodePtr member, const model::UuidValue& owner_id,
+        const auto describe_member = [&](xmlNodePtr member, const model::UuidValue& owner_id,
                                          std::optional<model::TypeDomainPatternValue> known_type = std::nullopt) {
             const auto path = "$/ChildObjects/" + local_name(member);
             const auto uuid = required_attribute(member, "uuid", path);
@@ -567,8 +571,23 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             if (!type_node && direct_child_named(properties, "Type"))
                 fail(path + "/" + name + "/Properties/Type", "MDClasses Type element namespace", "wrong namespace",
                     "Metadata Type element uses an unexpected namespace");
-            pending_members.push_back({owner_id, name, model::UuidValue{canonical_uuid(uuid, path + "/@uuid")},
-                type_node, path + "/" + name + "/Properties/Type", std::move(known_type)});
+            return PendingMember{owner_id, name, model::UuidValue{canonical_uuid(uuid, path + "/@uuid")},
+                type_node, path + "/" + name + "/Properties/Type", std::move(known_type)};
+        };
+        const auto document_refs = [](xmlNodePtr references) {
+            std::vector<std::string> result;
+            for (const auto item : children(references)) {
+                if (!element(item, "Item", xr_uri)) continue;
+                auto name = content(item);
+                if (name.starts_with("Document.")) {
+                    if (const auto member = name.find('.', std::string_view{"Document."}.size()); member != std::string::npos)
+                        name.resize(member);
+                    result.push_back(std::move(name));
+                }
+            }
+            std::ranges::sort(result);
+            result.erase(std::ranges::unique(result).begin(), result.end());
+            return result;
         };
         for (std::size_t doc_index = 0; doc_index < documents.size(); ++doc_index) {
             xmlDocPtr doc = documents[doc_index].get();
@@ -585,7 +604,7 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             const std::string metadata_name = content(direct_child(object_properties, "Name", md_uri));
             const auto object_types = register_types(metadata_object, object_uuid);
             if (element(metadata_object, "Constant", md_uri)) {
-                register_member(metadata_object, constants_owner);
+                pending_members.push_back(describe_member(metadata_object, constants_owner));
                 has_constants = true;
             }
             if (local_name(metadata_object) == "DefinedType" || local_name(metadata_object) == "Characteristic") {
@@ -612,6 +631,18 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 }
             }
             const auto object_kind = local_name(metadata_object);
+            if (object_kind == "FilterCriterion") {
+                const auto documents = document_refs(direct_child(object_properties, "Content", md_uri));
+                if (!documents.empty()) {
+                    const auto index = filter_criteria.size();
+                    filter_criteria.push_back(describe_member(metadata_object, object_uuid));
+                    for (const auto& document : documents) criteria_by_document[document].push_back(index);
+                }
+            } else if (object_kind == "DocumentJournal" &&
+                std::ranges::find(object_types, "List", &MetadataTypeDescriptor::category) != object_types.end()) {
+                journal_documents.emplace_back(object_uuid,
+                    document_refs(direct_child(object_properties, "RegisteredDocuments", md_uri)));
+            }
             const auto ext_dimension_type = std::ranges::find(object_types, "ExtDimensionTypes",
                 &MetadataTypeDescriptor::category);
             const bool register_owner = object_kind == "InformationRegister" || object_kind == "AccumulationRegister" ||
@@ -634,10 +665,10 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                         "Metadata members have no generated object owner");
                 if (kind != "TabularSection") {
                     if (accounting_flag || ext_dimension_flag)
-                        register_member(member, ext_dimension_flag ? ext_dimension_type->owner_id : object_uuid,
-                            model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}});
+                        pending_members.push_back(describe_member(member, ext_dimension_flag ? ext_dimension_type->owner_id : object_uuid,
+                            model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}}));
                     else
-                        register_member(member, object_uuid);
+                        pending_members.push_back(describe_member(member, object_uuid));
                     continue;
                 }
                 constexpr std::string_view section_path = "$/ChildObjects/TabularSection";
@@ -645,16 +676,16 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 const auto section_types = register_types(member, section_id);
                 const auto collection = std::ranges::find(section_types, "TabularSection", &MetadataTypeDescriptor::category);
                 if (collection == section_types.end()) {
-                    register_member(member, object_uuid);
+                    pending_members.push_back(describe_member(member, object_uuid));
                     continue;
                 }
                 model::TypeDomainEntry section_type;
                 section_type.term = model::TypeDomainTerm::object;
                 section_type.type_uuid = collection->type_id;
                 section_type.type_name = model::QualifiedName{collection->name};
-                register_member(member, object_uuid, model::TypeDomainPatternValue{{std::move(section_type)}});
+                pending_members.push_back(describe_member(member, object_uuid, model::TypeDomainPatternValue{{std::move(section_type)}}));
                 for (const auto row_field : children(direct_child(member, "ChildObjects", md_uri))) {
-                    if (element(row_field, "Attribute", md_uri)) register_member(row_field, section_id);
+                    if (element(row_field, "Attribute", md_uri)) pending_members.push_back(describe_member(row_field, section_id));
                 }
             }
         }
@@ -670,6 +701,29 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 ? std::pair{pending.known_type, std::optional<model::QualifiedName>{}}
                 : type_parser.parse_type_node(pending.type_node, pending.path);
             members.push_back({pending.owner_id, pending.name, pending.key, std::move(parsed.first), std::move(parsed.second)});
+        }
+        std::vector<std::optional<MetadataMemberDescriptor>> criterion_descriptors(filter_criteria.size());
+        for (const auto& [journal, documents] : journal_documents) {
+            std::unordered_set<std::size_t> seen;
+            for (const auto& document : documents) {
+                const auto found = criteria_by_document.find(document);
+                if (found == criteria_by_document.end()) continue;
+                for (const auto index : found->second) {
+                    if (!seen.insert(index).second) continue;
+                    if (members.size() >= MetadataContext::max_members)
+                        fail("$/Members", "bounded metadata member count", {}, "Too many journal filter members");
+                    auto& descriptor = criterion_descriptors[index];
+                    if (!descriptor) {
+                        const auto& criterion = filter_criteria[index];
+                        auto [type, unresolved] = type_parser.parse_type_node(criterion.type_node, criterion.path);
+                        descriptor.emplace(MetadataMemberDescriptor{criterion.owner_id, criterion.name, criterion.key,
+                            std::move(type), std::move(unresolved), MetadataMemberScope::list_filter});
+                    }
+                    auto field = *descriptor;
+                    field.owner_id = journal;
+                    members.push_back(std::move(field));
+                }
+            }
         }
         for (auto& type : types) {
             if (const auto* expansion = type_parser.parse_type_set(type.name, 0)) {
