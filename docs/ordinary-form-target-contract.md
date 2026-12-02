@@ -998,6 +998,11 @@ ValueList, DocumentList, CatalogList, TabularSection, списки регист�
 измерения своего регистра. При автономной сборке принадлежность
 подтверждает прямая привязка того же реквизита к списку регистра.
 
+У таблицы `ReportFilterTableExtension` текущая строка имеет тип `FilterItem`.
+Привязки к ней используют имена `ComparisonType`, `ValueTo`, `ValueFrom`,
+`Use` и `Value` из дескриптора этого объекта. У `Value` произвольный тип.
+Привязанный к нему `ListBox` использует `ValueList` как собственный тип.
+
 Стандартные поля строки зависят от типа коллекции. У коллекций
 `BaseCalculationTypes`, `DisplacingCalculationTypes` и
 `LeadingCalculationTypes` это `CalculationType`. Коллекция

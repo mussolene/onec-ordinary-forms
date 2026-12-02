@@ -19100,6 +19100,76 @@ void test_track_bar_observed_record_and_named_round_trip() {
         "mixed Button and TrackBar records must decode in named control order");
 }
 
+void test_report_filter_current_value_list_box() {
+    const std::string xml = R"XML(
+      <Form id="1" name="FilterValue" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="ReportFilter"><TypeDomain>
+          <Entry term="object" typeUuid="4652c4ec-1d1d-4af4-b835-e33fcb43af8c"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems>
+          <Table id="3" name="FilterGrid"><DataPath attributeId="2"/><Position/><Columns/>
+            <ReportFilterTableExtension/></Table>
+          <ListBox id="4" name="Choices"><DataPath tableId="3"><Member>Value</Member></DataPath><Position/></ListBox>
+        </ChildItems>
+      </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto& authored = *parsed.value().find_control(model::ObjectId{4})->data_path;
+    expect(!parsed.value().resolve_data_path_type(authored), "FilterItem.Value has an arbitrary type");
+    const auto stream = form_stream::encode_document(parsed.value());
+    expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+    const auto& links = stream.value().items[2].items[3].items;
+    const auto row = std::ranges::find_if(links.begin() + 1, links.end(), [](const auto& entry) {
+        return entry.items[0].atom == "4";
+    });
+    expect(row != links.end() && list_stream::dump_compact(row->items[1]) == "{4,{-2},{3},{0},{-2}}",
+        "ListBox must encode the exact FilterItem.Value DataPath");
+    const auto restored = form_stream::decode_document(stream.value(), "FilterValue");
+    expect(restored.ok(), restored ? "" : restored.diagnostics().front().message);
+    const auto& loaded = *restored.value().find_control(model::ObjectId{4})->data_path;
+    expect(loaded == authored && !loaded.members.front().type &&
+        !restored.value().resolve_data_path_type(loaded),
+        "The ListBox type must not specialize FilterItem.Value in the named path");
+    expect(source::verify_form_xml_readback(parsed.value(), restored.value(),
+        source::FormXmlMetadataAnnotations::include).ok(), "ReportFilter.Value must survive the named round trip");
+
+    using Source = model::TableSourceExtensionKind;
+    for (const auto& [key, name] : std::array<std::pair<std::int64_t, std::string_view>, 5>{{
+            {-6, "ComparisonType"}, {-5, "ValueTo"}, {-4, "ValueFrom"}, {-3, "Use"}, {-2, "Value"}}}) {
+        const std::array<oof::MetadataMemberKey, 1> keys{key};
+        const auto decoded = oof::MetadataContext::resolve_table_current_data(Source::report_filter, keys);
+        expect(decoded && *decoded && decoded->value().members == std::vector<std::string>{std::string(name)},
+            "CurrentData must use the FilterItem author descriptor");
+        const std::array members{model::DataPathMember{std::string(name)}};
+        const auto encoded = oof::MetadataContext::resolve_table_current_data(Source::report_filter, members);
+        expect(encoded && *encoded && encoded->value().keys == std::vector<oof::MetadataMemberKey>{key},
+            "Named FilterItem members must encode their native keys");
+        if (key == -3)
+            expect(encoded->value().leaf_type && encoded->value().leaf_type->entries.size() == 1 &&
+                encoded->value().leaf_type->entries.front().term == model::TypeDomainTerm::boolean,
+                "FilterItem.Use retains its Boolean domain");
+    }
+
+    for (const auto* key : {"-4", "-3", "-1", "0", "3"}) {
+        auto wrong = stream.value();
+        const auto index = static_cast<std::size_t>(row - links.begin());
+        wrong.items[2].items[3].items[index].items[1].items[4].items[0] = list_stream::ListValue::raw_atom(key);
+        expect(!form_stream::decode_document(wrong, "FilterValue"),
+            "another FilterItem property or a local grid column identity must reject for this ListBox");
+    }
+    auto unknown = xml;
+    unknown.replace(unknown.find("<Member>Value</Member>"), std::string_view{"<Member>Value</Member>"}.size(),
+        "<Member>Other</Member>");
+    expect(!source::parse_form_xml(unknown), "an unrelated CurrentData property must reject");
+    auto foreign = xml;
+    foreign.replace(foreign.find("4652c4ec-1d1d-4af4-b835-e33fcb43af8c"), 36, "0bbd3a56-3629-40a6-bf30-f3ea76d721a5");
+    foreign.replace(foreign.find("ReportFilterTableExtension"), std::string_view{"ReportFilterTableExtension"}.size(),
+        "ReportOrderTableExtension");
+    const auto wrong_owner = source::parse_form_xml(foreign);
+    expect(!wrong_owner || !form_stream::encode_document(wrong_owner.value()),
+        "the arbitrary Value binding is specific to the ReportFilter row provider");
+}
+
 void test_list_box_value_list_data_path_and_supported_properties() {
     constexpr std::string_view xml = R"OOF(<Form id="1" name="ListBoxForm" ordinaryFormVersion="2.1"><Attributes><Attribute id="5" name="Values"><TypeDomain><Entry term="valueList"/></TypeDomain></Attribute></Attributes><ChildItems><ListBox id="7" name="Choices"><DataPath attributeId="5"/><Position><Top>12</Top><Visible>false</Visible><Height>45</Height><Left>23</Left><Width>234</Width></Position><Enabled>false</Enabled><ShowPicture>true</ShowPicture><ShowCheckBox>true</ShowCheckBox><ToolTip>Список проверки</ToolTip><ReadOnly>false</ReadOnly></ListBox></ChildItems></Form>)OOF";
     auto parsed = oof::source::parse_form_xml(xml);
@@ -36744,6 +36814,7 @@ int main() {
         test_dendrogram_unbounded_branching_graph_round_trip();
         test_track_bar_observed_record_and_named_round_trip();
         test_list_box_value_list_data_path_and_supported_properties();
+        test_report_filter_current_value_list_box();
         test_list_box_captured_runtime_record_roundtrip();
         test_progress_data_path_mixed_with_existing_links();
         test_calendar_track_bar_optional_data_path_links();

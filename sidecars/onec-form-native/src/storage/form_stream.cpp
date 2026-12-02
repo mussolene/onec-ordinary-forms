@@ -2951,6 +2951,14 @@ struct TableRowProvider {
 
 using TableRowProviders = std::unordered_map<std::uint64_t, TableRowProvider>;
 
+bool is_report_filter_current_value(std::optional<model::TableSourceExtensionKind> source,
+    const model::DataPath& path) {
+    if (source != model::TableSourceExtensionKind::report_filter || path.column ||
+        path.members.size() != 1 || path.members.front().name != "Value") return false;
+    const auto resolved = MetadataContext::resolve_table_current_data(source, path.members);
+    return resolved && *resolved && !resolved->value().leaf_type;
+}
+
 constexpr std::array<std::string_view, 2> accounting_dimension_ids{
     "1ab44b24-3315-40a9-b495-f1f1227ac205",
     "f77758c9-9fcd-490f-9bbd-1e446541f536",
@@ -3046,7 +3054,7 @@ bool value_table_column_link_cleared_on_load(const AttributeLink& link, const Ta
 
 model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, std::string_view path,
     const TableRowProviders& providers, const MetadataContext* metadata,
-    std::optional<model::TypeDomainPatternValue>* leaf_type = nullptr) {
+    std::optional<model::TypeDomainPatternValue>* leaf_type = nullptr, bool* platform_current_data = nullptr) {
     const auto* table_id = keys.empty() ? nullptr : std::get_if<std::int64_t>(&keys.front());
     if (!table_id || *table_id <= 0 || keys.size() < 2 || keys.size() - 2 > MetadataContext::max_path_depth)
         fail("OOF1122", std::string(path), "Table control and named provider", {}, "Table data path is unsupported");
@@ -3072,6 +3080,7 @@ model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, 
         if (current) {
             if (!*current) throw DecodeFailure(current->diagnostics().front());
             auto resolved = current->take_value();
+            if (platform_current_data) *platform_current_data = true;
             for (auto& name : resolved.members) result.members.emplace_back(std::move(name));
             if (leaf_type) *leaf_type = std::move(resolved.leaf_type);
             return result;
@@ -19366,11 +19375,17 @@ LV encode_list_box(
         fail("OOF1123", "$/ListBox/DataPath", "existing linked Attribute",
             std::to_string(control.data_path->attribute().id().value()), "ListBox DataPath does not resolve");
     }
-    if (attribute && (attribute->required_type().entries.size() != 1 ||
-        attribute->required_type().entries.front().term != model::TypeDomainTerm::value_list ||
-        attribute->required_type().entries.front().type_uuid.has_value())) {
-        fail("OOF1122", "$/ListBox/DataPath", "single ValueList Attribute", attribute->name,
-            "ListBox DataPath must target a single ValueList Attribute");
+    if (attribute) {
+        const auto table_ref = attribute->data_path.table();
+        const auto* table = !attribute->type && table_ref ? document.find_control(table_ref.id()) : nullptr;
+        const auto* source = table ? std::get_if<model::TablePayload>(&table->payload) : nullptr;
+        if (!source || !is_report_filter_current_value(source->source_extension, attribute->data_path)) {
+            const auto& type = attribute->required_type();
+            if (type.entries.size() != 1 || type.entries.front().term != model::TypeDomainTerm::value_list ||
+                type.entries.front().type_uuid.has_value())
+                fail("OOF1122", "$/ListBox/DataPath", "single ValueList Attribute", attribute->name,
+                    "ListBox DataPath must target a single ValueList Attribute");
+        }
     }
     const bool show_picture = explicit_bool(control.properties(), "ShowPicture", false);
     const bool show_check_box = explicit_bool(control.properties(), "ShowCheckBox", false);
@@ -21886,8 +21901,15 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                             auto resolved = [&]() -> ResolvedBinding {
                                 if (link.attribute_id.object_id == form_controls_path_root) {
                                     auto path = decode_table_data_path(link.member_keys, "$/2/3", row_providers,
-                                        metadata_context.get(), &resolved_type);
-                                    platform_path = resolved_type.has_value();
+                                        metadata_context.get(), &resolved_type, &platform_path);
+                                    if (platform_path && !resolved_type && guid == list_box_descriptor.guid) {
+                                        const auto source = row_providers.find(path.table().id().value());
+                                        if (source == row_providers.end() ||
+                                            !is_report_filter_current_value(source->second.source, path))
+                                            fail("OOF1122", "$/ListBox/DataPath", "single ValueList Attribute", {},
+                                                "ListBox DataPath must target a single ValueList Attribute");
+                                    }
+                                    platform_path = platform_path || resolved_type.has_value();
                                     if (path.members.empty() && !path.column)
                                         fail("OOF1122", "$/2/3", "field of Table current data", "no member",
                                             "Control DataPath must name a field of the current row");

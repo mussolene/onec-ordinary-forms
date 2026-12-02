@@ -13,9 +13,10 @@ namespace oof {
 namespace {
 
 constexpr std::int64_t list_filter_key = -60001;
+constexpr std::string_view filter_item_type_id = "3bffcd36-90c6-4cac-958f-ee9b65288c98";
 const model::TypeDomainPatternValue list_filter_item_type{{model::TypeDomainEntry{
     .term = model::TypeDomainTerm::object,
-    .type_uuid = model::UuidValue{"3bffcd36-90c6-4cac-958f-ee9b65288c98"},
+    .type_uuid = model::UuidValue{std::string(filter_item_type_id)},
     .type_name = model::QualifiedName{"FilterItem"}}}};
 
 bool information_register_list(const MetadataTypeDescriptor& owner) {
@@ -257,6 +258,7 @@ constexpr std::string_view composition_settings_type_id = "3c72ff56-7e04-4385-bc
 
 std::optional<model::TypeDomainPatternValue> table_current_data_root(
     std::optional<model::TableSourceExtensionKind> source) {
+    if (source == model::TableSourceExtensionKind::report_filter) return list_filter_item_type;
     if (source != model::TableSourceExtensionKind::composition_settings) return std::nullopt;
     return model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::object,
         .type_uuid = model::UuidValue{std::string(composition_settings_type_id)}}}};
@@ -295,6 +297,7 @@ const MetadataContext& MetadataContext::platform_bindings() {
             std::pair{selection, "DataCompositionSelection"},
             std::pair{order, "DataCompositionOrder"},
             std::pair{report_builder, "ReportBuilder"},
+            std::pair{filter_item_type_id, "FilterItem"},
             std::pair{standard_period, "StandardPeriod"},
             std::pair{beginning_date, "StandardBeginningDate"},
         };
@@ -356,6 +359,13 @@ const MetadataContext& MetadataContext::platform_bindings() {
             if (!property.type.empty()) entry.type_uuid = model::UuidValue{std::string(property.type)};
             members.push_back({{std::string(property.owner)}, std::string(property.name), property.key,
                 model::TypeDomainPatternValue{{std::move(entry)}}, {}, property.scope});
+        }
+        for (const auto& property : list_filter_properties) {
+            std::optional<model::TypeDomainPatternValue> type;
+            if (property.name == "Use")
+                type = model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}};
+            members.push_back({{std::string(filter_item_type_id)}, std::string(property.name),
+                property.storage_identity, std::move(type), {}, current_data});
         }
         auto bindings = create(std::move(types), std::move(members));
         if (!bindings) throw std::logic_error(bindings.diagnostics().front().message);
