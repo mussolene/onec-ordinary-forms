@@ -1607,14 +1607,19 @@ model::PropertyValue parse_property_value(
         }
         case mm::ValueCodec::context_menu_reference: {
             const auto control_id = optional_attribute(node, "controlId");
+            const auto source_id = optional_attribute(node, "sourceId");
             auto path = parse_submenu_path(node, property, object_id);
             if (!path.empty() && !control_id)
                 fail("OOF2003", node, std::string(object_id), property,
                     "controlId for a button path", "missing", "ContextMenu button path needs an owner");
+            if (source_id && path.empty())
+                fail("OOF2003", node, std::string(object_id), property,
+                    "button path from CommandSource", "missing", "ContextMenu sourceId needs a button path");
             if (!control_id) return model::UndefinedValue{};
             const model::ControlRef owner{parse_object_id(*control_id, node, property, object_id)};
             if (path.empty()) return owner;
-            return model::CommandBarButtonRef{owner, std::move(path)};
+            return model::CommandBarButtonRef{owner, std::move(path),
+                source_id ? std::optional{parse_object_id(*source_id, node, property, object_id)} : std::nullopt};
         }
         case mm::ValueCodec::action_source_reference: {
             const auto form_id = optional_attribute(node, "formId");
@@ -5605,7 +5610,9 @@ private:
                     const auto& reference = require_value<model::CommandBarButtonRef>(value, object_id, name, "context menu reference");
                     if (reference.path.empty()) serialization_fail(std::string(object_id), std::string(name),
                         "non-empty button path", "empty", "ContextMenu button path is empty");
-                    writer_.open(name, {{"controlId", object_id_text(reference.owner.id())}});
+                    XmlAttributes attributes{{"controlId", object_id_text(reference.owner.id())}};
+                    if (reference.source) attributes.emplace_back("sourceId", object_id_text(*reference.source));
+                    writer_.open(name, attributes);
                     for (const auto& segment : reference.path) {
                         if (segment.empty()) serialization_fail(std::string(object_id), std::string(name),
                             "non-empty button name", "empty", "ContextMenu button path is empty");

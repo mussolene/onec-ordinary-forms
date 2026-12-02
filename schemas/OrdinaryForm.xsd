@@ -408,6 +408,7 @@
       <xs:complexType><xs:attribute name="name" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
     </xs:element></xs:sequence>
     <xs:attribute name="controlId" type="ObjectIdType" use="optional"/>
+    <xs:attribute name="sourceId" type="ObjectIdType" use="optional"/>
   </xs:complexType>
 
   <xs:complexType name="ActionSourceReferenceValueType">

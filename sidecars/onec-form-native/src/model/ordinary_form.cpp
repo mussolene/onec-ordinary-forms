@@ -646,6 +646,10 @@ bool property_api_enumeration_matches(
 
 bool submenu_reference_resolves(const OrdinaryFormDocument& document, const CommandBarButtonRef& reference,
     std::optional<ObjectId> source_id = std::nullopt) noexcept {
+    if (reference.source) {
+        if (reference.path.empty() || source_id) return false;
+        source_id = reference.source;
+    }
     const auto* owner = document.find_control(reference.owner.id());
     if (owner == nullptr || (!source_id && reference.path.empty())) return false;
     const auto* bar = std::get_if<CommandBarPayload>(&owner->payload);
@@ -4669,7 +4673,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             }
             case StandardMenuActionContext::submenu:
             case StandardMenuActionContext::command_source:
-                if (!standard.submenu || standard.submenu->owner.id() != control.id ||
+                if (!standard.submenu || standard.submenu->source || standard.submenu->owner.id() != control.id ||
                     standard.command_bar.id().value() != 0 ||
                     !submenu_reference_resolves(*this, *standard.submenu, standard.context_source))
                     invalid("StandardAction collection must resolve in the same CommandBar");

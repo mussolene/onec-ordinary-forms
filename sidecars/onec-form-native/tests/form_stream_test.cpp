@@ -26927,6 +26927,30 @@ void test_context_menu_named_reference_roundtrip() {
     expect(!form_stream::decode_document(item_only),
         "the identity of a button alone must not resolve a ContextMenu collection");
 
+    const auto detached = source::parse_form_xml(R"XML(<Form id="1" name="DetachedContext" ordinaryFormVersion="2.1">
+<ChildItems>
+  <CommandBar id="2" name="Tools"><Position/><CommandSources>
+    <CommandSource id="7" standardContext="true"><Buttons><CommandBarButton name="Inner" type="Submenu"/></Buttons></CommandSource>
+  </CommandSources></CommandBar>
+  <Button id="3" name="Go"><AutoContextMenu>false</AutoContextMenu><ContextMenu controlId="2" sourceId="7"><Button name="Inner"/></ContextMenu><Position/></Button>
+</ChildItems></Form>)XML");
+    expect(detached.ok(), detached ? "" : detached.diagnostics().front().message);
+    auto detached_record = form_stream::encode_document(detached.value());
+    expect(detached_record.ok(), detached_record ? "" : detached_record.diagnostics().front().message);
+    const auto detached_read = form_stream::decode_document(detached_record.value());
+    expect(detached_read && detached_read.value().reconstruction_complete(), "ContextMenu must address a submenu in a detached CommandSource");
+    const auto detached_xml = source::serialize_form_xml(detached_read.value());
+    expect(detached_xml && detached_xml.value().find(R"XML(<ContextMenu controlId="2" sourceId="7">)XML") != std::string::npos,
+        "Detached submenu XML must name its CommandSource");
+    detached_record.value().items[11].items[4].atom = "55";
+    const auto missing_target = form_stream::decode_document(detached_record.value());
+    expect(missing_target && missing_target.value().reconstruction_complete(), "A context target absent from every collection must load as Undefined");
+    const auto* missing_button = missing_target.value().find_control(model::ObjectId{3});
+    expect(missing_button && !missing_button->extension_properties.find(context_id) &&
+        missing_button->extension_properties.find(auto_id) &&
+        missing_button->extension_properties.find(auto_id)->value == model::PropertyValue{false},
+        "A missing collection must preserve the separate AutoContextMenu flag");
+
     auto shared = source::parse_form_xml(R"XML(<Form id="1" name="Shared" ordinaryFormVersion="2.1">
 <ChildItems>
   <CommandBar id="2" name="Tools"><Position/><Buttons>

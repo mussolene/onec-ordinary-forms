@@ -196,6 +196,7 @@ using ControlRef = Reference<ControlNode>;
 struct CommandBarButtonRef {
     ControlRef owner;
     std::vector<std::string> path;
+    std::optional<ObjectId> source{};
     friend bool operator==(const CommandBarButtonRef&, const CommandBarButtonRef&) = default;
 };
 using PageRef = Reference<Page>;

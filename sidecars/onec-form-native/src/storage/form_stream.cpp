@@ -1715,15 +1715,22 @@ LV encode_control_border(const model::BorderValue& border, std::string_view path
     std::optional<model::ControlKind> owner = std::nullopt) {
     const auto type = std::ranges::find(native_border_types, border.border_type, [](const auto& entry) { return entry.first; });
     if (border.kind == model::BorderKind::style_reference) {
+        LV style;
         const auto* name = std::get_if<model::QualifiedName>(&border.style);
-        if (name == nullptr || name->value != "StyleBorders.ControlBorder" ||
-            type == native_border_types.end() || border.width > 5 ||
+        const auto* reference = std::get_if<model::CompositeIdValue>(&border.style);
+        if (name && name->value == "StyleBorders.ControlBorder") style = list({raw("-18")});
+        else if (reference && !reference->is_null && reference->uuid.canonical != null_uuid)
+            style = encoded_composite_id(*reference, path);
+        else
+            fail("OOF1122", std::string(path), "standard or metadata Border style reference",
+                "unsupported style border", "Border style is unsupported");
+        if (type == native_border_types.end() || border.width > 5 ||
             (border.border_type == model::ControlBorderType::without_border && border.width > 1) ||
             (border.border_type == model::ControlBorderType::rounded &&
                 ((owner != model::ControlKind::usual_group && owner != model::ControlKind::chart) || border.width != 1)))
-            fail("OOF1122", std::string(path), "named StyleBorders.ControlBorder with supported Border type and width",
+            fail("OOF1122", std::string(path), "named style with supported Border type and width",
                 "unsupported style border", "Border style is unsupported");
-        return list({raw("3"), raw("1"), list({raw("-18")}), raw(std::to_string(type->second)),
+        return list({raw("3"), raw("1"), std::move(style), raw(std::to_string(type->second)),
             raw(std::to_string(border.width)), raw("0")});
     }
     if (border.kind != model::BorderKind::absolute || type == native_border_types.end() ||
@@ -1757,6 +1764,8 @@ model::BorderValue decode_control_border(const LV& value, std::string_view path,
         border.border_type = type->first;
         border.width = integer_atom<std::uint32_t>(value.items[4], child_path(path, 4));
         border.style = model::QualifiedName{"StyleBorders.ControlBorder"};
+        if (value.items[2].is_list && value.items[2].items.size() == 2)
+            border.style = composite_id(value.items[2], child_path(path, 2));
         require_exact(value, encode_control_border(border, path, owner), path, "Unsupported named Border style");
         return border;
     }
@@ -2323,7 +2332,8 @@ struct EncodedMenuIdentity {
     std::string marker;
     std::uint64_t id = 0;
 };
-using MenuContextIndex = std::map<std::vector<std::string>, EncodedMenuIdentity>;
+using MenuCollectionPath = std::pair<std::optional<model::ObjectId>, std::vector<std::string>>;
+using MenuContextIndex = std::map<MenuCollectionPath, EncodedMenuIdentity>;
 
 LV canonical_command_bar_base(const CommonControlBaseFields& fields = {}) {
     auto value = parse_constant(R"OOF({19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-21},3},{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}})OOF");
@@ -8249,11 +8259,12 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
     std::vector<std::pair<EncodedMenuIdentity*, const model::CommandBarButton*>> context_targets;
     std::unordered_set<const model::CommandBarButton*> addressed_submenus;
     if (contexts) {
-        for (auto& [names, identity] : *contexts) {
+        for (auto& [path, identity] : *contexts) {
+            const auto& [source, names] = path;
             if (names.empty()) {
                 identity = {std::string(root_marker), root_group_id};
             } else {
-                const auto* target = find_submenu(names, std::nullopt, "$/ContextMenu");
+                const auto* target = find_submenu(names, source, "$/ContextMenu");
                 context_targets.emplace_back(&identity, target);
                 addressed_submenus.insert(target);
             }
@@ -8469,6 +8480,7 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
 struct MenuCollectionParent {
     std::string collection;
     std::string button;
+    std::optional<model::ObjectId> source{};
 };
 using MenuCollectionParents = std::unordered_map<std::string, MenuCollectionParent>;
 
@@ -8476,6 +8488,7 @@ struct DecodedMenu {
     model::CommandBarButtonsState state;
     MenuCollectionParents collection_parents;
     std::unordered_set<std::string> inactive_context_targets;
+    std::unordered_set<std::string> known_context_targets;
     std::vector<model::CommandBarButton> entries;
     std::vector<model::PictureAsset> assets;
     std::vector<model::CommandSource> sources;
@@ -9209,32 +9222,39 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         resolve_submenus(resolve_submenus, decoded.entries);
         for (auto& source : decoded.sources) resolve_submenus(resolve_submenus, source.buttons);
     }
-    for (const auto& key : entry_ids) decoded.inactive_context_targets.erase(key);
-    if (command_bar_id && has_root) {
+    for (const auto& key : entry_ids) {
+        decoded.inactive_context_targets.erase(key);
+        decoded.known_context_targets.insert(key);
+    }
+    if (command_bar_id) {
+        for (const auto& [key, group] : groups) decoded.known_context_targets.insert(key);
         // A shared source has one storage identity and may be reached by several
         // buttons. Use the first path in menu order, as with duplicate names.
         struct Visit {
             const std::string* collection;
             std::size_t next = 0;
         };
-        decoded.collection_parents.try_emplace(root_key);
-        std::vector<Visit> pending{{&root_key}};
-        while (!pending.empty()) {
-            auto& current = pending.back();
-            const auto links = submenu_edges.find(*current.collection);
-            if (links == submenu_edges.end() || current.next == links->second.size()) {
-                pending.pop_back();
-                continue;
+        const auto visit_collections = [&](const std::string& seed, std::optional<model::ObjectId> source) {
+            if (!decoded.collection_parents.try_emplace(seed, "", "", source).second) return;
+            std::vector<Visit> pending{{&seed}};
+            while (!pending.empty()) {
+                auto& current = pending.back();
+                const auto links = submenu_edges.find(*current.collection);
+                if (links == submenu_edges.end() || current.next == links->second.size()) {
+                    pending.pop_back();
+                    continue;
+                }
+                const auto& link = links->second[current.next++];
+                if (!decoded.collection_parents.try_emplace(link.target, *current.collection, link.name).second)
+                    continue;
+                // Designer cannot assign a private collection by the same identity as its button.
+                if (link.shares_button_identity)
+                    decoded.inactive_context_targets.insert(link.target);
+                pending.push_back({&link.target});
             }
-            const auto& link = links->second[current.next++];
-            if (!decoded.collection_parents.try_emplace(link.target, *current.collection, link.name).second)
-                continue;
-            // A private inline collection may reuse its button identity.
-            // In that case the cold ContextMenu getter returns Undefined.
-            if (link.shares_button_identity)
-                decoded.inactive_context_targets.insert(link.target);
-            pending.push_back({&link.target});
-        }
+        };
+        if (has_root) visit_collections(root_key, std::nullopt);
+        for (const auto& [source, key] : sources_in_order) visit_collections(std::string(key), source);
     }
     return decoded;
 }
@@ -9263,6 +9283,7 @@ struct DecodedControl {
     std::vector<PicturePropertyAsset> picture_property_assets{};
     MenuCollectionParents menu_collection_parents{};
     std::unordered_set<std::string> inactive_menu_targets{};
+    std::unordered_set<std::string> known_menu_targets{};
     std::vector<DecodedTableColumnEvent> column_events{};
     std::string menu_root_key{};
     std::vector<PendingTableSourceBinding> table_source_bindings{};
@@ -10223,6 +10244,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     result.menu_root_key = menu_group_key(root_group_owner, root_group_id);
     result.menu_collection_parents = std::move(menu.collection_parents);
     result.inactive_menu_targets = std::move(menu.inactive_context_targets);
+    result.known_menu_targets = std::move(menu.known_context_targets);
     return result;
 }
 
@@ -20774,12 +20796,17 @@ Result<model::OrdinaryFormDocument> decode_document(
                             fail("OOF1123", "$/11", "existing CommandBar", std::to_string(owner_id), "Context menu target is invalid");
                         auto* owner = controls.at(owner_id);
                         const auto target_key = menu_group_key(marker, item_id);
+                        const auto number_suffix = ":" + std::to_string(item_id);
                         if (owner->menu_root_key == target_key)
                             properties.set_explicit(model::PropertyId::from_name("ContextMenu"), model::ControlRef{model::ObjectId{owner_id}});
-                        else if (owner->inactive_menu_targets.contains(target_key))
+                        else if (owner->inactive_menu_targets.contains(target_key) ||
+                                 (!owner->known_menu_targets.contains(target_key) &&
+                                  std::ranges::none_of(owner->known_menu_targets, [&](const auto& key) {
+                                      return key.ends_with(number_suffix);
+                                  })))
                             inactive_target();
                         else if (auto item = owner->menu_collection_parents.find(target_key);
-                                 item != owner->menu_collection_parents.end()) {
+                                 item != owner->menu_collection_parents.end() && !item->second.collection.empty()) {
                             std::vector<std::string> names;
                             while (!item->second.collection.empty()) {
                                 names.push_back(item->second.button);
@@ -20787,7 +20814,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                             }
                             std::ranges::reverse(names);
                             properties.set_explicit(model::PropertyId::from_name("ContextMenu"),
-                                model::CommandBarButtonRef{model::ControlRef{model::ObjectId{owner_id}}, std::move(names)});
+                                model::CommandBarButtonRef{model::ControlRef{model::ObjectId{owner_id}}, std::move(names), item->second.source});
                         } else {
                             fail("OOF1123", "$/11", "reachable submenu collection", "missing or ambiguous", "Context menu collection is invalid");
                         }
@@ -21214,18 +21241,18 @@ Result<list_stream::ListValue> encode_document(
             const auto* context = properties.find(model::PropertyId::from_name("ContextMenu"));
             if (!context || std::holds_alternative<model::UndefinedValue>(context->value)) return;
             std::uint64_t owner = 0;
-            std::vector<std::string> names;
+            MenuCollectionPath path;
             if (const auto* bar = std::get_if<model::ControlRef>(&context->value)) {
                 owner = bar->id().value();
             } else if (const auto* button = std::get_if<model::CommandBarButtonRef>(&context->value)) {
                 owner = button->owner.id().value();
-                names = button->path;
+                path = {button->source, button->path};
             } else {
                 fail("OOF1122", "$/ContextMenu", "Undefined, CommandBar or submenu reference", "other type", "Context menu type is invalid");
             }
             if (owner == 0 || owner >= std::numeric_limits<std::uint32_t>::max())
                 fail("OOF1123", "$/ContextMenu", "CommandBar ID below UINT32_MAX", "invalid", "Context menu target is invalid");
-            auto& target = menu_contexts[owner][std::move(names)];
+            auto& target = menu_contexts[owner][std::move(path)];
             menu_references.emplace(source_id, ContextMenuReference{owner, &target});
         };
         request_context(document.form().properties, 0);
