@@ -397,6 +397,8 @@ struct InputFieldExtensionDescriptor {
     bool choice_form_only = false;
 };
 inline constexpr std::string_view scalar_input_field_controller_xml_name = "ScalarInputFieldController";
+inline constexpr std::array<std::string_view, 4> text_document_editor_extensions{
+    "None", "QueryLanguage", "Module", "DebuggableModule"};
 inline constexpr std::array<std::string_view, 5> scalar_input_field_settings{
     "MinValue", "MaxValue", "MultiLine", "PasswordMode", "ExtendedEdit"};
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
@@ -1161,6 +1163,7 @@ struct ChartAreaBooleanDescriptor {
     std::optional<bool> ChartArea::*member = nullptr;
     std::size_t storage_offset = 0;
     bool default_value = false;
+    bool after_values = false;
 };
 
 struct ChartPlotFormatDescriptor {

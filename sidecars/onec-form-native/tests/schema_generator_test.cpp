@@ -1204,10 +1204,13 @@ void test_control_surfaces_and_property_order(
             const auto trendline_items = direct_children(sequence_for_type(schema, "ChartTrendlinesType"), "element");
             expect(trendline_items.size() == 1 && attribute(trendline_items[0], "name") == "Trendline" && attribute(trendline_items[0], "maxOccurs") == "unbounded", "Trendlines are ordered named objects");
             const auto point_fields = direct_children(sequence_for_type(schema, "ChartPointType"), "element");
-            expect(point_fields.size() == 3 && attribute(point_fields[0], "name") == "Text" &&
+            expect(point_fields.size() == 6 && attribute(point_fields[0], "name") == "Text" &&
                 attribute(point_fields[1], "name") == "Color" && attribute(point_fields[1], "type") == "ColorValueType" &&
                 attribute(point_fields[2], "name") == "Value" && attribute(point_fields[2], "type") == "TypedValueType",
                 "ChartPoint schema must expose named Text, Color, and typed Value fields");
+            expect_element_shape(point_fields[3], "Line", "NullableLineValueType", "0", "");
+            expect_element_shape(point_fields[4], "Marker", "ChartMarkerTypeValueType", "0", "");
+            expect_element_shape(point_fields[5], "Separate", "xs:boolean", "0", "");
             const auto gauge_band_fields = direct_children(sequence_for_type(schema, "GaugeChartQualityBandType"), "element");
             expect(gauge_band_fields.size() == 5 && attribute(gauge_band_fields[0], "name") == "Begin" &&
                 attribute(gauge_band_fields[1], "name") == "End" && attribute(gauge_band_fields[2], "name") == "BackColor" &&

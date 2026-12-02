@@ -866,6 +866,8 @@ void append_value_types(std::string& output) {
         if (property.value_codec == ValueCodec::enumeration)
             append_chart_enum_type(output, property.enumeration_type, property.enumeration_members,
                 form_extension_enum_types);
+    append_chart_enum_type(output, "TextDocumentEditorExtension",
+        model::metamodel::text_document_editor_extensions, scale_enum_types);
     for (const auto fields : {model::metamodel::chart_scale_property_descriptors(), model::metamodel::chart_label_area_property_descriptors()})
         for (const auto& field : fields) if (field.value_codec == ValueCodec::enumeration) append_chart_enum_type(output, field.enumeration_type, field.members, scale_enum_types);
     for (const auto fields : {model::metamodel::chart_series_property_descriptors(), model::metamodel::chart_trendline_property_descriptors()})
@@ -1024,7 +1026,18 @@ void append_value_types(std::string& output) {
     <xs:attribute name="presentationColumnWidth" type="xs:nonNegativeInteger"/>
     <xs:attribute name="lastAssignedId" type="xs:unsignedInt"/>
   </xs:complexType>
-  <xs:complexType name="ChartPointType"><xs:sequence><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="Color" type="ColorValueType"/><xs:element name="Value" type="TypedValueType" minOccurs="0"/></xs:sequence><xs:attribute name="id" type="ObjectIdType" use="required"/></xs:complexType>
+  <xs:complexType name="ChartPointType">
+    <xs:sequence>
+      <xs:element name="Text" type="LocalizedTextValueType"/>
+      <xs:element name="Color" type="ColorValueType"/>
+      <xs:element name="Value" type="TypedValueType" minOccurs="0"/>
+      <xs:element name="Line" type="NullableLineValueType" minOccurs="0"/>
+      <xs:element name="Marker" type="ChartMarkerTypeValueType" minOccurs="0"/>
+      <xs:element name="Separate" type="xs:boolean" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="ObjectIdType" use="required"/>
+    <xs:attribute name="automaticText" type="xs:boolean"/>
+  </xs:complexType>
   <xs:complexType name="ChartValueType"><xs:sequence><xs:group ref="TypedValueGroup"/><xs:element name="Details" type="TypedValueType" minOccurs="0"/><xs:element name="ToolTip" type="xs:string" minOccurs="0" maxOccurs="1"/></xs:sequence><xs:attribute name="seriesRef" type="ObjectIdType" use="required"/><xs:attribute name="pointRef" type="ObjectIdType" use="required"/></xs:complexType>
   <xs:simpleType name="ChartLastAssignedIdType"><xs:restriction base="xs:unsignedLong"><xs:maxInclusive value="9223372036854775807"/></xs:restriction></xs:simpleType>
   <xs:complexType name="ChartSeriesCollectionType"><xs:sequence><xs:element name="ChartSeries" type="ChartSeriesType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/></xs:complexType>
@@ -1081,7 +1094,7 @@ void append_value_types(std::string& output) {
             output += "/>";
         }
         output += "</xs:sequence>";
-        if (!summary) output += "<xs:attribute name=\"id\" type=\"ObjectIdType\" use=\"required\"/>";
+        if (!summary) output += "<xs:attribute name=\"id\" type=\"ObjectIdType\" use=\"required\"/><xs:attribute name=\"automaticText\" type=\"xs:boolean\"/>";
         output += "</xs:complexType>\n";
     }
 
@@ -1276,7 +1289,8 @@ void append_property_element(
     output.append(indent);
     output += "<xs:element";
     append_attribute(output, "name", property.xml_name);
-    append_attribute(output, "type", (require_named_enumeration || property.surface == PropertySurface::form_extension) &&
+    append_attribute(output, "type", (require_named_enumeration || property.surface == PropertySurface::form_extension ||
+        property.enumeration_type == "TextDocumentEditorExtension") &&
         !property.enumeration_type.empty()
             ? std::string(property.enumeration_type) + "ValueType" : std::string(xsd_type(property)));
     output += " minOccurs=\"0\" maxOccurs=\"1\"/>\n";
@@ -2351,6 +2365,8 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
             if (field.name == "Indicator") append_attribute(output, "derivedFrom", "GraphicalRepresentationType");
             output += "/>";
         }
+        if (concept_name == "ChartSeries")
+            output += "<Property name=\"AutomaticText\" russianName=\"АвтоматическийТекст\" russianType=\"Булево\"/>";
         output += "</Properties></NamedConcept>\n";
     }
     output += "        <NamedConcept name=\"ChartScale\" russianName=\"ШкалаДиаграммы\" evidenceRefs=\"ev_43fb18e286fc41f592888037cb9471a7 ev_7965b712f58040819191d1e7ac14e38e ev_fdaf734b79924b48b1c6745d881c8b1a ev_8acb08b31fe04c098e2f7fc1cfb2359c ev_5a399212306c4804804215808cc216eb ev_afbdbf8284434954a3e84bf3bcd4a80c\"><Properties>";
@@ -2408,6 +2424,7 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"ChartPoint\" russianName=\"ТочкаДиаграммы\"><Properties>\n"
         "          <Property name=\"Text\" apiName=\"Текст\" russianType=\"Строка\"/><Property name=\"Color\" apiName=\"Цвет\" russianType=\"Цвет\"/>\n"
+        "          <Property name=\"AutomaticText\" russianName=\"АвтоматическийТекст\" russianType=\"Булево\"/><Property name=\"Line\" russianName=\"Линия\" russianType=\"Линия\"/><Property name=\"Marker\" russianName=\"Маркер\" russianType=\"ТипМаркераДиаграммы\"/><Property name=\"Separate\" russianName=\"Отделить\" russianType=\"Булево\"/>\n"
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"GaugeChartQualityBand\" russianName=\"ПолосаИзмерительнойДиаграммы\"><Properties>\n"
         "          <Property name=\"Begin\" russianName=\"Начало\" russianType=\"Число\"/><Property name=\"End\" russianName=\"Конец\" russianType=\"Число\"/><Property name=\"BackColor\" russianName=\"ЦветФона\" russianType=\"Цвет\"/><Property name=\"Text\" russianName=\"Текст\" russianType=\"Строка\"/><Property name=\"ToolTip\" russianName=\"Подсказка\" russianType=\"Строка\"/>\n"

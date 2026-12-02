@@ -2823,14 +2823,32 @@ LV canonical_calendar_field_info(bool enabled, std::string_view begin_period = "
     return list({raw("1"), std::move(properties), zero_record});
 }
 
-LV canonical_text_document_field_info(bool read_only = false) {
+struct TextDocumentEditorExtension {
+    std::string_view guid;
+    std::string_view next_guid;
+};
+
+constexpr std::array text_document_editor_extensions{
+    TextDocumentEditorExtension{null_uuid, {}},
+    TextDocumentEditorExtension{"2b4a2cfc-8a40-455e-9a6d-fd9597942421", {}},
+    TextDocumentEditorExtension{"3ff80e32-091c-436e-90a8-308cd4a510e4", {}},
+    TextDocumentEditorExtension{"24ce9616-6389-4edd-a904-9437be47d5ec", "3ff80e32-091c-436e-90a8-308cd4a510e4"},
+};
+
+LV text_document_editor_chain(const TextDocumentEditorExtension& extension) {
+    if (extension.next_guid.empty()) return list({raw("0")});
+    return list({raw("1"), raw(std::string(extension.next_guid))});
+}
+
+LV canonical_text_document_field_info(bool read_only, std::size_t editor_extension) {
     auto base = parse_constant(
         "{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},"
         "{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},"
         "{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},"
         "{1,0},0,0,100,2,2,1,2,{4,4,{0},4}}");
-    return list({std::move(base), raw("6"), raw("1"),
-        raw("00000000-0000-0000-0000-000000000000"), list({raw("0")}), raw(read_only ? "1" : "0"), raw("0")});
+    const auto& extension = text_document_editor_extensions.at(editor_extension);
+    return list({std::move(base), raw("6"), raw("1"), raw(std::string(extension.guid)),
+        text_document_editor_chain(extension), raw(read_only ? "1" : "0"), raw("0")});
 }
 
 
@@ -11600,6 +11618,25 @@ std::uint32_t chart_marker_cache(const model::EnumerationValue& value, std::stri
     return value.member == "Auto" ? 3u : ordinal;
 }
 
+const LV& undefined_chart_point_line() {
+    static const auto line = parse_constant("{4,0,{0},0,0,0,00000000-0000-0000-0000-000000000000,0}");
+    return line;
+}
+
+const LV& default_chart_point_line() {
+    static const auto line = canonical_chart_series_defaults()[1];
+    return line;
+}
+
+LV encode_chart_point_line(const model::ChartPoint& point, std::string_view path) {
+    const auto* line = std::get_if<model::LineValue>(&point.line);
+    if (!line) return undefined_chart_point_line();
+    static const model::ChartPoint default_point;
+    if (point.line == default_point.line) return default_chart_point_line();
+    try { return list_stream::parse(value_codec::encode_line(*line)); }
+    catch (const std::exception& e) { fail("OOF1122", std::string(path), "valid Chart Point Line", e.what(), "Invalid Chart Point Line"); }
+}
+
 std::size_t chart_info_item_count(std::size_t series_count, std::size_t point_count, std::string_view path, std::size_t trendline_owners, bool source_mode) {
     constexpr auto maximum = std::numeric_limits<std::size_t>::max();
     if (series_count > maximum / 13 || point_count > maximum / 12 ||
@@ -11745,6 +11782,7 @@ constexpr std::array chart_boolean_properties{
     ChartBooleanProperty{"GaugeChartValuesScaleLabelsArcDirection", 74, false, false},
     ChartBooleanProperty{"AutoMaxValue", 77, true, false},
     ChartBooleanProperty{"AutoMinValue", 79, true, false},
+    ChartBooleanProperty{"ElementsInitialized", 81, false, false},
 };
 
 LV encode_chart_label_area(const model::PropertySet& properties, std::string_view path) {
@@ -12022,7 +12060,7 @@ LV encode_chart_info(const model::ChartPayload& chart, const model::PropertyValu
         row[0] = item.color.kind == model::ColorKind::automatic ? encode_chart_resolved_color(item.color, "$/Chart/Series/Color") : encode_control_color(item.color, "$/Chart/Series/Color");
         row[2] = raw(std::to_string(chart_marker_cache(item.marker, "$/Chart/Series/Marker")));
         row[3] = encoded_localized_text(item.text, "$/Chart/Series/Text", false);
-        row[4] = raw("1");
+        row[4] = raw(item.automatic_text ? "0" : "1");
         row[7] = raw(std::to_string(item.id.value()));
         row[9] = encoded_typed_value(item.value, "$/Chart/Series/Value");
         rows.insert(rows.end(), row.begin(), row.end());
@@ -12047,7 +12085,13 @@ LV encode_chart_info(const model::ChartPayload& chart, const model::PropertyValu
     for (std::size_t index = 0; index < point_count; ++index) {
         const auto& item = chart.points[index];
         const auto row = canonical_chart_series_defaults();
-        append({encoded_localized_text(item.text, "$/Chart/Points/Text"), raw("1"), raw(std::to_string(item.id.value())), encode_chart_resolved_color(item.color, "$/Chart/Points/Color"), row[1], raw("4"), raw("0"), raw("0"), row[8], encoded_typed_value(item.value, "$/Chart/Points/Value"), raw("0")});
+        append({encoded_localized_text(item.text, "$/Chart/Points/Text"),
+            raw(item.automatic_text ? "0" : "1"), raw(std::to_string(item.id.value())),
+            encode_chart_resolved_color(item.color, "$/Chart/Points/Color"),
+            encode_chart_point_line(item, "$/Chart/Points/Line"),
+            raw(std::to_string(chart_marker_value(item.marker, "$/Chart/Points/Marker"))),
+            raw(item.separate ? "1" : "0"), raw("0"), row[8],
+            encoded_typed_value(item.value, "$/Chart/Points/Value"), raw("0")});
     }
     auto middle = canonical_chart_middle_defaults();
     middle[2] = raw(std::to_string(chart_type));
@@ -12260,7 +12304,8 @@ LV encode_chart_info(const model::ChartPayload& chart, const model::PropertyValu
         for (const auto& descriptor : model::metamodel::chart_area_boolean_descriptors()) {
             const auto& value = area.*(descriptor.member);
             if (descriptor.kind == kind) {
-                info.at(middle_start + descriptor.storage_offset) = raw(value.value_or(descriptor.default_value) ? "1" : "0");
+                const auto base = descriptor.after_values ? cells_end : middle_start;
+                info.at(base + descriptor.storage_offset) = raw(value.value_or(descriptor.default_value) ? "1" : "0");
             } else if (value && model::metamodel::find_chart_area_boolean(kind, descriptor.id) == nullptr) {
                 fail("OOF1120", std::string(name), "property supported by this area", std::string(descriptor.name), "Chart area property belongs to another area");
             }
@@ -12418,13 +12463,17 @@ LV encode_chart(const model::OrdinaryFormDocument& document, const model::Contro
         !control.position.bindings.dimensions.empty()) {
         fail("OOF1122", "$/Chart", "Chart named collections and plain Position", control.name, "Chart uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Title", "ShowTitle", "ShowLegend", "Transparent", "AutoSeriesText", "AutoPointText",
-        "Outline", "Light", "Gradient", "SeriesInRows", "HideBaseValue", "AutoTransposition",
-        "GaugeChartValuesScaleLabelsArcDirection", "AutoMaxValue", "AutoMinValue", "TransparentLabel",
-        "LabelDelimiter", "MaxSeriesCount", "MaxSeriesPercent", "BeginGaugeAngle", "EndGaugeAngle",
-        "GaugeThickness", "GaugeBushThickness", "ValueLabelFormat", "PercentLabelFormat", "BackColor",
-        "Border", "LabelBorder", "BorderColor", "LabelBorderColor", "LabelTextColor", "LabelBackColor", "GaugeBushColor", "LabelFont", "ChartType", "BaseValue", "MaxValue", "MinValue", "ActiveSeries", "ActivePoint",
-        "AutoSeriesSeparation", "LabelType", "MaxSeries", "Orientation", "GaugeChartValueRepresentation", "LabelLocation", "GaugeChartValuesScaleLabelsLocation", "SpaceMode", "ColorPalette", "CircleLabelType"}, "$/Chart");
+    static const auto property_names = [] {
+        std::vector<std::string_view> names{
+            "Title", "TransparentLabel", "LabelDelimiter", "ValueLabelFormat", "PercentLabelFormat", "BackColor",
+            "Border", "LabelBorder", "BorderColor", "LabelBorderColor", "LabelTextColor", "LabelBackColor",
+            "GaugeBushColor", "LabelFont", "ChartType", "BaseValue", "MaxValue", "MinValue", "ActiveSeries", "ActivePoint"};
+        for (const auto& spec : chart_boolean_properties) names.push_back(spec.name);
+        for (const auto& spec : chart_integer_properties) names.push_back(spec.name);
+        for (const auto& spec : model::detail::chart_enum_specs) names.push_back(spec.property);
+        return names;
+    }();
+    require_allowed_properties(control.properties(), property_names, "$/Chart");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::chart);
     const auto title = explicit_localized_text(control.properties(), "Title", "$/Chart/TitleArea");
     auto info = encode_chart_info(*chart, title, control.properties(), control.id);
@@ -12709,6 +12758,7 @@ DecodedChartInfo decode_chart_info(const LV& header, const LV& original_info, co
         model::ChartSeries series;
         series.id = model::ObjectId{series_id};
         series.text = decoded_localized_text(at(info, row_offset + 3, info_path), child_path(info_path, row_offset + 3), false);
+        series.automatic_text = !bool_atom(at(info, row_offset + 4, info_path), child_path(info_path, row_offset + 4));
         if (auto value = decoded_typed_value(at(info, row_offset + 9, info_path), child_path(info_path, row_offset + 9))) series.value = std::move(*value);
         payload.series.push_back(std::move(series));
     }
@@ -12719,6 +12769,21 @@ DecodedChartInfo decode_chart_info(const LV& header, const LV& original_info, co
         model::ChartPoint point;
         point.id = model::ObjectId{point_id};
         point.text = decoded_localized_text(at(info, row_offset, info_path), child_path(info_path, row_offset));
+        point.automatic_text = !bool_atom(at(info, row_offset + 1, info_path), child_path(info_path, row_offset + 1));
+        const auto line_path = child_path(info_path, row_offset + 4);
+        auto& line_record = info.items.at(row_offset + 4);
+        if (same_list_value(line_record, undefined_chart_point_line())) point.line = model::UndefinedValue{};
+        else if (!same_list_value(line_record, default_chart_point_line())) {
+            try {
+                point.line = value_codec::decode_line(list_stream::dump_compact(line_record));
+                line_record = encode_chart_point_line(point, line_path);
+            } catch (const std::runtime_error&) {
+                // Leave the original record for the aggregate reconstruction diagnostic.
+            }
+        }
+        const auto marker_path = child_path(info_path, row_offset + 5);
+        point.marker = decode_chart_marker(integer_atom<std::uint32_t>(at(info, row_offset + 5, info_path), marker_path), marker_path);
+        point.separate = bool_atom(at(info, row_offset + 6, info_path), child_path(info_path, row_offset + 6));
         if (auto value = decoded_typed_value(at(info, row_offset + 9, info_path), child_path(info_path, row_offset + 9))) point.value = std::move(*value);
         payload.points.push_back(std::move(point));
     }
@@ -13108,7 +13173,8 @@ DecodedChartInfo decode_chart_info(const LV& header, const LV& original_info, co
         const auto kind = mode_offset == 12 ? model::ChartAreaKind::plot : mode_offset == 14 ? model::ChartAreaKind::title : model::ChartAreaKind::legend;
         for (const auto& descriptor : model::metamodel::chart_area_boolean_descriptors()) {
             if (descriptor.kind != kind) continue;
-            const auto index = middle_start + descriptor.storage_offset;
+            const auto base = descriptor.after_values ? cells_end : middle_start;
+            const auto index = base + descriptor.storage_offset;
             const bool value = bool_atom(at(info, index, info_path), child_path(info_path, index));
             if (value != descriptor.default_value) area.*(descriptor.member) = value;
         }
@@ -14050,7 +14116,12 @@ DecodedControl decode_text_document_field(
     const auto base_path = child_path(info_path, 0);
     constexpr auto kind = model::ControlKind::text_document_field;
     const bool read_only = bool_atom(info.items[5], child_path(info_path, 5));
-    const auto defaults = canonical_text_document_field_info(read_only);
+    const auto guid = uuid_atom(info.items[3], child_path(info_path, 3));
+    const auto extension = std::ranges::find(text_document_editor_extensions, guid.canonical, &TextDocumentEditorExtension::guid);
+    const auto editor = extension != text_document_editor_extensions.end() &&
+        same_list_value(info.items[4], text_document_editor_chain(*extension))
+        ? static_cast<std::size_t>(extension - text_document_editor_extensions.begin()) : 0;
+    const auto defaults = canonical_text_document_field_info(read_only, editor);
     read_common_control_base(base, base_path, [&] {
         return defaults.items[0];
     }, {warnings, raw_id, "TextDocumentField", CommonControlBaseStatePolicy::strict_default_layouts});
@@ -14070,6 +14141,10 @@ DecodedControl decode_text_document_field(
     apply_common_control_base(control.properties(), common);
     if (read_only)
         control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), true);
+    if (editor != 0)
+        control.properties().set_explicit(model::PropertyId::from_name("EditorExtension"),
+            model::EnumerationValue{"TextDocumentEditorExtension",
+                std::string(model::metamodel::text_document_editor_extensions[editor])});
     control.position = std::move(decoded_geometry);
     return {std::move(control), std::nullopt, std::nullopt, {}};
 }
@@ -17978,9 +18053,11 @@ LV encode_text_document_field(const model::ControlNode& control, const GeometryC
         control.position.z_order.is_explicit() ||
         control.position.collapse.is_explicit() || !control.position.bindings.dimensions.empty())
         fail("OOF1122", "$/TextDocumentField", "named unbound TextDocumentField with plain Position", control.name, "TextDocumentField uses an unsupported storage concept");
-    require_allowed_properties(control.properties(), {"BorderColor", "Font", "Border", "ReadOnly"},
+    require_allowed_properties(control.properties(), {"BorderColor", "Font", "Border", "ReadOnly", "EditorExtension"},
         "$/TextDocumentField", control.kind());
-    auto info = canonical_text_document_field_info(explicit_bool(control.properties(), "ReadOnly", false));
+    const auto editor = explicit_enum_storage_value(control.properties(), "TextDocumentField", "EditorExtension",
+        "TextDocumentEditorExtension", 0, {{"None", 0}, {"QueryLanguage", 1}, {"Module", 2}, {"DebuggableModule", 3}});
+    auto info = canonical_text_document_field_info(explicit_bool(control.properties(), "ReadOnly", false), editor);
     write_named_control_base_appearance(info.items[0], control, "$/TextDocumentField");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::text_document_field);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),

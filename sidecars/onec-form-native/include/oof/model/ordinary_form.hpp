@@ -1322,6 +1322,7 @@ struct ChartSeries {
     PropertySet properties;
     std::vector<ChartTrendline> trendlines;
     std::uint64_t next_trendline_id = 1;
+    bool automatic_text = false;
 };
 
 struct ChartPoint {
@@ -1329,6 +1330,10 @@ struct ChartPoint {
     PropertyValue text{std::string{}};
     ColorValue color;
     PropertyValue value{UndefinedValue{}};
+    std::variant<UndefinedValue, LineValue> line{LineValue{{"ChartLineType", "Solid"}, 2, false}};
+    EnumerationValue marker{"ChartMarkerType", "Auto"};
+    bool automatic_text = false;
+    bool separate = false;
 };
 
 struct ChartGaugeQualityBand {
@@ -1396,6 +1401,7 @@ struct ChartArea {
     std::optional<bool> vertical_lines_data_table;
     std::optional<bool> horizontal_lines_in_data_table;
     std::optional<bool> keys_in_data_table;
+    std::optional<bool> initialized;
     std::optional<ColorValue> back_color;
     std::optional<ColorValue> border_color;
     std::optional<ColorValue> text_color;

@@ -2812,18 +2812,32 @@ private:
                     consume_chart_budget(chart_budget_, 1, item, id_text);
                     model::ChartSeries series;
                     series.id = parse_object_id(required_attribute(item, "id"), item);
+                    if (const auto automatic = optional_attribute(item, "automaticText"))
+                        series.automatic_text = parse_boolean(*automatic, item, "automaticText", id_text);
                     parse_chart_series_fields(item, mm::ChartSeriesObject{&series}, id_text, chart_budget_, typed_budget_);
                     chart.series.push_back(std::move(series));
                 } else if (name == "Points" && node_name(item) == "ChartPoint") {
                     consume_chart_budget(chart_budget_, 1, item, id_text);
                     model::ChartPoint point;
                     point.id = parse_object_id(required_attribute(item, "id"), item);
+                    if (const auto automatic = optional_attribute(item, "automaticText"))
+                        point.automatic_text = parse_boolean(*automatic, item, "automaticText", id_text);
                     for (xmlNodePtr field : element_children(item)) {
                         const std::string field_name = node_name(field);
                         if (field_name == "Text") point.text = parse_property_value(field, mm::ValueCodec::localized_text, id_text, typed_budget_);
                         else if (field_name == "Color") point.color = parse_color(field);
                         else if (field_name == "Value") point.value = parse_typed_value(field, id_text, typed_budget_);
-                        else fail("OOF2003", field, id_text, field_name, "Text or Color", field_name, "Unknown ChartPoint field");
+                        else if (field_name == "Line") {
+                            const auto lines = element_children(field);
+                            if (lines.size() != 1)
+                                fail("OOF2003", field, id_text, field_name, "Line or Undefined", {}, "Invalid ChartPoint Line");
+                            if (node_name(lines[0]) == "Line") point.line = parse_line(lines[0]);
+                            else if (node_name(lines[0]) == "Undefined" && node_text(lines[0]) == "undefined")
+                                point.line = model::UndefinedValue{};
+                            else fail("OOF2003", field, id_text, field_name, "Line or Undefined", {}, "Invalid ChartPoint Line");
+                        } else if (field_name == "Marker") point.marker = parse_enumeration(field);
+                        else if (field_name == "Separate") point.separate = parse_boolean(node_text(field), field, field_name, id_text);
+                        else fail("OOF2003", field, id_text, field_name, "named ChartPoint property", field_name, "Unknown ChartPoint field");
                     }
                     chart.points.push_back(std::move(point));
                 } else if (name == "Values" && node_name(item) == "ChartValue") {
@@ -6486,19 +6500,34 @@ private:
             writer_.open("Series", {{"lastAssignedId", std::to_string(*chart->last_series_id)}});
         else writer_.open("Series");
         for (const auto& item : chart->series) {
-            writer_.open("ChartSeries", {{"id", object_id_text(item.id)}});
-            write_chart_series_fields(mm::ConstChartSeriesObject{&item}, object_id_text(item.id));
+            const auto item_id = object_id_text(item.id);
+            XmlAttributes attributes{{"id", item_id}};
+            if (item.automatic_text) attributes.emplace_back("automaticText", "true");
+            writer_.open("ChartSeries", attributes);
+            write_chart_series_fields(mm::ConstChartSeriesObject{&item}, item_id);
             writer_.close("ChartSeries");
         }
         writer_.close("Series");
         if (chart->last_point_id && *chart->last_point_id != max_point_id)
             writer_.open("Points", {{"lastAssignedId", std::to_string(*chart->last_point_id)}});
         else writer_.open("Points");
+        const model::ChartPoint default_point;
         for (const auto& item : chart->points) {
-            writer_.open("ChartPoint", {{"id", object_id_text(item.id)}});
-            write_localized_text("Text", item.text, object_id_text(item.id));
-            write_color("Color", item.color, object_id_text(item.id));
-            write_chart_key("Value", item.value, object_id_text(item.id));
+            const auto item_id = object_id_text(item.id);
+            XmlAttributes attributes{{"id", item_id}};
+            if (item.automatic_text) attributes.emplace_back("automaticText", "true");
+            writer_.open("ChartPoint", attributes);
+            write_localized_text("Text", item.text, item_id);
+            write_color("Color", item.color, item_id);
+            write_chart_key("Value", item.value, item_id);
+            if (item.line != default_point.line) {
+                writer_.open("Line");
+                if (const auto* line = std::get_if<model::LineValue>(&item.line)) write_line("Line", *line, item_id);
+                else writer_.text("Undefined", "undefined");
+                writer_.close("Line");
+            }
+            if (item.marker != default_point.marker) write_enumeration("Marker", item.marker);
+            if (item.separate) writer_.text("Separate", "true");
             writer_.close("ChartPoint");
         }
         writer_.close("Points");

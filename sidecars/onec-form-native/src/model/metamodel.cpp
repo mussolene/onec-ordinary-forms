@@ -1187,6 +1187,15 @@ void apply_proven_storage_overrides(
         .persistence = PersistenceClass::persisted_editable, .storage_codec = StorageCodec::control_info,
         .default_value = {DefaultKind::enumeration, "ChartLabelType.None"},
         .enumeration_type = "ChartLabelType", .enumeration_members = detail::chart_label_type, .designer_only = true});
+    chart_properties.push_back(PropertyDescriptor{
+        .id = PropertyId::from_name("ElementsInitialized"), .owner = DescriptorOwner::control,
+        .surface = PropertySurface::control_payload, .control_kind = ControlKind::chart,
+        .order = chart_properties.size(), .xml_name = "ElementsInitialized", .api_name = "ElementsInitialized",
+        .russian_name = u8"Области диаграммы инициализированы", .platform_type = u8"Булево",
+        .value_kind = ValueKind::boolean, .value_codec = ValueCodec::boolean,
+        .api_access = ApiAccess::unknown, .version_mask = VersionMask::platform_8_5,
+        .persistence = PersistenceClass::persisted_editable, .storage_codec = StorageCodec::control_info,
+        .default_value = {DefaultKind::boolean, "false"}, .designer_only = true});
     for (const auto& spec : detail::chart_enum_specs) {
         classify_property(chart_properties, spec.property, StorageCodec::control_info, DefaultKind::enumeration, spec.default_qualified);
         std::ranges::find(chart_properties, spec.property, &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
@@ -2012,6 +2021,18 @@ void apply_proven_storage_overrides(
         "ReadOnly", "ReadOnly", u8"ТолькоПросмотр", u8"Булево",
         ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write, VersionMask::platform_8_5,
         PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "false"}});
+    text_document_field.push_back(PropertyDescriptor{
+        .id = PropertyId::from_name("EditorExtension"), .owner = DescriptorOwner::control,
+        .surface = PropertySurface::control_payload, .control_kind = ControlKind::text_document_field,
+        .order = std::ranges::max_element(text_document_field, {}, &PropertyDescriptor::order)->order + 1,
+        .xml_name = "EditorExtension", .api_name = "EditorExtension",
+        .russian_name = u8"Расширение редактора", .platform_type = u8"Расширение текстового редактора",
+        .value_kind = ValueKind::enumeration, .value_codec = ValueCodec::enumeration,
+        .api_access = ApiAccess::unknown, .version_mask = VersionMask::platform_8_5,
+        .persistence = PersistenceClass::persisted_editable, .storage_codec = StorageCodec::control_info,
+        .default_value = {DefaultKind::enumeration, "TextDocumentEditorExtension.None"},
+        .enumeration_type = "TextDocumentEditorExtension", .enumeration_members = text_document_editor_extensions,
+        .designer_only = true});
 
     auto& input_field = properties[static_cast<std::size_t>(ControlKind::input_field)];
     const auto mask = std::ranges::find(input_field, "Mask", &PropertyDescriptor::api_name);
@@ -3445,6 +3466,9 @@ std::span<const ChartAreaBooleanDescriptor> chart_area_boolean_descriptors() noe
         ChartAreaBooleanDescriptor{PropertyId::from_name("VerticalLinesDataTable"), "VerticalLinesDataTable", u8"ВертикальныеЛинииВТаблицеДанных", ChartAreaKind::plot, &ChartArea::vertical_lines_data_table, 58, true},
         ChartAreaBooleanDescriptor{PropertyId::from_name("HorizontalLinesInDataTable"), "HorizontalLinesInDataTable", u8"ГоризонтальныеЛинииВТаблицеДанных", ChartAreaKind::plot, &ChartArea::horizontal_lines_in_data_table, 59, true},
         ChartAreaBooleanDescriptor{PropertyId::from_name("KeysInDataTable"), "KeysInDataTable", u8"КлючиВТаблицеДанных", ChartAreaKind::plot, &ChartArea::keys_in_data_table, 62, true},
+        ChartAreaBooleanDescriptor{PropertyId::from_name("Initialized"), "Initialized", u8"Инициализирована", ChartAreaKind::plot, &ChartArea::initialized, 7, true, true},
+        ChartAreaBooleanDescriptor{PropertyId::from_name("Initialized"), "Initialized", u8"Инициализирована", ChartAreaKind::legend, &ChartArea::initialized, 8, true, true},
+        ChartAreaBooleanDescriptor{PropertyId::from_name("Initialized"), "Initialized", u8"Инициализирована", ChartAreaKind::title, &ChartArea::initialized, 9, true, true},
     };
     return descriptors;
 }

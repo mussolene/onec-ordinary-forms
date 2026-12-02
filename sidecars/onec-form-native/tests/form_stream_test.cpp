@@ -13953,6 +13953,8 @@ void test_text_document_field_persisted_profile_and_rejections() {
     model::OrdinaryFormDocument document(std::move(form));
     model::ControlNode field{model::ObjectId{2}, "DocumentText", model::TextDocumentFieldPayload{}};
     field.properties().set_explicit(model::PropertyId::from_name("Enabled"), false);
+    field.properties().set_explicit(model::PropertyId::from_name("EditorExtension"),
+        model::EnumerationValue{"TextDocumentEditorExtension", "DebuggableModule"});
     model::ColorValue color;
     color.kind = model::ColorKind::absolute;
     color.red = 255;
@@ -13989,6 +13991,9 @@ void test_text_document_field_persisted_profile_and_rejections() {
     const auto* enabled = round_trip->properties().find(model::PropertyId::from_name("Enabled"));
     const auto* actual_color = round_trip->properties().find(model::PropertyId::from_name("BorderColor"));
     const auto* actual_font = round_trip->properties().find(model::PropertyId::from_name("Font"));
+    const auto* extension = round_trip->properties().find(model::PropertyId::from_name("EditorExtension"));
+    expect(extension && std::get<model::EnumerationValue>(extension->value).member == "DebuggableModule",
+        "TextDocumentField must preserve the extension with its native chain");
     expect(enabled != nullptr && !std::get<bool>(enabled->value), "Enabled=false must survive TextDocumentField round-trip");
     expect(actual_color != nullptr && std::get<model::ColorValue>(actual_color->value) == color,
         "BorderColor must survive TextDocumentField round-trip");
@@ -25052,7 +25057,8 @@ void test_chart_area_boolean_properties_round_trip() {
         model::ChartAreaKind kind;
         std::string_view name;
         bool default_value;
-        std::size_t middle_offset;
+        std::size_t offset;
+        bool after_values = false;
     };
     constexpr std::array specs{
         AreaBooleanCase{model::ChartAreaKind::legend, "Transparent", true, 24},
@@ -25063,6 +25069,9 @@ void test_chart_area_boolean_properties_round_trip() {
         AreaBooleanCase{model::ChartAreaKind::plot, "VerticalLinesDataTable", true, 58},
         AreaBooleanCase{model::ChartAreaKind::plot, "HorizontalLinesInDataTable", true, 59},
         AreaBooleanCase{model::ChartAreaKind::plot, "KeysInDataTable", true, 62},
+        AreaBooleanCase{model::ChartAreaKind::plot, "Initialized", true, 7, true},
+        AreaBooleanCase{model::ChartAreaKind::legend, "Initialized", true, 8, true},
+        AreaBooleanCase{model::ChartAreaKind::title, "Initialized", true, 9, true},
     };
     model::Form form; form.id = model::ObjectId{1}; form.name = "ChartAreaBooleans";
     for (std::uint64_t i = 0; i < 12; ++i) form.children.push_back(model::ControlRef{model::ObjectId{100 + i}});
@@ -25124,10 +25133,12 @@ void test_chart_area_boolean_properties_round_trip() {
         const std::size_t series_count = i / 4 == 0 ? 0 : i / 4 == 1 ? 1 : 2;
         const std::size_t point_count = i / 4 == 0 ? 0 : i / 4 == 1 ? 1 : 3;
         const auto middle = std::size_t{18} + 11 * (series_count + point_count);
+        const auto cells_end = middle + 100 + (i == 11 ? 1 : 0) + 3 * series_count * point_count;
         for (std::size_t n = 0; n < specs.size(); ++n) {
             const bool value = ((i + n) % 2) == 0;
-            expect(record->items.at(3).items.at(middle + specs[n].middle_offset).atom == (value ? "1" : "0"),
-                "Chart area Boolean must use its platform-confirmed storage position");
+            const auto base = specs[n].after_values ? cells_end : middle;
+            expect(record->items.at(3).items.at(base + specs[n].offset).atom == (value ? "1" : "0"),
+                "Chart" + std::to_string(i) + " area Boolean storage position for " + std::string(specs[n].name));
         }
     }
     const auto decoded = form_stream::decode_document(encoded.value(), "ChartAreaBooleans");
@@ -27622,12 +27633,12 @@ void test_chart_platform_type_values() {
 
 void test_chart_named_dense_roundtrip_with_sibling_geometry() {
     std::string xml = R"XML(<Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems>
-      <Chart id="2" name="Metrics"><Position><Top>0</Top><Height>40</Height><Left>0</Left><Width>120</Width></Position><TitleArea><Text>Новая диаграмма</Text><Placement>Auto</Placement><Left>0.83</Left><Top>0</Top><Right>1</Right><Bottom>0.08</Bottom></TitleArea><Series>)XML";
+      <Chart id="2" name="Metrics"><Position><Top>0</Top><Height>40</Height><Left>0</Left><Width>120</Width></Position><ElementsInitialized>true</ElementsInitialized><TitleArea><Text>Новая диаграмма</Text><Placement>Auto</Placement><Left>0.83</Left><Top>0</Top><Right>1</Right><Bottom>0.08</Bottom></TitleArea><Series>)XML";
     constexpr std::array<std::uint64_t, 5> series_ids{2, 8, 9, 10, 11};
     constexpr std::array<std::string_view, 5> series_texts{"Повтор", "Повтор", "", "Series 4", "Series 5"};
     constexpr std::array<std::string_view, 5> markers{"Auto", "Circle", "Rhomb", "Rect", "Alternation"};
     for (std::size_t index = 0; index < series_ids.size(); ++index) {
-        xml += "<ChartSeries id=\"" + std::to_string(series_ids[index]) + "\"><Text>" +
+        xml += "<ChartSeries id=\"" + std::to_string(series_ids[index]) + (index == 0 ? "\" automaticText=\"true\"><Text>" : "\"><Text>") +
             std::string(series_texts[index]) + "</Text><Color kind=\"absolute\" red=\"" +
             std::to_string(40 + index * 30) + "\" green=\"" + std::to_string(90 + index * 20) +
             "\" blue=\"" + std::to_string(120 + index * 10) + "\"/><Marker type=\"ChartMarkerType\" member=\"" +
@@ -27637,10 +27648,13 @@ void test_chart_named_dense_roundtrip_with_sibling_geometry() {
     constexpr std::array<std::uint64_t, 3> point_ids{1, 7, 12};
     constexpr std::array<std::string_view, 3> point_texts{"", "Ось X", "Ось X"};
     for (std::size_t index = 0; index < point_ids.size(); ++index) {
-        xml += "<ChartPoint id=\"" + std::to_string(point_ids[index]) + "\"><Text>" +
+        xml += "<ChartPoint id=\"" + std::to_string(point_ids[index]) + (index == 0 ? "\" automaticText=\"true\"><Text>" : "\"><Text>") +
             std::string(point_texts[index]) + "</Text><Color kind=\"absolute\" red=\"" +
             std::to_string(20 + index * 50) + "\" green=\"" + std::to_string(30 + index * 40) +
-            "\" blue=\"" + std::to_string(40 + index * 30) + "\"/>" + std::string(std::array<std::string_view, 3>{"<Value><String></String></Value>", "<Value><Null/></Value>", "<Value><Date>2024-01-02T03:04:05</Date></Value>"}[index]) + "</ChartPoint>";
+            "\" blue=\"" + std::to_string(40 + index * 30) + "\"/>" + std::string(std::array<std::string_view, 3>{
+                R"XML(<Value><String></String></Value><Line><Undefined>undefined</Undefined></Line><Marker type="ChartMarkerType" member="None"/><Separate>true</Separate>)XML",
+                R"XML(<Value><Null/></Value><Line><Line type="ChartLineType" member="Dashed" width="3" gap="false"/></Line>)XML",
+                "<Value><Date>2024-01-02T03:04:05</Date></Value>"}[index]) + "</ChartPoint>";
     }
     xml += "</Points><Values>";
     for (std::size_t reverse_series = series_ids.size(); reverse_series > 0; --reverse_series) {
@@ -27711,6 +27725,13 @@ void test_chart_named_dense_roundtrip_with_sibling_geometry() {
         "Chart points must preserve named typed keys");
     const auto keys_xml = source::serialize_form_xml(decoded.value());
     expect(keys_xml.ok() && source::parse_form_xml(keys_xml.value()).ok(), "Chart typed keys must survive XML");
+    const auto rebuilt_chart = form_stream::encode_document(source::parse_form_xml(keys_xml.value()).value());
+    expect(rebuilt_chart.ok() && list_stream::dump_compact(rebuilt_chart.value()) == list_stream::dump_compact(encoded.value()),
+        "Chart text modes, point presentation and initialization must preserve their named stream state");
+    expect(platform_layout_info[9].atom == "0" && platform_layout_info[point_start + 1].atom == "0" &&
+        platform_layout_info[point_start + 5].atom == "0" && platform_layout_info[point_start + 6].atom == "1" &&
+        platform_layout_info[point_start + point_ids.size() * 11 + 81].atom == "1",
+        "Chart modes must use their native stream slots");
     auto unknown_key = encoded.value();
     find_chart_record(unknown_key)->items[3].items[14] = list_stream::parse(R"OOF({"X",42})OOF");
     const auto unknown_result = form_stream::decode_document(unknown_key);
@@ -32594,18 +32615,15 @@ void test_early_chart_sections_read_and_rebuild() {
         for (const auto value : {"<BaseValue>5.5</BaseValue>", "<MaxValue>20</MaxValue>", "<MinValue>-2</MinValue>",
                  "<Text>January</Text>", "<ToolTip>Estimate</ToolTip>", "styleName=\"StyleColors.FormTextColor\""})
             expect(xml.find(value) != std::string::npos, value);
-        if (generation == 38)
+        if (generation == 38) {
             expect(xml.find("<Border kind=\"absolute\" borderType=\"Single\" width=\"1\"") != std::string::npos,
                 "generation 38 Border must move from the common header to the named Chart");
+            expect(xml.find("<ElementsInitialized>true</ElementsInitialized>") != std::string::npos,
+                "generation 38 must preserve the layout initialization default established by native Load");
+        }
         xml.replace(xml.find("January"), std::string_view("January").size(), "February");
         auto edited = source::parse_form_xml(xml);
         expect(edited.ok(), edited ? "" : edited.diagnostics().front().message);
-        if (generation == 38) {
-            expect(!form_stream::encode_document(edited.value()).ok(),
-                "generation 38 has an unrepresented native constructor setting");
-            // Check the available named values after the strict completeness guard.
-            edited.value().set_reconstruction_complete(true);
-        }
         const auto updated = form_stream::encode_document(edited.value());
         expect(updated.ok(), updated ? "" : updated.diagnostics().front().message);
         const auto readback = form_stream::decode_document(updated.value(), "LegacyChart");
