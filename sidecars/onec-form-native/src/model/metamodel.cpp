@@ -4326,6 +4326,27 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
 }
 
 std::span<const PropertyDescriptor> input_field_extension_property_descriptors(InputFieldExtensionKind kind) noexcept {
+    static const std::array type_description_properties{
+        PropertyDescriptor{PropertyId::from_name("EnableDomain"), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::input_field, 0, "EnableDomain", "EnableDomain",
+            u8"Разрешить описание типов", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+            ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_info, {DefaultKind::boolean, "true"}},
+        PropertyDescriptor{PropertyId::from_name("LikeTree"), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::input_field, 1, "LikeTree", "LikeTree",
+            u8"В виде дерева", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+            ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_info, {DefaultKind::boolean, "false"}},
+    };
+    static const std::array system_enumeration_properties{
+        PropertyDescriptor{PropertyId::from_name("AvailableValues"), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::input_field, 0, "AvailableValues", "AvailableValues",
+            u8"ДоступныеЗначения", u8"СписокЗначений", ValueKind::collection, ValueCodec::typed_value,
+            ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_info, {DefaultKind::empty_value_list, {}}},
+    };
+    if (kind == InputFieldExtensionKind::type_description) return type_description_properties;
+    if (kind == InputFieldExtensionKind::system_enumeration) return system_enumeration_properties;
     static constexpr std::array<std::string_view, 3> folder_modes{"Items", "Folders", "FoldersAndItems"};
     static const auto properties = [] {
         std::array<PropertyDescriptor, 3> result{

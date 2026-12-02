@@ -1749,6 +1749,9 @@ bool equals_descriptor_default(
                 std::get<model::ShortcutValue>(value) == model::ShortcutValue{};
         case mm::DefaultKind::uuid:
             return std::holds_alternative<model::UuidValue>(value) && std::get<model::UuidValue>(value).canonical == canonical;
+        case mm::DefaultKind::empty_value_list:
+            return std::holds_alternative<model::ValueListValue>(value) &&
+                std::get<model::ValueListValue>(value) == model::ValueListValue{};
         case mm::DefaultKind::style:
             return canonical == "auto" && std::holds_alternative<model::StyleValue>(value) &&
                 std::get<model::StyleValue>(value) == model::StyleValue{};

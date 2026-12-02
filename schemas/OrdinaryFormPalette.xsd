@@ -164,7 +164,10 @@
         </Properties></NamedConcept>
         <NamedConcept name="EnumInputFieldExtension" russianName="Расширение поля ввода перечисления"/>
         <NamedConcept name="DocumentInputFieldExtension" russianName="Расширение поля ввода документа"/>
-        <NamedConcept name="TypeDescriptionInputFieldExtension" russianName="Расширение поля ввода описания типов"/>
+        <NamedConcept name="TypeDescriptionInputFieldExtension" russianName="Расширение поля ввода описания типов"><Properties>
+          <Property name="EnableDomain" apiName="EnableDomain" russianName="Разрешить описание типов" russianType="Булево" valueCodec="boolean"/>
+          <Property name="LikeTree" apiName="LikeTree" russianName="В виде дерева" russianType="Булево" valueCodec="boolean"/>
+        </Properties></NamedConcept>
         <NamedConcept name="DataCompositionFieldInputFieldExtension" russianName="Расширение ввода поля компоновки данных"/>
         <NamedConcept name="DataCompositionAppearanceFieldsInputFieldExtension" russianName="Расширение ввода полей оформления компоновки данных"/>
         <NamedConcept name="DataExchangeEndpointInputFieldExtension" russianName="Расширение поля ввода узла плана обмена"/>
@@ -179,6 +182,14 @@
         <NamedConcept name="DataCompositionFilterInputFieldExtension" russianName="Расширение ввода отбора компоновки данных"/>
         <NamedConcept name="DataCompositionParametersInputFieldExtension" russianName="Расширение ввода параметров компоновки данных"/>
         <NamedConcept name="ValueListInputFieldController" russianName="Контроллер ввода списка значений"/>
+        <NamedConcept name="SystemEnumerationInputFieldController" russianName="Контроллер ввода системного перечисления"><Properties>
+          <Property name="AvailableValues" apiName="AvailableValues" russianName="ДоступныеЗначения" russianType="СписокЗначений" valueCodec="typed-value"/>
+        </Properties></NamedConcept>
+        <NamedConcept name="StandardPeriodInputFieldExtension" russianName="Расширение ввода стандартного периода"/>
+        <NamedConcept name="StandardBeginningDateInputFieldExtension" russianName="Расширение ввода стандартной даты начала"/>
+        <NamedConcept name="ColorInputFieldExtension" russianName="Расширение ввода цвета"/>
+        <NamedConcept name="FontInputFieldExtension" russianName="Расширение ввода шрифта"/>
+        <NamedConcept name="ReportBuilderFilterInputFieldExtension" russianName="Расширение ввода отбора построителя отчета"/>
         <NamedConcept name="ScalarInputFieldController" russianName="Скалярный контроллер поля ввода"/>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>

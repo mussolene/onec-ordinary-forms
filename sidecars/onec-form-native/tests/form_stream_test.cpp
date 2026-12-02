@@ -30957,7 +30957,7 @@ void test_input_field_reference_extensions_round_trip_and_guards() {
         "Reference identity and editor properties must match the named model");
 
     for (const auto& extension : model::metamodel::input_field_extensions) {
-        if (extension.column_only) continue;
+        if (extension.column_only || extension.nominal_type_prefix.empty()) continue;
         list_stream::ListValue native_reference_pair;
         for (unsigned variant = 0; variant < 4; ++variant) {
             const auto xml = std::string(R"XML(<Form id="1" name="Reference" ordinaryFormVersion="2.1"><ChildItems><InputField id="2" name="Reference">)XML") +
@@ -31472,7 +31472,8 @@ void test_input_field_composite_reference_domains_round_trip_and_guards() {
     constexpr std::array<std::size_t, 4> payload_slots{0, 26, 5, 38};
     constexpr std::array<unsigned, 4> lengths{0, 25, 25, 100};
     for (const auto& extension : model::metamodel::input_field_extensions) {
-        if (extension.column_only || extension.kind == model::InputFieldExtensionKind::document) continue;
+        if (extension.column_only || extension.nominal_type_prefix.empty() ||
+            extension.kind == model::InputFieldExtensionKind::document) continue;
         for (std::size_t variant = 0; variant < string_entries.size(); ++variant) {
             for (const bool string_first : {false, true}) {
                 const std::string object = R"XML(<Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>)XML";
@@ -32738,8 +32739,18 @@ void test_default_choice_lists_in_report_editors() {
         }
         editor.items[3].items[1].items[1].items[1].items[2].items.back() = list_stream::ListValue::raw_atom("3");
         replace_table_column_editor_info(stored, 0, editor);
-        expect(!form_stream::decode_document(stored, "ReportChoices"),
-            "an explicitly used choice list is distinct from the factory default");
+        const auto used = form_stream::decode_document(stored, "ReportChoices");
+        expect(used && used.value().reconstruction_complete(), "an explicitly used empty list must load");
+        const auto named = source::serialize_form_xml(used.value());
+        expect(named && named.value().find("<AvailableValues>") != std::string::npos &&
+            named.value().find("lastAssignedId=\"3\"") != std::string::npos,
+            "an explicitly used choice list must preserve its history independently of the factory default");
+        auto restored = form_stream::encode_document(used.value());
+        expect(restored && list_stream::dump_compact(table_column_editor_info(restored.value(), 0).items[3]) ==
+            list_stream::dump_compact(editor.items[3]), "the authored list history must survive reconstruction");
+        editor.items[3].items[1].items[1].items[1].items[2].items.back() = list_stream::ListValue::raw_atom("-2");
+        replace_table_column_editor_info(stored, 0, editor);
+        expect(!form_stream::decode_document(stored, "ReportChoices"), "an invalid list history must remain visible");
     }
 }
 
@@ -33073,6 +33084,70 @@ void test_assign_input_field_controller_types() {
     const auto reedited = source::serialize_form_xml(decoded.value());
     expect(reedited && reedited.value().find("<DataCompositionParametersInputFieldExtension/>") == std::string::npos,
         "obsolete controller must leave the named graph");
+}
+
+void test_input_field_controller_properties_round_trip() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="EditorProperties" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain>
+        </Attribute></Attributes>
+        <ChildItems>
+          <InputField id="3" name="Description">
+            <TypeDescriptionInputFieldExtension><EnableDomain>false</EnableDomain><LikeTree>true</LikeTree>
+            </TypeDescriptionInputFieldExtension>
+            <ValueType><Entry term="object" typeUuid="f5c65050-3bbb-11d5-b988-0050bae0a95d"/></ValueType><Position/>
+          </InputField>
+          <InputField id="4" name="Period">
+            <StandardPeriodInputFieldExtension/>
+            <ValueType><Entry term="object" typeUuid="2fdc88ec-7c9b-43cd-8ba5-873f043bdd88"/></ValueType><Position/>
+          </InputField>
+          <Table id="5" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Order"><DataPath>Order</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="string"/><Entry term="object"
+                typeUuid="af4a19b5-da3d-406f-be0c-81143e400452"/></ValueType>
+              <SystemEnumerationInputFieldController><AvailableValues><ValueList><Items>
+                <Item id="0"><Value><String>choice</String></Value></Item>
+              </Items></ValueList></AvailableValues></SystemEnumerationInputFieldController>
+              <ScalarInputFieldController/>
+            </Control></Column>
+            <Column name="GroupingField"><DataPath>GroupingField</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="object" typeUuid="913e8016-6e90-47a0-b2a0-4513f4edad61"/>
+                <Entry term="string"/><Entry term="date" date="true" time="true"/>
+                <Entry term="object" typeUuid="c6a52555-d20f-452c-bfc2-1b53e9a56063"/>
+              </ValueType>
+              <DataCompositionFieldInputFieldExtension/>
+              <SystemEnumerationInputFieldController/>
+            </Control></Column>
+          </Columns></Table>
+        </ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto editor = table_column_editor_info(encoded.value(), 0);
+    expect(editor.items[3].items.size() == 3 &&
+        editor.items[3].items[1].items[0].atom == "11af0e19-bbd1-4216-989e-434c4556afc6" &&
+        editor.items[3].items[2].items[0].atom == "9a7643d2-19e9-45e2-8893-280bc9195a97",
+        "authored system enumeration preserves its position relative to the scalar controller");
+    const auto grouping = table_column_editor_info(encoded.value(), 1);
+    expect(grouping.items[3].items.size() == 4 &&
+        grouping.items[3].items[1].items[0].atom == "2c3db0a5-5d79-4ed8-9a54-d15f19619e39" &&
+        grouping.items[3].items[2].items[0].atom == "9a7643d2-19e9-45e2-8893-280bc9195a97" &&
+        grouping.items[3].items[3].items[0].atom == "11af0e19-bbd1-4216-989e-434c4556afc6",
+        "the column owns its DCS, scalar and system enumeration controllers together");
+    const auto reopened = form_stream::decode_document(encoded.value(), "EditorProperties");
+    expect(reopened && reopened.value().reconstruction_complete(),
+        reopened ? "named editor properties must restore completely" : reopened.diagnostics().front().message);
+    expect(source::serialize_form_xml(reopened.value()).value() == source::serialize_form_xml(parsed.value()).value(),
+        "the controller properties and relative order survive the autonomous round trip");
+    editor.items[3].items[1].items[1] = list_stream::parse("{0}");
+    replace_table_column_editor_info(encoded.value(), 0, editor);
+    const auto legacy = form_stream::decode_document(encoded.value(), "EditorProperties");
+    expect(legacy && legacy.value().reconstruction_complete(),
+        "a legacy system enumeration without a list must load with the initial empty list");
+    const auto legacy_xml = source::serialize_form_xml(legacy.value());
+    expect(legacy_xml && legacy_xml.value().find("<AvailableValues>") == std::string::npos,
+        "the empty list of the generated enumeration must serialize implicitly");
 }
 
 void test_table_check_data_index() {
@@ -33914,6 +33989,7 @@ int main() {
         test_data_composition_field_column_editor();
         test_input_field_controller_domains();
         test_assign_input_field_controller_types();
+        test_input_field_controller_properties_round_trip();
         test_table_column_scalar_settings();
         test_table_check_data_index();
         test_draft_table_column_source_fields();

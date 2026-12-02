@@ -191,6 +191,7 @@ enum class DefaultKind : std::uint8_t {
     shortcut,
     style,
     uuid,
+    empty_value_list,
 };
 
 struct DefaultValue {
@@ -399,6 +400,11 @@ inline constexpr std::string_view scalar_input_field_controller_xml_name = "Scal
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
 inline constexpr std::string_view data_composition_appearance_fields_value_guid = "95a67d64-f655-4481-be98-d71154609507";
+inline constexpr std::array<std::string_view, 1> standard_period_editor_types{"2fdc88ec-7c9b-43cd-8ba5-873f043bdd88"};
+inline constexpr std::array<std::string_view, 1> standard_beginning_date_editor_types{"0387f3a2-7df5-4804-948b-4580a51e4a15"};
+inline constexpr std::array<std::string_view, 1> color_editor_types{"9cd510c7-abfc-11d4-9434-004095e12fc7"};
+inline constexpr std::array<std::string_view, 1> font_editor_types{"9cd510c8-abfc-11d4-9434-004095e12fc7"};
+inline constexpr std::array<std::string_view, 1> report_builder_filter_editor_types{"4652c4ec-1d1d-4af4-b835-e33fcb43af8c"};
 inline constexpr std::array<std::string_view, 1> data_composition_filter_editor_types{
     "f6841c6b-6c71-4c82-ae9e-d08b49db326c",
 };
@@ -604,7 +610,7 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {InputFieldExtensionKind::document, "11fe1b25-97c5-4d25-ab3f-8c9a5655122e",
         "DocumentInputFieldExtension", u8"Расширение поля ввода документа", false, {}, "DocumentRef."},
     {InputFieldExtensionKind::type_description, "8252d191-c351-4f4e-9ea1-1d43a7dc5f5c",
-        "TypeDescriptionInputFieldExtension", u8"Расширение поля ввода описания типов", true, {}, {}, {},
+        "TypeDescriptionInputFieldExtension", u8"Расширение поля ввода описания типов", false, {}, {}, {},
         std::span{&type_description_value_guid, 1}},
     {InputFieldExtensionKind::data_composition_field, "2c3db0a5-5d79-4ed8-9a54-d15f19619e39",
         "DataCompositionFieldInputFieldExtension", u8"Расширение ввода поля компоновки данных", true, {}, {}, {},
@@ -633,6 +639,23 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {.kind = InputFieldExtensionKind::value_list, .guid = "83a29520-06e8-4348-989c-abe69e8e33e2",
         .xml_name = "ValueListInputFieldController", .russian_name = u8"Контроллер ввода списка значений",
         .column_only = true},
+    {.kind = InputFieldExtensionKind::system_enumeration, .guid = "11af0e19-bbd1-4216-989e-434c4556afc6",
+        .xml_name = "SystemEnumerationInputFieldController", .russian_name = u8"Контроллер ввода системного перечисления"},
+    {.kind = InputFieldExtensionKind::standard_period, .guid = "d14a6b29-bb22-4ac6-8296-22febdabad23",
+        .xml_name = "StandardPeriodInputFieldExtension", .russian_name = u8"Расширение ввода стандартного периода",
+        .nominal_type_guids = standard_period_editor_types, .empty_record_generation = 1},
+    {.kind = InputFieldExtensionKind::standard_beginning_date, .guid = "a0cb8225-c5e6-438e-adca-8af9f38678d7",
+        .xml_name = "StandardBeginningDateInputFieldExtension", .russian_name = u8"Расширение ввода стандартной даты начала",
+        .nominal_type_guids = standard_beginning_date_editor_types, .empty_record_generation = 1},
+    {.kind = InputFieldExtensionKind::color, .guid = "683c282a-5be7-4c92-b0ec-071a6179cf3c",
+        .xml_name = "ColorInputFieldExtension", .russian_name = u8"Расширение ввода цвета",
+        .nominal_type_guids = color_editor_types, .empty_record_generation = 0},
+    {.kind = InputFieldExtensionKind::font, .guid = "1aa564a5-2885-43f3-a49e-4fabc5fc6851",
+        .xml_name = "FontInputFieldExtension", .russian_name = u8"Расширение ввода шрифта",
+        .nominal_type_guids = font_editor_types, .empty_record_generation = 0},
+    {.kind = InputFieldExtensionKind::report_builder_filter, .guid = "8adf6515-829a-4909-ba07-6db7837f4a05",
+        .xml_name = "ReportBuilderFilterInputFieldExtension", .russian_name = u8"Расширение ввода отбора построителя отчета",
+        .nominal_type_guids = report_builder_filter_editor_types, .empty_record_generation = 0},
 };
 
 [[nodiscard]] inline const InputFieldExtensionDescriptor* input_field_controller_for_type(

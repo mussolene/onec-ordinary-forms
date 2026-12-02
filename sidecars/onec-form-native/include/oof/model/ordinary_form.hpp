@@ -1258,6 +1258,12 @@ enum class InputFieldExtensionKind : std::uint8_t {
     data_composition_parameters,
     business_process,
     value_list,
+    system_enumeration,
+    standard_period,
+    standard_beginning_date,
+    color,
+    font,
+    report_builder_filter,
 };
 struct InputFieldExtension {
     InputFieldExtensionKind kind;

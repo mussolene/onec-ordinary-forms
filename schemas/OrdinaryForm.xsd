@@ -2595,11 +2595,18 @@
     <xs:element name="ChoiceFoldersAndItems" type="FoldersAndItemsUseValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChoiceForm" type="UuidValueType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
+  <xs:complexType name="TypeDescriptionInputFieldExtensionType"><xs:sequence>
+    <xs:element name="EnableDomain" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="LikeTree" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+  </xs:sequence></xs:complexType>
   <xs:complexType name="ReferenceQuickChoiceInputFieldExtensionType"><xs:sequence>
     <xs:element name="QuickChoice" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
   <xs:complexType name="BusinessProcessInputFieldExtensionType"><xs:sequence>
     <xs:element name="ChoiceForm" type="UuidValueType" minOccurs="0" maxOccurs="1"/>
+  </xs:sequence></xs:complexType>
+  <xs:complexType name="SystemEnumerationInputFieldControllerType"><xs:sequence>
+    <xs:element name="AvailableValues" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
   <xs:complexType name="TableColumnEditorEventsType">
     <xs:all>
@@ -2626,7 +2633,7 @@
         <xs:element name="ChartOfCharacteristicTypesInputFieldExtension" type="ChartOfCharacteristicTypesInputFieldExtensionType"/>
         <xs:element name="EnumInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
-        <xs:element name="TypeDescriptionInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="TypeDescriptionInputFieldExtension" type="TypeDescriptionInputFieldExtensionType"/>
         <xs:element name="DataCompositionFieldInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataCompositionAppearanceFieldsInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataExchangeEndpointInputFieldExtension"><xs:complexType/></xs:element>
@@ -2637,6 +2644,12 @@
         <xs:element name="DataCompositionFilterInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataCompositionParametersInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ValueListInputFieldController"><xs:complexType/></xs:element>
+        <xs:element name="SystemEnumerationInputFieldController" type="SystemEnumerationInputFieldControllerType"/>
+        <xs:element name="StandardPeriodInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="StandardBeginningDateInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="ColorInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="FontInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="ReportBuilderFilterInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ScalarInputFieldController"><xs:complexType/></xs:element>
       </xs:choice>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3335,6 +3348,7 @@
         <xs:element name="ChartOfCharacteristicTypesInputFieldExtension" type="ChartOfCharacteristicTypesInputFieldExtensionType"/>
         <xs:element name="EnumInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="TypeDescriptionInputFieldExtension" type="TypeDescriptionInputFieldExtensionType"/>
         <xs:element name="DataExchangeEndpointInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="CalculationKindInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="BusinessProcessInputFieldExtension" type="BusinessProcessInputFieldExtensionType"/>
@@ -3342,6 +3356,12 @@
         <xs:element name="BusinessProcessRoutePointInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataCompositionFilterInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataCompositionParametersInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="SystemEnumerationInputFieldController" type="SystemEnumerationInputFieldControllerType"/>
+        <xs:element name="StandardPeriodInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="StandardBeginningDateInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="ColorInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="FontInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="ReportBuilderFilterInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ScalarInputFieldController"><xs:complexType/></xs:element>
       </xs:choice>
       <xs:element name="AutoContextMenu" type="xs:boolean" minOccurs="0" maxOccurs="1"/>

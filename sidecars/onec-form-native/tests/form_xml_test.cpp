@@ -4920,7 +4920,11 @@ void test_input_field_reference_extension_xml_contract() {
                 "Table Column extension is unavailable on a standalone InputField");
             continue;
         }
-        const auto parsed = source::parse_form_xml(begin + "<" + std::string(extension.xml_name) + "/>" + end);
+        auto typed_end = end;
+        if (!extension.nominal_type_guids.empty())
+            typed_end.replace(typed_end.find("22222222-2222-2222-2222-222222222222"), 36,
+                extension.nominal_type_guids.front());
+        const auto parsed = source::parse_form_xml(begin + "<" + std::string(extension.xml_name) + "/>" + typed_end);
         expect(parsed.ok() && std::get<model::InputFieldPayload>(parsed.value().find_control(model::ObjectId{2})->payload).extensions == model::InputFieldExtensions{extension.kind},
             "Each reference InputField family must have a named model identity");
     }

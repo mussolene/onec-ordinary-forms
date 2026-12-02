@@ -292,7 +292,8 @@ bool property_value_matches(
 ) noexcept {
     if (descriptor.value_codec == metamodel::ValueCodec::typed_value) {
         TypedValueBudget budget;
-        return validate_typed_value(value, budget);
+        return (descriptor.default_value.kind != metamodel::DefaultKind::empty_value_list ||
+                std::holds_alternative<ValueListValue>(value)) && validate_typed_value(value, budget);
     }
     if (descriptor.value_codec == metamodel::ValueCodec::runtime_value)
         return validate_runtime_value(value) == RuntimeValueValidation::valid;
@@ -838,6 +839,8 @@ std::optional<PropertyValue> materialize_default(
             return std::nullopt;
         case DefaultKind::uuid:
             return PropertyValue{UuidValue{std::string(value.canonical)}};
+        case DefaultKind::empty_value_list:
+            return PropertyValue{ValueListValue{}};
         case DefaultKind::style:
             if (value.canonical == "auto" && descriptor.value_codec == metamodel::ValueCodec::style)
                 return PropertyValue{StyleValue{}};
@@ -1455,7 +1458,8 @@ bool input_field_reference_type_compatible(
         const auto extension = extensions.front().kind;
         if (extension == InputFieldExtensionKind::type_description ||
             extension == InputFieldExtensionKind::data_composition_appearance_fields) {
-            if (!extensions.front().properties.empty()) return false;
+            if (extension == InputFieldExtensionKind::data_composition_appearance_fields &&
+                !extensions.front().properties.empty()) return false;
             const auto guid = extension == InputFieldExtensionKind::type_description
                 ? metamodel::type_description_value_guid : metamodel::data_composition_appearance_fields_value_guid;
             return type.entries.size() == 1 && is_nominal_input_type(type.entries.front()) &&
@@ -1489,6 +1493,7 @@ bool input_field_reference_type_compatible(
     using metamodel::InputFieldExtensionDescriptor;
     constexpr std::span families{metamodel::input_field_extensions};
     std::array<bool, families.size()> declared{};
+    bool system_enumeration = false;
     for (const auto& extension : extensions) {
         if (extension.kind == InputFieldExtensionKind::value_list) {
             if (!allow_string_context || !extension.properties.empty() ||
@@ -1497,13 +1502,18 @@ bool input_field_reference_type_compatible(
                 return false;
             continue;
         }
+        if (extension.kind == InputFieldExtensionKind::system_enumeration) {
+            if (!allow_string_context || system_enumeration) return false;
+            system_enumeration = true;
+            continue;
+        }
         const auto family = std::ranges::find(families, extension.kind, &InputFieldExtensionDescriptor::kind);
-        if (family == families.end() || family->column_only ||
-            declared[family - families.begin()]) return false;
+        if (family == families.end() || declared[family - families.begin()]) return false;
         declared[family - families.begin()] = true;
     }
     std::array<bool, families.size()> matched{};
     bool unresolved_type_set = false;
+    bool matched_system_enumeration = false;
     const auto match_entry = [&](const TypeDomainEntry& entry, const InputFieldExtensionDescriptor* family,
                                  std::string_view name) {
         if (allow_string_context && entry.term == TypeDomainTerm::value_list) return true;
@@ -1514,6 +1524,11 @@ bool input_field_reference_type_compatible(
             return true;
         }
         if (is_nominal_input_type(entry)) {
+            if (system_enumeration && (name.empty() ||
+                    input_field_has_default_system_enum(TypeDomainPatternValue{{entry}}))) {
+                matched_system_enumeration = true;
+                if (!name.empty()) return true;
+            }
             if (name.empty() || name.starts_with("Characteristic.") || name.starts_with("DefinedType.")) {
                 // A portable stream carries the nominal UUID and the actual
                 // controllers. An unresolved nominal type can stand for a set.
@@ -1527,7 +1542,7 @@ bool input_field_reference_type_compatible(
             entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
     };
     if (!visit_input_field_types(type, metadata, match_entry)) return false;
-    return unresolved_type_set || matched == declared;
+    return (!system_enumeration || matched_system_enumeration) && (unresolved_type_set || matched == declared);
 }
 
 bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept {
@@ -2095,8 +2110,12 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
         return PropertyMutationStatus::unsupported_surface;
     std::ranges::sort(selected, {}, &Descriptor::guid);
     selected.erase(std::ranges::unique(selected).begin(), selected.end());
-    if (!selected.empty() && system_enum)
-        return PropertyMutationStatus::unsupported_surface;
+    if (system_enum && (!selected.empty() ||
+            has_input_field_extension(editor.extensions, InputFieldExtensionKind::system_enumeration))) {
+        const auto descriptor = std::ranges::find(metamodel::input_field_extensions,
+            InputFieldExtensionKind::system_enumeration, &Descriptor::kind);
+        selected.insert(std::ranges::lower_bound(selected, descriptor->guid, {}, &Descriptor::guid), descriptor);
+    }
     if (const auto* mask = properties.find(PropertyId::from_name("Mask"));
         mask && mask->value != PropertyValue{std::string{}} &&
         (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
