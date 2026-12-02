@@ -34539,6 +34539,29 @@ void test_pivot_chart_default_factory_round_trip_and_rejections() {
     const auto rebuilt = form_stream::encode_document(decoded.value());
     expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "Named default Pivot must rebuild exactly without a baseline");
+    auto legacy_defaults = encoded.value();
+    auto& old_info = legacy_defaults.items[1].items[2].items[2].items[1].items[2];
+    for (const auto slot : {10U, 11U}) {
+        old_info.items[slot].items[0] = list_stream::ListValue::raw_atom("3");
+        old_info.items[slot].items.pop_back();
+    }
+    for (const auto axis : {1U, 2U}) {
+        auto& root = old_info.items[2].items[axis].items[1];
+        root.items[4].items[2] = list_stream::ListValue::raw_atom("117427938");
+        for (const auto slot : {1U, 2U})
+            root.items[5].items[2].items[slot] = list_stream::parse("{3,0,{0}}");
+    }
+    const auto normalized_defaults = form_stream::decode_document(legacy_defaults, "DefaultPivot");
+    expect(normalized_defaults.ok() && normalized_defaults.value().reconstruction_complete(),
+        "Legacy default colors and both unassociated root keys must normalize");
+    const auto rebuilt_defaults = form_stream::encode_document(normalized_defaults.value());
+    expect(rebuilt_defaults.ok() && list_stream::dump_compact(rebuilt_defaults.value()) ==
+        list_stream::dump_compact(encoded.value()), "Equivalent PivotChart defaults must rebuild the canonical model");
+    old_info.items[2].items[1].items[1].items[4].items[1].items[10] =
+        list_stream::ListValue::raw_atom("4294901777");
+    const auto associated = form_stream::decode_document(legacy_defaults, "DefaultPivot");
+    expect(associated.ok() && !associated.value().reconstruction_complete(),
+        "The source-association flag must keep an unresolved provider visible in diagnostics");
     for (const auto slot : {3u, 4u, 5u, 7u, 8u, 9u, 12u}) {
         auto changed = encoded.value();
         changed.items[1].items[2].items[2].items[1].items[2].items[slot] = list_stream::ListValue::raw_atom("99");

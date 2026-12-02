@@ -10597,6 +10597,51 @@ LV canonical_default_pivot_chart_info() {
     return parse_constant(R"OOF({3,{},{0,{0,{3,0,1,0,{1,{8,0,0,0,0,0,{"U"},{1,0},{"U"},0,4294901761},0},{0,1,{0,{4,0,{0},0},{4,0,{0},0}}},1,0}},{0,{3,0,1,0,{1,{8,0,0,0,0,0,{"U"},{1,0},{"U"},0,4294901761},0},{0,1,{0,{4,0,{0},0},{4,0,{0},0}}},1,0}},{0,0},1,1},1,6,12,1,2,1,0,{4,3,{-7},3},{4,3,{-3},3},1})OOF");
 }
 
+void normalize_pivot_chart_defaults(LV& info, const LV& defaults, std::string_view path) {
+    const auto normalize_color = [](LV& actual, const LV& expected, std::string_view color_path) {
+        if (same_list_value(actual, expected)) return;
+        try {
+            if (decode_control_color(actual, color_path) == decode_control_color(expected, color_path)) actual = expected;
+        } catch (const DecodeFailure&) {
+            // The caller reports the unsupported field with the rest of the PivotChart.
+        }
+    };
+    for (const auto slot : {10U, 11U})
+        normalize_color(info.items[slot], defaults.items[slot], child_path(path, slot));
+
+    auto& translator = info.items[2];
+    const auto& default_translator = defaults.items[2];
+    if (translator.items.size() != default_translator.items.size()) return;
+    const auto translator_path = child_path(path, 2);
+    for (const auto axis : {1U, 2U}) {
+        auto& dimension = translator.items[axis];
+        if (dimension.items.size() != 2 || dimension.items[1].items.size() != 8) return;
+        auto& root = dimension.items[1];
+        auto& details = root.items[5];
+        if (details.items.size() != 3 || details.items[2].items.size() != 3) return;
+        const auto& default_colors = default_translator.items[axis].items[1].items[5].items[2];
+        const auto color_path = child_path(child_path(child_path(child_path(translator_path, axis), 1), 5), 2);
+        for (const auto slot : {1U, 2U})
+            normalize_color(details.items[2].items[slot], default_colors.items[slot], child_path(color_path, slot));
+    }
+
+    // The native constructor leaves the provider key uninitialized. This is safe
+    // to normalize only in the empty translator with two unassociated roots.
+    auto candidate = translator;
+    for (const auto axis : {1U, 2U}) {
+        auto& dimension_value = candidate.items[axis].items[1].items[4];
+        if (dimension_value.items.size() != 3) return;
+        auto& key = dimension_value.items[2];
+        if (key.is_list || key.atom_kind != LV::AtomKind::raw) return;
+        std::uint32_t key_value;
+        const auto end = key.atom.data() + key.atom.size();
+        const auto result = std::from_chars(key.atom.data(), end, key_value);
+        if (result.ec != std::errc{} || result.ptr != end) return;
+        key = default_translator.items[axis].items[1].items[4].items[2];
+    }
+    if (same_list_value(candidate, default_translator)) translator = std::move(candidate);
+}
+
 DecodedControl decode_default_complex_control(
     const LV& record, std::string_view path, const GeometryContext& context,
     model::ControlKind kind, Diagnostics& warnings, bool& reconstruction_complete, std::size_t& chart_collection_items) {
@@ -10678,6 +10723,7 @@ DecodedControl decode_default_complex_control(
         auto default_info = canonical_default_pivot_chart_info();
         normalized_info.items[1] = default_info.items[1];
         default_info.items[6] = normalized_info.items[6];
+        normalize_pivot_chart_defaults(normalized_info, default_info, info_path);
         report_unrepresented_fields(normalized_info, default_info, info_path, "PivotChart", id, warnings, reconstruction_complete);
     } else {
         const auto info_path = child_path(path, 2);
