@@ -1129,7 +1129,7 @@ void append_value_types(std::string& output) {
     output +=
         "    </xs:restriction>\n  </xs:simpleType>\n"
         "  <xs:simpleType name=\"PictureReferenceContentType\"><xs:union memberTypes=\"ObjectIdType\"><xs:simpleType><xs:restriction base=\"xs:string\"><xs:enumeration value=\"\"/></xs:restriction></xs:simpleType></xs:union></xs:simpleType>\n"
-        "  <xs:complexType name=\"PictureReferenceValueType\"><xs:simpleContent><xs:extension base=\"PictureReferenceContentType\"><xs:attribute name=\"standardName\" type=\"StandardPictureNameType\" use=\"optional\"/><xs:attribute name=\"commonPicture\" type=\"UuidValueType\" use=\"optional\"/><xs:attribute name=\"transparentX\" type=\"xs:long\"/><xs:attribute name=\"transparentY\" type=\"xs:long\"/><xs:attribute name=\"transparent\" type=\"xs:boolean\"/></xs:extension></xs:simpleContent></xs:complexType>\n";
+        "  <xs:complexType name=\"PictureReferenceValueType\"><xs:simpleContent><xs:extension base=\"PictureReferenceContentType\"><xs:attribute name=\"standardName\" type=\"StandardPictureNameType\" use=\"optional\"/><xs:attribute name=\"commonPicture\" type=\"UuidValueType\" use=\"optional\"/><xs:attribute name=\"resourceUri\" type=\"xs:anyURI\"/><xs:attribute name=\"fragmentX\" type=\"xs:long\"/><xs:attribute name=\"fragmentY\" type=\"xs:long\"/><xs:attribute name=\"transparentX\" type=\"xs:long\"/><xs:attribute name=\"transparentY\" type=\"xs:long\"/><xs:attribute name=\"transparent\" type=\"xs:boolean\"/></xs:extension></xs:simpleContent></xs:complexType>\n";
 }
 
 void append_document_types(std::string& output) {

@@ -33193,6 +33193,11 @@ void test_input_field_controller_properties_round_trip() {
         <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain>
         </Attribute></Attributes>
         <ChildItems>
+          <InputField id="6" name="Composition">
+            <ValueType><Entry term="object" typeUuid="5878e725-50de-4998-b589-3c56ea63e735"/></ValueType>
+            <Position/>
+            <Picture transparent="true" resourceUri="v8res://chartui/charttypes.bmp" fragmentX="0" fragmentY="0"/>
+          </InputField>
           <InputField id="3" name="Description">
             <TypeDescriptionInputFieldExtension><EnableDomain>false</EnableDomain><LikeTree>true</LikeTree>
             </TypeDescriptionInputFieldExtension>
@@ -33219,6 +33224,13 @@ void test_input_field_controller_properties_round_trip() {
               <DataCompositionFieldInputFieldExtension/>
               <SystemEnumerationInputFieldController/>
             </Control></Column>
+            <Column name="Settings"><DataPath>Settings</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="object" typeUuid="5878e725-50de-4998-b589-3c56ea63e735"/></ValueType>
+              <SystemEnumerationInputFieldController><AvailableValues><ValueList><Items>
+                <Item id="0"><Value><String>setting</String></Value></Item>
+              </Items></ValueList></AvailableValues></SystemEnumerationInputFieldController>
+              <ChoiceButtonPicture resourceUri="v8res://chartui/charttypes.bmp" fragmentX="2" fragmentY="3"/>
+            </Control></Column>
           </Columns></Table>
         </ChildItems>
       </Form>)XML");
@@ -33241,14 +33253,36 @@ void test_input_field_controller_properties_round_trip() {
         reopened ? "named editor properties must restore completely" : reopened.diagnostics().front().message);
     expect(source::serialize_form_xml(reopened.value()).value() == source::serialize_form_xml(parsed.value()).value(),
         "the controller properties and relative order survive the autonomous round trip");
+    const auto settings = table_column_editor_info(encoded.value(), 2);
+    auto& controls = encoded.value().items[1].items[2].items[2].items;
+    const auto standalone = std::ranges::find_if(controls, [](const auto& record) {
+        return record.items.size() == 6 && record.items[1].atom == "6";
+    });
+    expect(standalone != controls.end(), "the test form contains the standalone editor");
+    auto& generated = standalone->items[2].items[3].items[1];
+    constexpr std::string_view composed_class = "761289a8-e412-41db-ab54-8e21bd8fd5ba";
+    expect(generated.items[0].atom == composed_class && settings.items[3].items[1].items[0].atom == composed_class,
+        "the nominal type selects the composed controller for both owners");
+    auto& legacy_list = generated.items[1].items[1].items[1].items[1].items[2].items;
+    expect(legacy_list.size() == 8 && legacy_list[0].atom == "6", "the generated list uses the stored generation 6");
+    legacy_list[0] = list_stream::ListValue::raw_atom("3");
+    legacy_list.resize(6);
+    auto& picture = standalone->items[2].items[2].items[0].items[28].items;
+    expect(picture.size() == 13 && picture[1].atom == "2",
+        "the shared picture codec writes the platform resource kind with a fragment");
+    picture[0] = list_stream::ListValue::raw_atom("3");
+    picture[8] = picture[9] = list_stream::ListValue::raw_atom("16");
+    picture.pop_back();
     editor.items[3].items[1].items[1] = list_stream::parse("{0}");
     replace_table_column_editor_info(encoded.value(), 0, editor);
     const auto legacy = form_stream::decode_document(encoded.value(), "EditorProperties");
     expect(legacy && legacy.value().reconstruction_complete(),
         "a legacy system enumeration without a list must load with the initial empty list");
     const auto legacy_xml = source::serialize_form_xml(legacy.value());
-    expect(legacy_xml && legacy_xml.value().find("<AvailableValues>") == std::string::npos,
-        "the empty list of the generated enumeration must serialize implicitly");
+    expect(legacy_xml && legacy_xml.value().find(">choice<") == std::string::npos &&
+        legacy_xml.value().find(">setting<") != std::string::npos &&
+        legacy_xml.value().find("fragmentX=\"0\" fragmentY=\"0\"") != std::string::npos,
+        "legacy picture and list generations retain their named properties");
 }
 
 void test_text_length_and_inactive_qualifiers_round_trip() {

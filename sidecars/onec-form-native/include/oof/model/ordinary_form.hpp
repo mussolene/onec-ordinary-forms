@@ -593,6 +593,24 @@ struct PictureAsset {
     std::optional<UuidValue> uuid = std::nullopt;
 };
 
+struct ResourcePictureRef {
+    struct Fragment {
+        std::int64_t x = 0;
+        std::int64_t y = 0;
+
+        friend bool operator==(const Fragment&, const Fragment&) = default;
+    };
+
+    std::string uri;
+    std::optional<Fragment> fragment;
+
+    [[nodiscard]] bool has_platform_uri() const noexcept {
+        return uri.starts_with("v8res://") && uri.size() > std::string_view{"v8res://"}.size();
+    }
+
+    friend bool operator==(const ResourcePictureRef&, const ResourcePictureRef&) = default;
+};
+
 struct PictureRef {
     PictureAssetRef asset;
     std::optional<QualifiedName> standard_name = std::nullopt;
@@ -600,6 +618,11 @@ struct PictureRef {
     std::int64_t transparent_x = -1;
     std::int64_t transparent_y = -1;
     bool transparent = false;
+    std::optional<ResourcePictureRef> resource = std::nullopt;
+
+    [[nodiscard]] bool has_named_target() const noexcept {
+        return standard_name || common_picture || resource;
+    }
 
     friend bool operator==(const PictureRef&, const PictureRef&) = default;
 };

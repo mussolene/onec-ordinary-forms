@@ -404,6 +404,13 @@ inline constexpr std::array<std::string_view, 5> scalar_input_field_settings{
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
 inline constexpr std::string_view data_composition_appearance_fields_value_guid = "95a67d64-f655-4481-be98-d71154609507";
+inline constexpr std::string_view composed_system_enum_value_guid = "5878e725-50de-4998-b589-3c56ea63e735";
+
+inline bool uses_composed_system_enum_controller(const TypeDomainPatternValue& type) noexcept {
+    return type.entries.size() == 1 && type.entries.front().term == TypeDomainTerm::object &&
+        type.entries.front().type_uuid && type.entries.front().type_uuid->canonical == composed_system_enum_value_guid;
+}
+
 inline constexpr std::array<std::string_view, 1> standard_period_editor_types{"2fdc88ec-7c9b-43cd-8ba5-873f043bdd88"};
 inline constexpr std::array<std::string_view, 1> standard_beginning_date_editor_types{"0387f3a2-7df5-4804-948b-4580a51e4a15"};
 inline constexpr std::array<std::string_view, 1> color_editor_types{"9cd510c7-abfc-11d4-9434-004095e12fc7"};

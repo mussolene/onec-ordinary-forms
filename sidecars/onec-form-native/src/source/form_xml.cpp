@@ -1174,6 +1174,27 @@ model::PictureRef parse_picture_reference(
             fail("OOF2003", node, std::string(object_id), std::string(property), "transparency coordinates at least -1", {}, "Invalid picture transparency coordinates");
         return reference;
     };
+    const auto resource_uri = optional_attribute(node, "resourceUri");
+    const auto fragment_x = optional_attribute(node, "fragmentX");
+    const auto fragment_y = optional_attribute(node, "fragmentY");
+    if (resource_uri || fragment_x || fragment_y) {
+        if (!resource_uri || fragment_x.has_value() != fragment_y.has_value() ||
+            optional_attribute(node, "standardName") || optional_attribute(node, "commonPicture") ||
+            !node_text(node).empty())
+            fail("OOF2003", node, std::string(object_id), std::string(property),
+                "one resource URI and optional pair of fragment coordinates", {}, "Invalid resource picture reference");
+        model::ResourcePictureRef resource{*resource_uri, {}};
+        if (!resource.has_platform_uri())
+            fail("OOF2003", node, std::string(object_id), std::string(property),
+                "v8res resource URI", {}, "Invalid picture resource URI");
+        if (fragment_x)
+            resource.fragment = model::ResourcePictureRef::Fragment{
+                parse_integer<std::int64_t>(*fragment_x, node, property, object_id),
+                parse_integer<std::int64_t>(*fragment_y, node, property, object_id)};
+        model::PictureRef reference;
+        reference.resource = std::move(resource);
+        return transparency(std::move(reference));
+    }
     if (const auto uuid = optional_attribute(node, "commonPicture")) {
         const auto canonical = canonical_uuid(*uuid);
         if (optional_attribute(node, "standardName") || !node_text(node).empty() ||
@@ -1360,8 +1381,8 @@ model::PropertyValue parse_typed_node(xmlNodePtr field, std::string_view owner,
                         } else if (property == "Picture" && value_seen && item_stage <= 3) {
                             consume_typed_value_budget(budget, depth + 2, part, owner);
                             auto picture = parse_picture_reference(part, property, owner);
-                            if (!picture.standard_name && !picture.common_picture)
-                                fail("OOF2003", part, std::string(owner), property, "named standard Picture", "file reference",
+                            if (!picture.has_named_target())
+                                fail("OOF2003", part, std::string(owner), property, "named Picture reference", "file reference",
                                     "ValueList Picture file references are not supported");
                             item.picture = std::move(picture);
                             item_stage = 4;
@@ -5251,6 +5272,19 @@ private:
         if (reference.transparent_x != -1) attributes.emplace_back("transparentX", std::to_string(reference.transparent_x));
         if (reference.transparent_y != -1) attributes.emplace_back("transparentY", std::to_string(reference.transparent_y));
         if (reference.transparent) attributes.emplace_back("transparent", "true");
+        if (reference.resource) {
+            const auto& resource = *reference.resource;
+            if (reference.common_picture || reference.standard_name || reference.asset.id() || !resource.has_platform_uri())
+                serialization_fail(std::string(object_id), std::string(element_name),
+                    "one v8res resource URI", {}, "Picture reference has inconsistent targets");
+            attributes.emplace_back("resourceUri", resource.uri);
+            if (resource.fragment) {
+                attributes.emplace_back("fragmentX", std::to_string(resource.fragment->x));
+                attributes.emplace_back("fragmentY", std::to_string(resource.fragment->y));
+            }
+            writer_.empty(element_name, attributes);
+            return;
+        }
         if (reference.common_picture) {
             const auto uuid = canonical_uuid(reference.common_picture->canonical);
             if (reference.standard_name || reference.asset.id() || uuid == "00000000-0000-0000-0000-000000000000")

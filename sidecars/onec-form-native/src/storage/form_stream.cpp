@@ -1345,7 +1345,8 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
         require_arity(style, expected.items.size(), style_path);
         const auto& picture = style.items[2];
         if (style_version != 0 && picture.is_list && picture.items.size() >= 2 &&
-            (same_list_value(picture.items[1], raw("1")) || same_list_value(picture.items[1], raw("3")))) {
+            (same_list_value(picture.items[1], raw("1")) || same_list_value(picture.items[1], raw("2")) ||
+                same_list_value(picture.items[1], raw("3")))) {
             const auto picture_path = child_path(style_path, 2);
             read_decoration("Page/TitlePicture", [&] {
                 title_picture = decode_button_picture(picture, picture_path);
@@ -3173,30 +3174,48 @@ using InputFieldFlagValues = std::array<bool, input_field_flag_mappings.size()>;
 enum class InputFieldPairMode { payload_only, require_matching_pair, scalar_definition };
 constexpr std::string_view input_field_scalar_context_guid = "9a7643d2-19e9-45e2-8893-280bc9195a97";
 constexpr std::string_view input_field_system_enum_context_guid = "11af0e19-bbd1-4216-989e-434c4556afc6";
+constexpr std::string_view composed_system_enum_context_guid = "761289a8-e412-41db-ab54-8e21bd8fd5ba";
 constexpr std::string_view input_field_type_description_context_guid = "8252d191-c351-4f4e-9ea1-1d43a7dc5f5c";
 constexpr std::string_view value_list_editor_type_guid = "83a29520-06e8-4348-989c-abe69e8e33e2";
 
-const LV& default_input_field_system_enum_context() {
-    static const auto context = parse_constant(
-        R"({11af0e19-bbd1-4216-989e-434c4556afc6,{1,{"#",4772b3b4-f4a3-49c0-a1a5-8cb5961511a3,{6,1e512aab-1b41-4ef6-9375-f0137be9dd91,0,0,{0},{"Pattern"},0,-1}}}})");
-    return context;
+LV system_enum_storage_pair(LV pair, std::string_view guid) {
+    if (guid == composed_system_enum_context_guid) {
+        return list({raw(std::string(guid)),
+            list({raw("0"), list({raw("0"), std::move(pair.items[1])})})});
+    }
+    return pair;
 }
 
-bool is_default_input_field_system_enum_context(const LV& pair) {
+std::string_view system_enum_storage_guid(const model::TypeDomainPatternValue& type) {
+    return model::metamodel::uses_composed_system_enum_controller(type)
+        ? composed_system_enum_context_guid : input_field_system_enum_context_guid;
+}
+
+const LV& default_input_field_system_enum_context(std::string_view guid = input_field_system_enum_context_guid) {
+    static const auto context = parse_constant(
+        R"({11af0e19-bbd1-4216-989e-434c4556afc6,{1,{"#",4772b3b4-f4a3-49c0-a1a5-8cb5961511a3,{6,1e512aab-1b41-4ef6-9375-f0137be9dd91,0,0,{0},{"Pattern"},0,-1}}}})");
+    static const auto composed = system_enum_storage_pair(context, composed_system_enum_context_guid);
+    return guid == composed_system_enum_context_guid ? composed : context;
+}
+
+bool is_default_input_field_system_enum_context(const LV& pair, std::string_view guid) {
     static const auto legacy = parse_constant(
         R"({11af0e19-bbd1-4216-989e-434c4556afc6,{1,{"#",4772b3b4-f4a3-49c0-a1a5-8cb5961511a3,{3,1e512aab-1b41-4ef6-9375-f0137be9dd91,0,0,{0},{"Pattern"}}}}})");
     static const auto initial = parse_constant("{11af0e19-bbd1-4216-989e-434c4556afc6,{0}}");
-    return same_list_value(pair, initial) || same_list_value(pair, legacy) ||
-        same_list_value(pair, default_input_field_system_enum_context());
+    static const auto composed_legacy = system_enum_storage_pair(legacy, composed_system_enum_context_guid);
+    if (same_list_value(pair, default_input_field_system_enum_context(guid))) return true;
+    return guid == composed_system_enum_context_guid ? same_list_value(pair, composed_legacy)
+        : same_list_value(pair, initial) || same_list_value(pair, legacy);
 }
 
 bool has_generated_system_enum_contexts(const model::TypeDomainPatternValue& type, const LV& contexts) {
     if (!model::input_field_has_default_system_enum(type)) return false;
     if (contexts.items.empty()) return true;
-    return std::all_of(contexts.items.begin() + 1, contexts.items.end(), [](const LV& pair) {
+    const auto enum_guid = system_enum_storage_guid(type);
+    return std::all_of(contexts.items.begin() + 1, contexts.items.end(), [enum_guid](const LV& pair) {
         if (pair.items.size() != 2) return false;
         const auto& guid = pair.items[0].atom;
-        if (guid == input_field_system_enum_context_guid) return is_default_input_field_system_enum_context(pair);
+        if (guid == enum_guid) return is_default_input_field_system_enum_context(pair, guid);
         if (guid == input_field_type_description_context_guid) {
             static const auto defaults = parse_constant("{2,1,0}");
             return same_list_value(pair.items[1], defaults);
@@ -3300,7 +3319,8 @@ model::TypeDomainPatternValue explicit_value_list_item_type(const model::Propert
 }
 
 LV input_field_reference_pair(const model::InputFieldExtension& extension,
-    const std::optional<LV>& catalog_owner_link = {}) {
+    const std::optional<LV>& catalog_owner_link = {},
+    std::string_view enum_guid = input_field_system_enum_context_guid) {
     const auto kind = extension.kind;
     const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, kind,
         &model::metamodel::InputFieldExtensionDescriptor::kind);
@@ -3366,24 +3386,38 @@ LV input_field_reference_pair(const model::InputFieldExtension& extension,
                 throw std::logic_error("Unknown InputField extension property codec");
         }
     }
-    return list({raw(std::string(descriptor->guid)), std::move(settings)});
+    auto pair = list({raw(std::string(descriptor->guid)), std::move(settings)});
+    if (kind == model::InputFieldExtensionKind::system_enumeration)
+        return system_enum_storage_pair(std::move(pair), enum_guid);
+    return pair;
 }
 
 void read_input_field_reference_context(LV& pair, std::string_view guid, std::string_view path,
     bool table_column, const model::OrdinaryFormDocument& document, model::InputFieldLinks& links,
     model::InputFieldExtensions& extensions, std::optional<LV>& catalog_owner_link, const TableRowProviders& providers,
-    DraftInputFieldLinks& draft) {
-    const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions, guid,
+    DraftInputFieldLinks& draft, std::string_view enum_guid) {
+    const bool composed_enum = guid == composed_system_enum_context_guid && guid == enum_guid;
+    const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions,
+        composed_enum ? input_field_system_enum_context_guid : guid,
         &model::metamodel::InputFieldExtensionDescriptor::guid);
     if (descriptor == std::end(model::metamodel::input_field_extensions) ||
         (descriptor->column_only && !table_column) || model::has_input_field_extension(extensions, descriptor->kind))
         fail("OOF1122", std::string(path), "unique reference controller available for this editor", std::string(guid),
             "InputField reference controller is unknown, unavailable, or duplicated");
-    const auto settings_path = child_path(path, 1);
+    auto settings_path = child_path(path, 1);
     if (descriptor->kind == model::InputFieldExtensionKind::system_enumeration &&
-        is_default_input_field_system_enum_context(pair))
-        pair = default_input_field_system_enum_context();
-    const auto& stored = at(pair, 1, path);
+        is_default_input_field_system_enum_context(pair, enum_guid))
+        pair = default_input_field_system_enum_context(enum_guid);
+    const auto* settings = &at(pair, 1, path);
+    if (composed_enum) {
+        for (int layer = 0; layer < 2; ++layer) {
+            require_arity(*settings, 2, settings_path);
+            require_raw_constant(settings->items[0], "0", child_path(settings_path, 0));
+            settings = &settings->items[1];
+            settings_path = child_path(settings_path, 1);
+        }
+    }
+    const auto& stored = *settings;
     model::InputFieldExtension extension{descriptor->kind};
     if (descriptor->selection_generation) {
         require_arity(stored, 5, settings_path);
@@ -3436,7 +3470,7 @@ void read_input_field_reference_context(LV& pair, std::string_view guid, std::st
         if (links.choice_by_owner)
             catalog_owner_link = encode_input_field_link(*links.choice_by_owner, document, link_path, &providers);
     }
-    require_exact(pair, input_field_reference_pair(extension, catalog_owner_link), path,
+    require_exact(pair, input_field_reference_pair(extension, catalog_owner_link, enum_guid), path,
         "Reference InputField extension settings are not represented by the named model");
     extensions.push_back(std::move(extension));
 }
@@ -4095,6 +4129,7 @@ LV canonical_input_field_info(
     const bool has_extensions = std::ranges::any_of(extensions, [](const auto& extension) {
         return extension.kind != model::InputFieldExtensionKind::value_list;
     });
+    const auto enum_guid = system_enum_storage_guid(type);
     const bool explicit_value_list = model::has_input_field_extension(extensions, model::InputFieldExtensionKind::value_list);
     const bool system_enum_context = !has_extensions && !list_choice_mode && owner != InputFieldOwner::spreadsheet_cell &&
         model::input_field_has_default_system_enum(type);
@@ -4126,7 +4161,7 @@ LV canonical_input_field_info(
         fail("OOF1122", "$/InputField/ValueType", "ValueType compatible with the reference extension", "incompatible type",
             "Reference InputField extension requires a compatible nominal type");
     if (system_enum_context) {
-        contexts.push_back(default_input_field_system_enum_context());
+        contexts.push_back(default_input_field_system_enum_context(enum_guid));
         if (input_type_has_type_description(type))
             contexts.push_back(input_field_reference_pair(model::InputFieldExtensionKind::type_description));
         if (value_list_context) contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
@@ -4146,7 +4181,7 @@ LV canonical_input_field_info(
         for (const auto& extension : extensions) {
             if (extension.kind == model::InputFieldExtensionKind::value_list)
                 contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
-            else contexts.push_back(input_field_reference_pair(extension, catalog_owner_link));
+            else contexts.push_back(input_field_reference_pair(extension, catalog_owner_link, enum_guid));
         }
         if (value_list_context && !explicit_value_list && owner == InputFieldOwner::form)
             contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
@@ -4199,7 +4234,8 @@ void normalize_input_field_system_enum_contexts(LV& contexts, const LV& generate
             return pair.items[0].atom == guid;
         });
         if (target == normalized.items.end()) return;
-        if (guid != input_field_system_enum_context_guid) *target = source;
+        if (guid != input_field_system_enum_context_guid && guid != composed_system_enum_context_guid)
+            *target = source;
     }
     contexts = std::move(normalized);
 }
@@ -7558,10 +7594,23 @@ LV encode_standard_button_picture(const model::metamodel::StandardPictureDescrip
 }
 
 LV encode_picture_reference(const model::PictureRef& reference, std::string_view path) {
-    if (reference.asset.id() || (reference.standard_name.has_value() == reference.common_picture.has_value()))
-        fail("OOF1122", std::string(path), "one library or CommonPicture target", {}, "Picture reference has inconsistent targets");
+    const int targets = reference.standard_name.has_value() + reference.common_picture.has_value() +
+        reference.resource.has_value();
+    if (reference.asset.id() || targets != 1)
+        fail("OOF1122", std::string(path), "one named picture target", {}, "Picture reference has inconsistent targets");
     LV picture;
-    if (reference.standard_name) {
+    if (reference.resource) {
+        const auto& resource = *reference.resource;
+        if (!resource.has_platform_uri())
+            fail("OOF1122", std::string(path), "v8res resource URI", {}, "Invalid picture resource URI");
+        picture = list({raw("4"), raw("2"), list({raw("0")}), string_value(resource.uri),
+            raw("-1"), raw("-1"), raw("0"), raw(resource.fragment ? "1" : "0")});
+        if (resource.fragment) {
+            picture.items.insert(picture.items.end(), {raw("0"), raw("0"),
+                raw(std::to_string(resource.fragment->x)), raw(std::to_string(resource.fragment->y))});
+        }
+        picture.items.push_back(string_value(""));
+    } else if (reference.standard_name) {
         const auto* descriptor = model::metamodel::find_standard_picture(reference.standard_name->value);
         if (!descriptor) fail("OOF1122", std::string(path), "known PictureLib name", {}, "Unknown library picture");
         picture = encode_standard_button_picture(*descriptor);
@@ -7582,6 +7631,37 @@ LV encode_picture_reference(const model::PictureRef& reference, std::string_view
 
 std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, std::string_view path,
     std::span<PictureAttachment> attachments) {
+    if (source.is_list && source.items.size() >= 2 && same_list_value(source.items[1], raw("2"))) {
+        const auto legacy = same_list_value(source.items[0], raw("3"));
+        require_raw_constant(source.items[0], legacy ? "3" : "4", child_path(path, 0));
+        const bool fragment = bool_atom(at(source, 7, path), child_path(path, 7));
+        require_arity(source, (legacy ? 8 : 9) + (fragment ? 4 : 0), path);
+        require_exact(source.items[2], list({raw("0")}), child_path(path, 2), "Resource picture must have an empty ID");
+        model::ResourcePictureRef resource{string_atom(source.items[3], child_path(path, 3)), {}};
+        if (!resource.has_platform_uri())
+            fail("OOF1114", child_path(path, 3), "v8res resource URI", {}, "Invalid picture resource URI");
+        model::PictureRef reference;
+        reference.transparent_x = integer_atom<std::int64_t>(source.items[4], child_path(path, 4));
+        reference.transparent_y = integer_atom<std::int64_t>(source.items[5], child_path(path, 5));
+        if (reference.transparent_x < -1 || reference.transparent_y < -1)
+            fail("OOF1114", std::string(path), "transparency coordinates at least -1", {}, "Invalid picture transparency coordinates");
+        reference.transparent = bool_atom(source.items[6], child_path(path, 6));
+        if (fragment) {
+            // V8Picture::from_storage reads the two dimensions into a temporary point.
+            static_cast<void>(integer_atom<std::int64_t>(source.items[8], child_path(path, 8)));
+            static_cast<void>(integer_atom<std::int64_t>(source.items[9], child_path(path, 9)));
+            resource.fragment = model::ResourcePictureRef::Fragment{
+                integer_atom<std::int64_t>(source.items[10], child_path(path, 10)),
+                integer_atom<std::int64_t>(source.items[11], child_path(path, 11))};
+        }
+        if (!legacy)
+            require_exact(source.items.back(), string_value(""), child_path(path, source.items.size() - 1),
+                "Resource picture has an additional name");
+        reference.resource = std::move(resource);
+        DecodedPictureDescriptor picture;
+        picture.reference = std::move(reference);
+        return picture;
+    }
     std::optional<LV> upgraded;
     if (source.is_list && source.items.size() >= 2 && source.items[0].atom == "3" &&
         (source.items[1].atom == "1" || source.items[1].atom == "3")) {
@@ -7962,7 +8042,7 @@ void write_choice_field_list(LV& properties, const model::ChoiceFieldList& choic
 
 LV encode_picture_value(const model::PictureRef& reference, std::span<const model::PictureAsset> assets,
     std::string_view path, PictureAttachmentBytes* attachments) {
-    if (reference.standard_name || reference.common_picture) return encode_picture_reference(reference, path);
+    if (reference.has_named_target()) return encode_picture_reference(reference, path);
     if (!reference.asset.id())
         fail("OOF1122", std::string(path), "positive asset ID", "0", "Picture asset reference is empty");
     const auto asset = std::ranges::find(assets, reference.asset.id(), &model::PictureAsset::id);
@@ -8190,7 +8270,7 @@ LV menu_entry_properties(const model::CommandBarButton& entry, std::string_view 
 }
 
 LV menu_picture(const model::PictureRef& reference, const model::OrdinaryFormDocument& document) {
-    if (reference.standard_name || reference.common_picture)
+    if (reference.has_named_target())
         return encode_picture_reference(reference, "$/Button/Buttons/Picture");
     const auto* asset = document.find_asset(reference.asset.id());
     if (!asset) fail("OOF1123", "$/Button/Buttons/Picture", "existing picture asset", "missing", "Menu picture reference is dangling");
@@ -15481,7 +15561,7 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     append_resources(resources.control_types, [](const auto& v) { return raw(v.canonical); });
     append_resources(resources.colors, [](const auto& v) { return encode_control_color(v, "$/Document/Format/Color"); });
     append_resources(resources.pictures, [&](const model::PictureRef& v) {
-        if (v.standard_name || v.common_picture) return encode_picture_reference(v, "$/Document/Format/Picture");
+        if (v.has_named_target()) return encode_picture_reference(v, "$/Document/Format/Picture");
         if (!v.asset.id()) return parse_constant("{4,0,{0},\"\",-1,-1,0,0,\"\"}");
         const auto asset = std::ranges::find(assets, v.asset.id(), &model::PictureAsset::id);
         if (asset == assets.end()) fail("OOF1123", "$/Document/Format/Picture", "existing picture asset", {}, "Spreadsheet format picture is dangling");
@@ -16280,6 +16360,7 @@ DecodedControl decode_input_field(
     require_raw_constant(info.items[0], "9", child_path(info_path, 0));
     const auto control_type = type_domain(info.items[1], child_path(info_path, 1));
     const bool list_choice_mode = bool_atom(info.items[9], child_path(info_path, 9));
+    const auto enum_guid = system_enum_storage_guid(control_type);
     const bool default_system_enum = !list_choice_mode && has_generated_system_enum_contexts(control_type, info.items[3]);
     const bool value_list_type = input_type_has_term(control_type, model::TypeDomainTerm::value_list);
     model::InputFieldExtensions input_extensions;
@@ -16312,8 +16393,8 @@ DecodedControl decode_input_field(
                         "incompatible context", "InputField ValueList context is inapplicable or duplicated");
                 value_list_pair_present = true;
                 value_list_item_type = decode_value_list_item_type(pair, pair_path);
-            } else if (default_system_enum && guid == input_field_system_enum_context_guid) {
-                if (system_enum_pair_present || !is_default_input_field_system_enum_context(pair))
+            } else if (default_system_enum && guid == enum_guid) {
+                if (system_enum_pair_present || !is_default_input_field_system_enum_context(pair, enum_guid))
                     fail("OOF1122", pair_path, "one generated system enum context", describe(pair),
                         "InputField system enum context is duplicated or has independent settings");
                 system_enum_pair_present = true;
@@ -16326,7 +16407,7 @@ DecodedControl decode_input_field(
                     "InputField TypeDescription context has independent settings");
             } else {
                 read_input_field_reference_context(pair, guid, pair_path, false, document, links, input_extensions,
-                    catalog_owner_link, providers, link_draft);
+                    catalog_owner_link, providers, link_draft, enum_guid);
             }
     });
     const bool scalar_pair_present = scalar_controller.has_value();
@@ -16422,7 +16503,7 @@ DecodedControl decode_input_field(
             expected_contexts.push_back(std::move(scalar_pair));
         }
         for (const auto& extension : input_extensions)
-            expected_contexts.push_back(input_field_reference_pair(extension, catalog_owner_link));
+            expected_contexts.push_back(input_field_reference_pair(extension, catalog_owner_link, enum_guid));
         if (value_list_type) expected_contexts.push_back(value_list_input_field_context(value_list_item_type, child_path(info_path, 3)));
         if (list_choice_mode)
             expected_contexts.push_back(parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"));
@@ -16747,6 +16828,7 @@ model::TableColumn decode_table_column(
             const auto paired_path = child_path(editor_path, 3);
             require_list(editor_info.items[3], paired_path);
             const bool list_choice = bool_atom(editor_info.items[9], child_path(editor_path, 9));
+            const auto enum_guid = system_enum_storage_guid(editor_type);
             default_system_enum = !list_choice && has_generated_system_enum_contexts(editor_type, editor_info.items[3]);
             bool default_system_enum_present = false;
             bool default_type_description_present = false;
@@ -16782,8 +16864,8 @@ model::TableColumn decode_table_column(
                             : std::optional{extensions.back().kind});
                         return;
                     }
-                    if (default_system_enum && guid == input_field_system_enum_context_guid) {
-                        if (default_system_enum_present || !is_default_input_field_system_enum_context(pair))
+                    if (default_system_enum && guid == enum_guid) {
+                        if (default_system_enum_present || !is_default_input_field_system_enum_context(pair, enum_guid))
                             fail("OOF1122", pair_path, "generated default system enum context", describe(pair),
                                 "Table Column system enum context has independent settings");
                         default_system_enum_present = true;
@@ -16800,7 +16882,7 @@ model::TableColumn decode_table_column(
                         return;
                     }
                     read_input_field_reference_context(pair, guid, pair_path, true, document, column.control->links,
-                        column.control->extensions, catalog_owner_link, providers, link_draft);
+                        column.control->extensions, catalog_owner_link, providers, link_draft, enum_guid);
                 });
             const auto scalar_after = input_field_scalar_pair ? column.control->scalar_controller->after : std::nullopt;
             const bool direct_scalar = model::input_field_type_has_scalar(editor_type);
@@ -21056,7 +21138,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                 std::function<void(std::vector<model::CommandBarButton>&)> update;
                 update = [&](auto& entries) {
                     for (auto& entry : entries) {
-                        if (entry.picture && !entry.picture->standard_name && !entry.picture->common_picture)
+                        if (entry.picture && !entry.picture->has_named_target())
                             entry.picture->asset = model::PictureAssetRef{asset_ids.at(entry.picture->asset.id().value())};
                         update(entry.buttons);
                     }
@@ -21204,7 +21286,7 @@ Result<list_stream::ListValue> encode_document(
                 std::pair{&document.form().panel.properties, "Picture"}}) {
             if (const auto* entry = properties->find(model::PropertyId::from_name(name))) {
                 const auto* picture = std::get_if<model::PictureRef>(&entry->value);
-                if (picture != nullptr && !picture->standard_name && !picture->common_picture && picture->asset.id())
+                if (picture != nullptr && picture->asset.id())
                     referenced_picture_ids.insert(picture->asset.id().value());
             }
         }
@@ -21228,7 +21310,7 @@ Result<list_stream::ListValue> encode_document(
                     fail("OOF1122", path, "PictureRef", "different value type", "Control picture has the wrong value type");
                 }
                 const auto& reference = std::get<model::PictureRef>(picture->value);
-                if (reference.standard_name || reference.common_picture) {
+                if (reference.has_named_target()) {
                     (void)encode_picture_reference(reference, path);
                 } else {
                     if (reference.asset.id().value() == 0) {
@@ -21243,7 +21325,7 @@ Result<list_stream::ListValue> encode_document(
             std::function<void(const std::vector<model::CommandBarButton>&)> collect_pictures;
             collect_pictures = [&](const auto& entries) {
                 for (const auto& entry : entries) {
-                    if (entry.picture && !entry.picture->standard_name && !entry.picture->common_picture) referenced_picture_ids.insert(entry.picture->asset.id().value());
+                    if (entry.picture && !entry.picture->has_named_target()) referenced_picture_ids.insert(entry.picture->asset.id().value());
                     collect_pictures(entry.buttons);
                 }
             };
@@ -21832,7 +21914,7 @@ Result<list_stream::ListValue> encode_document(
             const auto* picture = std::get_if<model::PictureRef>(&entry->value);
             if (picture == nullptr)
                 fail("OOF1122", "$/Form/CaptionPicture", "picture reference", "invalid type", "Form CaptionPicture has the wrong value type");
-            if (picture->standard_name || picture->common_picture) {
+            if (picture->has_named_target()) {
                 root_style.items[2] = encode_picture_reference(*picture, "$/Form/CaptionPicture");
             } else {
                 const auto* asset = document.find_asset(picture->asset.id());

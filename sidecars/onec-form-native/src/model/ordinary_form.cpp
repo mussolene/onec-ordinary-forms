@@ -678,6 +678,16 @@ bool submenu_reference_resolves(const OrdinaryFormDocument& document, const Comm
 
 bool valid_typed_uuid(std::string_view uuid) noexcept;
 
+bool valid_named_picture_reference(const PictureRef& picture) noexcept {
+    if (picture.asset.id() || picture.transparent_x < -1 || picture.transparent_y < -1) return false;
+    if (picture.resource)
+        return !picture.standard_name && !picture.common_picture && picture.resource->has_platform_uri();
+    if (picture.common_picture)
+        return !picture.standard_name && valid_typed_uuid(picture.common_picture->canonical) &&
+            picture.common_picture->canonical != "00000000-0000-0000-0000-000000000000";
+    return picture.standard_name && metamodel::find_standard_picture(picture.standard_name->value);
+}
+
 bool property_value_references_resolve(
     const OrdinaryFormDocument& document,
     const PropertyValue& value) noexcept {
@@ -700,13 +710,7 @@ bool property_value_references_resolve(
             } else if constexpr (std::is_same_v<Value, CommandRef>) {
                 return document.find_command(typed_value.id()) != nullptr;
             } else if constexpr (std::is_same_v<Value, PictureRef>) {
-                if (typed_value.common_picture) return !typed_value.asset.id() && !typed_value.standard_name &&
-                    valid_typed_uuid(typed_value.common_picture->canonical) &&
-                    typed_value.common_picture->canonical != "00000000-0000-0000-0000-000000000000";
-                if (typed_value.standard_name) {
-                    return !typed_value.asset.id() &&
-                        metamodel::find_standard_picture(typed_value.standard_name->value) != nullptr;
-                }
+                if (typed_value.has_named_target()) return valid_named_picture_reference(typed_value);
                 return static_cast<bool>(typed_value.asset.id()) &&
                     document.find_asset(typed_value.asset.id()) != nullptr;
             }
@@ -1057,11 +1061,7 @@ bool validate_value_list_contents(const ValueListValue& value, TypedValueBudget&
         if (!validate_typed_value_node(item.value, budget, depth + 2) ||
             !validate_typed_value_node(item.presentation, budget, depth + 2)) return false;
         if (item.picture) {
-            if (budget.nodes >= max_typed_value_nodes || item.picture->transparent_x < -1 || item.picture->transparent_y < -1 || item.picture->asset.id() || (!item.picture->standard_name && !item.picture->common_picture) ||
-                (item.picture->standard_name && !metamodel::find_standard_picture(item.picture->standard_name->value)) ||
-                (item.picture->common_picture && (item.picture->standard_name ||
-                    !valid_typed_uuid(item.picture->common_picture->canonical) ||
-                    item.picture->common_picture->canonical == "00000000-0000-0000-0000-000000000000"))) return false;
+            if (budget.nodes >= max_typed_value_nodes || !valid_named_picture_reference(*item.picture)) return false;
             ++budget.nodes;
         }
     }
@@ -1550,6 +1550,7 @@ bool input_field_reference_type_compatible(
 }
 
 bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept {
+    if (metamodel::uses_composed_system_enum_controller(type)) return true;
     // Types whose ordinary editor activates EnumSysController in Designer 8.5.
     static constexpr std::string_view system_enumerations[]{
         "27d7d459-265e-4fac-9685-d86b957f211f", "43f9c095-40e8-441a-8fad-20a45798c71b",
@@ -3482,12 +3483,12 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
     if (descriptor->owner == metamodel::DescriptorOwner::form && descriptor->api_name == "CaptionPicture") {
         const auto& picture = std::get<PictureRef>(value);
         if (picture.asset.id()) return PropertyMutationStatus::invalid_value;
-        if ((picture.standard_name || picture.common_picture) && !property_value_references_resolve(*this, value))
+        if (picture.has_named_target() && !property_value_references_resolve(*this, value))
             return PropertyMutationStatus::invalid_reference;
         ObjectId old_asset{};
         if (const auto* old = properties->find(descriptor->id))
             if (const auto* old_picture = std::get_if<PictureRef>(&old->value)) old_asset = old_picture->asset.id();
-        if (picture.standard_name || picture.common_picture) properties->set_explicit(descriptor->id, std::move(value));
+        if (picture.has_named_target()) properties->set_explicit(descriptor->id, std::move(value));
         else properties->unset(descriptor->id);
         remove_unreferenced_caption_asset(old_asset);
         return PropertyMutationStatus::applied;
@@ -4291,24 +4292,16 @@ ValidationReport OrdinaryFormDocument::validate() const {
         if (reference.transparent_x < -1 || reference.transparent_y < -1 ||
             (reference.asset.id() && (reference.transparent_x != -1 || reference.transparent_y != -1 || reference.transparent)))
             add_violation(report, InvariantCode::invalid_property, source, {}, "Invalid picture transparency coordinates");
-        if (reference.common_picture) {
-            if (reference.asset.id() || reference.standard_name || !valid_typed_uuid(reference.common_picture->canonical) ||
-                reference.common_picture->canonical == "00000000-0000-0000-0000-000000000000")
-                add_violation(report, InvariantCode::invalid_property, source, {},
-                    "CommonPicture reference requires one nonzero UUID and no other target");
-            return;
-        }
-        if (reference.standard_name) {
-            if (reference.asset.id() ||
-                metamodel::find_standard_picture(reference.standard_name->value) == nullptr) {
+        if (reference.has_named_target()) {
+            if (!valid_named_picture_reference(reference)) {
                 add_violation(report, InvariantCode::invalid_property, source, reference.asset.id(),
-                    "standard picture reference must name one known descriptor and no file asset");
+                    "named picture reference requires exactly one valid target");
             }
             return;
         }
         if (!reference.asset.id()) {
             add_violation(report, InvariantCode::dangling_reference, source, reference.asset.id(),
-                "picture reference has neither a file asset nor a standard picture name");
+                "picture reference is missing its asset or named target");
             return;
         }
         if (find_asset(reference.asset.id()) == nullptr) {

@@ -2012,7 +2012,10 @@ void test_forbidden_vocabulary(const GeneratedSchemas& schemas) {
         "platform",
         "list-stream",
         "field kind=",
-        "xs:any",
+        "<xs:any ",
+        "<xs:any>",
+        "<xs:any/",
+        "<xs:anyattribute",
         "xs:anytype",
         "2.0",
     };
