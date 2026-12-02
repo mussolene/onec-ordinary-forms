@@ -2881,6 +2881,7 @@ struct TableRowProvider {
 
     std::optional<model::TableSourceExtensionKind> source;
     model::metamodel::TableRowKind rows = model::metamodel::TableRowKind::standard;
+    std::optional<model::TypeDomainPatternValue> row_type;
     std::vector<ColumnKey> columns;
 };
 
@@ -2898,8 +2899,8 @@ std::optional<TableRowProvider> read_table_row_provider(const LV& record, std::s
         TableRowProvider provider;
         provider.source = descriptor->kind;
         if (provider.source == model::TableSourceExtensionKind::tabular_section) {
-            const auto type = type_domain(at(info, 1, path), path);
-            provider.rows = model::metamodel::table_row_kind(provider.source, &type, metadata,
+            provider.row_type = type_domain(at(info, 1, path), path);
+            provider.rows = model::metamodel::table_row_kind(provider.source, &*provider.row_type, metadata,
                 main_extension, main_member);
         }
         return provider;
@@ -2922,13 +2923,28 @@ std::optional<TableRowProvider> read_table_row_provider(const LV& record, std::s
 }
 
 model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, std::string_view path,
-    const TableRowProviders& providers, std::optional<model::TypeDomainPatternValue>* leaf_type = nullptr) {
+    const TableRowProviders& providers, const MetadataContext* metadata,
+    std::optional<model::TypeDomainPatternValue>* leaf_type = nullptr) {
     const auto* table_id = keys.empty() ? nullptr : std::get_if<std::int64_t>(&keys.front());
-    if (!table_id || *table_id <= 0 || keys.size() < 2 || keys[1] != MetadataMemberKey{table_current_data_member} ||
-        keys.size() - 2 > MetadataContext::max_path_depth)
-        fail("OOF1122", std::string(path), "Table control and CurrentData", {}, "Table data path is unsupported");
+    if (!table_id || *table_id <= 0 || keys.size() < 2 || keys.size() - 2 > MetadataContext::max_path_depth)
+        fail("OOF1122", std::string(path), "Table control and named provider", {}, "Table data path is unsupported");
     model::DataPath result{model::ControlRef{model::ObjectId{static_cast<std::uint64_t>(*table_id)}}, {}};
     const auto owner = providers.find(static_cast<std::uint64_t>(*table_id));
+    if (keys[1] == MetadataMemberKey{table_row_filter_key}) {
+        const auto* provider = owner != providers.end() ? &owner->second : nullptr;
+        auto filter = MetadataContext::resolve_table_row_filter(provider ? provider->source : std::nullopt,
+            keys.subspan(1), provider && provider->row_type ? &*provider->row_type : nullptr, metadata);
+        if (!filter) throw DecodeFailure(filter.diagnostics().front());
+        auto resolved = filter.take_value();
+        for (std::size_t i = 0; i < resolved.members.size(); ++i) {
+            const auto* uuid = std::get_if<model::UuidValue>(&resolved.keys[i]);
+            result.members.emplace_back(std::move(resolved.members[i]), uuid ? std::optional{*uuid} : std::nullopt);
+        }
+        if (leaf_type) *leaf_type = std::move(resolved.leaf_type);
+        return result;
+    }
+    if (keys[1] != MetadataMemberKey{table_current_data_member})
+        fail("OOF1122", std::string(path), "Table control and named provider", {}, "Table data path is unsupported");
     if (owner != providers.end()) {
         auto current = MetadataContext::resolve_table_current_data(owner->second.source, keys.subspan(2));
         if (current) {
@@ -3009,6 +3025,18 @@ StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
         return encoded;
     }
     const auto source = provider ? provider->source : table_payload ? table_payload->source_extension : std::nullopt;
+    if (!value.members.empty() && value.members.front().name == "RowFilter" && !value.members.front().uuid) {
+        const auto source_type = control ? document.table_source_type(*control) : std::nullopt;
+        const auto* row_type = provider && provider->row_type ? &*provider->row_type :
+            source_type ? &*source_type : nullptr;
+        auto filter = MetadataContext::resolve_table_row_filter(source, value.members, row_type,
+            document.metadata_context().get());
+        if (!*filter) throw DecodeFailure(filter->diagnostics().front());
+        auto resolved = filter->take_value();
+        encoded.members.pop_back();
+        std::ranges::move(resolved.keys, std::back_inserter(encoded.members));
+        return encoded;
+    }
     if (auto current = MetadataContext::resolve_table_current_data(source, value.members)) {
         if (!*current) throw DecodeFailure(current->diagnostics().front());
         auto resolved = current->take_value();
@@ -3063,7 +3091,8 @@ std::optional<model::DataPath> decode_input_field_link(const LV& record,
     if (root.object_id != form_controls_path_root && keys.size() > MetadataContext::max_path_depth)
         fail("OOF1122", std::string(path), "bounded link members", {}, "InputField link path depth is unsupported");
     try {
-        if (root.object_id == form_controls_path_root) return decode_table_data_path(keys, path, providers);
+        if (root.object_id == form_controls_path_root)
+            return decode_table_data_path(keys, path, providers, document.metadata_context().get());
         const auto attr = model::AttributeRef{model::ObjectId{static_cast<std::uint64_t>(root.object_id)}};
         model::DataPath result{attr, {}};
         const auto* attribute = document.find_attribute(attr.id());
@@ -20427,7 +20456,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                             bool platform_path = false;
                             auto resolved = [&]() -> ResolvedBinding {
                                 if (link.attribute_id.object_id == form_controls_path_root) {
-                                    auto path = decode_table_data_path(link.member_keys, "$/2/3", row_providers, &resolved_type);
+                                    auto path = decode_table_data_path(link.member_keys, "$/2/3", row_providers,
+                                        metadata_context.get(), &resolved_type);
                                     platform_path = resolved_type.has_value();
                                     if (path.members.empty() && !path.column)
                                         fail("OOF1122", "$/2/3", "field of Table current data", "no member",
@@ -20649,6 +20679,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                 }
                 if (table != tables.end()) {
                     const auto source = std::get<model::TablePayload>(table->second->payload).source_extension;
+                    if (const auto filter = MetadataContext::resolve_table_row_filter(source, link->members))
+                        return filter->ok();
                     if (const auto current = MetadataContext::resolve_table_current_data(source, link->members))
                         return current->ok();
                 }

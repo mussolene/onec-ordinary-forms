@@ -1289,6 +1289,8 @@ enum class InputFieldExtensionKind : std::uint8_t {
     color,
     font,
     report_builder_filter,
+    report_builder_appearance_areas,
+    report_builder_appearance,
 };
 struct InputFieldExtension {
     InputFieldExtensionKind kind;
@@ -1735,7 +1737,7 @@ enum class TableSourceExtensionKind : std::uint8_t {
     report_dimensions, value_list, information_register_record_set, accumulation_register_record_set, accounting_register_record_set,
     exchange_plan_list, chart_of_accounts_list, calculation_type_list, task_list, business_process_list,
     accounting_register_list, calculation_register_list, filter_criterion_list, enum_list,
-    composition_group_fields,
+    composition_group_fields, report_conditional_appearance,
 };
 
 enum class AccountingFieldSide : std::uint8_t { debit, credit };

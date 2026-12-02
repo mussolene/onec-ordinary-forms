@@ -416,6 +416,8 @@ inline constexpr std::array<std::string_view, 1> standard_beginning_date_editor_
 inline constexpr std::array<std::string_view, 1> color_editor_types{"9cd510c7-abfc-11d4-9434-004095e12fc7"};
 inline constexpr std::array<std::string_view, 1> font_editor_types{"9cd510c8-abfc-11d4-9434-004095e12fc7"};
 inline constexpr std::array<std::string_view, 1> report_builder_filter_editor_types{"4652c4ec-1d1d-4af4-b835-e33fcb43af8c"};
+inline constexpr std::array<std::string_view, 1> report_builder_appearance_areas_editor_types{"287c6d39-f32c-4cc3-b973-8a57caadc645"};
+inline constexpr std::array<std::string_view, 1> report_builder_appearance_editor_types{"2f82c87b-0ca7-456d-b853-51bed6f08f90"};
 inline constexpr std::array<std::string_view, 1> data_composition_filter_editor_types{
     "f6841c6b-6c71-4c82-ae9e-d08b49db326c",
 };
@@ -667,6 +669,12 @@ inline constexpr InputFieldExtensionDescriptor input_field_extensions[]{
     {.kind = InputFieldExtensionKind::report_builder_filter, .guid = "8adf6515-829a-4909-ba07-6db7837f4a05",
         .xml_name = "ReportBuilderFilterInputFieldExtension", .russian_name = u8"Расширение ввода отбора построителя отчета",
         .nominal_type_guids = report_builder_filter_editor_types, .empty_record_generation = 0},
+    {.kind = InputFieldExtensionKind::report_builder_appearance_areas, .guid = "3fb36a64-84df-4b71-80cf-c083a2054539",
+        .xml_name = "ReportBuilderAppearanceAreasInputFieldExtension", .russian_name = u8"Расширение ввода областей условного оформления",
+        .nominal_type_guids = report_builder_appearance_areas_editor_types, .empty_record_generation = 0},
+    {.kind = InputFieldExtensionKind::report_builder_appearance, .guid = "6c2a6f33-bc87-42c7-99d3-b7e2b80aee34",
+        .xml_name = "ReportBuilderAppearanceInputFieldExtension", .russian_name = u8"Расширение ввода настройки оформления",
+        .nominal_type_guids = report_builder_appearance_editor_types, .empty_record_generation = 0},
 };
 
 [[nodiscard]] inline const InputFieldExtensionDescriptor* input_field_controller_for_type(

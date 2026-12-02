@@ -1663,6 +1663,10 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
         }
         if (!table || table->kind() != ControlKind::table || path.members.empty()) return std::nullopt;
         const auto source = std::get<TablePayload>(table->payload).source_extension;
+        if (const auto filter = MetadataContext::resolve_table_row_filter(source, path.members)) {
+            if (!*filter) return std::nullopt;
+            return filter->value().leaf_type ? filter->value().leaf_type : path.members.back().type;
+        }
         if (const auto current = MetadataContext::resolve_table_current_data(source, path.members))
             return *current ? current->value().leaf_type : std::nullopt;
         if (path.members.back().type) return path.members.back().type;
@@ -4360,6 +4364,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
         if (table && !path.column) {
             const auto* payload = std::get_if<TablePayload>(&table->payload);
             if (payload) {
+                if (const auto filter = MetadataContext::resolve_table_row_filter(payload->source_extension, path.members)) {
+                    if (!*filter)
+                        add_violation(report, InvariantCode::invalid_property, source, table->id,
+                            filter->diagnostics().front().message);
+                    return true;
+                }
                 if (const auto current = MetadataContext::resolve_table_current_data(payload->source_extension, path.members)) {
                     if (!*current)
                         add_violation(report, InvariantCode::invalid_property, source, table->id,

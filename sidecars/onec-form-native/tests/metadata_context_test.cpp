@@ -308,6 +308,13 @@ bool test_platform_binding_owners() {
     if (!expect(!platform.resolve_keys(report_builder, filter_keys) && !platform.resolve_names(report_builder, filter_names),
             "ReportBuilder accepted a path from the data composition owner"))
         return false;
+    const std::array appearance_keys{MetadataMemberKey{std::int64_t{6}}};
+    const std::array appearance_names{std::string{"ConditionalAppearance"}};
+    const auto appearance = platform.resolve_keys(report_builder, appearance_keys);
+    const auto named_appearance = platform.resolve_names(report_builder, appearance_names);
+    if (!expect(appearance && named_appearance && appearance.value() == named_appearance.value() &&
+            appearance.value().leaf_type == object_type("7dd764b6-b22f-4712-8edc-c0d634340e60"),
+            "ReportBuilder.ConditionalAppearance must resolve to its own type")) return false;
 
     const UuidValue catalog_type{"11111111-1111-4111-8111-111111111111"};
     const UuidValue catalog_owner{"22222222-2222-4222-8222-222222222222"};
@@ -440,6 +447,23 @@ bool test_tabular_section_path_and_field_owner() {
     if (!expect(section_type && section_type.value().leaf_type ==
         object_type("22222222-2222-4222-8222-222222222222"),
         "tabular section must resolve to its own generated collection type")) return false;
+    const auto filter_source = oof::model::TableSourceExtensionKind::tabular_section;
+    const std::array<MetadataMemberKey, 3> filter_keys{std::int64_t{-65000}, keys[1], std::int64_t{-3}};
+    const auto& collection = *section_type.value().leaf_type;
+    const auto filter = MetadataContext::resolve_table_row_filter(filter_source, filter_keys, &collection, &context.value());
+    const std::array filter_members{oof::model::DataPathMember{"RowFilter"},
+        oof::model::DataPathMember{"Code", std::get<UuidValue>(keys[1])}, oof::model::DataPathMember{"Use"}};
+    const auto named_filter = MetadataContext::resolve_table_row_filter(filter_source, filter_members);
+    auto invalid_members = filter_members;
+    invalid_members[1].name = "Unknown";
+    const auto mismatched_filter = MetadataContext::resolve_table_row_filter(filter_source, invalid_members,
+        &collection, &context.value());
+    if (!expect(filter && filter.value().members == std::vector<std::string>{"RowFilter", "Code", "Use"} &&
+            filter.value().leaf_type && filter.value().leaf_type->entries.front().term == TypeDomainTerm::boolean &&
+            named_filter && *named_filter && named_filter->value().keys == filter.value().keys &&
+            mismatched_filter && !*mismatched_filter &&
+            !MetadataContext::resolve_table_row_filter(std::nullopt, filter_keys, nullptr, nullptr),
+            "row filter must use the tabular source field and the named filter property")) return false;
     const auto* row_type = context.value().lookup_type(UuidValue{"66666666-6666-4666-8666-666666666666"});
     if (!expect(row_type && row_type->category == "TabularSectionRow" &&
         context.value().lookup_member(row_type->owner_id, keys[1]) &&
@@ -509,7 +533,11 @@ bool test_constants_share_configuration_owner() {
     const UuidValue enabled_id{"11111111-1111-4111-8111-111111111111"};
     const UuidValue title_id{"22222222-2222-4222-8222-222222222222"};
     const std::array xml{constant(enabled_id.canonical, "Enabled", "xs:boolean"),
-        constant(title_id.canonical, "Title", "xs:string")};
+        constant(title_id.canonical, "Title", "xs:string"),
+        metadata_document("DataProcessor", "Settings", "33333333-3333-4333-8333-333333333333",
+            "DataProcessorObject.Settings", "44444444-4444-4444-8444-444444444444",
+            "<ChildObjects>" + attribute_xml("Values", "55555555-5555-4555-8555-555555555555",
+                "<v8:Type>cfg:ConstantsSet</v8:Type>") + "</ChildObjects>")};
     const auto loaded = oof::source::parse_metadata_context(xml);
     if (!expect(loaded.ok(), "Constant metadata documents must load without generated type declarations")) return false;
     const auto root = object_type("dcfc3784-a14f-4786-ac7b-c82db5ba275f");
@@ -517,10 +545,13 @@ bool test_constants_share_configuration_owner() {
     const std::array second_name{std::string{"Title"}};
     const auto first = loaded.value().resolve_keys(root, first_key);
     const auto second = loaded.value().resolve_names(root, second_name);
+    const std::array nested_names{std::string{"Values"}, std::string{"Enabled"}};
+    const auto nested = loaded.value().resolve_names(object_type("44444444-4444-4444-8444-444444444444"), nested_names);
     return expect(first && first.value().members == std::vector<std::string>{"Enabled"} &&
         first.value().leaf_type && first.value().leaf_type->entries.front().term == TypeDomainTerm::boolean &&
         second && second.value().keys == std::vector<MetadataMemberKey>{title_id} &&
         second.value().leaf_type && second.value().leaf_type->entries.front().term == TypeDomainTerm::string &&
+        nested && nested.value().member_types.front() == root && nested.value().leaf_type == first.value().leaf_type &&
         !loaded.value().resolve_keys(object_type(title_id.canonical), first_key),
         "Constant names, UUIDs and types must resolve under the shared platform owner only");
 }

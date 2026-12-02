@@ -317,6 +317,12 @@ struct TypeParser {
                 unresolved = model::QualifiedName{name};
                 continue;
             }
+            if (local == "ConstantsSet") {
+                entry.term = model::TypeDomainTerm::object;
+                entry.type_uuid = model::UuidValue{std::string(constants_owner_type_id)};
+                append_entry(domain, std::move(entry), path);
+                continue;
+            }
             const auto generated_type = generated.find(local);
             const auto platform_types = MetadataContext::platform_bindings().types();
             const auto platform_type = std::ranges::find(platform_types, local, &MetadataTypeDescriptor::name);

@@ -18,6 +18,7 @@ namespace oof {
 
 inline constexpr std::string_view constants_owner_type_id = "dcfc3784-a14f-4786-ac7b-c82db5ba275f";
 inline constexpr std::string_view settings_composer_type_id = "cab0d12b-3c88-4993-8edc-8c3827cadc7d";
+inline constexpr std::int64_t table_row_filter_key = -65000;
 
 struct MetadataTypeDescriptor {
     model::UuidValue type_id;
@@ -72,6 +73,13 @@ public:
         std::optional<model::TableSourceExtensionKind> source, std::span<const model::DataPathMember> members);
     [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_table_current_data(
         std::optional<model::TableSourceExtensionKind> source, std::span<const MetadataMemberKey> keys);
+
+    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_table_row_filter(
+        std::optional<model::TableSourceExtensionKind> source, std::span<const model::DataPathMember> members,
+        const model::TypeDomainPatternValue* row_type = nullptr, const MetadataContext* context = nullptr);
+    [[nodiscard]] static Result<MetadataPath> resolve_table_row_filter(
+        std::optional<model::TableSourceExtensionKind> source, std::span<const MetadataMemberKey> keys,
+        const model::TypeDomainPatternValue* row_type, const MetadataContext* context);
 
     [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_composite_path(
         const model::TypeDomainPatternValue& root,

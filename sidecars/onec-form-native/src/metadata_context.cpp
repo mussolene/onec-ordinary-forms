@@ -107,7 +107,8 @@ struct MemberSelector {
 };
 
 Result<MetadataPath> list_filter_path(const MetadataContext* context, const MetadataTypeDescriptor* owner,
-    bool catalog_list, MemberSelector field, MemberSelector property, std::size_t offset = 0) {
+    bool catalog_list, MemberSelector field, MemberSelector property, std::size_t offset = 0,
+    std::string_view root_name = "Filter", std::int64_t root_key = list_filter_key) {
     const auto field_path = "$/Path/" + std::to_string(offset + 1);
     const auto lookup = [&](MetadataMemberScope scope) -> const MetadataMemberDescriptor* {
         if (!owner || !context) return nullptr;
@@ -115,7 +116,7 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
                          : context->lookup_member(owner->owner_id, field.name, scope);
     };
     const auto* member = lookup(MetadataMemberScope::object);
-    const auto* criterion = lookup(MetadataMemberScope::list_filter);
+    const auto* criterion = root_key == list_filter_key ? lookup(MetadataMemberScope::list_filter) : nullptr;
     if (member && criterion)
         return path_failure(field_path, "one list filter field or criterion", field.describe(),
             "List filter field is ambiguous in its owner");
@@ -128,8 +129,8 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
     const auto standard = std::ranges::find_if(catalog_fields, [&](const auto& descriptor) { return field.matches(descriptor); });
     const auto* portable_uuid = !owner && field.key ? std::get_if<model::UuidValue>(field.key) : nullptr;
     MetadataPath resolved;
-    resolved.keys.emplace_back(list_filter_key);
-    resolved.members.emplace_back("Filter");
+    resolved.keys.emplace_back(root_key);
+    resolved.members.emplace_back(root_name);
     resolved.member_types.resize(3);
     if (indexed) {
         if (!field.name.empty() && field.name != indexed->name)
@@ -204,6 +205,16 @@ std::optional<model::TypeDomainPatternValue> table_current_data_root(
         .type_uuid = model::UuidValue{std::string(composition_settings_type_id)}}}};
 }
 
+Result<MetadataPath> table_row_filter_path(std::optional<model::TableSourceExtensionKind> source,
+    MemberSelector field, MemberSelector property, const model::TypeDomainPatternValue* row_type,
+    const MetadataContext* context) {
+    if (source != model::TableSourceExtensionKind::tabular_section)
+        return path_failure("$/Path", "table with a tabular section source", {}, "RowFilter requires a tabular section");
+    const auto id = row_type ? singular_object_uuid(*row_type) : std::nullopt;
+    const auto* owner = id && context ? context->lookup_type(*id) : nullptr;
+    return list_filter_path(context, owner, false, field, property, 0, "RowFilter", table_row_filter_key);
+}
+
 }  // namespace
 
 const MetadataContext& MetadataContext::platform_bindings() {
@@ -264,6 +275,7 @@ const MetadataContext& MetadataContext::platform_bindings() {
             {report_builder, 3, "SelectedFields", "12cf13c1-b5a6-4d5b-b089-f8faad42f56d"},
             {report_builder, 4, "RowDimensions", "c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"},
             {report_builder, 5, "ColumnDimensions", "c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"},
+            {report_builder, 6, "ConditionalAppearance", "7dd764b6-b22f-4712-8edc-c0d634340e60"},
         };
         std::vector<MetadataTypeDescriptor> types;
         std::vector<MetadataMemberDescriptor> members;
@@ -431,6 +443,24 @@ std::optional<Result<MetadataPath>> MetadataContext::resolve_table_current_data(
         }
     }
     return resolved;
+}
+
+std::optional<Result<MetadataPath>> MetadataContext::resolve_table_row_filter(
+    std::optional<model::TableSourceExtensionKind> source, std::span<const model::DataPathMember> members,
+    const model::TypeDomainPatternValue* row_type, const MetadataContext* context) {
+    if (members.empty() || members.front().name != "RowFilter" || members.front().uuid) return std::nullopt;
+    if (members.size() != 3 || members[2].uuid)
+        return path_failure("$/Path", "RowFilter, field and filter property", {}, "Invalid RowFilter member path");
+    const auto key = members[1].uuid ? std::optional<MetadataMemberKey>{*members[1].uuid} : std::nullopt;
+    return table_row_filter_path(source, {members[1].name, key ? &*key : nullptr}, {members[2].name}, row_type, context);
+}
+
+Result<MetadataPath> MetadataContext::resolve_table_row_filter(
+    std::optional<model::TableSourceExtensionKind> source, std::span<const MetadataMemberKey> keys,
+    const model::TypeDomainPatternValue* row_type, const MetadataContext* context) {
+    if (keys.size() != 3 || keys.front() != MetadataMemberKey{table_row_filter_key})
+        return path_failure("$/Path", "RowFilter, field key and filter property key", {}, "Invalid RowFilter member path");
+    return table_row_filter_path(source, {{}, &keys[1]}, {{}, &keys[2]}, row_type, context);
 }
 
 std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(

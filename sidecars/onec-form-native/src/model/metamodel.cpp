@@ -3792,6 +3792,13 @@ constexpr std::array report_dimensions_fields{
     TableSourceFieldDescriptor{"Type", 1, u8"Тип"},
 };
 
+constexpr std::array report_conditional_appearance_fields{
+    TableSourceFieldDescriptor{"Use", 0, u8"Использование", 0},
+    TableSourceFieldDescriptor{"Areas", 2, u8"Области"},
+    TableSourceFieldDescriptor{"Filter", 3, u8"Отбор"},
+    TableSourceFieldDescriptor{"Appearance", 4, u8"Оформление"},
+};
+
 constexpr std::array composition_settings_fields{
     TableSourceFieldDescriptor{"Title", 0, u8"Заголовок"},
     TableSourceFieldDescriptor{"Selection", 1, u8"Выбор"},
@@ -4110,6 +4117,9 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_dimensions, "788d52cc-d78d-4830-bf07-f880b1a63efe",
             "ReportDimensionsTableExtension", u8"Измерения построителя отчета", report_dimensions_fields, {}, {},
             TableSourcePropertyLayout{{"c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"}, 1}},
+        TableSourceExtensionDescriptor{TableSourceExtensionKind::report_conditional_appearance, "add2dce3-ca1f-4e62-ba6a-dfa47bda01d6",
+            "ReportConditionalAppearanceTableExtension", u8"Условное оформление построителя отчета", report_conditional_appearance_fields, {}, {},
+            TableSourcePropertyLayout{{"7dd764b6-b22f-4712-8edc-c0d634340e60"}, 1}},
         TableSourceExtensionDescriptor{TableSourceExtensionKind::composition_settings, "64bbd0e1-5ca6-4df7-aeb6-7a8e825ea9d1",
             "DataCompositionSettingsTableExtension", u8"Настройки компоновки данных", composition_settings_fields, {}, {},
             TableSourcePropertyLayout{{"3c72ff56-7e04-4385-bc03-92d4bd6c351c"}, 3, composition_settings_properties}},
