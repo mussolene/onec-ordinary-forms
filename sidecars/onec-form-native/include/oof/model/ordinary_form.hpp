@@ -1267,6 +1267,8 @@ struct LevelLine {
 struct PanelPayload final : TypedControlPayload<ControlKind::panel> {
     std::optional<PageRef> current_page;
     std::vector<LevelLine> level_lines;
+    // Focus references with no selectable child in this owner's group.
+    std::optional<ControlRef> unavailable_default_control;
 };
 struct CommandBarPayload final : TypedControlPayload<ControlKind::command_bar> {
     std::vector<CommandBarButton> buttons;
@@ -1490,6 +1492,8 @@ struct ChartPayload final : TypedControlPayload<ControlKind::chart> {
     std::optional<ChartArea> legend_area;
     std::optional<ChartArea> title_area;
     ChartSummarySeries summary_series;
+    bool series_design = true;
+    bool points_design = true;
     std::optional<ChartDataMode> data_mode;
     std::string data_source_description;
     std::optional<std::uint64_t> last_series_id;
@@ -1498,6 +1502,9 @@ struct ChartPayload final : TypedControlPayload<ControlKind::chart> {
     std::vector<ChartPoint> points;
     std::vector<ChartGaugeQualityBand> gauge_quality_bands;
     std::vector<ChartValue> values;
+
+    void use_automatic_series(std::size_t count);
+    void use_automatic_points(std::size_t count);
     friend bool operator==(const ChartPayload&, const ChartPayload&) = default;
 };
 struct PivotChartPayload final : TypedControlPayload<ControlKind::pivot_chart> {
@@ -1697,6 +1704,13 @@ void visit_spreadsheet_drawings(Drawings& drawings, const Visitor& visitor) {
 struct SpreadsheetNamedItem final {
     std::string name;
     std::variant<SpreadsheetRange, std::uint32_t> target;
+    bool design_only_area = false;
+};
+
+struct SpreadsheetEmbeddedTable final {
+    std::string area_name;
+    std::string name;
+    PropertySet pivot_table;
 };
 struct SpreadsheetDocumentRow final {
     std::uint32_t index{};
@@ -1965,6 +1979,7 @@ struct SpreadsheetDocument final {
     std::vector<SpreadsheetRange> vertical_unmerges;
     std::vector<SpreadsheetRange> horizontal_unmerges;
     std::vector<SpreadsheetNamedItem> named_items;
+    std::vector<SpreadsheetEmbeddedTable> embedded_tables;
     SpreadsheetDocumentFormat default_format;
     SpreadsheetDocumentFormat default_column_format;
     std::optional<std::uint32_t> height;
@@ -2061,6 +2076,7 @@ struct Page {
     std::vector<ChildItemRef> children;
     std::vector<LevelLine> level_lines;
     ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_0;
+    std::optional<ControlRef> unavailable_default_control;
 };
 
 enum class FormExtensionKind : std::uint8_t {

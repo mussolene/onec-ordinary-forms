@@ -279,13 +279,56 @@ bool test_register_list_filter_fields() {
     const std::array<MetadataMemberKey, 3> calculation_keys{std::int64_t{-60001}, calculation_field, std::int64_t{-3}};
     const auto account = context.value().resolve_names(account_type, names);
     const auto calculation = context.value().resolve_names(calculation_type, names);
-    return expect(account && calculation &&
+    if (!expect(account && calculation &&
         account.value().keys == std::vector<MetadataMemberKey>(account_keys.begin(), account_keys.end()) &&
         calculation.value().keys == std::vector<MetadataMemberKey>(calculation_keys.begin(), calculation_keys.end()) &&
         context.value().resolve_keys(account_type, account_keys) &&
         context.value().resolve_keys(calculation_type, calculation_keys) &&
         !context.value().resolve_keys(account_type, calculation_keys),
-        "register-list dimensions must resolve by UUID and name within their own owner");
+        "register-list dimensions must resolve by UUID and name within their own owner")) return false;
+
+    constexpr auto main_extension = oof::model::FormExtensionKind::accounting_register_record_list;
+    auto other_owner = calculation_type;
+    other_owner.entries.front().type_name = oof::model::QualifiedName{"CalculationRegisterList.Payroll"};
+    const TypeDomainPatternValue boolean_type{{TypeDomainEntry{.term = TypeDomainTerm::boolean}}};
+    struct Field {
+        const char* name;
+        std::int64_t key;
+    };
+    constexpr std::array fields{Field{"Account", -10}, Field{"Recorder", -3}};
+    constexpr std::array roles{Field{"Value", -2}, Field{"Use", -3}};
+    for (const auto& field : fields) {
+        for (const auto& role : roles) {
+            const std::array<std::string, 3> filter_names{"Filter", field.name, role.name};
+            const std::array<MetadataMemberKey, 3> filter_keys{std::int64_t{-60001}, field.key, role.key};
+            const std::array<oof::model::DataPathMember, 3> members{
+                oof::model::DataPathMember{"Filter"}, {field.name}, {role.name}};
+            const auto by_name = context.value().resolve_names(account_type, filter_names);
+            const auto by_key = context.value().resolve_keys(account_type, filter_keys);
+            const auto indexed = MetadataContext::resolve_composite_path(account_type, members, std::nullopt, &context.value());
+            const auto detached = MetadataContext::resolve_composite_path(account_type, members, main_extension);
+            const auto reopened = MetadataContext::resolve_composite_path(account_type, filter_keys, main_extension);
+            if (!expect(by_name && by_key && indexed && *indexed && detached && *detached && reopened && *reopened &&
+                    by_name.value() == by_key.value() && indexed->value() == by_key.value() &&
+                    detached->value() == by_key.value() && reopened->value() == by_key.value(),
+                    "accounting filter name and key must roundtrip with its indexed or detached owner")) return false;
+            const auto& leaf = by_key.value().leaf_type;
+            if (!expect(role.key == -3 ? leaf == boolean_type : !leaf,
+                    "accounting filter Use is Boolean and Value keeps the control's stored type")) return false;
+            const auto foreign = MetadataContext::resolve_composite_path(other_owner, members, main_extension);
+            const auto unscoped = MetadataContext::resolve_composite_path(account_type, filter_keys, std::nullopt);
+            const auto row = MetadataContext::resolve_table_row_filter(oof::model::TableSourceExtensionKind::tabular_section,
+                std::array<MetadataMemberKey, 3>{oof::table_row_filter_key, field.key, role.key}, &account_type, &context.value());
+            if (!expect(!context.value().resolve_names(other_owner, filter_names) &&
+                    !context.value().resolve_keys(other_owner, filter_keys) && foreign && !*foreign &&
+                    unscoped && !*unscoped && !row,
+                    "accounting fields require a confirmed AccountingRegisterList Filter owner")) return false;
+        }
+    }
+    const std::array<MetadataMemberKey, 3> account_dt{std::int64_t{-60001}, std::int64_t{-6}, std::int64_t{-2}};
+    const auto detached_account_dt = MetadataContext::resolve_composite_path(account_type, account_dt, main_extension);
+    return expect(!context.value().resolve_keys(account_type, account_dt) && detached_account_dt && !*detached_account_dt,
+        "AccountDt requires separately established correspondence before it can be resolved");
 }
 
 bool test_platform_binding_owners() {

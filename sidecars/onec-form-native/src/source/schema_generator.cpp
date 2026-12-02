@@ -880,6 +880,9 @@ void append_value_types(std::string& output) {
         if (property.value_codec == ValueCodec::enumeration)
             append_chart_enum_type(output, property.enumeration_type, property.enumeration_members,
                 form_extension_enum_types);
+    for (const auto& property : model::metamodel::spreadsheet_pivot_properties)
+        if (property.value_codec == ValueCodec::enumeration)
+            append_chart_enum_type(output, property.enumeration_type, property.members, scale_enum_types);
     append_chart_enum_type(output, model::metamodel::spreadsheet_step_direction_type,
         model::metamodel::spreadsheet_step_directions, scale_enum_types);
     append_chart_enum_type(output, "TextDocumentEditorExtension",
@@ -1056,8 +1059,8 @@ void append_value_types(std::string& output) {
   </xs:complexType>
   <xs:complexType name="ChartValueType"><xs:sequence><xs:group ref="TypedValueGroup"/><xs:element name="Details" type="TypedValueType" minOccurs="0"/><xs:element name="ToolTip" type="xs:string" minOccurs="0" maxOccurs="1"/></xs:sequence><xs:attribute name="seriesRef" type="ObjectIdType" use="required"/><xs:attribute name="pointRef" type="ObjectIdType" use="required"/></xs:complexType>
   <xs:simpleType name="ChartLastAssignedIdType"><xs:restriction base="xs:unsignedLong"><xs:maxInclusive value="9223372036854775807"/></xs:restriction></xs:simpleType>
-  <xs:complexType name="ChartSeriesCollectionType"><xs:sequence><xs:element name="ChartSeries" type="ChartSeriesType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/></xs:complexType>
-  <xs:complexType name="ChartPointCollectionType"><xs:sequence><xs:element name="ChartPoint" type="ChartPointType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/></xs:complexType>
+  <xs:complexType name="ChartSeriesCollectionType"><xs:sequence><xs:element name="ChartSeries" type="ChartSeriesType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/><xs:attribute name="automaticCount" type="xs:nonNegativeInteger" use="optional"/></xs:complexType>
+  <xs:complexType name="ChartPointCollectionType"><xs:sequence><xs:element name="ChartPoint" type="ChartPointType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/><xs:attribute name="automaticCount" type="xs:nonNegativeInteger" use="optional"/></xs:complexType>
   <xs:complexType name="GaugeChartQualityBandType"><xs:sequence><xs:element name="Begin" type="xs:decimal"/><xs:element name="End" type="xs:decimal"/><xs:element name="BackColor" type="ColorValueType"/><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="ToolTip" type="LocalizedTextValueType"/></xs:sequence></xs:complexType>
   <xs:complexType name="GaugeChartQualityBandsType"><xs:sequence><xs:element name="GaugeChartQualityBand" type="GaugeChartQualityBandType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
   <xs:simpleType name="ChartDataModeType"><xs:restriction base="xs:string"><xs:enumeration value="Sample"/><xs:enumeration value="Explicit"/><xs:enumeration value="Source"/></xs:restriction></xs:simpleType>
@@ -1575,7 +1578,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     <xs:attribute name="lastRow" type="SpreadsheetCoordinateType"/><xs:attribute name="lastColumn" type="SpreadsheetCoordinateType"/>
     <xs:attribute name="columnSetUuid" type="UuidValueType"/>
   </xs:complexType>
-  <xs:complexType name="SpreadsheetNamedAreaType"><xs:complexContent><xs:extension base="SpreadsheetRangeType"><xs:attribute name="name" type="xs:string" use="required"/></xs:extension></xs:complexContent></xs:complexType>
+  <xs:complexType name="SpreadsheetNamedAreaType"><xs:complexContent><xs:extension base="SpreadsheetRangeType"><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="designOnly" type="xs:boolean"/></xs:extension></xs:complexContent></xs:complexType>
   <xs:complexType name="SpreadsheetNamedDrawingType"><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="drawingId" type="SpreadsheetCoordinateType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetHeaderFooterPartType"><xs:choice>
     <xs:sequence>
@@ -1645,7 +1648,16 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         output += "    <xs:element name=\"" + std::string(option.name) + "\" type=\"" + type + "\" minOccurs=\"0\"/>\n";
     }
     output += "  </xs:sequence></xs:complexType>\n";
-    output += R"XSD(
+    output += "  <xs:complexType name=\"SpreadsheetPivotTableType\"><xs:sequence>\n";
+    for (const auto& property : model::metamodel::spreadsheet_pivot_properties) {
+        output += "    <xs:element";
+        append_attribute(output, "name", property.name);
+        append_attribute(output, "type", property.value_codec == ValueCodec::enumeration
+            ? std::string(property.enumeration_type) + "ValueType" : std::string(xsd_type(property.value_codec)));
+        output += " minOccurs=\"0\"/>\n";
+    }
+    output += "  </xs:sequence></xs:complexType>\n";
+    output += R"XSD(  <xs:complexType name="SpreadsheetEmbeddedTableType"><xs:sequence><xs:element name="PivotTable" type="SpreadsheetPivotTableType"/></xs:sequence><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="areaName" type="xs:string" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Drawings" type="SpreadsheetDrawingsType" minOccurs="0"/><xs:element name="Merge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="NamedArea" type="SpreadsheetNamedAreaType"/><xs:element name="NamedDrawing" type="SpreadsheetNamedDrawingType"/></xs:choice>)XSD";
     for (const auto& part : model::metamodel::spreadsheet_header_footer_parts)
         output += "<xs:element name=\"" + std::string(part.name) +
@@ -1656,7 +1668,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     <xs:element name="PrintArea" type="SpreadsheetSelectionType" minOccurs="0"/>
     <xs:element name="RepeatOnRowPrint" type="SpreadsheetPrintRepeatRowsType" minOccurs="0"/>
     <xs:element name="RepeatOnColumnPrint" type="SpreadsheetPrintRepeatColumnsType" minOccurs="0"/>
-    <xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
+    <xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/>
+    <xs:element name="EmbeddedTable" type="SpreadsheetEmbeddedTableType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
 )XSD";
 
@@ -1720,6 +1733,13 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   </xs:sequence></xs:complexType>
 
 )XSD";
+    output += R"XSD(  <xs:complexType name="OwnerDefaultControlType">
+    <xs:attribute name="targetId" use="required">
+      <xs:simpleType><xs:restriction base="xs:unsignedInt"><xs:minInclusive value="1"/><xs:maxInclusive value="4294967294"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+)XSD";
     output +=
         "  <xs:complexType name=\"PageType\">\n"
         "    <xs:sequence>\n"
@@ -1730,6 +1750,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
 
         "      <xs:element name=\"Enabled\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Position\" type=\"PositionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"DefaultControl\" type=\"OwnerDefaultControlType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"LevelLines\" type=\"LevelLinesType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"ChildItems\" type=\"ControlChildItemsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "    </xs:sequence>\n"
@@ -1747,6 +1768,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
 
     output += "  <xs:complexType name=\"FormPanelType\"><xs:sequence>\n";
     append_property_elements(output, metamodel.root_panel_properties());
+    output += "      <xs:element name=\"DefaultControl\" type=\"OwnerDefaultControlType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
     output += "      <xs:element name=\"LevelLines\" type=\"LevelLinesType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
     output += "      <xs:element name=\"Events\" type=\"PanelEventsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
     output += "  </xs:sequence></xs:complexType>\n";
@@ -2135,8 +2157,10 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
                 output += " minOccurs=\"0\" maxOccurs=\"1\"/>\n";
             }
         }
-        if (control.kind == model::ControlKind::panel)
+        if (control.kind == model::ControlKind::panel) {
+            output += "      <xs:element name=\"DefaultControl\" type=\"OwnerDefaultControlType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
             output += "      <xs:element name=\"LevelLines\" type=\"LevelLinesType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+        }
         output += "      <xs:element name=\"Events\" type=\"";
         append_xml_escaped(output, control.public_name);
         output += "EventsType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";

@@ -105,6 +105,18 @@ bool valid_border_value(const BorderValue& value) noexcept {
     return false;
 }
 
+void ChartPayload::use_automatic_series(std::size_t count) {
+    series_design = false;
+    series.assign(count, ChartSeries{});
+    for (std::size_t index = 0; index < count; ++index) series[index].id = ObjectId{index + 2};
+}
+
+void ChartPayload::use_automatic_points(std::size_t count) {
+    points_design = false;
+    points.assign(count, ChartPoint{});
+    for (std::size_t index = 0; index < count; ++index) points[index].id = ObjectId{index + 1};
+}
+
 bool valid_chart_gauge_quality_band_range(const DecimalValue& begin, const DecimalValue& end) noexcept {
     try {
         const std::string left = storage::value_codec::canonical_decimal(begin.canonical);
@@ -884,7 +896,12 @@ bool canonical_chart_decimal(std::string_view value) {
     return !(value == "-0");
 }
 
-std::optional<std::vector<ObjectId>> placement_control_group(const OrdinaryFormDocument& document, ObjectId target) {
+struct PlacementControlGroup {
+    OrdinaryFormDocument::ObjectKey owner;
+    std::vector<ObjectId> controls;
+};
+
+std::optional<PlacementControlGroup> placement_control_group(const OrdinaryFormDocument& document, ObjectId target) {
     struct Owner {
         const std::vector<ChildItemRef>* children = nullptr;
         const ControlNode* control = nullptr;
@@ -958,7 +975,11 @@ std::optional<std::vector<ObjectId>> placement_control_group(const OrdinaryFormD
                 !collect(Owner{&page->children, nullptr, page})) return std::nullopt;
         }
     } else if (!collect(*owner)) return std::nullopt;
-    return result;
+    const auto key = !shared_pages && owner->page
+        ? OrdinaryFormDocument::ObjectKey{ObjectCategory::page, owner->page->id}
+        : panel ? OrdinaryFormDocument::ObjectKey{ObjectCategory::control, panel->id}
+                : OrdinaryFormDocument::ObjectKey{ObjectCategory::form, document.form().id};
+    return PlacementControlGroup{key, std::move(result)};
 }
 
 struct TabOrderGroup {
@@ -968,13 +989,14 @@ struct TabOrderGroup {
 };
 
 std::optional<TabOrderGroup> tab_order_group(const OrdinaryFormDocument& document, ObjectId target) {
-    auto ids = placement_control_group(document, target);
-    if (!ids || ids->size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) return std::nullopt;
-    const auto found = std::ranges::find(*ids, target);
-    if (found == ids->end()) return std::nullopt;
+    auto placement = placement_control_group(document, target);
+    if (!placement || placement->controls.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+        return std::nullopt;
+    const auto found = std::ranges::find(placement->controls, target);
+    if (found == placement->controls.end()) return std::nullopt;
     TabOrderGroup group;
-    group.target_index = static_cast<std::size_t>(found - ids->begin());
-    group.ids = std::move(*ids);
+    group.target_index = static_cast<std::size_t>(found - placement->controls.begin());
+    group.ids = std::move(placement->controls);
     for (std::size_t index = 0; index < group.ids.size(); ++index) {
         const auto* control = document.find_control(group.ids[index]);
         if (!control) return std::nullopt;
@@ -2310,8 +2332,15 @@ bool valid_chart_style(metamodel::ValueCodec codec, const PropertyValue& value) 
             (void)storage::value_codec::encode_line(*line);
             return true;
         }
-        if ((codec == metamodel::ValueCodec::font && !std::holds_alternative<FontValue>(value)) ||
-            (codec != metamodel::ValueCodec::font && !std::holds_alternative<ColorValue>(value))) return false;
+        if (codec == metamodel::ValueCodec::color) {
+            const auto* color = std::get_if<ColorValue>(&value);
+            if (!color) return false;
+            if (const auto* ref = std::get_if<CompositeIdValue>(&color->style)) {
+                // Цвет свойства диаграммы может ссылаться на стиль конфигурации.
+                return color->kind == ColorKind::style_reference && color->red == 0 && color->green == 0 && color->blue == 0 &&
+                    color->alpha == 255 && !ref->is_null && canonical_nonzero_uuid(ref->uuid.canonical);
+            }
+        } else if (codec != metamodel::ValueCodec::font || !std::holds_alternative<FontValue>(value)) return false;
         TypedValueBudget budget;
         return validate_typed_value(value, budget);
     } catch (const std::exception&) { return false; }
@@ -2977,8 +3006,10 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
         if (owner.category != ObjectCategory::control || !owner.chart_series || owner.chart_area != ChartAreaKind::none || owner.chart_scale != ChartScaleKind::none || (owner.chart_equation_area && !owner.chart_trendline)) return PropertyMutationStatus::unknown_owner;
         const auto location = find_location(ObjectCategory::control, owner.id);
         if (!location || collections_.controls[location->index].kind() != ControlKind::chart) return PropertyMutationStatus::unknown_owner;
-        auto object = chart_series_object(std::get<ChartPayload>(collections_.controls[location->index].payload), owner.chart_series);
+        auto& chart = std::get<ChartPayload>(collections_.controls[location->index].payload);
+        auto object = chart_series_object(chart, owner.chart_series);
         if (!object) return PropertyMutationStatus::unknown_owner;
+        if (!chart.series_design) return PropertyMutationStatus::read_only;
         if (owner.chart_trendline) {
             auto* trend = std::visit([&](auto* item) -> ChartTrendline* {
                 const auto found = std::ranges::find(item->trendlines, owner.chart_trendline, &ChartTrendline::id);
@@ -3558,7 +3589,17 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
             const auto group = placement_control_group(*this, position_control->id);
             if (!group) return PropertyMutationStatus::unsupported_surface;
             if (std::get<bool>(value)) {
-                for (const auto id : *group) {
+                if (group->owner.category == ObjectCategory::form) {
+                    form_.panel.unavailable_default_control.reset();
+                } else if (group->owner.category == ObjectCategory::page) {
+                    const auto location = find_location(ObjectCategory::page, group->owner.id);
+                    collections_.pages[location->index].unavailable_default_control.reset();
+                } else {
+                    const auto location = find_location(ObjectCategory::control, group->owner.id);
+                    if (auto* panel = std::get_if<PanelPayload>(&collections_.controls[location->index].payload))
+                        panel->unavailable_default_control.reset();
+                }
+                for (const auto id : group->controls) {
                     const auto location = find_location(ObjectCategory::control, id);
                     collections_.controls[location->index].position.default_control.reset();
                 }
@@ -3668,8 +3709,10 @@ PropertyMutationStatus OrdinaryFormDocument::reset_prop_val(ObjectKey owner, Pro
         if (owner.category != ObjectCategory::control || !owner.chart_series || owner.chart_area != ChartAreaKind::none || owner.chart_scale != ChartScaleKind::none || (owner.chart_equation_area && !owner.chart_trendline)) return PropertyMutationStatus::unknown_owner;
         const auto location = find_location(ObjectCategory::control, owner.id);
         if (!location || collections_.controls[location->index].kind() != ControlKind::chart) return PropertyMutationStatus::unknown_owner;
-        auto object = chart_series_object(std::get<ChartPayload>(collections_.controls[location->index].payload), owner.chart_series);
+        auto& chart = std::get<ChartPayload>(collections_.controls[location->index].payload);
+        auto object = chart_series_object(chart, owner.chart_series);
         if (!object) return PropertyMutationStatus::unknown_owner;
+        if (!chart.series_design) return PropertyMutationStatus::read_only;
         if (owner.chart_trendline) {
             auto* trend = std::visit([&](auto* item) -> ChartTrendline* {
                 const auto found = std::ranges::find(item->trendlines, owner.chart_trendline, &ChartTrendline::id);
@@ -4104,6 +4147,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (drawing.detail_parameter) check_typed_value(*drawing.detail_parameter);
             });
             for (const auto& item : spreadsheet->named_items) check_typed_value(item.name);
+            for (const auto& table : spreadsheet->embedded_tables) {
+                check_typed_value(table.name);
+                check_typed_value(table.area_name);
+            }
             for (const auto& cell : spreadsheet->cells) {
                 check_composite_value(cell.text);
                 if (cell.note) check_composite_value(cell.note->text);
@@ -5376,8 +5423,18 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (id > UINT32_MAX || !drawing_ids.contains(static_cast<std::uint32_t>(id)))
                         invalid_spreadsheet("Spreadsheet view references a missing drawing");
             }
+            for (const auto& table : spreadsheet->embedded_tables) {
+                table.pivot_table.for_each_explicit([&](const auto& entry) {
+                    const auto property = std::ranges::find_if(metamodel::spreadsheet_pivot_properties,
+                        [&](const auto& option) { return PropertyId::from_name(option.name) == entry.id; });
+                    if (property == metamodel::spreadsheet_pivot_properties.end() || !property->storage_value(entry.value))
+                        invalid_spreadsheet("Invalid spreadsheet PivotTable property");
+                });
+            }
             std::set<std::string> named_items;
             for (const auto& item : spreadsheet->named_items) {
+                if (item.design_only_area && (spreadsheet->embedded_tables.empty() || !std::holds_alternative<SpreadsheetRange>(item.target)))
+                    invalid_spreadsheet("A design-only NamedArea requires an embedded table in the sheet");
                 if (item.name.empty() || !named_items.insert(item.name).second)
                     invalid_spreadsheet("Spreadsheet named items require unique nonempty names");
                 if (const auto* range = std::get_if<SpreadsheetRange>(&item.target))
@@ -6080,6 +6137,21 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (chart->properties.contains(PropertyId::from_name("SeriesCount")) ||
                 chart->properties.contains(PropertyId::from_name("PointCount")))
                 invalid_chart("Chart counts are derived from collections and cannot be stored as properties");
+            if (!chart->series_design) {
+                if (chart->summary_series != ChartSummarySeries{}) invalid_chart("Automatic Chart Series cannot have SummarySeries settings");
+                for (std::size_t index = 0; index < chart->series.size(); ++index) {
+                    ChartSeries generated;
+                    generated.id = ObjectId{index + 2};
+                    if (chart->series[index] != generated) invalid_chart("Automatic Chart Series cannot have explicit Series settings");
+                }
+            }
+            if (!chart->points_design) {
+                for (std::size_t index = 0; index < chart->points.size(); ++index) {
+                    ChartPoint generated;
+                    generated.id = ObjectId{index + 1};
+                    if (chart->points[index] != generated) invalid_chart("Automatic Chart Points cannot have explicit Point settings");
+                }
+            }
             const bool source_mode = chart->data_mode == ChartDataMode::source;
             if (source_mode) {
                 if (!chart->values.empty()) invalid_chart("Source-mode Chart cannot contain dense Values cells");
@@ -6245,12 +6317,61 @@ ValidationReport OrdinaryFormDocument::validate() const {
         if (!control.position.default_control.value().value_or(false) || checked_focus_controls.contains(control.id.value())) continue;
         const auto group = placement_control_group(*this, control.id);
         if (!group) continue;
-        for (const auto id : *group) checked_focus_controls.insert(id.value());
-        if (std::ranges::count_if(*group, [&](ObjectId id) {
+        for (const auto id : group->controls) checked_focus_controls.insert(id.value());
+        if (std::ranges::count_if(group->controls, [&](ObjectId id) {
                 return find_control(id)->position.default_control.value().value_or(false);
             }) > 1)
             add_violation(report, InvariantCode::invalid_property, control.id, {},
                 "DefaultControl must select at most one control in its focus group");
+    }
+    if (valid_focus_ownership) {
+        const auto shared_focus = [](const PanelPayload& panel) {
+            const auto* entry = panel.properties.find(PropertyId::from_name("SeparateByPage"));
+            return entry != nullptr && entry->value == PropertyValue{false};
+        };
+        const auto validate_focus_ref = [&](ObjectId owner, const std::optional<ControlRef>& reference,
+                                            bool owns_focus, const auto& children, bool include_pages) {
+            if (!reference) return;
+            const auto target = reference->id();
+            if (!owns_focus || !target || target.value() >= std::numeric_limits<std::uint32_t>::max()) {
+                add_violation(report, InvariantCode::invalid_property, owner, target,
+                    "Owner DefaultControl requires a focus group and a positive uint32 target distinct from the absent sentinel");
+                return;
+            }
+            const auto contradicts = [&](const auto& items) {
+                return std::ranges::any_of(items, [&](const ChildItemRef& item) {
+                    const auto* child_ref = std::get_if<ControlRef>(&item);
+                    if (!child_ref) return false;
+                    const auto* child = find_control(child_ref->id());
+                    return child && (child->id == target || child->position.default_control.value().value_or(false));
+                });
+            };
+            const auto page_conflict = [&](const ChildItemRef& item) {
+                const auto* page_ref = std::get_if<PageRef>(&item);
+                const auto* page = page_ref ? find_page(page_ref->id()) : nullptr;
+                return page && contradicts(page->children);
+            };
+            if (contradicts(children) || (include_pages && std::ranges::any_of(children, page_conflict)))
+                add_violation(report, InvariantCode::invalid_property, owner, target,
+                    "Owner DefaultControl requires an unavailable target and no selected child in its focus group");
+        };
+        const auto validate_panel_focus = [&](ObjectId owner, const PanelPayload& panel,
+                                               const auto& children, bool implicit_page) {
+            const bool shared = shared_focus(panel);
+            validate_focus_ref(owner, panel.unavailable_default_control, shared || implicit_page, children, shared);
+            for (const auto& child : children) {
+                const auto* page_ref = std::get_if<PageRef>(&child);
+                if (const auto* page = page_ref ? find_page(page_ref->id()) : nullptr)
+                    validate_focus_ref(page->id, page->unavailable_default_control, !shared, page->children, false);
+            }
+        };
+        const bool implicit_root = std::ranges::none_of(form_.children, [](const auto& child) {
+            return std::holds_alternative<PageRef>(child);
+        });
+        validate_panel_focus(form_.id, form_.panel, form_.children, implicit_root);
+        for (const auto& control : collections_.controls)
+            if (const auto* panel = std::get_if<PanelPayload>(&control.payload))
+                validate_panel_focus(control.id, *panel, control.children, false);
     }
 
     for (const auto& event : collections_.events) {
@@ -6356,7 +6477,9 @@ void OrdinaryFormDocument::validate_or_throw() const {
 std::optional<ChartTrendlineRef> OrdinaryFormDocument::add_chart_trendline(ObjectId chart_id, ObjectId series_id) {
     const auto location = find_location(ObjectCategory::control, chart_id);
     if (!location || collections_.controls[location->index].kind() != ControlKind::chart) return std::nullopt;
-    auto object = chart_series_object(std::get<ChartPayload>(collections_.controls[location->index].payload), series_id);
+    auto& chart = std::get<ChartPayload>(collections_.controls[location->index].payload);
+    if (!chart.series_design) return std::nullopt;
+    auto object = chart_series_object(chart, series_id);
     if (!object || !chart_budget_fits(collections_.controls, {}, 0, 0, 1)) return std::nullopt;
     return std::visit([&](auto* item) -> std::optional<ChartTrendlineRef> {
         if (item->trendlines.size() >= max_chart_collection_items || item->next_trendline_id == 0 || item->next_trendline_id == std::numeric_limits<std::uint64_t>::max()) return std::nullopt;
@@ -6466,7 +6589,8 @@ PropertyMutationStatus OrdinaryFormDocument::resize_chart(ObjectId id, PropertyI
         const auto added = requested > old_count ? requested - old_count : 0;
         const auto last = series_axis ? last_series : last_point;
         const auto max_id = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-        if (last > max_id || added > max_id - last) return PropertyMutationStatus::resource_limit;
+        const bool design = series_axis ? chart->series_design : chart->points_design;
+        if (last > max_id || (design && added > max_id - last)) return PropertyMutationStatus::resource_limit;
         const auto effective_mode = chart->data_mode.value_or(chart->series.empty() || chart->points.empty() ? ChartDataMode::sample : ChartDataMode::explicit_values);
         const auto selected = get_prop_val({ObjectCategory::control, id}, PropertyId::from_name("ActiveSeries"));
         ChartPayload result = *chart;
@@ -6476,11 +6600,16 @@ PropertyMutationStatus OrdinaryFormDocument::resize_chart(ObjectId id, PropertyI
             return entry == nullptr || (std::get_if<bool>(&entry->value) && std::get<bool>(entry->value));
         };
         if (series_axis) {
-            result.series.resize(std::min<std::size_t>(result.series.size(), new_series_count));
-            while (result.series.size() < new_series_count) {
-                ChartSeries series; series.id = ObjectId{++last_series}; series.marker = {"ChartMarkerType", "Auto"};
-                if (auto_text("AutoSeriesText")) series.text = "Серия " + std::to_string(result.series.size() + 1);
-                result.series.push_back(std::move(series));
+            if (design) {
+                result.series.resize(std::min(result.series.size(), new_series_count));
+                while (result.series.size() < new_series_count) {
+                    ChartSeries series; series.id = ObjectId{++last_series}; series.marker = {"ChartMarkerType", "Auto"};
+                    if (auto_text("AutoSeriesText")) series.text = "Серия " + std::to_string(result.series.size() + 1);
+                    result.series.push_back(std::move(series));
+                }
+            } else {
+                result.use_automatic_series(new_series_count);
+                last_series = std::max(last_series, static_cast<std::uint64_t>(new_series_count + 1));
             }
             result.last_series_id = last_series;
             if (result.series.empty()) result.properties.unset(PropertyId::from_name("ActiveSeries"));
@@ -6490,11 +6619,16 @@ PropertyMutationStatus OrdinaryFormDocument::resize_chart(ObjectId id, PropertyI
                     result.properties.set_explicit(PropertyId::from_name("ActiveSeries"), ChartSeriesRef{id, result.series.back().id});
             }
         } else {
-            result.points.resize(std::min<std::size_t>(result.points.size(), new_point_count));
-            while (result.points.size() < new_point_count) {
-                ChartPoint point; point.id = ObjectId{++last_point};
-                if (auto_text("AutoPointText")) point.text = "Точка " + std::to_string(result.points.size() + 1);
-                result.points.push_back(std::move(point));
+            if (design) {
+                result.points.resize(std::min(result.points.size(), new_point_count));
+                while (result.points.size() < new_point_count) {
+                    ChartPoint point; point.id = ObjectId{++last_point};
+                    if (auto_text("AutoPointText")) point.text = "Точка " + std::to_string(result.points.size() + 1);
+                    result.points.push_back(std::move(point));
+                }
+            } else {
+                result.use_automatic_points(new_point_count);
+                last_point = std::max(last_point, static_cast<std::uint64_t>(new_point_count));
             }
             result.last_point_id = last_point;
         }

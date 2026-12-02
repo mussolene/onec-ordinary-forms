@@ -1765,6 +1765,8 @@ void apply_proven_storage_overrides(
         field.authoring_id = authoring_id;
         control.push_back(field);
     };
+    for (const auto name : {"FieldBackColor", "FieldTextColor"})
+        add_inherited_appearance(ControlKind::picture_decoration, name);
     auto& splitter = properties[static_cast<std::size_t>(ControlKind::splitter)];
     classify_property(splitter, "Orientation", StorageCodec::control_info, DefaultKind::enumeration, "Auto");
     std::ranges::find(splitter, "Orientation", &PropertyDescriptor::api_name)->value_codec = ValueCodec::enumeration;
@@ -3468,6 +3470,27 @@ const StandardPictureDescriptor* find_standard_picture_by_storage_id(std::int32_
     const auto found = std::ranges::find(standard_picture_catalog, storage_id,
         &StandardPictureDescriptor::storage_id);
     return found == standard_picture_catalog.end() ? nullptr : &*found;
+}
+
+PropertyValue SpreadsheetPivotProperty::model_value(std::int64_t value) const {
+    if (value_codec == ValueCodec::boolean) return value != 0;
+    if (value_codec == ValueCodec::enumeration)
+        return EnumerationValue{std::string(enumeration_type), std::string(members[static_cast<std::size_t>(value)])};
+    return value;
+}
+
+std::optional<std::int64_t> SpreadsheetPivotProperty::storage_value(const PropertyValue& value) const {
+    if (value_codec == ValueCodec::boolean) {
+        if (const auto* flag = std::get_if<bool>(&value)) return *flag;
+    } else if (value_codec == ValueCodec::integer || value_codec == ValueCodec::integer32) {
+        if (const auto* number = std::get_if<std::int64_t>(&value);
+            number && (value_codec != ValueCodec::integer32 || (*number >= INT32_MIN && *number <= INT32_MAX))) return *number;
+    } else if (const auto* enumeration = std::get_if<EnumerationValue>(&value);
+        enumeration && enumeration->type_name == enumeration_type) {
+        const auto member = std::ranges::find(members, enumeration->member);
+        if (member != members.end()) return member - members.begin();
+    }
+    return std::nullopt;
 }
 
 const ControlDescriptor& descriptor_for(ControlKind kind) {

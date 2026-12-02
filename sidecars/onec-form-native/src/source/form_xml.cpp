@@ -2129,6 +2129,10 @@ public:
             } else if (name == "Panel") {
                 for (xmlNodePtr property : element_children(child)) {
                     const auto property_name = node_name(property);
+                    if (property_name == "DefaultControl") {
+                        read_owner_default_control(property, form.panel.unavailable_default_control, form_id);
+                        continue;
+                    }
                     if (property_name == "LevelLines") {
                         form.panel.level_lines = parse_level_lines(property, form_id);
                         continue;
@@ -2676,6 +2680,17 @@ private:
             variant, "Unknown client interface variant");
     }
 
+    void read_owner_default_control(xmlNodePtr node, std::optional<model::ControlRef>& target, std::string_view owner) {
+        if (target)
+            fail("OOF2003", node, std::string(owner), "DefaultControl", "one owner reference", "duplicate",
+                "Duplicate owner DefaultControl");
+        const auto id = parse_object_id(required_attribute(node, "targetId", owner), node, "targetId", owner);
+        if (!id || id.value() >= std::numeric_limits<std::uint32_t>::max())
+            fail("OOF2003", node, std::string(owner), "DefaultControl", "positive uint32 control ID below UINT32_MAX",
+                object_id_text(id), "Owner DefaultControl target ID is invalid");
+        target = model::ControlRef{id};
+    }
+
     model::PageRef parse_page(xmlNodePtr node) {
         model::Page page;
         if (optional_attribute(node, "id").has_value()) {
@@ -2705,6 +2720,8 @@ private:
                 if (!parse_boolean(node_text(child), child, "Enabled", id)) page.enabled.set(false);
             } else if (node_name(child) == "Position") {
                 page.position.set(parse_position(child, id));
+            } else if (node_name(child) == "DefaultControl") {
+                read_owner_default_control(child, page.unavailable_default_control, id);
             } else if (node_name(child) == "LevelLines") {
                 page.level_lines = parse_level_lines(child, id);
             } else if (node_name(child) == "ChildItems") {
@@ -2885,6 +2902,14 @@ private:
                 }
             }
             if (name == "Series" || name == "Points") {
+                if (const auto count = optional_attribute(child, "automaticCount")) {
+                    const auto size = parse_integer<std::size_t>(*count, child, "automaticCount", id_text);
+                    consume_chart_budget(chart_budget_, size, child, id_text);
+                    if (!element_children(child).empty())
+                        fail("OOF2003", child, id_text, name, "no explicit items in an automatic collection", {}, "Automatic chart collection contains explicit items");
+                    if (name == "Series") chart.use_automatic_series(size);
+                    else chart.use_automatic_points(size);
+                }
                 if (const auto last = optional_attribute(child, "lastAssignedId")) {
                     const auto id = parse_integer<std::uint64_t>(*last, child, "lastAssignedId", id_text);
                     if (name == "Series") chart.last_series_id = id;
@@ -3160,6 +3185,46 @@ private:
         return settings;
     }
 
+    model::SpreadsheetEmbeddedTable parse_spreadsheet_embedded_table(xmlNodePtr node, const std::string& id) {
+        model::SpreadsheetEmbeddedTable table{required_attribute(node, "areaName", id), required_attribute(node, "name", id), {}};
+        for (auto* attribute = node->properties; attribute; attribute = attribute->next) {
+            const std::string name(reinterpret_cast<const char*>(attribute->name));
+            if (attribute->ns != nullptr || (name != "name" && name != "areaName"))
+                fail("OOF2003", node, id, "EmbeddedTable", "name and areaName", name, "Unsupported embedded table attribute");
+        }
+        for (auto* text = node->children; text; text = text->next)
+            if ((text->type == XML_TEXT_NODE || text->type == XML_CDATA_SECTION_NODE) && text->content &&
+                !trim_ascii(reinterpret_cast<const char*>(text->content)).empty())
+                fail("OOF2003", node, id, "EmbeddedTable", "typed child without direct text", {}, "Invalid embedded table content");
+        const auto children = element_children(node);
+        if (children.size() != 1 || node_name(children.front()) != "PivotTable")
+            fail("OOF2003", node, id, "EmbeddedTable", "one typed PivotTable", {}, "Invalid embedded table content");
+        require_typed_container(children.front(), id);
+        std::set<std::string> seen;
+        for (auto* item : element_children(children.front())) {
+            const auto name = node_name(item);
+            const auto property = std::ranges::find(mm::spreadsheet_pivot_properties, name, &mm::SpreadsheetPivotProperty::name);
+            if (property == mm::spreadsheet_pivot_properties.end() || !seen.insert(name).second)
+                fail("OOF2003", item, id, name, "unique named PivotTable property", name, "Invalid PivotTable property");
+            const bool enumeration = property->value_codec == mm::ValueCodec::enumeration;
+            for (auto* attribute = item->properties; attribute; attribute = attribute->next) {
+                const std::string attribute_name(reinterpret_cast<const char*>(attribute->name));
+                if (attribute->ns != nullptr || !enumeration || (attribute_name != "type" && attribute_name != "member"))
+                    fail("OOF2003", item, id, name, "named PivotTable property attributes", attribute_name,
+                        "Unsupported PivotTable property attribute");
+            }
+            if (!element_children(item).empty() || (enumeration && !trim_ascii(node_text(item)).empty()))
+                fail("OOF2003", item, id, name, "scalar PivotTable property", {}, "Invalid PivotTable property content");
+            auto value = parse_property_value(item, property->value_codec, id, typed_budget_);
+            const auto stored = property->storage_value(value);
+            if (!stored)
+                fail("OOF2003", item, id, name, "valid PivotTable property value", {}, "Invalid PivotTable property value");
+            if (*stored != property->default_value)
+                table.pivot_table.set_explicit(model::PropertyId::from_name(name), std::move(value));
+        }
+        return table;
+    }
+
     model::SpreadsheetDocument parse_spreadsheet_document(xmlNodePtr child, const std::string& id_text) {
         model::SpreadsheetDocument spreadsheet;
         for (xmlAttrPtr attribute = child->properties; attribute; attribute = attribute->next) {
@@ -3274,12 +3339,16 @@ private:
                 item_name == "TemplateMode" ? 16 : item_name == "StepDirection" ? 17 :
                 item_name == "PrintSettings" ? 18 : item_name == "PrintArea" ? 19 :
                 item_name == "RepeatOnRowPrint" ? 20 : item_name == "RepeatOnColumnPrint" ? 21 :
-                item_name == "DefaultView" ? 22 : 23;
+                item_name == "DefaultView" ? 22 : item_name == "EmbeddedTable" ? 23 : 24;
             const bool sheet_option = item_stage == 16 || item_stage == 17;
             const bool print_area = item_stage >= 19 && item_stage <= 21;
-            if (item_stage == 23 || item_stage < document_stage || ((sheet_option || print_area) && item_stage == document_stage))
+            if (item_stage == 24 || item_stage < document_stage || ((sheet_option || print_area) && item_stage == document_stage))
                 fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
             document_stage = item_stage;
+            if (item_name == "EmbeddedTable") {
+                spreadsheet.embedded_tables.push_back(parse_spreadsheet_embedded_table(cell_node, id_text));
+                continue;
+            }
             if (item_name == "TemplateMode") {
                 if (cell_node->properties || !element_children(cell_node).empty())
                     fail("OOF2003", cell_node, id_text, item_name, "boolean property", "attributes or children",
@@ -3392,8 +3461,11 @@ private:
             if (item_name == "NamedArea" || item_name == "NamedDrawing") {
                 model::SpreadsheetNamedItem item;
                 item.name = required_attribute(cell_node, "name", id_text);
-                if (item_name == "NamedArea") item.target = parse_spreadsheet_range(cell_node, id_text);
-                else item.target = parse_integer<std::uint32_t>(required_attribute(cell_node, "drawingId", id_text),
+                if (item_name == "NamedArea") {
+                    item.target = parse_spreadsheet_range(cell_node, id_text);
+                    if (const auto design_only = optional_attribute(cell_node, "designOnly"))
+                        item.design_only_area = parse_boolean(*design_only, cell_node, "designOnly", id_text);
+                } else item.target = parse_integer<std::uint32_t>(required_attribute(cell_node, "drawingId", id_text),
                     cell_node, "drawingId", id_text);
                 spreadsheet.named_items.push_back(std::move(item));
                 continue;
@@ -3826,6 +3898,11 @@ private:
             const std::string name = node_name(child);
             if (name == "ChoiceList" && choice_field) {
                 choice_field->choices = parse_choice_field_list(child, id_text);
+                continue;
+            }
+            if (name == "DefaultControl" && descriptor->kind == model::ControlKind::panel) {
+                read_owner_default_control(child,
+                    std::get<model::PanelPayload>(control.payload).unavailable_default_control, id_text);
                 continue;
             }
             if (name == "LevelLines" && descriptor->kind == model::ControlKind::panel) {
@@ -5976,7 +6053,7 @@ private:
                 const auto& panel = document_.form().panel;
                 const auto& properties = panel.properties;
                 const auto& events = document_.form().panel_events;
-                bool explicit_panel = !panel.level_lines.empty() || !events.empty();
+                bool explicit_panel = panel.unavailable_default_control.has_value() || !panel.level_lines.empty() || !events.empty();
                 properties.for_each_explicit([&](const model::PropertyEntry& entry) {
                     const auto* property = metamodel_.root_panel_property(entry.id);
                     if (property == nullptr)
@@ -5988,6 +6065,7 @@ private:
                 if (explicit_panel) {
                     writer_.open(descriptor.xml_name);
                     write_property_set(properties, metamodel_.root_panel_properties(), object_id);
+                    write_owner_default_control(panel.unavailable_default_control);
                     write_level_lines(panel.level_lines);
                     write_events("Events", events, metamodel_.events_for(model::ControlKind::panel), object_id);
                     writer_.close(descriptor.xml_name);
@@ -6351,6 +6429,10 @@ private:
         }
     }
 
+    void write_owner_default_control(const std::optional<model::ControlRef>& target) {
+        if (target) writer_.empty("DefaultControl", {{"targetId", object_id_text(target->id())}});
+    }
+
     void write_page(const model::Page& page) {
         const std::string id = object_id_text(page.id);
         writer_.open("Page", {{"name", page.name}});
@@ -6362,6 +6444,7 @@ private:
         if (!page.visible.value()) writer_.text("Visible", "false");
         if (!page.enabled.value()) writer_.text("Enabled", "false");
         if (page.position.is_explicit()) write_position(page.position.value(), id);
+        write_owner_default_control(page.unavailable_default_control);
         write_level_lines(page.level_lines);
         write_child_items(page.children);
         writer_.close("Page");
@@ -6785,10 +6868,12 @@ private:
             serialization_fail(id, "Series", "lastAssignedId at least the largest series ID", std::to_string(*chart->last_series_id), "Invalid Chart allocator history");
         if (chart->last_point_id && *chart->last_point_id < max_point_id)
             serialization_fail(id, "Points", "lastAssignedId at least the largest point ID", std::to_string(*chart->last_point_id), "Invalid Chart allocator history");
+        XmlAttributes series_attributes;
         if (chart->last_series_id && *chart->last_series_id != max_series_id)
-            writer_.open("Series", {{"lastAssignedId", std::to_string(*chart->last_series_id)}});
-        else writer_.open("Series");
-        for (const auto& item : chart->series) {
+            series_attributes.emplace_back("lastAssignedId", std::to_string(*chart->last_series_id));
+        if (!chart->series_design) series_attributes.emplace_back("automaticCount", std::to_string(chart->series.size()));
+        writer_.open("Series", series_attributes);
+        if (chart->series_design) for (const auto& item : chart->series) {
             const auto item_id = object_id_text(item.id);
             XmlAttributes attributes{{"id", item_id}};
             if (item.automatic_text) attributes.emplace_back("automaticText", "true");
@@ -6797,11 +6882,13 @@ private:
             writer_.close("ChartSeries");
         }
         writer_.close("Series");
+        XmlAttributes point_attributes;
         if (chart->last_point_id && *chart->last_point_id != max_point_id)
-            writer_.open("Points", {{"lastAssignedId", std::to_string(*chart->last_point_id)}});
-        else writer_.open("Points");
+            point_attributes.emplace_back("lastAssignedId", std::to_string(*chart->last_point_id));
+        if (!chart->points_design) point_attributes.emplace_back("automaticCount", std::to_string(chart->points.size()));
+        writer_.open("Points", point_attributes);
         const model::ChartPoint default_point;
-        for (const auto& item : chart->points) {
+        if (chart->points_design) for (const auto& item : chart->points) {
             const auto item_id = object_id_text(item.id);
             XmlAttributes attributes{{"id", item_id}};
             if (item.automatic_text) attributes.emplace_back("automaticText", "true");
@@ -6982,7 +7069,7 @@ private:
             spreadsheet.default_format.properties.empty() && spreadsheet.default_column_format.properties.empty() &&
             spreadsheet.drawings.empty() && !spreadsheet.last_drawing_id && spreadsheet.merges.empty() &&
             spreadsheet.vertical_unmerges.empty() && spreadsheet.horizontal_unmerges.empty() &&
-            spreadsheet.named_items.empty() &&
+            spreadsheet.named_items.empty() && spreadsheet.embedded_tables.empty() &&
             !spreadsheet.height && !spreadsheet.width && !spreadsheet.template_mode &&
             spreadsheet.step_direction == model::SpreadsheetDocumentStepDirection::by_columns &&
             spreadsheet.print_settings.empty() &&
@@ -7180,6 +7267,7 @@ private:
             if (const auto* range = std::get_if<model::SpreadsheetRange>(&item.target)) {
                 auto attributes = spreadsheet_range_attributes(*range);
                 attributes.emplace_back("name", item.name);
+                if (item.design_only_area) attributes.emplace_back("designOnly", "true");
                 writer_.empty("NamedArea", attributes);
             } else {
                 writer_.empty("NamedDrawing", {{"name", item.name}, {"drawingId", std::to_string(std::get<std::uint32_t>(item.target))}});
@@ -7223,6 +7311,18 @@ private:
         }
         if (!repeat_columns.empty()) writer_.empty("RepeatOnColumnPrint", repeat_columns);
         write_spreadsheet_view("DefaultView", spreadsheet.default_view, id, true);
+        for (const auto& table : spreadsheet.embedded_tables) {
+            writer_.open("EmbeddedTable", {{"name", table.name}, {"areaName", table.area_name}});
+            writer_.open("PivotTable");
+            for (const auto& property : mm::spreadsheet_pivot_properties) {
+                const auto* entry = table.pivot_table.find(model::PropertyId::from_name(property.name));
+                if (!entry || property.storage_value(entry->value) == property.default_value) continue;
+                const mm::PropertyDescriptor descriptor{.xml_name = property.name, .value_codec = property.value_codec};
+                write_property(descriptor, entry->value, id);
+            }
+            writer_.close("PivotTable");
+            writer_.close("EmbeddedTable");
+        }
         writer_.close("Document");
     }
 
@@ -7424,7 +7524,10 @@ private:
                 writer_.close(extension->xml_name);
             }
         }
-        if (const auto* panel = std::get_if<model::PanelPayload>(&control.payload)) write_level_lines(panel->level_lines);
+        if (const auto* panel = std::get_if<model::PanelPayload>(&control.payload)) {
+            write_owner_default_control(panel->unavailable_default_control);
+            write_level_lines(panel->level_lines);
+        }
         write_events("Events", common_events, metamodel_.events_for(control.kind()), id);
         write_child_items(control.children);
         writer_.close(descriptor.public_name);

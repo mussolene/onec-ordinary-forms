@@ -1109,6 +1109,64 @@ inline constexpr SpreadsheetPrintProperty spreadsheet_print_properties[]{
     {21, "FirstPageNumber", SpreadsheetPrintValue::number},
 };
 
+inline constexpr std::string_view spreadsheet_pivot_table_class = "becedbec-8c60-4ebe-a946-2773c7749c9c";
+inline constexpr std::array<std::string_view, 3> pivot_dimension_attribute_placements{
+    "WithDimensions", "Separately", "Together"};
+inline constexpr std::array<std::string_view, 3> pivot_dimension_placements{
+    "Together", "Separately", "SeparatelyAndInTotalsOnly"};
+inline constexpr std::array<std::string_view, 22> pivot_standard_appearances{
+    "None", "Stone", "Classic", "Classic2", "Classic3", "Spring", "Summer", "Autumn", "Winter",
+    "Asphalt", "Copper", "Bronze", "Platinum", "Silver", "Turquoise", "Sand", "Grass", "Ice",
+    "Orange", "Textile", "Wood", "Interface"};
+inline constexpr std::array<std::string_view, 2> pivot_lines_show_modes{"Auto", "Always"};
+
+struct SpreadsheetPivotProperty {
+    std::string_view name;
+    std::size_t slot;
+    std::int64_t default_value = 0;
+    ValueCodec value_codec = ValueCodec::integer;
+    std::string_view enumeration_type{};
+    std::span<const std::string_view> members{};
+    [[nodiscard]] std::optional<std::int64_t> storage_value(const PropertyValue& value) const;
+    [[nodiscard]] PropertyValue model_value(std::int64_t value) const;
+};
+
+inline constexpr std::array spreadsheet_pivot_properties{
+    SpreadsheetPivotProperty{"ShowFields", 1, 1, ValueCodec::boolean},
+    SpreadsheetPivotProperty{"MeasuresAxis", 2, 1, ValueCodec::integer32},
+    SpreadsheetPivotProperty{"HorizontalRows", 3},
+    SpreadsheetPivotProperty{"VerticalRows", 4},
+    SpreadsheetPivotProperty{"HorizontalColumns", 5},
+    SpreadsheetPivotProperty{"VerticalColumns", 6},
+    SpreadsheetPivotProperty{"HorizontalOveralls", 7},
+    SpreadsheetPivotProperty{"VerticalOveralls", 8},
+    SpreadsheetPivotProperty{"HorizontalFullSize", 9},
+    SpreadsheetPivotProperty{"VerticalFullSize", 10},
+    SpreadsheetPivotProperty{"HorizontalFieldsArea", 11},
+    SpreadsheetPivotProperty{"VerticalFieldsArea", 12},
+    SpreadsheetPivotProperty{"HorizontalEmptyArea", 13},
+    SpreadsheetPivotProperty{"VerticalEmptyArea", 14},
+    SpreadsheetPivotProperty{"AutoFixation", 15, 0, ValueCodec::boolean},
+    SpreadsheetPivotProperty{"RowsGroupping", 16, 1, ValueCodec::boolean},
+    SpreadsheetPivotProperty{"ColumnsGroupping", 17, 1, ValueCodec::boolean},
+    SpreadsheetPivotProperty{"TotalRowsOnTop", 18, 1, ValueCodec::boolean},
+    SpreadsheetPivotProperty{"TotalColumnsOnLeft", 19, 1, ValueCodec::boolean},
+    SpreadsheetPivotProperty{"DimensionAttributePlacementInRows", 20, 1, ValueCodec::enumeration,
+        "DimensionAttributePlacementType", pivot_dimension_attribute_placements},
+    SpreadsheetPivotProperty{"DimensionAttributePlacementInColumns", 21, 1, ValueCodec::enumeration,
+        "DimensionAttributePlacementType", pivot_dimension_attribute_placements},
+    SpreadsheetPivotProperty{"DimensionsPlacementOnRows", 22, 1, ValueCodec::enumeration,
+        "DimensionPlacementType", pivot_dimension_placements},
+    SpreadsheetPivotProperty{"DimensionsPlacementOnColumns", 23, 1, ValueCodec::enumeration,
+        "DimensionPlacementType", pivot_dimension_placements},
+    SpreadsheetPivotProperty{"StandardAppearance", 25, 0, ValueCodec::enumeration,
+        "StandardAppearance", pivot_standard_appearances},
+    SpreadsheetPivotProperty{"HorizontalAdditionalSize", 26},
+    SpreadsheetPivotProperty{"VerticalAdditionalSize", 27},
+    SpreadsheetPivotProperty{"ShowLines", 28, 0, ValueCodec::enumeration,
+        "PivotTableLinesShowType", pivot_lines_show_modes},
+};
+
 struct SpreadsheetHeaderFooterDescriptor {
     std::string_view name;
     std::size_t slot;

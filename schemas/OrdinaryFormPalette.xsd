@@ -736,6 +736,8 @@
               <Property name="ClientInterfaceVariant" apiName="ClientInterfaceVariant" russianName="ВариантИнтерфейсаКлиентскогоПриложения" russianType="ВариантИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
               <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
               <Property name="ClientInterfaceScale" apiName="ClientInterfaceScale" russianName="МасштабИнтерфейсаКлиентскогоПриложения" russianType="МасштабИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
             </Properties>
             <Events>
               <Event name="Click" apiName="Click" russianName="Нажатие"/>

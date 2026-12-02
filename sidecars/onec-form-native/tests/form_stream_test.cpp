@@ -16229,6 +16229,8 @@ void test_all_named_base_color_pairs_public_xml_round_trip() {
         Case{model::ControlKind::list_box, "ListBox", "FieldBackColor", 7, ""},
         Case{model::ControlKind::picture_decoration, "PictureDecoration", "TextColor", 3, ""},
         Case{model::ControlKind::picture_decoration, "PictureDecoration", "BackColor", 2, ""},
+        Case{model::ControlKind::picture_decoration, "PictureDecoration", "FieldBackColor", 7, ""},
+        Case{model::ControlKind::picture_decoration, "PictureDecoration", "FieldTextColor", 8, ""},
         Case{model::ControlKind::progress_bar, "ProgressBar", "BackColor", 2, ""},
         Case{model::ControlKind::radio_button, "RadioButton", "TextColor", 3, ""},
         Case{model::ControlKind::radio_button, "RadioButton", "FieldTextColor", 8, ""},
@@ -21857,6 +21859,33 @@ void test_spreadsheet_print_layout() {
     expect(!form_stream::decode_document(transient, "PrintLayout"), "unknown NamedArea flags must remain a diagnostic");
 }
 
+void test_spreadsheet_embedded_pivot_tables() {
+    constexpr auto xml = R"XML(<Form id="1" name="Pivots" ordinaryFormVersion="2.1"><ChildItems>
+        <SpreadsheetDocumentField id="2" name="Matched"><Position/><Document width="16" height="16">
+            <NamedArea name="AreaKey" designOnly="true" firstRow="1" lastRow="2" firstColumn="1" lastColumn="2"/>
+            <EmbeddedTable name="PivotA" areaName="AreaKey"><PivotTable>
+                <ShowFields>false</ShowFields><HorizontalRows>10</HorizontalRows><AutoFixation>true</AutoFixation>
+                <DimensionsPlacementOnRows type="DimensionPlacementType" member="Together"/>
+                <StandardAppearance type="StandardAppearance" member="Stone"/>
+            </PivotTable></EmbeddedTable>
+        </Document></SpreadsheetDocumentField>
+        <SpreadsheetDocumentField id="3" name="Orphan"><Position/><Document width="16" height="16">
+            <NamedArea name="Unrelated" designOnly="true" firstRow="1" lastRow="2" firstColumn="1" lastColumn="2"/>
+            <EmbeddedTable name="PivotB" areaName="Missing"><PivotTable>
+                <ShowLines type="PivotTableLinesShowType" member="Always"/>
+            </PivotTable></EmbeddedTable>
+        </Document></SpreadsheetDocumentField>
+    </ChildItems></Form>)XML";
+    const auto source = source::parse_form_xml(xml);
+    expect(source.ok(), "Both linked and orphan PivotTable XML must parse");
+    const auto bytes = oof::save_form_bin(source.value());
+    expect(bytes.ok(), "Named PivotTable must build independently");
+    const auto restored = oof::load_form_bin(bytes.value(), "Pivots");
+    expect(restored && restored.value().reconstruction_complete(), "Embedded PivotTable must read completely");
+    expect(source::verify_form_xml_readback(source.value(), restored.value(), source::FormXmlMetadataAnnotations::omit).ok(),
+        "PivotTable properties, named area flags and both kinds of area key must round trip");
+}
+
 void test_spreadsheet_format_owners_and_assets() {
     model::Form form; form.id = model::ObjectId{1}; form.name = "FormatOwners";
     for (unsigned i = 0; i < 12; ++i) form.children.push_back(model::ControlRef{model::ObjectId{i + 2}});
@@ -24062,12 +24091,102 @@ void test_owner_page_default_controls() {
     const auto rebuilt = form_stream::encode_document(parsed.value());
     expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "DefaultControl and shared global TabOrder must rebuild without a baseline");
-    for (const auto id : {0U, 103U, 999U}) {
-        auto broken = encoded.value();
-        broken.items[1].items[2].items[1].items[1].items[25] = list_stream::ListValue::raw_atom(std::to_string(id));
-        expect(!form_stream::decode_document(broken, "OwnerDefaults").ok(),
-            "zero, foreign-page and missing DefaultControl references must be rejected");
+    const auto set_focus = [](auto& envelope, unsigned target) {
+        auto& payload = envelope.items[1].items;
+        std::size_t edge_lists_end = 2;
+        for (std::size_t index = 0; index < 6; ++index)
+            edge_lists_end += 1 + std::stoul(payload[edge_lists_end].atom);
+        const auto row_count = std::stoul(payload[edge_lists_end + 7].atom);
+        payload.at(edge_lists_end + 9 + row_count) = list_stream::ListValue::raw_atom(std::to_string(target));
+    };
+    const auto round_trip_unavailable = [](const auto& stream) {
+        const auto read = form_stream::decode_document(stream, "OwnerDefaults");
+        expect(read && read.value().reconstruction_complete(), "Unavailable DefaultControl must decode completely");
+        const auto named = source::serialize_form_xml(read.value());
+        expect(named.ok(), "Unavailable DefaultControl must have named XML");
+        auto parsed = source::parse_form_xml(named.value());
+        expect(parsed.ok(), "Unavailable DefaultControl XML must parse");
+        const auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(stream),
+            "Owner DefaultControl must retain the exact ID and the other fields after an XML-only rebuild");
+        return parsed.take_value();
+    };
+    auto zero = encoded.value();
+    set_focus(zero.items[1].items[2].items[1], 0);
+    expect(!form_stream::decode_document(zero, "OwnerDefaults"), "Zero DefaultControl identity is invalid");
+    const auto zero_draft = form_stream::decode_document(zero, "OwnerDefaults", {}, oof::FormReadMode::draft);
+    expect(zero_draft && !zero_draft.value().reconstruction_complete() &&
+               zero_draft.value().find_control(ObjectId{100}) &&
+               !zero_draft.value().find_page(std::get<PageRef>(zero_draft.value().form().children.front()).id())->unavailable_default_control &&
+               std::ranges::any_of(zero_draft.diagnostics(), [](const auto& issue) {
+                   return issue.code == "OOF1114" && issue.property == "DefaultControl" && issue.actual == "0";
+               }), "Draft must retain the readable group and report zero without storing it");
+    for (const auto id : {103U, 999999U, 4294967294U}) {
+        auto unavailable = encoded.value();
+        set_focus(unavailable.items[1].items[2].items[1], id);
+        auto parsed = round_trip_unavailable(unavailable);
+        const auto first_page = std::get<PageRef>(parsed.form().children.front());
+        expect(parsed.find_page(first_page.id())->unavailable_default_control == ControlRef{ObjectId{id}},
+            "Separate root Page must own the unavailable DefaultControl");
+        for (const auto child : {100U, 101U, 102U})
+            expect(parsed.get_prop_val({ObjectCategory::control, ObjectId{child}}, selected).value == PropertyValue{false},
+                "Unavailable owner selection must leave its child flags clear");
+
+        auto invalid_conflict = parsed;
+        auto& child = const_cast<ControlNode&>(*invalid_conflict.find_control(ObjectId{100}));
+        child.position.default_control.set(true);
+        expect(!form_stream::encode_document(invalid_conflict), "An owner reference and true child flag cannot coexist");
+        expect(parsed.set_prop_val({ObjectCategory::control, ObjectId{100}}, selected, true) == PropertyMutationStatus::applied &&
+                   !parsed.find_page(first_page.id())->unavailable_default_control,
+            "An explicit selection must replace the unavailable focus reference in its own group");
     }
+    auto sentinel = encoded.value();
+    set_focus(sentinel.items[1].items[2].items[1], std::numeric_limits<std::uint32_t>::max());
+    const auto unselected = round_trip_unavailable(sentinel);
+    expect(!unselected.find_page(std::get<PageRef>(unselected.form().children.front()).id())->unavailable_default_control &&
+               unselected.get_prop_val({ObjectCategory::control, ObjectId{102}}, selected).value == PropertyValue{false},
+        "The absent sentinel must leave the focus group unselected");
+    auto shared_root = document;
+    auto shared_form = shared_root.form();
+    shared_form.panel.properties.set_explicit(PropertyId::from_name("SeparateByPage"), false);
+    shared_form.panel.unavailable_default_control = ControlRef{ObjectId{999999}};
+    shared_root.set_form(std::move(shared_form));
+    for (const auto id : {102U, 105U})
+        expect(shared_root.set_prop_val({ObjectCategory::control, ObjectId{id}}, selected, false) ==
+               PropertyMutationStatus::applied, "Root shared group must allow an explicit child reset");
+    const auto shared_root_stream = form_stream::encode_document(shared_root);
+    expect(shared_root_stream.ok(), "Shared root focus must encode");
+    const auto shared_root_round_trip = round_trip_unavailable(shared_root_stream.value());
+    expect(shared_root_round_trip.form().panel.unavailable_default_control == ControlRef{ObjectId{999999}} &&
+               shared_root_round_trip.form().children.size() == 2, "Shared root focus must belong to Form.Panel");
+    auto nested = encoded.value();
+    auto& records = nested.items[1].items[2].items[2].items;
+    for (auto& record : records) {
+        if (!record.is_list) continue;
+        if (record.items[1].atom == "5000") set_focus(record.items[2], 108);
+        if (record.items[1].atom == "5001") set_focus(record.items[2], 100);
+    }
+    auto nested_parsed = round_trip_unavailable(nested);
+    const auto* normal = nested_parsed.find_control(ObjectId{5000});
+    const auto* shared = nested_parsed.find_control(ObjectId{5001});
+    expect(nested_parsed.find_page(std::get<PageRef>(normal->children.front()).id())->unavailable_default_control ==
+               ControlRef{ObjectId{108}}, "Separate nested focus must be stored on Page");
+    expect(std::get<PanelPayload>(shared->payload).unavailable_default_control ==
+               ControlRef{ObjectId{100}}, "Shared nested focus must be stored on Panel");
+    expect(nested_parsed.set_prop_val({ObjectCategory::control, ObjectId{111}}, selected, true) == PropertyMutationStatus::applied &&
+               !std::get<PanelPayload>(shared->payload).unavailable_default_control,
+        "An explicit selection in a shared group must replace the Panel reference");
+    auto omitted = encoded.value();
+    auto& omitted_records = omitted.items[1].items[2].items[2].items;
+    auto bad_child = std::ranges::find_if(omitted_records, [](const auto& row) {
+        return row.is_list && row.items[1].atom == "102";
+    });
+    bad_child->items[2].items[1].items[1] = list_stream::ListValue::raw_atom("99");
+    auto draft = form_stream::decode_document(omitted, "OwnerDefaults", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete() &&
+               std::ranges::any_of(draft.diagnostics(), [](const auto& issue) {
+                   return issue.property == "DefaultControl" && issue.code == "OOF1114";
+               }), "An omitted control must keep its diagnostic and must not become an owner reference");
     Form implicit_form; implicit_form.id = ObjectId{1}; implicit_form.name = "ImplicitDefaults";
     for (std::uint64_t i = 0; i < 12; ++i) implicit_form.children.emplace_back(ControlRef{ObjectId{100 + i}});
     OrdinaryFormDocument implicit(std::move(implicit_form));
@@ -24079,6 +24198,21 @@ void test_owner_page_default_controls() {
     const auto implicit_decoded = form_stream::decode_document(implicit_stream.value(), "ImplicitDefaults");
     expect(implicit_decoded.ok() && implicit_decoded.value().get_prop_val({ObjectCategory::control, ObjectId{111}}, selected).value == PropertyValue{true},
         "implicit root focus must not disappear when the source has no explicit Pages");
+    auto implicit_unavailable = implicit_stream.value();
+    set_focus(implicit_unavailable.items[1].items[2].items[1], 999999);
+    const auto root_target = round_trip_unavailable(implicit_unavailable);
+    expect(root_target.form().panel.unavailable_default_control == ControlRef{ObjectId{999999}} &&
+               root_target.collections().pages.empty(), "Implicit root focus must be owned by Form.Panel");
+    for (const auto xml : {
+             R"XML(<Form id="1" name="F" ordinaryFormVersion="2.1"><Panel><DefaultControl targetId="0"/></Panel></Form>)XML",
+             R"XML(<Form id="1" name="F" ordinaryFormVersion="2.1"><Panel><DefaultControl targetId="4294967295"/></Panel></Form>)XML",
+             R"XML(<Form id="1" name="F" ordinaryFormVersion="2.1"><Panel><DefaultControl targetId="4294967296"/></Panel></Form>)XML",
+             R"XML(<Form id="1" name="F" ordinaryFormVersion="2.1"><Panel><DefaultControl targetId="2"/></Panel><ChildItems><Button id="2" name="Run"/></ChildItems></Form>)XML",
+             R"XML(<Form id="1" name="F" ordinaryFormVersion="2.1"><Panel><DefaultControl targetId="3"/></Panel><ChildItems><Button id="2" name="Run"><Position><DefaultControl>true</DefaultControl></Position></Button></ChildItems></Form>)XML",
+             R"XML(<Form id="1" name="F" ordinaryFormVersion="2.1"><Panel><DefaultControl targetId="3"/></Panel><ChildItems><Page name="A"/></ChildItems></Form>)XML",
+             R"XML(<Form id="1" name="F" ordinaryFormVersion="2.1"><Panel><SeparateByPage>false</SeparateByPage></Panel><ChildItems><Page name="A"><DefaultControl targetId="3"/></Page></ChildItems></Form>)XML"}) {
+        expect(!source::parse_form_xml(xml), "Owner focus XML must reject invalid IDs, conflicts and misplaced values");
+    }
 }
 
 void test_panel_shared_page_position_round_trip() {
@@ -28543,6 +28677,82 @@ void test_chart_named_dense_roundtrip_with_sibling_geometry() {
         "Auto is a named Marker value at any Series ordinal; its resolved row cache is derived");
 }
 
+void test_chart_automatic_collection_modes() {
+    using list_stream::ListValue;
+    for (const bool automatic_series : {false, true}) for (const bool automatic_points : {false, true}) {
+        std::string xml = R"XML(<Form id="1" name="ChartDimensions" ordinaryFormVersion="2.1"><ChildItems><Chart id="2" name="Chart"><Position/><LegendArea><TextColor kind="styleReference" styleObjectId="0" styleUuid="12000000-0000-4000-8000-000000000001"/></LegendArea>)XML";
+        xml += automatic_series ? R"XML(<Series automaticCount="2"/>)XML" :
+            R"XML(<Series><ChartSeries id="2"><Text>First</Text><Color kind="automatic"/><Marker type="ChartMarkerType" member="Auto"/></ChartSeries><ChartSeries id="3"><Text>Second</Text><Color kind="automatic"/><Marker type="ChartMarkerType" member="Auto"/></ChartSeries></Series>)XML";
+        xml += automatic_points ? R"XML(<Points automaticCount="2"/>)XML" :
+            R"XML(<Points><ChartPoint id="1"><Text>A</Text><Color kind="automatic"/></ChartPoint><ChartPoint id="2"><Text>B</Text><Color kind="automatic"/></ChartPoint></Points>)XML";
+        xml += "<Values>";
+        for (const auto series : {2, 3}) for (const auto point : {1, 2}) {
+            xml += "<ChartValue seriesRef=\"" + std::to_string(series) + "\" pointRef=\"" + std::to_string(point) +
+                "\"><Number>7</Number></ChartValue>";
+        }
+        xml += "</Values></Chart></ChildItems></Form>";
+        const auto authored = source::parse_form_xml(xml);
+        expect(authored.ok(), authored ? "" : authored.diagnostics().front().message);
+        const auto stream = form_stream::encode_document(authored.value());
+        expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+        auto legacy = stream.value();
+        auto& info = find_chart_record(legacy)->items[3].items;
+        const auto point_flag = automatic_series ? 5U : 38U;
+        expect(info[3].atom == (automatic_series ? "0" : "1") && info[4].atom == "2" &&
+            info[point_flag].atom == (automatic_points ? "0" : "1") && info[point_flag + 1].atom == "2",
+            "both axis design modes and dimensions must be in the native collection header");
+        info[0] = ListValue::raw_atom("73");
+        info.erase(info.end() - 14, info.end());
+        const auto decoded = form_stream::decode_document(legacy, "ChartDimensions");
+        expect(decoded.ok(), decoded ? "" : decoded.diagnostics().front().message);
+        expect(decoded.value().reconstruction_complete(), "Chart with any dimension mode can rebuild completely");
+        const auto unchanged = source::verify_form_xml_readback(authored.value(), decoded.value(), source::FormXmlMetadataAnnotations::omit);
+        expect(unchanged.ok(), unchanged ? "" : unchanged.diagnostics().front().message);
+        const auto named = source::serialize_form_xml(decoded.value());
+        expect(named.ok(), named ? "" : named.diagnostics().front().message);
+        auto edit = named.value();
+        edit.replace(edit.find("<Number>7</Number>"), std::string_view("<Number>7</Number>").size(), "<Number>8</Number>");
+        const auto changed = source::parse_form_xml(edit);
+        expect(changed.ok(), changed ? "" : changed.diagnostics().front().message);
+        const auto rebuilt = form_stream::encode_document(changed.value());
+        expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
+        const auto result = form_stream::decode_document(rebuilt.value(), "ChartDimensions");
+        expect(result.ok() && result.value().reconstruction_complete(), "edited matrix can rebuild with either mode");
+        const auto equivalent = source::verify_form_xml_readback(changed.value(), result.value(), source::FormXmlMetadataAnnotations::omit);
+        expect(equivalent.ok(), equivalent ? "" : equivalent.diagnostics().front().message);
+    }
+
+    const auto legacy_source = source::parse_form_xml(R"XML(<Form id="1" name="ChartDimensions" ordinaryFormVersion="2.1"><ChildItems>
+      <Chart id="2" name="Chart"><Position/>
+        <Series><ChartSeries id="2"><Text>A</Text><Color kind="automatic"/><Marker type="ChartMarkerType" member="Auto"/></ChartSeries><ChartSeries id="3"><Text>B</Text><Color kind="automatic"/><Marker type="ChartMarkerType" member="Auto"/></ChartSeries></Series>
+        <Points automaticCount="0"/><Values/>
+      </Chart></ChildItems></Form>)XML");
+    expect(legacy_source.ok(), legacy_source ? "" : legacy_source.diagnostics().front().message);
+    const auto legacy_encoded = form_stream::encode_document(legacy_source.value());
+    expect(legacy_encoded.ok(), legacy_encoded ? "" : legacy_encoded.diagnostics().front().message);
+    for (const auto generation : {38, 40}) {
+        auto legacy = legacy_encoded.value();
+        auto* record = find_chart_record(legacy);
+        auto& info = record->items[3].items;
+        constexpr std::size_t middle = 40;
+        info.resize(middle + 100);
+        info[0] = ListValue::raw_atom(std::to_string(generation));
+        if (generation == 38) {
+            record->items[2] = list_stream::parse("{10,1,{3,4,{0}},{3,4,{0}},{6,3,0,1},0,{3,3,{-22}},"
+                "{3,4,{0}},{3,4,{0}},{3,3,{-7}},{3,3,{-21}},{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},{1,0}}");
+            info[middle + 94] = list_stream::parse("{0}");
+            info.erase(info.begin() + middle + 95, info.begin() + middle + 97);
+            info.erase(info.begin() + middle + 81);
+        }
+        const auto migrated = form_stream::decode_document(legacy, "ChartDimensions");
+        expect(migrated.ok(), migrated ? "" : migrated.diagnostics().front().message);
+        expect(migrated.value().reconstruction_complete(), "early Chart must represent an automatic, empty Points collection");
+        const auto named = source::serialize_form_xml(migrated.value());
+        expect(named.ok() && named.value().find("<Points automaticCount=\"0\"") != std::string::npos,
+            "automatic zero Points must stay distinct from designed zero Points in named XML");
+    }
+}
+
 void test_chart_automatic_collection_colors() {
     constexpr std::string_view xml = R"XML(<Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems><Chart id="2" name="Auto"><Position/><Series><ChartSeries id="2"><Text>S</Text><Color kind="automatic"/><Marker type="ChartMarkerType" member="Auto"/></ChartSeries></Series><Points><ChartPoint id="1"><Text>P</Text><Color kind="automatic"/></ChartPoint></Points><Values><ChartValue seriesRef="2" pointRef="1"><Number>7</Number></ChartValue></Values></Chart></ChildItems></Form>)XML";
     auto document = source::parse_form_xml(xml);
@@ -29317,11 +29527,19 @@ void test_legacy_root_named_navigation_properties() {
                 auto bad_bool = legacy;
                 bad_bool.items[1].items[2].items[1].items[1].items[13] = list_stream::ListValue::raw_atom("2");
                 expect(!form_stream::decode_document(bad_bool, "InvalidAutoTabOrder"), "legacy AutoTabOrder must reject a non-Boolean");
-                for (const auto invalid_id : {"0", "9999"}) {
-                    auto bad_target = legacy;
-                    bad_target.items[1].items[2].items[1].items[1].items[21] = list_stream::ListValue::raw_atom(invalid_id);
-                    expect(!form_stream::decode_document(bad_target, "InvalidDefaultControl"),
-                        "legacy DefaultControl must reject zero and missing control references");
+                auto bad_target = legacy;
+                auto& focus = bad_target.items[1].items[2].items[1].items[1].items[21];
+                focus = list_stream::ListValue::raw_atom("0");
+                expect(!form_stream::decode_document(bad_target, "InvalidDefaultControl"),
+                    "Legacy DefaultControl must reject zero");
+                focus = list_stream::ListValue::raw_atom("9999");
+                const auto retained = form_stream::decode_document(bad_target, "StoredDefaultControl");
+                expect(retained && retained.value().reconstruction_complete(),
+                    "Legacy DefaultControl must retain an unavailable identity");
+                if (retained) {
+                    const auto named_focus = source::serialize_form_xml(retained.value());
+                    expect(named_focus && named_focus.value().find(R"(<DefaultControl targetId="9999"/>)") != std::string::npos,
+                        "Legacy owner focus must retain the same exact unavailable ID in XML");
                 }
                 for (const auto unknown_slot : {12U, 20U}) {
                     auto unknown = legacy;
@@ -35396,6 +35614,7 @@ int main() {
         test_controls_inside_spreadsheet_document_field();
         test_spreadsheet_document_field_round_trip();
         test_spreadsheet_print_layout();
+        test_spreadsheet_embedded_pivot_tables();
         test_spreadsheet_format_owners_and_assets();
         test_two_input_fields_round_trip();
         test_canonical_unbound_input_fields_round_trip();
@@ -35447,6 +35666,7 @@ int main() {
         test_chart_platform_type_values();
         test_chart_named_dense_roundtrip_with_sibling_geometry();
         test_chart_automatic_collection_colors();
+        test_chart_automatic_collection_modes();
         test_chart_summary_series_color_roundtrip_and_guards();
         test_form_style_named_reference_storage();
         test_chart_active_point_storage();

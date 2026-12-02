@@ -460,6 +460,10 @@
   <xs:complexType name="FoldersAndItemsUseValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="FoldersAndItemsUse"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Items"/><xs:enumeration value="Folders"/><xs:enumeration value="FoldersAndItems"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
   <xs:complexType name="PostingModeUseValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="PostingModeUse"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Regular"/><xs:enumeration value="RealTime"/><xs:enumeration value="Ask"/><xs:enumeration value="Auto"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
   <xs:complexType name="AutoTimeModeValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="AutoTimeMode"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="DontUse"/><xs:enumeration value="Last"/><xs:enumeration value="First"/><xs:enumeration value="CurrentOrLast"/><xs:enumeration value="CurrentOrFirst"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
+  <xs:complexType name="DimensionAttributePlacementTypeValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="DimensionAttributePlacementType"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="WithDimensions"/><xs:enumeration value="Separately"/><xs:enumeration value="Together"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
+  <xs:complexType name="DimensionPlacementTypeValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="DimensionPlacementType"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Together"/><xs:enumeration value="Separately"/><xs:enumeration value="SeparatelyAndInTotalsOnly"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
+  <xs:complexType name="StandardAppearanceValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="StandardAppearance"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="None"/><xs:enumeration value="Stone"/><xs:enumeration value="Classic"/><xs:enumeration value="Classic2"/><xs:enumeration value="Classic3"/><xs:enumeration value="Spring"/><xs:enumeration value="Summer"/><xs:enumeration value="Autumn"/><xs:enumeration value="Winter"/><xs:enumeration value="Asphalt"/><xs:enumeration value="Copper"/><xs:enumeration value="Bronze"/><xs:enumeration value="Platinum"/><xs:enumeration value="Silver"/><xs:enumeration value="Turquoise"/><xs:enumeration value="Sand"/><xs:enumeration value="Grass"/><xs:enumeration value="Ice"/><xs:enumeration value="Orange"/><xs:enumeration value="Textile"/><xs:enumeration value="Wood"/><xs:enumeration value="Interface"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
+  <xs:complexType name="PivotTableLinesShowTypeValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="PivotTableLinesShowType"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Auto"/><xs:enumeration value="Always"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentStepDirectionTypeValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="SpreadsheetDocumentStepDirectionType"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="ByRows"/><xs:enumeration value="ByColumns"/><xs:enumeration value="WithoutMove"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
   <xs:complexType name="TextDocumentEditorExtensionValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="TextDocumentEditorExtension"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="None"/><xs:enumeration value="QueryLanguage"/><xs:enumeration value="Module"/><xs:enumeration value="DebuggableModule"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
   <xs:complexType name="ChartScaleLocationValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="ChartScaleLocation"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Auto"/><xs:enumeration value="BaseValue"/><xs:enumeration value="Edge"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
@@ -561,8 +565,8 @@
   </xs:complexType>
   <xs:complexType name="ChartValueType"><xs:sequence><xs:group ref="TypedValueGroup"/><xs:element name="Details" type="TypedValueType" minOccurs="0"/><xs:element name="ToolTip" type="xs:string" minOccurs="0" maxOccurs="1"/></xs:sequence><xs:attribute name="seriesRef" type="ObjectIdType" use="required"/><xs:attribute name="pointRef" type="ObjectIdType" use="required"/></xs:complexType>
   <xs:simpleType name="ChartLastAssignedIdType"><xs:restriction base="xs:unsignedLong"><xs:maxInclusive value="9223372036854775807"/></xs:restriction></xs:simpleType>
-  <xs:complexType name="ChartSeriesCollectionType"><xs:sequence><xs:element name="ChartSeries" type="ChartSeriesType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/></xs:complexType>
-  <xs:complexType name="ChartPointCollectionType"><xs:sequence><xs:element name="ChartPoint" type="ChartPointType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/></xs:complexType>
+  <xs:complexType name="ChartSeriesCollectionType"><xs:sequence><xs:element name="ChartSeries" type="ChartSeriesType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/><xs:attribute name="automaticCount" type="xs:nonNegativeInteger" use="optional"/></xs:complexType>
+  <xs:complexType name="ChartPointCollectionType"><xs:sequence><xs:element name="ChartPoint" type="ChartPointType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="ChartLastAssignedIdType" use="optional"/><xs:attribute name="automaticCount" type="xs:nonNegativeInteger" use="optional"/></xs:complexType>
   <xs:complexType name="GaugeChartQualityBandType"><xs:sequence><xs:element name="Begin" type="xs:decimal"/><xs:element name="End" type="xs:decimal"/><xs:element name="BackColor" type="ColorValueType"/><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="ToolTip" type="LocalizedTextValueType"/></xs:sequence></xs:complexType>
   <xs:complexType name="GaugeChartQualityBandsType"><xs:sequence><xs:element name="GaugeChartQualityBand" type="GaugeChartQualityBandType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
   <xs:simpleType name="ChartDataModeType"><xs:restriction base="xs:string"><xs:enumeration value="Sample"/><xs:enumeration value="Explicit"/><xs:enumeration value="Source"/></xs:restriction></xs:simpleType>
@@ -1979,7 +1983,7 @@
     <xs:attribute name="lastRow" type="SpreadsheetCoordinateType"/><xs:attribute name="lastColumn" type="SpreadsheetCoordinateType"/>
     <xs:attribute name="columnSetUuid" type="UuidValueType"/>
   </xs:complexType>
-  <xs:complexType name="SpreadsheetNamedAreaType"><xs:complexContent><xs:extension base="SpreadsheetRangeType"><xs:attribute name="name" type="xs:string" use="required"/></xs:extension></xs:complexContent></xs:complexType>
+  <xs:complexType name="SpreadsheetNamedAreaType"><xs:complexContent><xs:extension base="SpreadsheetRangeType"><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="designOnly" type="xs:boolean"/></xs:extension></xs:complexContent></xs:complexType>
   <xs:complexType name="SpreadsheetNamedDrawingType"><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="drawingId" type="SpreadsheetCoordinateType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetHeaderFooterPartType"><xs:choice>
     <xs:sequence>
@@ -2084,14 +2088,44 @@
     <xs:element name="PagePlacementAlternation" type="SpreadsheetPagePlacementAlternationType" minOccurs="0"/>
     <xs:element name="FirstPageNumber" type="xs:decimal" minOccurs="0"/>
   </xs:sequence></xs:complexType>
-
+  <xs:complexType name="SpreadsheetPivotTableType"><xs:sequence>
+    <xs:element name="ShowFields" type="xs:boolean" minOccurs="0"/>
+    <xs:element name="MeasuresAxis" type="xs:int" minOccurs="0"/>
+    <xs:element name="HorizontalRows" type="xs:long" minOccurs="0"/>
+    <xs:element name="VerticalRows" type="xs:long" minOccurs="0"/>
+    <xs:element name="HorizontalColumns" type="xs:long" minOccurs="0"/>
+    <xs:element name="VerticalColumns" type="xs:long" minOccurs="0"/>
+    <xs:element name="HorizontalOveralls" type="xs:long" minOccurs="0"/>
+    <xs:element name="VerticalOveralls" type="xs:long" minOccurs="0"/>
+    <xs:element name="HorizontalFullSize" type="xs:long" minOccurs="0"/>
+    <xs:element name="VerticalFullSize" type="xs:long" minOccurs="0"/>
+    <xs:element name="HorizontalFieldsArea" type="xs:long" minOccurs="0"/>
+    <xs:element name="VerticalFieldsArea" type="xs:long" minOccurs="0"/>
+    <xs:element name="HorizontalEmptyArea" type="xs:long" minOccurs="0"/>
+    <xs:element name="VerticalEmptyArea" type="xs:long" minOccurs="0"/>
+    <xs:element name="AutoFixation" type="xs:boolean" minOccurs="0"/>
+    <xs:element name="RowsGroupping" type="xs:boolean" minOccurs="0"/>
+    <xs:element name="ColumnsGroupping" type="xs:boolean" minOccurs="0"/>
+    <xs:element name="TotalRowsOnTop" type="xs:boolean" minOccurs="0"/>
+    <xs:element name="TotalColumnsOnLeft" type="xs:boolean" minOccurs="0"/>
+    <xs:element name="DimensionAttributePlacementInRows" type="DimensionAttributePlacementTypeValueType" minOccurs="0"/>
+    <xs:element name="DimensionAttributePlacementInColumns" type="DimensionAttributePlacementTypeValueType" minOccurs="0"/>
+    <xs:element name="DimensionsPlacementOnRows" type="DimensionPlacementTypeValueType" minOccurs="0"/>
+    <xs:element name="DimensionsPlacementOnColumns" type="DimensionPlacementTypeValueType" minOccurs="0"/>
+    <xs:element name="StandardAppearance" type="StandardAppearanceValueType" minOccurs="0"/>
+    <xs:element name="HorizontalAdditionalSize" type="xs:long" minOccurs="0"/>
+    <xs:element name="VerticalAdditionalSize" type="xs:long" minOccurs="0"/>
+    <xs:element name="ShowLines" type="PivotTableLinesShowTypeValueType" minOccurs="0"/>
+  </xs:sequence></xs:complexType>
+  <xs:complexType name="SpreadsheetEmbeddedTableType"><xs:sequence><xs:element name="PivotTable" type="SpreadsheetPivotTableType"/></xs:sequence><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="areaName" type="xs:string" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentType"><xs:sequence><xs:element name="LanguageSettings" type="SpreadsheetLanguageSettingsType" minOccurs="0"/><xs:element name="DefaultFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType" minOccurs="0"/><xs:element name="Row" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="ColumnSet" type="SpreadsheetDocumentColumnSetType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="RowColumnSetRef" type="SpreadsheetDocumentRowColumnSetRefType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalPageBreak" type="SpreadsheetDocumentVerticalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalPageBreak" type="SpreadsheetDocumentHorizontalPageBreakType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Cell" type="SpreadsheetDocumentCellType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="Drawings" type="SpreadsheetDrawingsType" minOccurs="0"/><xs:element name="Merge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="VerticalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:element name="HorizontalUnmerge" type="SpreadsheetRangeType" minOccurs="0" maxOccurs="unbounded"/><xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="NamedArea" type="SpreadsheetNamedAreaType"/><xs:element name="NamedDrawing" type="SpreadsheetNamedDrawingType"/></xs:choice><xs:element name="LeftHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="CenterHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="RightHeader" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="LeftFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="CenterFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="RightFooter" type="SpreadsheetHeaderFooterPartType" minOccurs="0"/><xs:element name="TemplateMode" type="xs:boolean" minOccurs="0"/>
     <xs:element name="StepDirection" type="SpreadsheetDocumentStepDirectionTypeValueType" minOccurs="0"/>
     <xs:element name="PrintSettings" type="SpreadsheetPrintSettingsType" minOccurs="0"/>
     <xs:element name="PrintArea" type="SpreadsheetSelectionType" minOccurs="0"/>
     <xs:element name="RepeatOnRowPrint" type="SpreadsheetPrintRepeatRowsType" minOccurs="0"/>
     <xs:element name="RepeatOnColumnPrint" type="SpreadsheetPrintRepeatColumnsType" minOccurs="0"/>
-    <xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
+    <xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/>
+    <xs:element name="EmbeddedTable" type="SpreadsheetEmbeddedTableType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
   <xs:simpleType name="GanttTimeScalePlacementType"><xs:restriction base="xs:string"><xs:enumeration value="Top"/><xs:enumeration value="Bottom"/><xs:enumeration value="Left"/><xs:enumeration value="Right"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="GanttTimeScaleUnitNameType"><xs:restriction base="xs:string"><xs:enumeration value="Second"/><xs:enumeration value="Minute"/><xs:enumeration value="Hour"/><xs:enumeration value="Day"/><xs:enumeration value="Week"/><xs:enumeration value="Month"/><xs:enumeration value="Quarter"/><xs:enumeration value="Year"/></xs:restriction></xs:simpleType>
@@ -2198,6 +2232,12 @@
     </xs:complexType></xs:element>
   </xs:sequence></xs:complexType>
 
+  <xs:complexType name="OwnerDefaultControlType">
+    <xs:attribute name="targetId" use="required">
+      <xs:simpleType><xs:restriction base="xs:unsignedInt"><xs:minInclusive value="1"/><xs:maxInclusive value="4294967294"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
   <xs:complexType name="PageType">
     <xs:sequence>
       <xs:element name="Title" type="LocalizedStringValueType" minOccurs="0" maxOccurs="1"/>
@@ -2206,6 +2246,7 @@
       <xs:element name="Visible" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Position" type="PositionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DefaultControl" type="OwnerDefaultControlType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="LevelLines" type="LevelLinesType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChildItems" type="ControlChildItemsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
@@ -2532,6 +2573,7 @@
       <xs:element name="UseOnlyVisibleArea" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DefaultControl" type="OwnerDefaultControlType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="LevelLines" type="LevelLinesType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="PanelEventsType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
@@ -3202,6 +3244,7 @@
       <xs:element name="UseOnlyVisibleArea" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DefaultControl" type="OwnerDefaultControlType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="LevelLines" type="LevelLinesType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="PanelEventsType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChildItems" type="PanelChildItemsType" minOccurs="0" maxOccurs="1"/>
@@ -3323,6 +3366,8 @@
       <xs:element name="ClientInterfaceVariant" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="PictureDecorationEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

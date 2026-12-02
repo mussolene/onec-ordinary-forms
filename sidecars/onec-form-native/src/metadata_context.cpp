@@ -114,8 +114,41 @@ MetadataMemberDescriptor standard_object_descriptor(const model::UuidValue& owne
     return descriptor;
 }
 
+std::span<const model::metamodel::TableSourceFieldDescriptor> standard_list_filter_fields(
+    const MetadataTypeDescriptor* owner, std::optional<model::FormExtensionKind> main_extension = std::nullopt,
+    const std::optional<model::QualifiedName>& declared_type = std::nullopt) {
+    using model::metamodel::TableSourceFieldDescriptor;
+    static constexpr std::array catalog_fields{
+        model::metamodel::catalog_list_fields[0], model::metamodel::catalog_list_fields[1],
+        TableSourceFieldDescriptor{"Owner", -5},
+    };
+    static constexpr std::array accounting_fields{
+        TableSourceFieldDescriptor{"Account", -10, u8"Счет"}, model::metamodel::register_list_fields[1],
+    };
+    struct Profile {
+        std::string_view family;
+        model::FormExtensionKind extension;
+        std::span<const TableSourceFieldDescriptor> fields;
+    };
+    static constexpr std::array profiles{
+        Profile{"CatalogList", model::FormExtensionKind::catalog_list, catalog_fields},
+        Profile{"AccountingRegisterList", model::FormExtensionKind::accounting_register_record_list, accounting_fields},
+    };
+    const std::string_view type_name = owner ? std::string_view{owner->name}
+        : declared_type ? std::string_view{declared_type->value} : std::string_view{};
+    const auto separator = type_name.find('.');
+    const auto family = type_name.substr(0, separator);
+    const auto profile = std::ranges::find_if(profiles, [&](const auto& candidate) {
+        if (owner)
+            return owner->category == "List" && separator != std::string_view::npos && family == candidate.family;
+        return main_extension == candidate.extension && (!declared_type || family == candidate.family);
+    });
+    return profile != profiles.end() ? profile->fields : std::span<const TableSourceFieldDescriptor>{};
+}
+
 Result<MetadataPath> list_filter_path(const MetadataContext* context, const MetadataTypeDescriptor* owner,
-    bool catalog_list, MemberSelector field, MemberSelector property, std::size_t offset = 0,
+    std::span<const model::metamodel::TableSourceFieldDescriptor> standard_fields,
+    MemberSelector field, MemberSelector property, std::size_t offset = 0,
     std::string_view root_name = "Filter", std::int64_t root_key = list_filter_key) {
     const auto field_path = "$/Path/" + std::to_string(offset + 1);
     const auto lookup = [&](MetadataMemberScope scope) -> const MetadataMemberDescriptor* {
@@ -129,12 +162,7 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
         return path_failure(field_path, "one list filter field or criterion", field.describe(),
             "List filter field is ambiguous in its owner");
     const auto* indexed = member ? member : criterion;
-    using model::metamodel::TableSourceFieldDescriptor;
-    static constexpr std::array catalog_fields{
-        model::metamodel::catalog_list_fields[0], model::metamodel::catalog_list_fields[1],
-        TableSourceFieldDescriptor{"Owner", -5},
-    };
-    const auto standard = std::ranges::find_if(catalog_fields, [&](const auto& descriptor) { return field.matches(descriptor); });
+    const auto standard = std::ranges::find_if(standard_fields, [&](const auto& descriptor) { return field.matches(descriptor); });
     const auto* portable_uuid = !owner && field.key ? std::get_if<model::UuidValue>(field.key) : nullptr;
     MetadataPath resolved;
     resolved.keys.emplace_back(root_key);
@@ -147,7 +175,7 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
         resolved.keys.push_back(indexed->key);
         resolved.members.push_back(indexed->name);
         resolved.member_types[1] = indexed->type;
-    } else if (catalog_list && standard != catalog_fields.end()) {
+    } else if (standard != standard_fields.end()) {
         resolved.keys.emplace_back(standard->storage_identity);
         resolved.members.emplace_back(standard->name);
     } else if (portable_uuid && valid_uuid(portable_uuid->canonical) && nonzero_uuid(portable_uuid->canonical)) {
@@ -220,7 +248,7 @@ Result<MetadataPath> table_row_filter_path(std::optional<model::TableSourceExten
         return path_failure("$/Path", "table with a tabular section source", {}, "RowFilter requires a tabular section");
     const auto id = row_type ? singular_object_uuid(*row_type) : std::nullopt;
     const auto* owner = id && context ? context->lookup_type(*id) : nullptr;
-    return list_filter_path(context, owner, false, field, property, 0, "RowFilter", table_row_filter_key);
+    return list_filter_path(context, owner, {}, field, property, 0, "RowFilter", table_row_filter_key);
 }
 
 }  // namespace
@@ -506,7 +534,6 @@ std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
             "Composite binding owner type is not present in the metadata context");
     const auto member_key = members[1].uuid ? std::optional<MetadataMemberKey>{*members[1].uuid} : std::nullopt;
     const MemberSelector selector{members[1].name, member_key ? &*member_key : nullptr};
-    bool catalog_list = main_extension == model::FormExtensionKind::catalog_list;
     if (register_records) {
         const auto& entry = root.entries.front();
         const bool offline_document = main_extension == model::FormExtensionKind::document &&
@@ -516,17 +543,16 @@ std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
                 "RegisterRecords requires a document object owner");
     } else if (owner) {
         if (owner->category != "List") return std::nullopt;
-        catalog_list = owner->name.starts_with("CatalogList.");
     } else if (const auto& name = root.entries.front().type_name) {
         const auto family = std::string_view{name->value}.substr(0, name->value.find('.'));
         if (!family.ends_with("List")) return std::nullopt;
-        catalog_list = catalog_list && family == "CatalogList";
     }
 
     if (filter && members[2].uuid)
         return path_failure("$/Path/2", "named list filter property", members[2].uuid->canonical,
             "List filter property cannot carry a configuration UUID");
-    auto resolved = filter ? list_filter_path(context, owner, catalog_list, selector, {members[2].name})
+    auto resolved = filter ? list_filter_path(context, owner,
+        standard_list_filter_fields(owner, main_extension, root.entries.front().type_name), selector, {members[2].name})
                            : register_records_path(context, owner, selector);
     if (!resolved) return resolved;
     for (std::size_t index = 0; index < members.size(); ++index) {
@@ -553,7 +579,7 @@ std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
         if (root.entries.front().term != model::TypeDomainTerm::object) return std::nullopt;
         return register_records_path(nullptr, nullptr, {{}, &keys[1]});
     }
-    return list_filter_path(nullptr, nullptr, main_extension == model::FormExtensionKind::catalog_list,
+    return list_filter_path(nullptr, nullptr, standard_list_filter_fields(nullptr, main_extension, root.entries.front().type_name),
         {{}, &keys[1]}, {{}, &keys[2]});
 }
 
@@ -597,7 +623,7 @@ Result<MetadataPath> MetadataContext::resolve(
                 return by_name ? MemberSelector{names[member_index]} : MemberSelector{{}, &keys[member_index]};
             };
             auto composite = filter
-                ? list_filter_path(&context, owner, owner->name.starts_with("CatalogList."),
+                ? list_filter_path(&context, owner, standard_list_filter_fields(owner),
                     selector(index + 1), selector(index + 2), index)
                 : register_records_path(&context, owner, selector(index + 1), index);
             if (!composite) return composite;

@@ -955,7 +955,7 @@ void test_document_package_types(
 
     const auto page_elements =
         direct_children(sequence_for_type(schema, "PageType"), "element");
-    expect(page_elements.size() == 8, "PageType surface drift");
+    expect(page_elements.size() == 9, "PageType surface drift");
     expect_element_shape(
         page_elements[0], "Title", "LocalizedStringValueType", "0", "1");
     expect_element_shape(
@@ -969,9 +969,11 @@ void test_document_package_types(
     expect_element_shape(
         page_elements[5], "Position", "PositionType", "0", "1");
     expect_element_shape(
-        page_elements[6], "LevelLines", "LevelLinesType", "0", "1");
+        page_elements[6], "DefaultControl", "OwnerDefaultControlType", "0", "1");
     expect_element_shape(
-        page_elements[7], "ChildItems", "ControlChildItemsType", "0", "1");
+        page_elements[7], "LevelLines", "LevelLinesType", "0", "1");
+    expect_element_shape(
+        page_elements[8], "ChildItems", "ControlChildItemsType", "0", "1");
     expect_type_attribute(schema, "PageType", "name", "xs:string", "required");
 }
 
@@ -1266,8 +1268,10 @@ void test_control_surfaces_and_property_order(
             for (const auto& extension : oof::model::metamodel::table_source_extension_descriptors())
                 expect_element_shape(elements[cursor++], extension.xml_name, std::string(extension.xml_name) + "Type", "0", "1");
         }
-        if (control.kind == oof::model::ControlKind::panel)
+        if (control.kind == oof::model::ControlKind::panel) {
+            expect_element_shape(elements[cursor++], "DefaultControl", "OwnerDefaultControlType", "0", "1");
             expect_element_shape(elements[cursor++], "LevelLines", "LevelLinesType", "0", "1");
+        }
         expect_element_shape(
             elements[cursor++],
             "Events",
@@ -1446,7 +1450,7 @@ void test_spreadsheet_document_schema(xmlNodePtr schema) {
         "named SpreadsheetDocument Cell type must exist");
     const auto cells = direct_children(sequence_for_type(schema, "SpreadsheetDocumentType"), "element");
     constexpr std::array print_parts{"LeftHeader", "CenterHeader", "RightHeader", "LeftFooter", "CenterFooter", "RightFooter"};
-    expect(cells.size() == 21 + print_parts.size(), "Spreadsheet Document must expose named sheet collections, options, print parts and view");
+    expect(cells.size() == 22 + print_parts.size(), "Spreadsheet Document must expose named sheet collections, options, print parts and view");
     for (std::size_t i = 0; i < print_parts.size(); ++i)
         expect_element_shape(cells.at(14 + i), print_parts[i], "SpreadsheetHeaderFooterPartType", "0", "");
     expect_element_shape(cells.at(14 + print_parts.size()), "TemplateMode", "xs:boolean", "0", "");
@@ -1455,7 +1459,8 @@ void test_spreadsheet_document_schema(xmlNodePtr schema) {
     expect_element_shape(cells.at(17 + print_parts.size()), "PrintArea", "SpreadsheetSelectionType", "0", "");
     expect_element_shape(cells.at(18 + print_parts.size()), "RepeatOnRowPrint", "SpreadsheetPrintRepeatRowsType", "0", "");
     expect_element_shape(cells.at(19 + print_parts.size()), "RepeatOnColumnPrint", "SpreadsheetPrintRepeatColumnsType", "0", "");
-    expect_element_shape(cells.back(), "DefaultView", "SpreadsheetDocumentViewType", "0", "");
+    expect_element_shape(cells.at(cells.size() - 2), "DefaultView", "SpreadsheetDocumentViewType", "0", "");
+    expect_element_shape(cells.back(), "EmbeddedTable", "SpreadsheetEmbeddedTableType", "0", "unbounded");
     expect_element_shape(cells.at(0), "LanguageSettings", "SpreadsheetLanguageSettingsType", "0", "");
     expect_element_shape(cells.at(1), "DefaultFormat", "SpreadsheetDocumentFormatType", "0", "");
     expect_element_shape(cells.at(2), "DefaultColumnFormat", "SpreadsheetDocumentFormatType", "0", "");
@@ -1528,6 +1533,11 @@ void test_spreadsheet_serialization_version_schema(xmlSchemaPtr schema) {
 }
 
 void test_spreadsheet_document_instances(xmlSchemaPtr schema) {
+    constexpr std::string_view pivot = R"XML(<Form id="1" name="Spreadsheet" ordinaryFormVersion="2.1"><ChildItems><SpreadsheetDocumentField id="2" name="Sheet"><Position/><Document><NamedArea name="Area" designOnly="true" firstRow="1" lastRow="2" firstColumn="1" lastColumn="2"/><EmbeddedTable name="Table" areaName="Area"><PivotTable><ShowFields>false</ShowFields><MeasuresAxis>1</MeasuresAxis><ShowLines type="PivotTableLinesShowType" member="Always"/></PivotTable></EmbeddedTable></Document></SpreadsheetDocumentField></ChildItems></Form>)XML";
+    expect(validate_document(schema, pivot) == 0, "XSD must accept typed PivotTable properties and a named attachment");
+    std::string bad_pivot(pivot);
+    bad_pivot.replace(bad_pivot.find("Always"), 6, "Unknown");
+    expect(validate_document(schema, bad_pivot) != 0, "XSD must reject an unknown PivotTable enumeration member");
     constexpr std::string_view cell_control = R"XML(<Form id="1" name="Spreadsheet" ordinaryFormVersion="2.1"><ChildItems><SpreadsheetDocumentField id="2" name="Sheet"><Position/><Document><Cell row="1" column="1"><ContainsValue>true</ContainsValue><ValueType><Entry term="boolean"/></ValueType><Control type="InputField"><ReadOnly>true</ReadOnly></Control></Cell></Document></SpreadsheetDocumentField></ChildItems></Form>)XML";
     expect(validate_document(schema, cell_control) == 0, "XSD must accept named Cell.Control on a typed default value");
     std::string bad_control(cell_control);
