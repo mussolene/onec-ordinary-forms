@@ -2141,6 +2141,14 @@ void apply_proven_storage_overrides(
     auto& list_box_initial_view = add_list_box_grid_property(initial_list_view.property);
     list_box_initial_view.enumeration_type = initial_list_view.type_name;
     list_box_initial_view.enumeration_members = initial_list_view.members;
+    constexpr auto search_by_value = detail::list_box_search_by_value;
+    list_box.push_back(PropertyDescriptor{
+        PropertyId::from_name(search_by_value), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::list_box, list_box.back().order + 1,
+        search_by_value, search_by_value, u8"Поиск по значению", u8"Булево",
+        ValueKind::boolean, ValueCodec::boolean, ApiAccess::unknown, VersionMask::platform_8_5,
+        PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "true"}});
+    list_box.back().designer_only = true;
     for (const auto name : {"AutoInsertNewRow", "Footer", "EnableStartDrag", "EnableDrag", "UseAlternationRowColor"})
         classify_property(table, name, StorageCodec::control_info, DefaultKind::boolean, "false");
     for (const auto name : {"Header", "ChangeSettingOfColumns", "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines"})

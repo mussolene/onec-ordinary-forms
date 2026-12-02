@@ -14890,6 +14890,7 @@ LV canonical_list_box_properties(bool enabled, model::PropertyValue tool_tip,
 
 constexpr std::uint32_t list_box_read_only_word = 100743712;
 constexpr std::uint32_t list_box_editable_bit = 0x400U;
+constexpr std::uint32_t list_box_search_by_value_bit = 0x2000U;
 
 LV canonical_list_box_grid_properties() {
     return parse_constant(
@@ -14905,9 +14906,13 @@ LV canonical_list_box_info(
     bool show_check_box,
     bool read_only,
     model::PropertyValue tool_tip,
-    const model::ColorValue& border_color) {
+    const model::ColorValue& border_color,
+    bool search_by_value = true) {
     auto property_flags = canonical_list_box_grid_properties();
-    if (!read_only) property_flags.items[1] = raw(std::to_string(list_box_read_only_word | list_box_editable_bit));
+    auto flags = list_box_read_only_word;
+    if (!read_only) flags |= list_box_editable_bit;
+    if (!search_by_value) flags &= ~list_box_search_by_value_bit;
+    property_flags.items[1] = raw(std::to_string(flags));
     return list({
         raw("1"),
         list({
@@ -15222,7 +15227,9 @@ DecodedControl decode_list_box(
     if (named_properties.contains(model::PropertyId::from_name(initial_list_view.property)))
         grid.items[initial_list_view.slot] = default_grid.items[initial_list_view.slot];
     const bool read_only = (flags & list_box_editable_bit) == 0;
-    grid.items[1] = raw(std::to_string(flags & ~list_box_editable_bit));
+    if ((flags & list_box_search_by_value_bit) == 0)
+        named_properties.set_explicit(model::PropertyId::from_name(model::detail::list_box_search_by_value), false);
+    grid.items[1] = raw(std::to_string((flags & ~list_box_editable_bit) | list_box_search_by_value_bit));
     require_raw_constant(properties.items[2], "6", child_path(properties_path, 2));
     require_raw_constant(properties.items[3], "0", child_path(properties_path, 3));
     const bool show_picture = bool_atom(properties.items[4], child_path(properties_path, 4));
@@ -19404,6 +19411,7 @@ LV encode_list_box(
         {"ShowPicture", "ShowCheckBox", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border",
             "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
             "SelectionTextColor", "AlternationRowBackColor", "HeaderFont", "FooterFont", "InitialListView",
+            model::detail::list_box_search_by_value,
             "InheritClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"},
         "$/ListBox", control.kind());
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
@@ -19428,7 +19436,9 @@ LV encode_list_box(
     const bool read_only = explicit_bool(control.properties(), "ReadOnly", true);
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ListBox");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::list_box);
-    auto list_info = canonical_list_box_info(true, show_picture, show_check_box, read_only, std::string{}, border_color);
+    const bool search_by_value = explicit_bool(control.properties(), model::detail::list_box_search_by_value, true);
+    auto list_info = canonical_list_box_info(true, show_picture, show_check_box, read_only, std::string{}, border_color,
+        search_by_value);
     write_client_window(list_info.items[1].items[0], control.properties(), model::ControlKind::list_box, false);
     auto& grid = list_info.items[1].items[1];
     write_grid_appearance(grid, control.properties(), "$/ListBox");

@@ -19183,8 +19183,17 @@ void test_list_box_value_list_data_path_and_supported_properties() {
     expect(parsed.value().set_prop_val(owner, model::PropertyId::from_name("InitialListView"),
         model::EnumerationValue{"InitialListView", "End"}) == model::PropertyMutationStatus::applied,
         "ListBox initial view must be editable through the named object");
+    const auto unedited = form_stream::encode_document(parsed.value());
+    expect(unedited.ok(), "ListBox default search mode must encode");
+    expect(parsed.value().set_prop_val(owner, model::PropertyId::from_name("SearchByValue"), false) ==
+        model::PropertyMutationStatus::applied, "ListBox search mode must be editable through the named object");
     const auto encoded = form_stream::encode_document(parsed.value());
     expect(encoded.ok(), "named ListBox with ValueList DataPath and proven properties must encode");
+    const auto grid_flags = [](const list_stream::ListValue& form) {
+        return std::stoul(form.items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(1).items.at(1).items.at(1).atom);
+    };
+    expect((grid_flags(unedited.value()) ^ grid_flags(encoded.value())) == 0x2000,
+        "SearchByValue alone must change only its own Grid setting");
     const auto decoded = form_stream::decode_document(encoded.value(), "ListBoxRoundTrip");
     expect(decoded.ok(), "named ListBox with ValueList DataPath must decode");
     const auto* control = decoded.value().find_control(model::ObjectId{7});
@@ -19200,7 +19209,8 @@ void test_list_box_value_list_data_path_and_supported_properties() {
                property("ShowPicture") && std::get<bool>(property("ShowPicture")->value) &&
                property("ShowCheckBox") && std::get<bool>(property("ShowCheckBox")->value) &&
                property("ToolTip") && std::get<std::string>(property("ToolTip")->value) == "Список проверки" &&
-               property("ReadOnly") && !std::get<bool>(property("ReadOnly")->value),
+               property("ReadOnly") && !std::get<bool>(property("ReadOnly")->value) &&
+               property("SearchByValue") && !std::get<bool>(property("SearchByValue")->value),
         "ListBox supported base and display properties must decode by their named descriptors");
     expect(control->position.top.value() == 12 && control->position.left.value() == 23 &&
                control->position.width.value() == 234 && control->position.height.value() == 45 &&
@@ -19210,6 +19220,9 @@ void test_list_box_value_list_data_path_and_supported_properties() {
     expect(reencoded.ok() && list_stream::dump_compact(reencoded.value()) ==
                list_stream::dump_compact(encoded.value()),
         "ListBox ValueList link, properties, and geometry must round-trip exactly");
+    const auto named = source::serialize_form_xml(decoded.value());
+    expect(named && named.value().find("<SearchByValue>false</SearchByValue>") != std::string::npos,
+        "typed-value lookup must be visible in named XML");
     auto detached = std::string(xml);
     constexpr std::string_view link = R"XML(<DataPath attributeId="5"/>)XML";
     detached.erase(detached.find(link), link.size());

@@ -14,6 +14,7 @@ inline constexpr std::string_view table_tree_cell_appearance = "TreeCellAppearan
 inline constexpr std::string_view table_tree_row_appearance = "TreeRowAppearance";
 inline constexpr std::string_view table_drag_auto_scroll = "DragAutoScroll";
 inline constexpr std::string_view table_change_row_order = "ChangeRowOrder";
+inline constexpr std::string_view list_box_search_by_value = "SearchByValue";
 inline constexpr std::string_view inherit_client_os_info = "InheritClientOSInfo";
 inline constexpr std::string_view client_os_info = "ClientOSInfo";
 inline constexpr std::array<std::string_view, 7> client_os_info_members{

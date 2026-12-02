@@ -3946,6 +3946,7 @@
       <xs:element name="HeaderFont" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FooterFont" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="InitialListView" type="NullableEnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="SearchByValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ListBoxEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
