@@ -3957,6 +3957,13 @@ bool input_field_has_composite_reference(const model::TypeDomainPatternValue& ty
     return input_type_has_term(type, model::TypeDomainTerm::string) && model::input_field_reference_type_compatible(type);
 }
 
+bool is_column_nominal_type_domain(const model::TypeDomainPatternValue& type) {
+    return !type.entries.empty() && std::ranges::all_of(type.entries, [](const auto& entry) {
+        return (entry.term == model::TypeDomainTerm::object || entry.term == model::TypeDomainTerm::reference) &&
+            entry.type_uuid.has_value();
+    });
+}
+
 bool normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatternValue& type,
     const InputFieldFlagValues& flags, std::string_view path, bool list_choice_mode) {
     auto& payload = info.items[2].items[0];
@@ -4083,7 +4090,8 @@ LV canonical_input_field_info(
     const auto list_mode_flag = std::ranges::find(input_field_flag_mappings, "ListChoiceMode", &InputFieldFlagMapping::name);
     const bool list_choice_mode = flags[static_cast<std::size_t>(list_mode_flag - input_field_flag_mappings.begin())];
     const bool generic_reference = model::input_field_reference_type_compatible(type);
-    const bool plain_reference = model::input_field_reference_type_compatible(type, {}, false);
+    const bool plain_reference = model::input_field_reference_type_compatible(type, {}, false) ||
+        (owner == InputFieldOwner::table_column && is_column_nominal_type_domain(type));
     const bool has_extensions = std::ranges::any_of(extensions, [](const auto& extension) {
         return extension.kind != model::InputFieldExtensionKind::value_list;
     });
@@ -6578,18 +6586,14 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const bool list_choice = explicit_bool(control.properties, "ListChoiceMode", false);
         const bool default_system_enum = !list_choice && control.extensions.empty() &&
             model::input_field_has_default_system_enum(value_type);
-        if (!value_type.entries.empty() && control.extensions.empty() && !is_scalar_input_field_type_domain(value_type, true) &&
-            !default_system_enum) {
-            const auto term = value_type.entries.front().term;
-            const bool nominal = (term == model::TypeDomainTerm::object || term == model::TypeDomainTerm::reference) &&
-                value_type.entries.front().type_uuid.has_value();
-            if (value_type.entries.size() != 1 || (!nominal && term != model::TypeDomainTerm::value_list)) {
-                fail("OOF1122", std::string(path) + "/ValueType",
-                    "scalar, ValueList, or nominal TypeDomain",
-                    std::to_string(static_cast<unsigned>(term)),
-                    "Table Column InputField ValueType is outside the proven typed profile");
-            }
-        }
+        if (!value_type.entries.empty() && control.extensions.empty() &&
+            !is_scalar_input_field_type_domain(value_type, true) && !default_system_enum &&
+            !is_column_nominal_type_domain(value_type) &&
+            !(value_type.entries.size() == 1 && value_type.entries.front().term == model::TypeDomainTerm::value_list))
+            fail("OOF1122", std::string(path) + "/ValueType",
+                "scalar, ValueList, or nominal TypeDomain",
+                std::to_string(static_cast<unsigned>(value_type.entries.front().term)),
+                "Table Column InputField ValueType is outside the proven typed profile");
         const bool enabled = explicit_bool(control.properties, "Enabled", true);
         const bool read_only = explicit_bool(control.properties, "ReadOnly", false);
         const auto border_color = explicit_control_color(control.properties, "BorderColor");

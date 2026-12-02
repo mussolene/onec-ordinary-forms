@@ -33345,6 +33345,32 @@ void test_composition_current_data_paths() {
     expect(!source::parse_form_xml(invalid_xml), "an unrelated property must fail validation in the selected path owner");
 }
 
+void test_composition_user_field_column_nominal_domain() {
+    const auto source = source::parse_form_xml(R"XML(
+      <Form id="1" name="CompositionUserFields" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="UserFields"><TypeDomain>
+          <Entry term="object" typeUuid="58f85874-8948-4976-b0a6-b1b5fee095ba"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column id="11" name="Type"><Source/><Header/><Control type="InputField"><ValueType>
+            <Entry term="object" typeUuid="12fe8841-74b1-4a82-9202-4e7f451e839f"/>
+            <Entry term="object" typeUuid="3ff6f37e-df4e-4eee-b43f-e977ba5ad983"/>
+          </ValueType></Control></Column>
+        </Columns><DataCompositionUserFieldsTableExtension/></Table></ChildItems>
+      </Form>)XML");
+    expect(source.ok(), source ? "" : source.diagnostics().front().message);
+    auto stored = form_stream::encode_document(source.value());
+    expect(stored.ok(), stored ? "" : stored.diagnostics().front().message);
+    const auto editor = table_column_editor_info(stored.value(), 0);
+    expect(editor.items[1].items.size() == 3 && editor.items[3].items.size() == 1 &&
+        editor.items[3].items.front().atom == "0",
+        "a nominal-only column editor stores both types without creating a scalar controller");
+    const auto restored = form_stream::decode_document(stored.value(), "CompositionUserFields");
+    expect(restored && restored.value().reconstruction_complete(), "the nominal column must survive a strict BIN read");
+    expect(source::serialize_form_xml(restored.value()).value() == source::serialize_form_xml(source.value()).value(),
+        "the named graph keeps both nominal types and no additional controllers");
+}
+
 void test_table_check_data_index() {
     struct Source {
         std::string_view type_id;
@@ -34194,6 +34220,7 @@ int main() {
         test_text_length_and_inactive_qualifiers_round_trip();
         test_table_column_scalar_settings();
         test_composition_current_data_paths();
+        test_composition_user_field_column_nominal_domain();
         test_table_check_data_index();
         test_draft_table_column_source_fields();
         test_metadata_member_binding_shared_round_trip();
