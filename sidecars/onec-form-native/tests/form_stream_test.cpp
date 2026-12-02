@@ -31545,7 +31545,13 @@ void test_input_field_composite_reference_domains_round_trip_and_guards() {
                         if (variant == 0) bad.items[2].items[0].items[26] = list_stream::ListValue::raw_atom("1");
                     } else pairs.items[1].items[1].items[3] = list_stream::ListValue::raw_atom("9");
                     const auto decoded_corrupt = form_stream::decode_document(corrupt, "Composite");
-                    if (mutation == 7 || mutation == 8) {
+                    if (mutation == 7) {
+                        expect(decoded_corrupt && decoded_corrupt.value().reconstruction_complete(),
+                            "an independent composite editor length must decode completely");
+                        const auto named_length = source::serialize_form_xml(decoded_corrupt.value());
+                        expect(named_length && named_length.value().find("<DefaultStringLength>7</DefaultStringLength>") !=
+                            std::string::npos, "a composite editor must expose an independent text length by name");
+                    } else if (mutation == 8) {
                         expect(decoded_corrupt && !decoded_corrupt.value().reconstruction_complete() &&
                             decoded_corrupt.value().find_control(model::ObjectId{2}) != nullptr,
                             "unfamiliar cache settings must report incomplete reconstruction and retain the InputField");
@@ -32904,13 +32910,18 @@ void test_composite_editor_active_types_and_column_length() {
     const auto reopened = form_stream::decode_document(dormant, "CompositeEditors");
     expect(reopened && reopened.value().reconstruction_complete(), "dormant field and column editors must decode completely");
     const auto named = source::serialize_form_xml(reopened.value());
-    expect(named && named.value().find("<DefaultStringLength>255</DefaultStringLength>") != std::string::npos,
-        "the column must retain its independent default string length");
+    expect(named && named.value().find("<DefaultStringLength>255</DefaultStringLength>") != std::string::npos &&
+        named.value().find("<DefaultStringLength>10</DefaultStringLength>") != std::string::npos,
+        "the standalone field and the column must retain their independent text lengths");
     const auto reparsed = source::parse_form_xml(named.value());
     expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
     auto rebuilt = form_stream::encode_document(reparsed.value());
     expect(rebuilt && table_column_editor_info(rebuilt.value(), 0).items[2].items[0].items[14].atom == "255",
         "named XML must restore the dormant column length");
+    const auto* rebuilt_field = find_record_with_guid(rebuilt.value(),
+        model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+    expect(rebuilt_field && rebuilt_field->items[2].items[2].items[0].items[14].atom == "10",
+        "named XML must restore the dormant field length");
 }
 
 void test_data_composition_field_column_editor() {
@@ -33148,6 +33159,54 @@ void test_input_field_controller_properties_round_trip() {
     const auto legacy_xml = source::serialize_form_xml(legacy.value());
     expect(legacy_xml && legacy_xml.value().find("<AvailableValues>") == std::string::npos,
         "the empty list of the generated enumeration must serialize implicitly");
+}
+
+void test_text_length_and_inactive_qualifiers_round_trip() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="EditorState" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain>
+        </Attribute></Attributes>
+        <ChildItems>
+          <InputField id="3" name="Mixed">
+            <ValueType><Entry term="valueList"/><Entry term="numeric" length="15" precision="2"/></ValueType><Position/>
+          </InputField>
+          <Table id="4" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Mixed"><DataPath>Mixed</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="valueList"/><Entry term="numeric" length="15" precision="2"/></ValueType>
+            </Control></Column>
+          </Columns></Table>
+        </ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto& standalone = encoded.value().items[1].items[2].items[2].items[1].items[2];
+    auto column = table_column_editor_info(encoded.value(), 0);
+    for (auto* editor : {&standalone, &column}) {
+        auto& payload = editor->items[2].items[0].items;
+        payload[14] = list_stream::ListValue::raw_atom("100");
+        payload[15] = list_stream::ListValue::raw_atom("3");
+        payload[30] = list_stream::ListValue::raw_atom("2");
+    }
+    replace_table_column_editor_info(encoded.value(), 0, column);
+    const auto loaded = form_stream::decode_document(encoded.value(), "EditorState");
+    expect(loaded && loaded.value().reconstruction_complete(),
+        loaded ? "inactive number and date properties must not make the form incomplete" : loaded.diagnostics().front().message);
+    const auto named = source::serialize_form_xml(loaded.value());
+    const std::string_view length = "<DefaultStringLength>100</DefaultStringLength>";
+    expect(named && named.value().find(length) != named.value().rfind(length),
+        "standalone and column editors must each retain their independent text length");
+    const auto source = source::parse_form_xml(named.value());
+    expect(source.ok(), source ? "" : source.diagnostics().front().message);
+    auto rebuilt = form_stream::encode_document(source.value());
+    expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
+    const auto saved_column = table_column_editor_info(rebuilt.value(), 0);
+    const auto& saved_field = rebuilt.value().items[1].items[2].items[2].items[1].items[2];
+    for (const auto* editor : {&saved_field, &saved_column}) {
+        const auto& payload = editor->items[2].items[0].items;
+        expect(payload[14].atom == "100" && payload[15].atom == "0" && payload[30].atom == "0",
+            "reconstruction must retain the named length and regenerate inactive qualifiers");
+    }
 }
 
 void test_table_check_data_index() {
@@ -33990,6 +34049,7 @@ int main() {
         test_input_field_controller_domains();
         test_assign_input_field_controller_types();
         test_input_field_controller_properties_round_trip();
+        test_text_length_and_inactive_qualifiers_round_trip();
         test_table_column_scalar_settings();
         test_table_check_data_index();
         test_draft_table_column_source_fields();

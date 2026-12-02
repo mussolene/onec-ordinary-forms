@@ -1562,6 +1562,18 @@ bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noe
     });
 }
 
+bool input_field_has_independent_text_length(const TypeDomainPatternValue& type) noexcept {
+    if (type.entries.size() != 1) return true;
+    const auto term = type.entries.front().term;
+    return term != TypeDomainTerm::numeric && term != TypeDomainTerm::date;
+}
+
+std::uint32_t input_field_default_text_length(const TypeDomainPatternValue& type) noexcept {
+    if (type.entries.size() == 1 && type.entries.front().term == TypeDomainTerm::string)
+        return type.entries.front().string.length;
+    return 0;
+}
+
 InvariantError::InvariantError(ValidationReport report)
     : std::logic_error(
           "ordinary-form document violates " +
@@ -2121,7 +2133,7 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
         (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
         return PropertyMutationStatus::unsupported_surface;
     if (properties.contains(PropertyId::from_name("DefaultStringLength")) &&
-        (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
+        (list_choice || !input_field_has_independent_text_length(type)))
         return PropertyMutationStatus::unsupported_surface;
     if ((properties.contains(PropertyId::from_name("MinValue")) ||
          properties.contains(PropertyId::from_name("MaxValue"))) &&
@@ -2182,13 +2194,13 @@ bool input_typed_property_applicable(const OrdinaryFormDocument& document, const
     const auto type = descriptor.api_name == "DefaultStringLength"
         ? document.input_field_editor_type(control) : effective_input_type(document, control);
     const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
-    if (!type || type->entries.size() != 1 || (list_mode && list_mode->value == PropertyValue{true})) return false;
+    if (!type || (list_mode && list_mode->value == PropertyValue{true})) return false;
     if (descriptor.api_name == "DefaultStringLength") {
         const auto* mask = control.properties().find(PropertyId::from_name("Mask"));
-        return type->entries.front().term == TypeDomainTerm::string &&
+        return input_field_has_independent_text_length(*type) &&
             (!mask || mask->value == PropertyValue{std::string{}});
     }
-    return type->entries.front().term == TypeDomainTerm::numeric;
+    return type->entries.size() == 1 && type->entries.front().term == TypeDomainTerm::numeric;
 }
 
 bool supports_string_input_property(const TypeDomainPatternValue& type, std::string_view property) {
@@ -2684,9 +2696,10 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
         if (!input_typed_property_applicable(*this, control, *descriptor))
             return {PropertyReadStatus::unsupported_surface, std::nullopt};
         if (control.kind() == ControlKind::input_field && descriptor->api_name == "DefaultStringLength" &&
-            !control.properties().contains(property))
+            !control.properties().contains(property)) {
             return {PropertyReadStatus::proven_default, PropertyValue{
-                static_cast<std::int64_t>(input_field_editor_type(control)->entries.front().string.length)}};
+                static_cast<std::int64_t>(input_field_default_text_length(*input_field_editor_type(control)))}};
+        }
         if (is_string_input_property(*descriptor) ||
             (control.kind() == ControlKind::input_field && descriptor->api_name == "TypeRestriction")) {
             const auto type = effective_input_type(*this, control);
@@ -5042,7 +5055,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (control.properties().contains(length_id) &&
                 !input_typed_property_applicable(*this, control, *metamodel::find_property(control, length_id)))
                 add_violation(report, InvariantCode::invalid_property, control.id, {},
-                    "DefaultStringLength requires an unmasked String editor outside list-choice mode");
+                    "DefaultStringLength requires an unmasked text editor outside list-choice mode");
             if (!input->extensions.empty()) {
                 validate_input_extension_properties(control.id, input->extensions);
                 if (std::ranges::any_of(input->extensions, [](const auto& value) {

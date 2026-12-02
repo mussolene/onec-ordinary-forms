@@ -6952,10 +6952,8 @@ private:
             const auto* length = control.kind() == model::ControlKind::input_field
                 ? control.properties().find(length_id) : nullptr;
             const auto editor_type = length ? document_.input_field_editor_type(control) : std::nullopt;
-            if (editor_type && editor_type->entries.size() == 1 &&
-                editor_type->entries.front().term == model::TypeDomainTerm::string &&
-                length->value == model::PropertyValue{
-                    static_cast<std::int64_t>(editor_type->entries.front().string.length)}) {
+            if (editor_type && length->value == model::PropertyValue{
+                    static_cast<std::int64_t>(model::input_field_default_text_length(*editor_type))}) {
                 auto properties = control.properties();
                 properties.unset(length_id);
                 write_property_set(properties, descriptors, id);
