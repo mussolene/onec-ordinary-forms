@@ -296,6 +296,43 @@ bool test_document_register_records() {
             "the numeric movement selector belongs to a document object");
 }
 
+bool test_document_object_reference_binding() {
+    const UuidValue order_owner{"11111111-1111-4111-8111-111111111111"};
+    const UuidValue invoice_owner{"22222222-2222-4222-8222-222222222222"};
+    const auto order = object_type("33333333-3333-4333-8333-333333333333");
+    const auto order_reference = object_type("44444444-4444-4444-8444-444444444444");
+    const auto invoice_reference = object_type("55555555-5555-4555-8555-555555555555");
+    const auto order_list = object_type("66666666-6666-4666-8666-666666666666");
+    const auto order_type = *order.entries.front().type_uuid;
+    const auto reference_type = *order_reference.entries.front().type_uuid;
+    const auto other_type = *invoice_reference.entries.front().type_uuid;
+    const auto list_type = *order_list.entries.front().type_uuid;
+    const auto context = MetadataContext::create({
+        {order_type, order_owner, "DocumentObject.Order", "Object"},
+        {reference_type, order_owner, "DocumentRef.Order", "Ref"},
+        {other_type, invoice_owner, "DocumentRef.Invoice", "Ref"},
+        {list_type, order_owner, "DocumentList.Order", "List"},
+    }, {});
+    if (!expect(context.ok(), "document object metadata must load")) return false;
+    const std::array<std::string, 1> names{"Ref"};
+    const std::array<MetadataMemberKey, 1> keys{std::int64_t{-5}};
+    const auto by_name = context.value().resolve_names(order, names);
+    const auto by_key = context.value().resolve_keys(order, keys);
+    const auto partial = MetadataContext::create({
+        {order_type, order_owner, "DocumentObject.Order", "Object"},
+        {reference_type, invoice_owner, "DocumentRef.Order", "Ref"},
+        {other_type, order_owner, "DocumentRef.Invoice", "Ref"},
+    }, {});
+    if (!expect(partial.ok(), "an incomplete owner mapping must remain readable")) return false;
+    const auto without_reference = partial.value().resolve_keys(order, keys);
+    return expect(by_name && by_key && by_name.value() == by_key.value() &&
+        by_name.value().leaf_type == order_reference && by_name.value().keys.front() == keys.front(),
+        "DocumentObject.Ref must use the generated reference of exactly the same document") &&
+        expect(without_reference && !without_reference.value().leaf_type,
+            "a foreign generated reference must not supply the leaf type") &&
+        expect(!context.value().resolve_keys(order_list, keys), "the object reference key is not a list member");
+}
+
 bool test_register_list_filter_fields() {
     const UuidValue account_field{"33333333-3333-4333-8333-333333333333"};
     const UuidValue calculation_field{"44444444-4444-4444-8444-444444444444"};
@@ -1038,7 +1075,7 @@ int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
         test_context_lookup_and_path() && test_list_filter_paths() && test_filter_criterion_select_value() &&
         test_journal_filter_criteria() &&
-        test_document_register_records() && test_register_list_filter_fields() &&
+        test_document_register_records() && test_document_object_reference_binding() && test_register_list_filter_fields() &&
         test_platform_binding_owners() && test_standard_period_binding_members() &&
         test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&
         test_tabular_section_path_and_field_owner() && test_role_specific_exported_metadata_fields() &&

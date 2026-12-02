@@ -33719,7 +33719,7 @@ void test_document_form_extension_named_round_trip_and_guards() {
     auto unknown_number = current.value();
     for (auto& row : unknown_number.items[2].items[3].items)
         if (row.is_list && row.items.size() == 2 && row.items[0].atom == "14")
-            row.items[1].items[2] = list_stream::ListValue::list({list_stream::ListValue::raw_atom("-5")});
+            row.items[1].items[2] = list_stream::ListValue::list({list_stream::ListValue::raw_atom("-9999")});
     expect_failure(form_stream::decode_document(unknown_number, "DocumentUnknownMember"), "OOF1123", "$/2/3",
         "unknown numeric DocumentObject members must be rejected");
     constexpr std::array historical{

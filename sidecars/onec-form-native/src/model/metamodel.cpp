@@ -21,6 +21,12 @@ namespace {
 
 constexpr TableSourceFieldDescriptor catalog_ref_field{"Ref", -8, u8"Ссылка"};
 constexpr TableSourceFieldDescriptor characteristic_ref_field{"Ref", -2, u8"Ссылка"};
+constexpr auto document_object_fields = [] {
+    std::array fields{document_list_fields[0], document_list_fields[1],
+        TableSourceFieldDescriptor{"Ref", -5, u8"Ссылка"}};
+    fields[1].leaf_term = TypeDomainTerm::date;
+    return fields;
+}();
 constexpr std::array task_object_fields{
     task_list_fields[0], task_list_fields[1], task_list_fields[2], task_list_fields[3], task_list_fields[4],
     // The configuration determines both the BusinessProcess and RoutePoint domains.
@@ -59,7 +65,7 @@ std::span<const TableSourceFieldDescriptor> standard_binding_members(
     };
     switch (*extension) {
         case FormExtensionKind::catalog_item: return catalog;
-        case FormExtensionKind::document: return std::span(document_list_fields).first<2>();
+        case FormExtensionKind::document: return document_object_fields;
         case FormExtensionKind::business_process: return business_process_fields;
         case FormExtensionKind::exchange_plan_node: return exchange_plan;
         case FormExtensionKind::characteristic_item: return characteristic_type;
@@ -74,18 +80,13 @@ std::span<const TableSourceFieldDescriptor> standard_binding_members(
 std::span<const TableSourceFieldDescriptor> standard_object_fields(
     std::string_view type_name, std::optional<std::string_view> category) noexcept {
     static constexpr std::array catalog{catalog_list_fields[0], catalog_list_fields[1], catalog_ref_field};
-    static constexpr auto document = [] {
-        std::array fields{document_list_fields[0], document_list_fields[1]};
-        fields[1].leaf_term = TypeDomainTerm::date;
-        return fields;
-    }();
     struct Profile {
         std::string_view prefix;
         std::string_view category;
         std::span<const TableSourceFieldDescriptor> fields;
     };
     static constexpr std::array profiles{
-        Profile{"DocumentObject.", "Object", document},
+        Profile{"DocumentObject.", "Object", document_object_fields},
         Profile{"CatalogObject.", "Object", catalog},
         Profile{"ChartOfCharacteristicTypesObject.", "Object", std::span{&characteristic_ref_field, 1}},
         Profile{"InformationRegisterRecordManager.", "RecordManager", std::span(register_list_fields).first<1>()},

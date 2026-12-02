@@ -733,6 +733,18 @@ Result<MetadataPath> MetadataContext::resolve(
                     result.member_types[index - 1]->entries.front().type_name = result.standard_terminal_owner;
                 if (!member) {
                     standard = standard_object_descriptor(owner->owner_id, *field);
+                    if (field->name == "Ref" && document_object(*owner)) {
+                        constexpr std::string_view reference_prefix = "DocumentRef.";
+                        const auto suffix = std::string_view(owner->name).substr(std::string_view("DocumentObject.").size());
+                        const auto reference = std::ranges::find_if(context.types(), [&](const auto& candidate) {
+                            const std::string_view name = candidate.name;
+                            return candidate.owner_id == owner->owner_id && candidate.category == "Ref" &&
+                                name.starts_with(reference_prefix) && name.substr(reference_prefix.size()) == suffix;
+                        });
+                        if (reference != context.types().end())
+                            standard->type = model::TypeDomainPatternValue{{model::TypeDomainEntry{
+                                .term = model::TypeDomainTerm::object, .type_uuid = reference->type_id}}};
+                    }
                     member = &*standard;
                 }
             }
