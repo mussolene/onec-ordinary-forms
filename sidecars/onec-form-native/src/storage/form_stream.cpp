@@ -2767,12 +2767,18 @@ void read_toggle_payload(LV& payload, std::string_view path, model::ControlKind 
             : canonical_radio_button_info({}, std::nullopt, true, std::string{}, std::string{}).items[2];
         auto& properties = payload.items[0];
         const auto properties_path = child_path(path, 0);
-        require_arity(properties, layout.properties.arity, properties_path);
-        require_raw_constant(properties.items[1], layout.properties.version, child_path(properties_path, 1));
+        const auto& current_properties = prototype.items[0];
+        const bool full_radio_properties = !check_box && layout.wrapper_generation == "3" &&
+            properties.items.size() == current_properties.items.size() &&
+            same_list_value(properties.items[1], raw("6"));
+        if (!full_radio_properties) {
+            require_arity(properties, layout.properties.arity, properties_path);
+            require_raw_constant(properties.items[1], layout.properties.version, child_path(properties_path, 1));
+        }
         properties.items[1] = prototype.items[0].items[1];
         properties.items.insert(properties.items.end(),
-            prototype.items[0].items.begin() + static_cast<std::ptrdiff_t>(layout.properties.arity),
-            prototype.items[0].items.end());
+            current_properties.items.begin() + static_cast<std::ptrdiff_t>(properties.items.size()),
+            current_properties.items.end());
         payload.items[1] = prototype.items[1];
         payload.items.insert(payload.items.end(),
             prototype.items.begin() + static_cast<std::ptrdiff_t>(arity), prototype.items.end());
@@ -9875,7 +9881,7 @@ LV encode_gantt_chart_info(const model::ControlNode& control) {
 }
 
 std::vector<std::tuple<model::ObjectId, std::string, std::string>> decode_gantt_dimensions(
-    const LV& table, bool points, std::string_view path) {
+    const LV& table, bool points, bool legacy, std::string_view path) {
     require_arity(table, 2, path);
     require_raw_constant(table.items[0], points ? "1" : "0", child_path(path, 0));
     const std::string rows_path = child_path(path, 1);
@@ -9902,7 +9908,8 @@ std::vector<std::tuple<model::ObjectId, std::string, std::string>> decode_gantt_
         require_raw_constant(row.items[0], points ? "2" : "3", child_path(rows_path, cursor + 1) + "/0");
         const LV& value = row.items[1];
         require_arity(value, 11, child_path(rows_path, cursor + 1) + "/1");
-        require_raw_constant(value.items[0], "8", child_path(rows_path, cursor + 1) + "/1/0");
+        if (!legacy || !same_list_value(value.items[0], raw("5")))
+            require_raw_constant(value.items[0], "8", child_path(rows_path, cursor + 1) + "/1/0");
         if (integer_atom<std::uint64_t>(value.items[1], child_path(rows_path, cursor + 1) + "/1/1") != key)
             fail("OOF1114", child_path(rows_path, cursor), std::to_string(key), describe(value), "Gantt dimension key differs from its native row ID");
         if (key == 0) continue;
@@ -9915,15 +9922,12 @@ std::vector<std::tuple<model::ObjectId, std::string, std::string>> decode_gantt_
             fail("OOF1114", child_path(rows_path, cursor + 1) + "/1/6/0", "String value marker S", describe(stored_value.items[0]), "Gantt dimension value type is unsupported");
         const std::string dimension_value = string_atom(stored_value.items[1], child_path(rows_path, cursor + 1) + "/1/6/1");
         const std::string dimension_text = decoded_single_language_text(value.items[7], child_path(rows_path, cursor + 1) + "/1/7");
-        if (points)
-            require_exact(row.items[2], list({raw("4"), raw("0"), list({raw("0")}), string_value(""), raw("-1"), raw("-1"), raw("1"), raw("0"), string_value("")}),
-                child_path(rows_path, cursor + 1) + "/2", "Gantt Point private row defaults differ from the proven profile");
         if (!by_id.emplace(key, std::make_tuple(model::ObjectId{key}, dimension_value, dimension_text, next)).second)
             fail("OOF1114", child_path(rows_path, cursor), "unique Gantt dimension ID", std::to_string(key), "Gantt dimension ID is duplicated");
     }
     const std::size_t default_cursor = 3 + 2 * count;
-    require_raw_constant(rows.items[default_cursor + 3], "1", child_path(rows_path, default_cursor + 3));
-    require_raw_constant(rows.items[default_cursor + 4], "0", child_path(rows_path, default_cursor + 4));
+    for (const auto offset : {3U, 4U})
+        static_cast<void>(bool_atom(rows.items[default_cursor + offset], child_path(rows_path, default_cursor + offset)));
     const auto palette_path = child_path(rows_path, default_cursor + 2);
     const LV& palette = rows.items[default_cursor + 2];
     require_list(palette, palette_path);
@@ -9952,7 +9956,9 @@ std::vector<std::tuple<model::ObjectId, std::string, std::string>> decode_gantt_
     return output;
 }
 
-void require_gantt_dimension_table_match(const LV& actual, const LV& expected,
+void normalize_legacy_chart_values(LV& actual, const LV& expected, const std::string& path);
+
+void compare_gantt_dimension_table(const LV& actual, const LV& expected, bool legacy,
                                          std::string_view path, std::uint64_t control_id,
                                          Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(actual, 2, path);
@@ -9978,7 +9984,7 @@ void require_gantt_dimension_table_match(const LV& actual, const LV& expected,
     }
     struct KeyedRow {
         const LV* entry{};
-        std::string value_tail_path;
+        std::string path;
     };
     const auto keyed_rows = [&](const LV& rows, std::string_view rows_path) {
         std::map<std::uint64_t, KeyedRow> by_key;
@@ -9987,7 +9993,7 @@ void require_gantt_dimension_table_match(const LV& actual, const LV& expected,
             const auto key = integer_atom<std::uint64_t>(rows.items[cursor], child_path(rows_path, cursor));
             const auto entry_path = child_path(rows_path, cursor + 1);
             const auto& entry = rows.items[cursor + 1];
-            if (!by_key.emplace(key, KeyedRow{&entry, child_path(child_path(entry_path, 1), 10)}).second)
+            if (!by_key.emplace(key, KeyedRow{&entry, entry_path}).second)
                 fail("OOF1114", child_path(rows_path, cursor), "unique dimension ID", std::to_string(key), "Gantt dimension ID is duplicated");
         }
         return by_key;
@@ -10003,29 +10009,28 @@ void require_gantt_dimension_table_match(const LV& actual, const LV& expected,
         const LV& actual_entry = *actual_it->second.entry;
         const LV& expected_entry = *expected_row.entry;
         LV comparable_actual = actual_entry;
-        if (key == 0) {
-            require_arity(actual_entry, actual.items[0].atom == "1" ? 4 : 2, child_path(path, 1));
-            require_arity(expected_entry, actual.items[0].atom == "1" ? 4 : 2, child_path(path, 1));
-            require_arity(actual_entry.items[1], 11, actual_it->second.value_tail_path.substr(0, actual_it->second.value_tail_path.rfind('/')));
-            require_arity(expected_entry.items[1], 11, child_path(path, 1));
-            const auto actual_tail = integer_atom<std::uint32_t>(actual_entry.items[1].items[10], actual_it->second.value_tail_path);
-            const auto expected_tail = integer_atom<std::uint32_t>(expected_entry.items[1].items[10], expected_row.value_tail_path);
-            if (actual_tail != expected_tail) {
-                warn_incomplete_profile(warnings, reconstruction_complete, control_id,
-                    actual_it->second.value_tail_path, "GanttChart");
-                comparable_actual.items[1].items[10] = expected_entry.items[1].items[10];
+        const auto& row_path = actual_it->second.path;
+        if (legacy) {
+            comparable_actual.items[1].items[0] = expected_entry.items[1].items[0];
+            if (actual.items[0].atom == "1") {
+                auto& picture = comparable_actual.items[2];
+                if (picture.items.size() == 8 && same_list_value(picture.items[0], raw("3"))) {
+                    picture.items[0] = raw("4");
+                    picture.items.push_back(string_value(""));
+                }
             }
+            normalize_legacy_chart_values(comparable_actual, expected_entry, row_path);
         }
-        if (list_stream::dump_compact(comparable_actual) != list_stream::dump_compact(expected_entry))
-            fail("OOF1114", child_path(path, 1), "same row records by dimension ID apart from the unrepresented default numeric word",
-                "row content differs", "Gantt dimension row differs from its canonical named value");
+        report_unrepresented_fields(comparable_actual, expected_entry, row_path, "GanttChart",
+            control_id, warnings, reconstruction_complete);
     }
     const std::size_t tail = 5 + 2 * count;
     for (std::size_t i = tail; i < actual_rows.items.size(); ++i) {
-        if (list_stream::dump_compact(actual_rows.items[i]) != list_stream::dump_compact(expected_rows.items[i]))
-            fail("OOF1114", child_path(path, 1) + "/" + std::to_string(i),
-                list_stream::dump_compact(expected_rows.items[i]), list_stream::dump_compact(actual_rows.items[i]),
-                "Gantt dimension defaults or palette differ from the proven profile");
+        const auto field_path = child_path(child_path(path, 1), i);
+        auto value = actual_rows.items[i];
+        if (legacy) normalize_legacy_chart_values(value, expected_rows.items[i], field_path);
+        report_unrepresented_fields(value, expected_rows.items[i], field_path, "GanttChart",
+            control_id, warnings, reconstruction_complete);
     }
 }
 
@@ -10039,11 +10044,14 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     const LV& info = record.items[2];
     const std::string info_path = child_path(path, 2);
     require_list(info, info_path);
-    if (info.items.size() < 33) fail("OOF1103", info_path, "at least 33 Gantt info fields", describe(info), "Gantt info record is truncated");
-    (void)read_control_property_generation(info, 0, descriptor, info_path);
+    if (info.items.empty()) fail("OOF1103", info_path, "nonempty Gantt info", describe(info), "Gantt info record is truncated");
+    const bool legacy = read_control_property_generation(info, 0, descriptor, info_path) == "17";
+    const std::size_t layout_size = legacy ? 27 : 33;
+    if (info.items.size() < layout_size)
+        fail("OOF1103", info_path, std::to_string(layout_size) + " Gantt info fields", describe(info), "Gantt info record is truncated");
     const auto interval_count = integer_atom<std::uint32_t>(info.items[4], child_path(info_path, 4));
-    const auto points = decode_gantt_dimensions(info.items[2], true, child_path(info_path, 2));
-    const auto series = decode_gantt_dimensions(info.items[3], false, child_path(info_path, 3));
+    const auto points = decode_gantt_dimensions(info.items[2], true, legacy, child_path(info_path, 2));
+    const auto series = decode_gantt_dimensions(info.items[3], false, legacy, child_path(info_path, 3));
     const std::size_t n = interval_count;
     if (n > (std::numeric_limits<std::size_t>::max() - 33) / 2)
         fail("OOF1102", child_path(info_path, 4), "safe interval count", std::to_string(n), "Gantt interval count overflows its record layout");
@@ -10093,8 +10101,9 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     if (actual_pairs.size() > (std::numeric_limits<std::size_t>::max() - 33 - 2 * n) / 2)
         fail("OOF1102", child_path(info_path, pair_count_cursor), "safe pair count", std::to_string(actual_pairs.size()), "Gantt pair count overflows its record layout");
     const std::size_t shift = 2 * n + 2 * actual_pairs.size();
-    if (info.items.size() != 33 + shift)
-        fail("OOF1102", info_path, "33 + 2*N + 2*U fields", std::to_string(info.items.size()), "Gantt dynamic info cursor differs from the supported profile");
+    if (info.items.size() != layout_size + shift)
+        fail("OOF1102", info_path, std::to_string(layout_size + shift), std::to_string(info.items.size()),
+            "Gantt dynamic info cursor differs from the supported profile");
     bool auto_full = bool_atom(info.items[11 + shift], child_path(info_path, 11 + shift));
     model::ControlNode control{model::ObjectId{id}, "", std::move(payload)};
     auto back_color = chart_back_color_default();
@@ -10120,11 +10129,17 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     }
     std::get<model::GanttChartPayload>(control.payload).chart = std::move(renderer.payload);
     const LV expected = encode_gantt_chart_info(control);
-    require_gantt_dimension_table_match(info.items[2], expected.items[2], child_path(info_path, 2), id,
+    compare_gantt_dimension_table(info.items[2], expected.items[2], legacy, child_path(info_path, 2), id,
         warnings, reconstruction_complete);
-    require_gantt_dimension_table_match(info.items[3], expected.items[3], child_path(info_path, 3), id,
+    compare_gantt_dimension_table(info.items[3], expected.items[3], legacy, child_path(info_path, 3), id,
         warnings, reconstruction_complete);
     LV normalized = info;
+    if (legacy) {
+        normalized.items[0] = expected.items[0];
+        normalized.items.insert(normalized.items.end(),
+            expected.items.begin() + static_cast<std::ptrdiff_t>(layout_size + shift), expected.items.end());
+        normalize_legacy_chart_values(normalized, expected, info_path);
+    }
     normalized.items[2] = expected.items[2];
     normalized.items[3] = expected.items[3];
     normalized.items[1] = expected.items[1];
@@ -10394,11 +10409,17 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     }
     const auto generation = read_control_property_generation(properties, 1, descriptor, properties_path);
     if (generation == "10") {
-        require_raw_constant(properties.items[11], "0", child_path(properties_path, 11));
-        const auto prototype = canonical_button_properties(true, std::string{}, 1, 1, 0, 0, 0, false,
+        const auto menu_path = child_path(properties_path, 11);
+        const auto menu_mode = integer_atom<std::int32_t>(properties.items[11], menu_path);
+        const bool has_menu = properties.items.size() == 13;
+        if (menu_mode < 0 || menu_mode > 2 || has_menu != (menu_mode != 0))
+            fail("OOF1114", menu_path, "MenuMode matching the presence of the menu", std::to_string(menu_mode),
+                "Button menu mode does not match the legacy record layout");
+        const auto prototype = canonical_button_properties(true, std::string{}, 1, 1, 0, 0, menu_mode, false,
             std::string{}, {}, {}, {}, {}, {});
         properties.items[1] = prototype.items[1];
-        properties.items.insert(properties.items.end(), prototype.items.begin() + 12, prototype.items.end());
+        properties.items.insert(properties.items.end(),
+            prototype.items.begin() + static_cast<std::ptrdiff_t>(properties.items.size()), prototype.items.end());
     } else if (generation == "13") {
         properties.items[1] = raw("14");
         properties.items.push_back(raw("1"));

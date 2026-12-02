@@ -4471,8 +4471,12 @@ void test_gantt_chart_named_storage_round_trip() {
             "unknown outer Gantt settings must retain its named intervals and control identity");
     }
     mutate_gantt_default_word(nonnumeric_gantt_default, 2, "not-a-uint32");
-    expect(!form_stream::decode_document(nonnumeric_gantt_default, "GanttInvalidDefaultWord").ok(),
-        "non-numeric Gantt default word must remain a hard failure");
+    const auto unresolved_default = form_stream::decode_document(nonnumeric_gantt_default, "GanttInvalidDefaultWord");
+    expect(unresolved_default.ok() && !unresolved_default.value().reconstruction_complete() &&
+        unresolved_default.value().find_control(model::ObjectId{2}) &&
+        std::ranges::any_of(unresolved_default.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1140" && issue.property == "GanttChart";
+        }), "unrepresented Gantt row data must be diagnosed while named dimensions and intervals stay available");
     auto malformed_gantt_key = encoded.value();
     auto* malformed_key_control = find_gantt_record(find_gantt_record, malformed_gantt_key);
     expect(malformed_key_control != nullptr, "Gantt invalid-key fixture must contain its control");
@@ -11481,8 +11485,11 @@ void test_gantt_standard_palette_wraparound() {
     auto malformed = encoded.value();
     malformed.items[1].items[2].items[2].items[1].items[2].items[3].items[1].items[41]
         .items[34].items[1].items[2].items[2].items[0] = list_stream::ListValue::raw_atom("0");
-    expect(!form_stream::decode_document(malformed, "GanttWrongWrappedSecondary").ok(),
-        "Gantt decoder must reject a changed secondary color rather than silently normalize it");
+    const auto unrepresented_color = form_stream::decode_document(malformed, "GanttWrongWrappedSecondary");
+    expect(unrepresented_color.ok() && !unrepresented_color.value().reconstruction_complete() &&
+        std::ranges::any_of(unrepresented_color.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1140" && issue.property == "GanttChart";
+        }), "Gantt decoder must retain named dimensions and report an unrepresented secondary color");
 }
 
 void test_label_enabled_and_tooltip_round_trip() {
