@@ -1322,6 +1322,15 @@ void test_spreadsheet_document_drawings_and_areas_round_trip() {
                     <End row="2" column="2" rowOffset="24" columnOffset="48"/>
                     <Format><Width>96</Width></Format><Text>Подпись</Text>
                 </Drawing>
+                <Drawing id="6" kind="Chart">
+                    <Begin row="3" column="1" rowOffset="0" columnOffset="0"/>
+                    <End row="5" column="4" rowOffset="0" columnOffset="24"/>
+                    <Chart><BackColor kind="absolute" red="32"/><TitleArea><Text>Sales</Text></TitleArea>
+                        <Series><ChartSeries id="2"><Text>Series</Text><Color kind="automatic"/><Marker type="ChartMarkerType" member="Auto"/></ChartSeries></Series>
+                        <Points><ChartPoint id="1"><Text>Point</Text><Color kind="automatic"/></ChartPoint></Points>
+                        <Values><ChartValue seriesRef="2" pointRef="1"><Number>7.5</Number></ChartValue></Values>
+                    </Chart>
+                </Drawing>
             </Drawing></Drawings>
             <Merge firstRow="2" firstColumn="2" lastRow="3" lastColumn="4"/>
             <NamedArea name="Row" firstRow="3" lastRow="7"/>
@@ -1337,9 +1346,12 @@ void test_spreadsheet_document_drawings_and_areas_round_trip() {
     expect(decoded && decoded.value().reconstruction_complete(), "drawing graph must read back completely");
     const auto& doc = std::get<model::SpreadsheetDocumentFieldPayload>(
         decoded.value().find_control(model::ObjectId{2})->payload).document;
-    expect(doc.drawings.size() == 1 && doc.drawings.front().drawings.size() == 1 &&
+    expect(doc.drawings.size() == 1 && doc.drawings.front().drawings.size() == 2 &&
         doc.drawings.front().drawings.front().end.column_offset == 48,
         "nested drawing and anchor offsets must be preserved");
+    const auto& chart = doc.drawings.front().drawings[1].chart;
+    expect(chart && chart->values.size() == 1 && chart->values.front().value == model::PropertyValue{model::DecimalValue{"7.5"}},
+        "spreadsheet Chart drawing must preserve typed points and series");
     expect(doc.merges.size() == 1 && doc.merges.front().last_column == 4 &&
         doc.named_items.size() == 3 && doc.last_drawing_id == 9,
         "merge, areas, named drawing and identity sequence must be preserved");
@@ -1347,7 +1359,7 @@ void test_spreadsheet_document_drawings_and_areas_round_trip() {
     const auto expected = source::serialize_form_xml(parsed.value());
     expect(exported && expected && exported.value() == expected.value(), "canonical Drawing XML must match after binary round trip");
     auto dangling = named;
-    dangling.replace(dangling.find("drawingId=\"4\""), 13, "drawingId=\"6\"");
+    dangling.replace(dangling.find("drawingId=\"4\""), 13, "drawingId=\"8\"");
     expect(!source::parse_form_xml(dangling), "a named item must link to an existing drawing");
 }
 

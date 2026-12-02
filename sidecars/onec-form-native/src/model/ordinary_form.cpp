@@ -5227,6 +5227,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     invalid_spreadsheet("Spreadsheet PictureSize is invalid");
                 if (drawing.kind != SpreadsheetDrawingKind::group && !drawing.drawings.empty())
                     invalid_spreadsheet("Spreadsheet nested drawings require a group");
+                if ((drawing.kind == SpreadsheetDrawingKind::chart) != drawing.chart.has_value())
+                    invalid_spreadsheet("Spreadsheet Chart drawing requires one Chart object");
                 validate_format(drawing.format, metamodel::SpreadsheetFormatRole::drawing);
             };
             visit_spreadsheet_drawings(spreadsheet->drawings, [&](const auto& drawing) {
@@ -5874,7 +5876,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             [](const metamodel::PropertyDescriptor& descriptor) {
                 return descriptor.surface == metamodel::PropertySurface::control_payload;
             });
-        if (const auto* chart = persisted_chart(control)) {
+        const auto validate_chart = [&](const ChartPayload* chart, std::optional<ObjectId> drawing_id) {
             const auto invalid_chart = [&](std::string reason) {
                 add_violation(report, InvariantCode::invalid_property, control.id, {}, std::move(reason));
             };
@@ -5883,7 +5885,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     [](PropertyId id) { return metamodel::find_property(ControlKind::chart, id); },
                     [&](const metamodel::PropertyDescriptor& descriptor) {
                         return descriptor.surface == metamodel::PropertySurface::control_payload &&
-                            descriptor.api_name != "BackColor" &&
+                            (drawing_id || descriptor.api_name != "BackColor") &&
                             (control.kind() != ControlKind::pivot_chart || descriptor.api_name != "ChartType");
                     });
             }
@@ -6050,7 +6052,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (std::holds_alternative<UndefinedValue>(active_point->value)) {
                     // Explicit Undefined is a valid persisted ActivePoint value.
                 } else if (const auto* reference = std::get_if<ChartPointRef>(&active_point->value)) {
-                    if (reference->owner != control.id || !point_ids.contains(reference->point))
+                    if (reference->owner != drawing_id.value_or(control.id) || !point_ids.contains(reference->point))
                         invalid_chart("Chart ActivePoint must reference an existing Point in the same Chart");
                 } else {
                     invalid_chart("Chart ActivePoint must be Undefined or a named Point reference");
@@ -6082,7 +6084,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     invalid_chart("Chart Value Number must contain a decimal value");
                 }
             }
-        }
+        };
+        if (const auto* chart = persisted_chart(control)) validate_chart(chart, std::nullopt);
+        if (const auto* sheet = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload))
+            visit_spreadsheet_drawings(sheet->document.drawings, [&](const SpreadsheetDrawing& drawing) {
+                if (drawing.chart) validate_chart(&*drawing.chart, ObjectId{drawing.id});
+            });
     }
 
     for (const auto& page : collections_.pages) {

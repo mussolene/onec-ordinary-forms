@@ -9309,6 +9309,8 @@ LV encode_chart_info(const model::ChartPayload& chart, const model::PropertyValu
 
 struct ChartStorageLayout {
     bool has_color_footer;
+    std::size_t missing_render_fields;
+    std::size_t missing_tail_fields;
     std::size_t series;
     std::size_t points;
     std::size_t points_count_slot;
@@ -9326,8 +9328,9 @@ ChartStorageLayout read_chart_storage_layout(const LV& info, const std::string& 
     require_list(info, path);
     const auto generation_path = child_path(path, 0);
     const auto generation = integer_atom<std::uint32_t>(at(info, 0, path), generation_path);
-    if (generation != 73 && generation != 75)
-        fail("OOF1106", generation_path, "Chart generation 73 or 75", std::to_string(generation),
+    const bool short_layout = generation == 67 || generation == 68 || generation == 71;
+    if (!short_layout && generation != 73 && generation != 75)
+        fail("OOF1106", generation_path, "supported Chart generation", std::to_string(generation),
             "Chart storage generation is unsupported");
     const bool has_color_footer = generation == 75;
     const auto series = static_cast<std::size_t>(
@@ -9348,12 +9351,16 @@ ChartStorageLayout read_chart_storage_layout(const LV& info, const std::string& 
     const auto trendline_owners =
         integer_atom<std::size_t>(at(info, owner_count_slot, path), child_path(path, owner_count_slot));
     const auto expected = chart_info_item_count(series, points, path, trendline_owners, source_mode);
-    const auto stored = expected - (has_color_footer ? 0 : chart_extended_footer_size);
+    const std::size_t missing_render = generation == 67 ? 5 : generation == 68 ? 3 : 0;
+    const std::size_t missing_tail = short_layout ? chart_extended_footer_size + (generation < 71 ? 5 : 3) :
+        has_color_footer ? 0 : chart_extended_footer_size;
+    const auto missing_tooltips = generation < 71 && !source_mode ? series * points : 0;
+    const auto stored = expected - missing_render - missing_tail - missing_tooltips;
     if ((has_events && stored == std::numeric_limits<std::size_t>::max()) ||
         info.items.size() != stored + has_events)
         fail("OOF1102", path, "supported Chart collection cardinality", std::to_string(info.items.size()),
             "Chart Info dimensions are unsupported");
-    return {has_color_footer, series, points, points_count_slot, middle, event_flag, has_events,
+    return {has_color_footer, missing_render, missing_tail, series, points, points_count_slot, middle, event_flag, has_events,
         source_mode, owner_count_slot, trendline_owners};
 }
 
@@ -11478,14 +11485,14 @@ struct ChartScaleLayout {
         return logical + (grid_line && logical >= 9 ? 1 : 0) + (scale_line && logical >= 15 ? 1 : 0);
     }
 };
-ChartScaleLayout chart_scale_layout(const LV& record, std::string_view path) {
+ChartScaleLayout chart_scale_layout(const LV& record, std::string_view path, bool legacy = false) {
     require_list(record, path);
     const auto grid = integer_atom<std::uint32_t>(at(record, 8, path), child_path(path, 8));
     if (grid > 1) fail("OOF1115", std::string(path), "GridLine presence 0 or 1", std::to_string(grid), "Invalid Chart scale Line flag");
     const auto scale_index = std::size_t{14} + grid;
     const auto scale = integer_atom<std::uint32_t>(at(record, scale_index, path), child_path(path, scale_index));
     if (scale > 1) fail("OOF1115", std::string(path), "ScaleLine presence 0 or 1", std::to_string(scale), "Invalid Chart scale Line flag");
-    require_arity(record, 22 + grid + scale, path);
+    require_arity(record, (legacy ? 21 : 22) + grid + scale, path);
     return {grid != 0, scale != 0};
 }
 LV chart_scale_without_line_values(const LV& record, std::string_view path) {
@@ -11583,6 +11590,18 @@ ls::ListValue::list({ls::ListValue::raw_atom("4"),ls::ListValue::raw_atom("4"),l
 ls::ListValue::list({ls::ListValue::raw_atom("4"),ls::ListValue::raw_atom("4"),ls::ListValue::list({ls::ListValue::raw_atom("0")}),ls::ListValue::raw_atom("4")}),
 ls::ListValue::list({ls::ListValue::raw_atom("4"),ls::ListValue::raw_atom("4"),ls::ListValue::list({ls::ListValue::raw_atom("0")}),ls::ListValue::raw_atom("4")}),
 };}
+
+LV chart_series_style_defaults(LV color, std::uint32_t marker) {
+    const auto no_text = list({raw("1"), raw("0")});
+    return list({std::move(color), raw(std::to_string(marker)), raw("0"), raw("0"), raw("0"),
+        string_value(""), no_text, no_text, no_text, raw("0")});
+}
+
+LV chart_tooltip_companion(std::string_view tooltip) {
+    const auto text = tooltip.empty() ? list({raw("1"), raw("0")}) :
+        list({raw("1"), raw("1"), list({string_value("#"), string_value(std::string(tooltip))})});
+    return list({list({raw("1"), text, raw("0")}), raw("0")});
+}
 
 std::uint32_t chart_color_rgb(const model::ColorValue& value, std::string_view path) {
     if (value.kind != model::ColorKind::absolute || value.alpha != 255 ||
@@ -11692,8 +11711,12 @@ void normalize_legacy_chart_values(LV& actual, const LV& expected, const std::st
         actual = encode_control_color(decode_control_color(actual, path), path);
         return;
     }
+    const bool full_font_shape = expected.items.size() >= 9 && actual.items.size() >= 8;
+    const bool style_font_shape = expected.items.size() >= 5 && actual.items.size() >= 5 &&
+        expected.items[1].atom == actual.items[1].atom &&
+        (actual.items[1].atom == "2" || actual.items[1].atom == "3");
     if (expected.items[0].atom == "8" && (actual.items[0].atom == "6" || actual.items[0].atom == "7") &&
-        expected.items.size() >= 9 && actual.items.size() >= 8) {
+        (full_font_shape || style_font_shape)) {
         try {
             const auto font = value_codec::decode_font(list_stream::dump_compact(actual));
             actual = list_stream::parse(value_codec::encode_font(font));
@@ -12149,13 +12172,12 @@ LV encode_chart_info(const model::ChartPayload& chart, const model::PropertyValu
     }
     const auto style_defaults_start = info.size();
     append(canonical_chart_style_defaults());
-    const auto no_text = list({raw("1"), raw("0")});
     for (const auto& point : chart.points) append({list({encode_chart_color_property(point.color, "$/Chart/Points/Color")})});
     for (std::size_t index = 0; index <= series_count; ++index) {
         const bool summary = index == series_count;
         const auto style_color = summary ? encode_control_color(chart.summary_series.color, "$/Chart/SummarySeries/Color") : encode_control_color(chart.series[index].color, "$/Chart/Series/Color");
         const auto marker = summary ? chart_marker_value(chart.summary_series.marker, "$/Chart/SummarySeries/Marker") : chart_marker_value(chart.series[index].marker, "$/Chart/Series/Marker");
-        auto style = list({style_color, raw(std::to_string(marker)), raw("0"), raw("0"), raw("0"), string_value(""), no_text, no_text, no_text, raw("0")});
+        auto style = chart_series_style_defaults(style_color, marker);
         const model::metamodel::ConstChartSeriesObject object = summary ? model::metamodel::ConstChartSeriesObject{&chart.summary_series} : model::metamodel::ConstChartSeriesObject{&chart.series[index]};
         const auto row = std::size_t{5} + index * 11;
         for (const auto& field : model::metamodel::chart_series_property_descriptors()) {
@@ -12171,10 +12193,7 @@ LV encode_chart_info(const model::ChartPayload& chart, const model::PropertyValu
     append(canonical_chart_render_defaults());
     if (!source_mode) for (const auto& series : chart.series) {
         for (const auto& point : chart.points) {
-            const auto& tooltip = value_index.at(ChartValueKey{series.id.value(), point.id.value()})->tooltip;
-            const auto text = tooltip.empty() ? no_text
-                : list({raw("1"), raw("1"), list({string_value("#"), string_value(tooltip)})});
-            append({list({list({raw("1"), text, raw("0")}), raw("0")})});
+            append({chart_tooltip_companion(value_index.at(ChartValueKey{series.id.value(), point.id.value()})->tooltip)});
         }
     }
     const auto scale_tail_start = info.size();
@@ -12747,9 +12766,66 @@ DecodedChartInfo decode_chart_info(const LV& header, const LV& original_info, co
         child_path(info_path, band_slot), available_items - chart_collection_items);
     decoded_collection_items += chart_collection_items + gauge_bands.size();
     LV info = historical ? std::move(*historical) : stored_info;
+    if (generation == 67 || generation == 68 || generation == 71) {
+        const auto cells = layout.source_mode ? 0 : layout.series * layout.points;
+        const auto data_end = chart_data_end(layout.series, layout.points, info_path, layout.source_mode) + layout.has_events;
+        const auto style_start = data_end + canonical_chart_data_defaults().size() + layout.trendline_owners + layout.series + 1;
+        const auto data_end_styles = style_start + canonical_chart_style_defaults().size();
+        const auto series_start = data_end_styles + layout.points;
+        const auto render_start = series_start + layout.series + 1;
+        for (const auto& owner : model::metamodel::chart_scale_owner_descriptors()) {
+            if (owner.tail) continue;
+            const auto slot = style_start + owner.record_offset;
+            const auto path = child_path(info_path, slot);
+            auto& scale = info.items.at(slot);
+            require_raw_constant(at(scale, 0, path), "1", path);
+            (void)chart_scale_layout(scale, path, true);
+            scale.items[0] = raw("2");
+            scale.items.push_back(raw("0"));
+        }
+        for (std::size_t index = 0; index <= layout.series; ++index) {
+            const auto slot = series_start + index;
+            const auto path = child_path(info_path, slot);
+            auto& style = info.items.at(slot);
+            require_arity(style, 2, path);
+            const auto marker = integer_atom<std::uint32_t>(style.items[1], path);
+            style = chart_series_style_defaults(std::move(style.items[0]), marker);
+        }
+        if (generation == 68) {
+            // These floating-point layout caches can be empty in generation 68.
+            constexpr std::array offsets{std::pair{84U, 2U}, std::pair{86U, 4U}, std::pair{87U, 5U},
+                std::pair{90U, 8U}, std::pair{93U, 11U}};
+            for (const auto& [middle, render] : offsets) {
+                for (const auto slot : {layout.middle + middle, render_start + render}) {
+                    if (same_list_value(info.items.at(slot), raw(""))) info.items[slot] = raw("0");
+                }
+            }
+        }
+        const auto render_defaults = canonical_chart_render_defaults();
+        const auto render_end = render_start + render_defaults.size() - layout.missing_render_fields;
+        info.items.insert(info.items.begin() + static_cast<std::ptrdiff_t>(render_end),
+            render_defaults.end() - static_cast<std::ptrdiff_t>(layout.missing_render_fields), render_defaults.end());
+        const auto tooltip_start = render_end + layout.missing_render_fields;
+        if (generation == 71) {
+            for (std::size_t i = 0; i < cells; ++i) {
+                auto& tooltip = info.items.at(tooltip_start + i);
+                require_arity(tooltip, 1, child_path(info_path, tooltip_start + i));
+                tooltip.items.push_back(raw("0"));
+            }
+        } else {
+            std::vector<LV> tooltip_companions;
+            tooltip_companions.reserve(cells);
+            for (std::size_t i = 0; i < cells; ++i) {
+                const auto slot = data_end - 3 * (cells - i) + 2;
+                tooltip_companions.push_back(chart_tooltip_companion(string_atom(info.items.at(slot), child_path(info_path, slot))));
+            }
+            info.items.insert(info.items.begin() + static_cast<std::ptrdiff_t>(tooltip_start),
+                std::make_move_iterator(tooltip_companions.begin()), std::make_move_iterator(tooltip_companions.end()));
+        }
+    }
     if (!layout.has_color_footer) {
         const auto defaults = canonical_chart_tail_defaults();
-        info.items.insert(info.items.end(), defaults.end() - chart_extended_footer_size, defaults.end());
+        info.items.insert(info.items.end(), defaults.end() - static_cast<std::ptrdiff_t>(layout.missing_tail_fields), defaults.end());
         fill_chart_color_footer(info, layout, info_path);
     }
     info.items[0] = raw("75");
@@ -14799,6 +14875,12 @@ LV encode_spreadsheet_drawing(const model::SpreadsheetDrawing& drawing,
             record.push_back(encode_spreadsheet_drawing(child, format_index, picture_index));
     } else if (drawing.kind == Kind::object) {
         record.push_back(raw("00000000-0000-0000-0000-000000000000"));
+    } else if (drawing.kind == Kind::chart) {
+        if (!drawing.chart) fail("OOF1122", path, "named Chart object", "missing", "Spreadsheet Chart drawing has no Chart");
+        const auto& chart = *drawing.chart;
+        const auto title = explicit_localized_text(chart.properties, "Title", "$/Document/Drawing/Chart/TitleArea");
+        record.push_back(raw(std::string(model::metamodel::descriptor_for(model::ControlKind::chart).guid)));
+        record.push_back(list({list({raw("11")}), encode_chart_info(chart, title, chart.properties, model::ObjectId{drawing.id})}));
     }
     record.push_back(raw(drawing.auto_size ? "1" : "0"));
     return list(std::move(record));
@@ -14806,7 +14888,8 @@ LV encode_spreadsheet_drawing(const model::SpreadsheetDrawing& drawing,
 
 template<class ResolveFormat>
 model::SpreadsheetDrawing decode_spreadsheet_drawing(const LV& record, std::string_view path,
-    const ResolveFormat& resolve_format, std::span<const model::PictureRef> pictures, unsigned version) {
+    const ResolveFormat& resolve_format, std::span<const model::PictureRef> pictures, unsigned version,
+    Diagnostics& warnings, bool& reconstruction_complete, std::size_t& chart_items) {
     using Kind = model::SpreadsheetDrawingKind;
     const auto kind_value = integer_atom<unsigned>(at(record, 1, path), path);
     const auto kind = std::ranges::find(model::metamodel::spreadsheet_drawing_kinds, kind_value,
@@ -14862,9 +14945,21 @@ model::SpreadsheetDrawing decode_spreadsheet_drawing(const LV& record, std::stri
         if (count > record.items.size() - cursor)
             fail("OOF1114", std::string(path), "bounded nested drawing count", {}, "Spreadsheet drawing group is malformed");
         for (std::uint32_t i = 0; i < count; ++i, ++cursor)
-            drawing.drawings.push_back(decode_spreadsheet_drawing(record.items[cursor], child_path(path, cursor), resolve_format, pictures, version));
+            drawing.drawings.push_back(decode_spreadsheet_drawing(record.items[cursor], child_path(path, cursor),
+                resolve_format, pictures, version, warnings, reconstruction_complete, chart_items));
     } else if (drawing.kind == Kind::object) {
         require_raw_constant(at(record, cursor++, path), "00000000-0000-0000-0000-000000000000", path);
+    } else if (drawing.kind == Kind::chart) {
+        const auto factory_path = child_path(path, cursor);
+        require_raw_constant(at(record, cursor++, path), model::metamodel::descriptor_for(model::ControlKind::chart).guid, factory_path);
+        const auto object_path = child_path(path, cursor);
+        const auto& object = at(record, cursor++, path);
+        require_arity(object, 2, object_path);
+        auto chart = decode_chart_info(object.items[0], object.items[1], child_path(object_path, 1),
+            child_path(object_path, 0), drawing.id, warnings, reconstruction_complete, chart_items);
+        if (!chart.events.empty())
+            warn_incomplete_profile(warnings, reconstruction_complete, drawing.id, object_path, "Drawing/Chart/Events");
+        drawing.chart = std::move(chart.payload);
     }
     drawing.auto_size = bool_atom(at(record, cursor++, path), path);
     require_arity(record, cursor, path);
@@ -15407,7 +15502,8 @@ struct DecodedSpreadsheetDocument final {
 };
 
 DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const std::string& document_path,
-    std::string_view control_name, std::uint64_t raw_id, Diagnostics& warnings, bool& reconstruction_complete) {
+    std::string_view control_name, std::uint64_t raw_id, Diagnostics& warnings, bool& reconstruction_complete,
+    std::size_t& chart_items) {
     require_list(document_info, document_path);
     if (document_info.items.size() < 16) fail("OOF1102", document_path, "complete SpreadsheetDocumentField header", describe(document_info), "Document info is incomplete");
     require_raw_constant(document_info.items[0], "8", child_path(document_path, 0));
@@ -15787,7 +15883,8 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     }
     for (std::uint32_t i = 0; i < drawing_count; ++i)
         payload.drawings.push_back(decode_spreadsheet_drawing(document_info.items[drawings_start + i],
-            child_path(document_path, drawings_start + i), resolve, resources.pictures, document_version));
+            child_path(document_path, drawings_start + i), resolve, resources.pictures, document_version,
+            warnings, reconstruction_complete, chart_items));
     std::uint32_t used_drawing_id = 0;
     for (const auto& drawing : payload.drawings) used_drawing_id = std::max(used_drawing_id, drawing.id);
     if (last_drawing_id != used_drawing_id) payload.last_drawing_id = last_drawing_id;
@@ -15818,7 +15915,8 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         cell.format = resolve(format_ref);
         if (note_drawing) {
             const auto note_path = child_path(document_path, record_index) + "/Note/Drawing";
-            auto drawing = decode_spreadsheet_drawing(*note_drawing, note_path, resolve, resources.pictures, document_version);
+            auto drawing = decode_spreadsheet_drawing(*note_drawing, note_path, resolve, resources.pictures, document_version,
+                warnings, reconstruction_complete, chart_items);
             if (drawing.kind != model::SpreadsheetDrawingKind::comment)
                 fail("OOF1114", note_path, "Comment", {}, "Spreadsheet cell Note requires a Comment drawing");
             // Note owns the text that Designer copies into the Comment.
@@ -15883,7 +15981,7 @@ DecodedControl decode_spreadsheet_document_field(
     const LV& record,
     std::string_view path,
     const GeometryContext& context,
-    Diagnostics& warnings, bool& reconstruction_complete) {
+    Diagnostics& warnings, bool& reconstruction_complete, std::size_t& chart_items) {
     require_arity(record, 6, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::spreadsheet_document_field);
     require_raw_constant(record.items[0], descriptor.guid, child_path(path, 0));
@@ -15918,7 +16016,7 @@ DecodedControl decode_spreadsheet_document_field(
     const auto& info = normalized_info;
     const auto document_path = child_path(info_path, 11);
     auto document = decode_spreadsheet_document(at(info, 11, info_path), document_path,
-        string_atom(at(record.items[4], 1, document_path), document_path), raw_id, warnings, reconstruction_complete);
+        string_atom(at(record.items[4], 1, document_path), document_path), raw_id, warnings, reconstruction_complete, chart_items);
     model::SpreadsheetDocumentFieldPayload payload;
     payload.serialization_version = output_version;
     payload.document = std::move(document.value);
@@ -19486,7 +19584,8 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
                 } else if (descriptor->kind == Kind::spreadsheet_document_field && context) {
                     Diagnostics warnings;
                     bool complete = true;
-                    (void)decode_spreadsheet_document_field(record, record_path, *context, warnings, complete);
+                    std::size_t chart_items = 0;
+                    (void)decode_spreadsheet_document_field(record, record_path, *context, warnings, complete, chart_items);
                     append_storage_diagnostics(diagnostics, warnings);
                 }
             });
@@ -20183,7 +20282,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                     child = decode_dendrogram(record, record_path, context, warnings, reconstruction_complete, decoded_chart_collection_items);
                 }
                 else if (guid == spreadsheet_descriptor.guid)
-                    child = decode_spreadsheet_document_field(record, record_path, context, warnings, reconstruction_complete);
+                    child = decode_spreadsheet_document_field(record, record_path, context, warnings, reconstruction_complete,
+                        decoded_chart_collection_items);
                 else if (guid == text_document_descriptor.guid)
                     child = decode_text_document_field(record, record_path, context, warnings, reconstruction_complete);
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::pivot_chart).guid)

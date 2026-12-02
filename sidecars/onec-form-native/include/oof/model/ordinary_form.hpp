@@ -1201,6 +1201,7 @@ template <ControlKind Kind>
 struct TypedControlPayload {
     static constexpr ControlKind kind = Kind;
     PropertySet properties;
+    friend bool operator==(const TypedControlPayload&, const TypedControlPayload&) = default;
 };
 
 enum class LevelLineOrientation : std::uint8_t { horizontal, vertical };
@@ -1312,6 +1313,7 @@ struct ChartTrendline {
     ObjectId id{};
     PropertySet properties;
     PropertySet equation_area;
+    friend bool operator==(const ChartTrendline&, const ChartTrendline&) = default;
 };
 
 struct ChartSeries {
@@ -1324,6 +1326,7 @@ struct ChartSeries {
     std::vector<ChartTrendline> trendlines;
     std::uint64_t next_trendline_id = 1;
     bool automatic_text = false;
+    friend bool operator==(const ChartSeries&, const ChartSeries&) = default;
 };
 
 struct ChartPoint {
@@ -1335,6 +1338,7 @@ struct ChartPoint {
     EnumerationValue marker{"ChartMarkerType", "Auto"};
     bool automatic_text = false;
     bool separate = false;
+    friend bool operator==(const ChartPoint&, const ChartPoint&) = default;
 };
 
 struct ChartGaugeQualityBand {
@@ -1355,6 +1359,7 @@ struct ChartValue {
     PropertyValue value{DecimalValue{}};
     std::string tooltip{};
     PropertyValue details{UndefinedValue{}};
+    friend bool operator==(const ChartValue&, const ChartValue&) = default;
 };
 
 struct ChartSummarySeries {
@@ -1365,6 +1370,7 @@ struct ChartSummarySeries {
     PropertySet properties;
     std::vector<ChartTrendline> trendlines;
     std::uint64_t next_trendline_id = 1;
+    friend bool operator==(const ChartSummarySeries&, const ChartSummarySeries&) = default;
 };
 
 struct ChartScale {
@@ -1433,6 +1439,7 @@ struct ChartPayload final : TypedControlPayload<ControlKind::chart> {
     std::vector<ChartPoint> points;
     std::vector<ChartGaugeQualityBand> gauge_quality_bands;
     std::vector<ChartValue> values;
+    friend bool operator==(const ChartPayload&, const ChartPayload&) = default;
 };
 struct PivotChartPayload final : TypedControlPayload<ControlKind::pivot_chart> {
     std::optional<ChartPayload> chart;
@@ -1555,7 +1562,7 @@ struct SpreadsheetViewSettings final {
     std::vector<std::uint64_t> selected_drawings;
     friend bool operator==(const SpreadsheetViewSettings&, const SpreadsheetViewSettings&) = default;
 };
-enum class SpreadsheetDrawingKind { line, rectangle, text, object, picture, ellipse, group, comment };
+enum class SpreadsheetDrawingKind { line, rectangle, text, object, picture, ellipse, group, comment, chart };
 struct SpreadsheetDrawing final {
     std::uint32_t id{};
     SpreadsheetDrawingKind kind = SpreadsheetDrawingKind::line;
@@ -1569,6 +1576,7 @@ struct SpreadsheetDrawing final {
     std::string picture_size = "Stretch";
     bool auto_size = false;
     std::vector<SpreadsheetDrawing> drawings;
+    std::optional<ChartPayload> chart;
     friend bool operator==(const SpreadsheetDrawing&, const SpreadsheetDrawing&) = default;
 };
 template <class Drawings, class Visitor>

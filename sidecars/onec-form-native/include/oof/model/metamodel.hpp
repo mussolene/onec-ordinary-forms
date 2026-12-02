@@ -1020,6 +1020,7 @@ inline constexpr SpreadsheetDrawingDescriptor spreadsheet_drawing_kinds[]{
     {SpreadsheetDrawingKind::comment, "Comment", 6},
     {SpreadsheetDrawingKind::ellipse, "Ellipse", 7},
     {SpreadsheetDrawingKind::group, "Group", 8},
+    {SpreadsheetDrawingKind::chart, "Chart", 10},
 };
 inline constexpr std::string_view spreadsheet_picture_sizes[]{
     "RealSize", "Stretch", "Proportionally", "Tile", "AutoSize", "RealSizeIgnoreScale",

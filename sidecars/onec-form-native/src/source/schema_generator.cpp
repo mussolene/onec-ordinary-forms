@@ -1543,6 +1543,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     <xs:element name="Format" type="SpreadsheetDrawingFormatType" minOccurs="0"/>
     <xs:choice minOccurs="0"><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="Value" type="TypedValueType"/></xs:choice>
     <xs:element name="DetailParameter" type="xs:string" minOccurs="0"/><xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0"/>
+    <xs:element name="Chart" type="DrawingChartType" minOccurs="0"/>
     <xs:element name="Drawing" type="SpreadsheetDrawingType" minOccurs="0" maxOccurs="unbounded"/>
   </xs:sequence><xs:attribute name="id" type="xs:unsignedInt" use="required"/><xs:attribute name="kind" type="SpreadsheetDrawingKindType" use="required"/><xs:attribute name="autoSize" type="xs:boolean"/><xs:attribute name="pictureSize" type="SpreadsheetDrawingPictureSizeType"/></xs:complexType>
   <xs:complexType name="SpreadsheetDrawingsType"><xs:sequence><xs:element name="Drawing" type="SpreadsheetDrawingType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="lastAssignedId" type="xs:unsignedInt"/></xs:complexType>
@@ -1974,6 +1975,12 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "Не является отдельным контролом и не объявляет свойство BSL API."
         "</xs:documentation></xs:annotation><xs:sequence>"
         "<xs:group ref=\"ChartPropertiesBeforeBackColor\"/>"
+        "<xs:group ref=\"ChartPropertiesAfterBackColor\"/>"
+        "<xs:group ref=\"ChartData\"/>"
+        "</xs:sequence></xs:complexType>\n";
+    output += "  <xs:complexType name=\"DrawingChartType\"><xs:sequence>"
+        "<xs:group ref=\"ChartPropertiesBeforeBackColor\"/>"
+        "<xs:element name=\"BackColor\" type=\"ColorValueType\" minOccurs=\"0\"/>"
         "<xs:group ref=\"ChartPropertiesAfterBackColor\"/>"
         "<xs:group ref=\"ChartData\"/>"
         "</xs:sequence></xs:complexType>\n";

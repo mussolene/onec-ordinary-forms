@@ -2892,14 +2892,14 @@ private:
         }
     }
 
-    model::ChartPayload parse_owned_chart(xmlNodePtr node, const std::string& owner) {
+    model::ChartPayload parse_owned_chart(xmlNodePtr node, const std::string& owner, bool own_background = false) {
         if (node->properties != nullptr)
             fail("OOF2003", node, owner, "Chart", "aggregate without identity attributes", "attributes", "Owned Chart has no control identity");
         model::ChartPayload chart;
         ChartContentState state;
         for (auto* child : element_children(node)) {
             const auto name = node_name(child);
-            if (name == "BackColor" || !parse_chart_content_item(child, chart, owner, state))
+            if ((!own_background && name == "BackColor") || !parse_chart_content_item(child, chart, owner, state))
                 fail("OOF2003", child, owner, name, "owned Chart content", name, "Property does not belong to owned Chart content");
         }
         finish_chart_content(chart);
@@ -3119,6 +3119,7 @@ private:
                 else if (property == "Value") drawing.value = parse_typed_value(item, id_text, typed_budget_);
                 else if (property == "DetailParameter") drawing.detail_parameter = node_text(item);
                 else if (property == "Picture") drawing.picture = parse_picture_reference(item, property, id_text);
+                else if (property == "Chart") drawing.chart = parse_owned_chart(item, std::to_string(drawing.id), true);
                 else if (property == "Drawing") drawing.drawings.push_back(self(self, item));
                 else fail("OOF2003", item, id_text, property, "named Drawing property", property, "Unknown spreadsheet drawing property");
             }
@@ -6775,6 +6776,11 @@ private:
             }
             if (drawing.detail_parameter) writer_.text("DetailParameter", *drawing.detail_parameter);
             if (drawing.picture) write_picture_reference("Picture", *drawing.picture, id);
+            if (drawing.chart) {
+                writer_.open("Chart");
+                write_chart_content(*drawing.chart, std::to_string(drawing.id));
+                writer_.close("Chart");
+            }
             for (const auto& child : drawing.drawings) self(self, child);
             writer_.close("Drawing");
         };
