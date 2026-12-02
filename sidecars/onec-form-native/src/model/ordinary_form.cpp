@@ -1567,6 +1567,25 @@ bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noe
     });
 }
 
+bool input_field_list_choice_type_compatible(const TypeDomainPatternValue& type) noexcept {
+    return std::ranges::all_of(type.entries, [](const auto& entry) {
+        switch (entry.term) {
+            case TypeDomainTerm::string:
+            case TypeDomainTerm::boolean:
+            case TypeDomainTerm::value_list:
+            case TypeDomainTerm::value_table:
+            case TypeDomainTerm::value_tree:
+                return true;
+            case TypeDomainTerm::numeric:
+                return entry.numeric.length <= 64 && entry.numeric.precision <= entry.numeric.length;
+            case TypeDomainTerm::date:
+                return entry.date.date || entry.date.time;
+            default:
+                return is_nominal_input_type(entry);
+        }
+    });
+}
+
 bool input_field_has_independent_text_length(const TypeDomainPatternValue& type) noexcept {
     if (type.entries.size() != 1) return true;
     const auto term = type.entries.front().term;
@@ -2103,6 +2122,8 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
 
     const auto* list_mode = properties.find(PropertyId::from_name("ListChoiceMode"));
     const bool list_choice = list_mode && list_mode->value == PropertyValue{true};
+    if (list_choice && !input_field_list_choice_type_compatible(type))
+        return PropertyMutationStatus::unsupported_surface;
     const auto has_type = [&](TypeDomainTerm term) {
         return std::ranges::find(type.entries, term, &TypeDomainEntry::term) != type.entries.end();
     };
@@ -2110,13 +2131,13 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
     const bool system_enum = !list_choice && input_field_has_default_system_enum(type);
     std::vector<const Descriptor*> selected;
     const auto accept_type = [&](const TypeDomainEntry& entry, const Descriptor* descriptor, std::string_view) {
-        if (descriptor && !list_choice) {
+        if (list_choice) return true;
+        if (descriptor) {
             if (descriptor->column_only && !table_column) return false;
             selected.push_back(descriptor);
             return true;
         }
         if (is_nominal_input_type(entry)) {
-            if (list_choice) return input_field_reference_type_compatible(type);
             return system_enum && input_field_has_default_system_enum(TypeDomainPatternValue{{entry}});
         }
         switch (entry.term) {
@@ -2128,7 +2149,7 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
             case TypeDomainTerm::date:
                 return entry.date.date || entry.date.time;
             case TypeDomainTerm::value_list:
-                return !list_choice;
+                return true;
             default:
                 return false;
         }
@@ -2148,7 +2169,7 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
         (list_choice || type.entries.size() != 1 || !has_type(TypeDomainTerm::string)))
         return PropertyMutationStatus::unsupported_surface;
     if (properties.contains(PropertyId::from_name("DefaultStringLength")) &&
-        (list_choice || !input_field_has_independent_text_length(type)))
+        !input_field_has_independent_text_length(type))
         return PropertyMutationStatus::unsupported_surface;
     if ((properties.contains(PropertyId::from_name("MinValue")) ||
          properties.contains(PropertyId::from_name("MaxValue"))) &&
@@ -2208,13 +2229,14 @@ bool input_typed_property_applicable(const OrdinaryFormDocument& document, const
             descriptor.api_name != "DefaultStringLength")) return true;
     const auto type = descriptor.api_name == "DefaultStringLength"
         ? document.input_field_editor_type(control) : effective_input_type(document, control);
-    const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
-    if (!type || (list_mode && list_mode->value == PropertyValue{true})) return false;
+    if (!type) return false;
     if (descriptor.api_name == "DefaultStringLength") {
         const auto* mask = control.properties().find(PropertyId::from_name("Mask"));
         return input_field_has_independent_text_length(*type) &&
             (!mask || mask->value == PropertyValue{std::string{}});
     }
+    const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
+    if (list_mode && list_mode->value == PropertyValue{true}) return false;
     return type->entries.size() == 1 && type->entries.front().term == TypeDomainTerm::numeric;
 }
 
@@ -5081,7 +5103,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (control.properties().contains(length_id) &&
                 !input_typed_property_applicable(*this, control, *metamodel::find_property(control, length_id)))
                 add_violation(report, InvariantCode::invalid_property, control.id, {},
-                    "DefaultStringLength requires an unmasked text editor outside list-choice mode");
+                    "DefaultStringLength requires an unmasked text editor");
             if (!input->extensions.empty()) {
                 validate_input_extension_properties(control.id, input->extensions);
                 if (std::ranges::any_of(input->extensions, [](const auto& value) {
@@ -5826,10 +5848,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 }
                 if (column.control->default_string_length) {
-                    const auto* mode = column.control->properties.find(PropertyId::from_name("ListChoiceMode"));
-                    if (column.control->kind != ControlKind::input_field ||
-                        (mode && mode->value == PropertyValue{true}))
-                        invalid_table("DefaultStringLength requires an InputField editor outside list-choice mode");
+                    if (column.control->kind != ControlKind::input_field)
+                        invalid_table("DefaultStringLength requires an InputField editor");
                 }
                 if (column.control->properties.contains(PropertyId::from_name("ValueListItemType")) &&
                     (!column.control->value_type ||

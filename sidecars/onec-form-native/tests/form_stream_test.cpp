@@ -2676,8 +2676,6 @@ void test_table_input_field_value_type_round_trip() {
         auto editor = table_column_editor_info(runtime_editors, index);
         editor.items[2].items[0].items[12] = list_stream::ListValue::raw_atom(
             editor.items[5].atom == "0" ? "1" : "0");
-        if (editor.items[9].atom == "1")
-            editor.items[2].items[0].items[14] = list_stream::ListValue::raw_atom("255");
         replace_table_column_editor_info(runtime_editors, index, editor);
     }
     const auto runtime_decoded = form_stream::decode_document(runtime_editors, "TypedTable");
@@ -33333,6 +33331,52 @@ void test_text_length_and_inactive_qualifiers_round_trip() {
     }
 }
 
+void test_legacy_controls_and_list_choice_domains() {
+    const auto source = source::parse_form_xml(R"XML(
+      <Form id="1" name="LegacyControls" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="7" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain>
+        </Attribute></Attributes>
+        <ChildItems>
+          <TrackBar id="2" name="Range"><Position/><MaxValue>70</MaxValue></TrackBar>
+          <CalendarField id="3" name="Calendar"><Position/><CalendarNavigation>false</CalendarNavigation></CalendarField>
+          <HTMLDocumentField id="4" name="Preview"><Position/></HTMLDocumentField>
+          <InputField id="5" name="Choose">
+            <ValueType><Entry term="object" typeUuid="5878e725-50de-4998-b589-3c56ea63e735"/>
+              <Entry term="string" length="50"/>
+              <Entry term="valueList"/>
+              <Entry term="object" typeUuid="f5c65050-3bbb-11d5-b988-0050bae0a95d"/></ValueType>
+            <Position/><ListChoiceMode>true</ListChoiceMode><DefaultStringLength>255</DefaultStringLength>
+          </InputField>
+          <Table id="6" name="RowsGrid"><DataPath attributeId="7"/><Position/><Columns>
+            <Column name="Choice"><DataPath>Choice</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="valueList"/>
+                <Entry term="object" typeUuid="5878e725-50de-4998-b589-3c56ea63e735"/></ValueType>
+              <DefaultStringLength>182</DefaultStringLength><ListChoiceMode>true</ListChoiceMode>
+            </Control></Column>
+          </Columns></Table>
+        </ChildItems>
+      </Form>)XML");
+    expect(source.ok(), source ? "" : source.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(source.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto& controls = encoded.value().items[1].items[2].items[2].items;
+    auto& track = controls[1].items[2].items[1].items;
+    auto& calendar = controls[2].items[2].items[1].items;
+    auto& html = controls[3].items[2].items;
+    track[1] = list_stream::ListValue::raw_atom("4");
+    track.resize(9);
+    calendar[1] = list_stream::ListValue::raw_atom("7");
+    calendar[11] = list_stream::ListValue::raw_atom("1");
+    calendar.resize(12);
+    html[0] = list_stream::ListValue::raw_atom("4");
+    html.resize(6);
+    const auto restored = form_stream::decode_document(encoded.value(), "LegacyControls");
+    expect(restored && restored.value().reconstruction_complete(),
+        restored ? "legacy records must restore completely" : restored.diagnostics().front().message);
+    expect(source::serialize_form_xml(restored.value()).value() == source::serialize_form_xml(source.value()).value(),
+        "legacy generations and list-choice types must retain the complete named form");
+}
+
 void test_composition_current_data_paths() {
     const std::string xml = R"XML(
       <Form id="1" name="CompositionPaths" ordinaryFormVersion="2.1">
@@ -34252,6 +34296,7 @@ int main() {
         test_assign_input_field_controller_types();
         test_input_field_controller_properties_round_trip();
         test_text_length_and_inactive_qualifiers_round_trip();
+        test_legacy_controls_and_list_choice_domains();
         test_table_column_scalar_settings();
         test_composition_current_data_paths();
         test_composition_user_field_column_nominal_domain();

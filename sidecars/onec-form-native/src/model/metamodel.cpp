@@ -266,6 +266,9 @@ constexpr std::array input_field_layouts{
     StorageRecordLayout{"30", 45}, StorageRecordLayout{"31", 46},
 };
 constexpr std::array usual_group_layouts{StorageRecordLayout{"7", 4}, StorageRecordLayout{"8", 5}};
+constexpr std::array html_document_field_layouts{StorageRecordLayout{"4", 6}, StorageRecordLayout{"5", 7}};
+constexpr std::array track_bar_layouts{StorageRecordLayout{"4", 9}, StorageRecordLayout{"5", 10}};
+constexpr std::array calendar_field_layouts{StorageRecordLayout{"7", 12}, StorageRecordLayout{"9", 14}};
 constexpr std::array gantt_chart_layouts{StorageRecordLayout{"17", 0}, StorageRecordLayout{"19", 0}};
 constexpr std::array table_layouts{
     StorageRecordLayout{"10", 24}, StorageRecordLayout{"11", 24}, StorageRecordLayout{"12", 25},
@@ -298,6 +301,9 @@ constexpr std::array<std::span<const StorageRecordLayout>, control_kind_count> p
     layouts[static_cast<std::size_t>(ControlKind::radio_button)] = check_box_layouts;
     layouts[static_cast<std::size_t>(ControlKind::input_field)] = input_field_layouts;
     layouts[static_cast<std::size_t>(ControlKind::usual_group)] = usual_group_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::html_document_field)] = html_document_field_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::track_bar)] = track_bar_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::calendar_field)] = calendar_field_layouts;
     layouts[static_cast<std::size_t>(ControlKind::gantt_chart)] = gantt_chart_layouts;
     layouts[static_cast<std::size_t>(ControlKind::table)] = table_layouts;
     layouts[static_cast<std::size_t>(ControlKind::list_box)] = list_box_layouts;

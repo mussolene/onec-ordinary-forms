@@ -1323,6 +1323,7 @@ struct ScalarControllerPlacement {
     const ::oof::MetadataContext* metadata = nullptr
 ) noexcept;
 [[nodiscard]] bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept;
+[[nodiscard]] bool input_field_list_choice_type_compatible(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] bool input_field_has_independent_text_length(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] std::uint32_t input_field_default_text_length(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] NumericQualifiers spreadsheet_cell_default_input_qualifiers(

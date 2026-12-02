@@ -3275,10 +3275,11 @@ bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& valu
 bool is_supported_form_input_field_domain(const model::TypeDomainPatternValue& type,
     const model::InputFieldExtensions& extensions, bool list_choice_mode, const MetadataContext* metadata) {
     if (!extensions.empty()) return model::input_field_reference_type_compatible(type, extensions, true, metadata);
+    if (list_choice_mode) return model::input_field_list_choice_type_compatible(type);
     return type.entries.empty() ||
-        (!list_choice_mode && model::input_field_has_default_system_enum(type)) ||
+        model::input_field_has_default_system_enum(type) ||
         is_scalar_input_field_type_domain(type, true) ||
-        model::input_field_reference_type_compatible(type, {}, list_choice_mode);
+        model::input_field_reference_type_compatible(type, {}, false);
 }
 
 bool input_type_has_term(const model::TypeDomainPatternValue& type, model::TypeDomainTerm term) {
@@ -3921,8 +3922,9 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
             }
         }
     }
-    if ((owner == InputFieldOwner::form && input_type_has_term(type, model::TypeDomainTerm::value_list)) ||
-        model::input_field_has_default_system_enum(type)) {
+    const bool list_choice = bool_atom(info.items[9], child_path(path, 9));
+    if (!list_choice && ((owner == InputFieldOwner::form && input_type_has_term(type, model::TypeDomainTerm::value_list)) ||
+        model::input_field_has_default_system_enum(type))) {
         auto& length = payload.items[input_field_length_slot];
         const auto stored_length = integer_atom<unsigned>(length, child_path(payload_path, input_field_length_slot));
         // The active String editor may cache the declared length in a composite field.
@@ -3930,7 +3932,7 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
             return entry.term == model::TypeDomainTerm::string && entry.string.length == stored_length;
         })) length = canonical.items[input_field_length_slot];
     }
-    if (bool_atom(info.items[9], child_path(path, 9))) {
+    if (list_choice && !model::input_field_has_independent_text_length(type)) {
         static_cast<void>(integer_atom<std::uint32_t>(payload.items[input_field_length_slot],
             child_path(payload_path, input_field_length_slot)));
         payload.items[input_field_length_slot] = canonical.items[input_field_length_slot];
@@ -3945,7 +3947,7 @@ void normalize_input_field_inactive_qualifiers(LV& info, const model::TypeDomain
     auto& sign = payload.items[input_field_sign_slot];
     auto& mode = payload.items[input_field_mode_slot];
     auto& date_parts = payload.items[input_field_date_parts_slot];
-    if (owner == InputFieldOwner::form && type.entries.size() == 2 &&
+    if (!list_choice && owner == InputFieldOwner::form && type.entries.size() == 2 &&
         input_type_has_term(type, model::TypeDomainTerm::value_list)) {
         const auto numeric = std::ranges::find(type.entries, model::TypeDomainTerm::numeric, &model::TypeDomainEntry::term);
         if (numeric != type.entries.end() && (same_list_value(mode, raw("0")) || same_list_value(mode, raw("1"))) &&
@@ -4022,11 +4024,6 @@ bool normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatt
             fail("OOF1122", std::string(path), "default inactive scalar settings", "nondefault settings",
                 "Composite list-choice mode cannot discard named scalar definitions");
     }
-    if (list_choice_mode && std::ranges::any_of(type.entries, [](const auto& entry) {
-            return entry.term == model::TypeDomainTerm::string && entry.string != model::LengthQualifiers{};
-        }))
-        fail("OOF1122", std::string(path), "default String qualifiers in list-choice mode", "nondefault qualifiers",
-            "Composite list-choice String qualifiers require independent native proof");
     const bool text_mode = mode == 0 && !non_negative;
     // Edit retains the previous numeric precision and date parts when the active
     // controller changes. Both still have to belong to the declared domain.
@@ -4045,7 +4042,7 @@ bool normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatt
     const bool text_cache = text_mode && matches_text_flags && (declared_text_length ||
         (length == 0 && !input_type_has_term(type, model::TypeDomainTerm::string)));
     const bool neutral_mode = text_mode && neutral_flags;
-    const bool independent_length = !list_choice_mode && !declared_text_length && text_mode && precision == 0 && date_parts == 0 &&
+    const bool independent_length = !declared_text_length && text_mode && precision == 0 && date_parts == 0 &&
         (neutral_flags || (matches_text_flags && input_type_has_term(type, model::TypeDomainTerm::string)));
     const bool numeric_cache = !list_choice_mode && mode == 1 && neutral_flags &&
         std::ranges::any_of(type.entries, [&](const auto& entry) {
@@ -4064,7 +4061,7 @@ bool normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatt
         return false;
     }
 
-    if (!independent_length) payload.items[input_field_length_slot] = raw("0");
+    if (!independent_length && !list_choice_mode) payload.items[input_field_length_slot] = raw("0");
     payload.items[input_field_precision_slot] = raw("0");
     payload.items[input_field_sign_slot] = raw("0");
     payload.items[input_field_mode_slot] = raw("0");
@@ -4133,12 +4130,12 @@ LV canonical_input_field_info(
     const bool explicit_value_list = model::has_input_field_extension(extensions, model::InputFieldExtensionKind::value_list);
     const bool system_enum_context = !has_extensions && !list_choice_mode && owner != InputFieldOwner::spreadsheet_cell &&
         model::input_field_has_default_system_enum(type);
-    const bool value_list_context = input_type_has_term(type, model::TypeDomainTerm::value_list) &&
+    const bool value_list_context = !list_choice_mode && input_type_has_term(type, model::TypeDomainTerm::value_list) &&
         owner != InputFieldOwner::spreadsheet_cell;
     if (explicit_value_list && (!value_list_context || system_enum_context))
         fail("OOF1122", "$/InputField", "ValueList controller in a compatible editor", "incompatible type",
             "ValueList controller placement is inapplicable to this ValueType");
-    if (((has_extensions || value_list_context) && list_choice_mode) ||
+    if ((has_extensions && list_choice_mode) ||
         (owner == InputFieldOwner::form && generic_reference && !plain_reference && !has_extensions &&
          !list_choice_mode && !system_enum_context))
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
@@ -4146,10 +4143,6 @@ LV canonical_input_field_info(
     const bool data_composition_field = model::has_input_field_extension(extensions, model::InputFieldExtensionKind::data_composition_field);
     const bool composite_reference = input_field_has_composite_reference(type, extensions, scalar_controller.has_value());
     if (composite_reference && list_choice_mode) {
-        const auto string = std::ranges::find(type.entries, model::TypeDomainTerm::string, &model::TypeDomainEntry::term);
-        if (string->string != model::LengthQualifiers{})
-            fail("OOF1122", "$/InputField/ValueType", "default String qualifiers in list-choice mode", "nondefault qualifiers",
-                "Composite list-choice String qualifiers require independent native proof");
         for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index)
             if (input_field_flag_mappings[index].paired_slot != no_paired_slot && flags[index])
                 fail("OOF1122", "$/InputField/ListChoiceMode", "default inactive scalar settings", "nondefault settings",
@@ -6622,7 +6615,10 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const bool list_choice = explicit_bool(control.properties, "ListChoiceMode", false);
         const bool default_system_enum = !list_choice && control.extensions.empty() &&
             model::input_field_has_default_system_enum(value_type);
-        if (!value_type.entries.empty() && control.extensions.empty() &&
+        if (list_choice && !model::input_field_list_choice_type_compatible(value_type))
+            fail("OOF1122", std::string(path) + "/ValueType", "supported list-choice TypeDomain", {},
+                "Table Column ListChoiceMode cannot represent its ValueType");
+        if (!list_choice && !value_type.entries.empty() && control.extensions.empty() &&
             !is_scalar_input_field_type_domain(value_type, true) && !default_system_enum &&
             !is_column_nominal_type_domain(value_type) &&
             !(value_type.entries.size() == 1 && value_type.entries.front().term == model::TypeDomainTerm::value_list))
@@ -11176,9 +11172,12 @@ DecodedControl decode_html_document_field(
             "HTMLDocumentField ID is invalid");
     }
 
-    const auto& data = record.items[2];
+    auto data = record.items[2];
     const auto data_path = child_path(path, 2);
-    require_arity(data, 7, data_path);
+    if (read_control_property_generation(data, 0, descriptor, data_path) == "4") {
+        data.items[0] = raw("5");
+        data.items.push_back(raw("0"));
+    }
     const auto output = integer_atom<std::int32_t>(data.items[6], child_path(data_path, 6));
     if (output < 0 || output > 2) {
         fail("OOF1114", child_path(data_path, 6), "UseOutput storage value 0, 1, or 2",
@@ -13894,13 +13893,16 @@ DecodedControl decode_track_bar(
             "TrackBar ID is invalid");
     }
 
-    const auto& info = record.items[2];
+    auto info = record.items[2];
     const auto info_path = child_path(path, 2);
     require_arity(info, 3, info_path);
     require_raw_constant(info.items[0], "1", child_path(info_path, 0));
-    const auto& info_payload = info.items[1];
+    auto& info_payload = info.items[1];
     const auto payload_path = child_path(info_path, 1);
-    require_arity(info_payload, 10, payload_path);
+    if (read_control_property_generation(info_payload, 1, descriptor, payload_path) == "4") {
+        info_payload.items[1] = raw("5");
+        info_payload.items.push_back(raw("100"));
+    }
     auto properties = info_payload.items[0];
     const auto properties_path = child_path(payload_path, 0);
     read_common_control_base(properties, properties_path, [&] {
@@ -14382,16 +14384,19 @@ DecodedControl decode_calendar_field(
             "CalendarField ID is invalid");
     }
 
-    const auto& info = record.items[2];
+    auto info = record.items[2];
     const auto info_path = child_path(path, 2);
     require_arity(info, 3, info_path);
     require_raw_constant(info.items[0], "1", child_path(info_path, 0));
-    const auto& properties = info.items[1];
+    auto& properties = info.items[1];
     const auto properties_path = child_path(info_path, 1);
-    require_list(properties, properties_path);
-    if (properties.items.empty() || !properties.items[0].is_list) {
-        fail("OOF1102", properties_path, "CalendarField base properties", describe(properties),
-            "CalendarField property record is incomplete");
+    if (read_control_property_generation(properties, 1, descriptor, properties_path) == "7") {
+        static_cast<void>(bool_atom(properties.items[11], child_path(properties_path, 11)));
+        // Designer starts generation 9 with the current defaults for these flags.
+        properties.items[1] = raw("9");
+        properties.items[11] = raw("0");
+        properties.items.push_back(raw("0"));
+        properties.items.push_back(raw("1"));
     }
     auto base_properties = properties.items[0];
     read_common_control_base(base_properties, child_path(properties_path, 0), [&] {
@@ -14412,7 +14417,6 @@ DecodedControl decode_calendar_field(
         child_path(child_path(info_path, 1), 0));
     write_common_control_base_scalars(profile_info.items[1].items[0], model::ControlKind::calendar_field);
     profile_info.items[2] = list({raw("0")});
-    require_arity(properties, 14, properties_path);
     const auto selection_mode = integer_atom<std::int32_t>(properties.items[9], child_path(properties_path, 9));
     if (selection_mode < 0 || selection_mode > 2)
         fail("OOF1114", child_path(properties_path, 9), "DateSelectionMode storage value 0, 1, or 2",
@@ -16425,7 +16429,7 @@ DecodedControl decode_input_field(
         place_input_field_scalar_controller(pairs.items, scalar_controller);
     }
     const bool plain_reference = model::input_field_reference_type_compatible(control_type, {}, false);
-    if ((!default_system_enum && value_list_type != value_list_pair_present) ||
+    if ((!list_choice_mode && !default_system_enum && value_list_type != value_list_pair_present) ||
         !is_supported_form_input_field_domain(control_type, input_extensions, list_choice_mode,
             document.metadata_context().get()))
         fail("OOF1122", child_path(info_path, 1), "supported InputField type for the active editor",
@@ -16504,7 +16508,8 @@ DecodedControl decode_input_field(
         }
         for (const auto& extension : input_extensions)
             expected_contexts.push_back(input_field_reference_pair(extension, catalog_owner_link, enum_guid));
-        if (value_list_type) expected_contexts.push_back(value_list_input_field_context(value_list_item_type, child_path(info_path, 3)));
+        if (value_list_type && !list_choice_mode)
+            expected_contexts.push_back(value_list_input_field_context(value_list_item_type, child_path(info_path, 3)));
         if (list_choice_mode)
             expected_contexts.push_back(parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"));
         place_input_field_scalar_controller(expected_contexts, scalar_controller);
@@ -16561,7 +16566,7 @@ DecodedControl decode_input_field(
                 "InputField numeric payload qualifiers differ from its named Numeric type");
     }
     std::optional<std::uint32_t> default_string_length;
-    if (known_composite_state && !list_choice_mode && mask.empty() &&
+    if (known_composite_state && mask.empty() &&
         model::input_field_has_independent_text_length(control_type) &&
         same_list_value(normalized_payload.items[input_field_mode_slot], raw("0"))) {
         default_string_length = read_default_string_length(expected_info, normalized_info, info_path);
@@ -17012,7 +17017,8 @@ model::TableColumn decode_table_column(
                 InputFieldOwner::table_column);
             const auto& payload = editor_info.items[2].items[0];
             const bool text_length = same_list_value(payload.items[input_field_mode_slot], raw("0")) &&
-                same_list_value(editor_info.items[9], raw("0"));
+                (!bool_atom(editor_info.items[9], child_path(editor_path, 9)) ||
+                    model::input_field_has_independent_text_length(editor_type));
             auto& actual_length = editor_info.items[2].items[0].items[input_field_length_slot];
             if (text_length) {
                 column.control->default_string_length = read_default_string_length(canonical_editor, editor_info, editor_path);
