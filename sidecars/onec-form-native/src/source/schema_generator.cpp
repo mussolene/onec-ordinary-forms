@@ -174,6 +174,8 @@ std::string_view xsd_type(ValueCodec codec) {
 }
 
 std::string_view xsd_type(const PropertyDescriptor& property) {
+    if (property.api_name == "ClientOSInfo" && property.enumeration_type == "ClientOSInfo")
+        return "ClientOSInfoValueType";
     if (property.control_kind == model::ControlKind::input_field && property.api_name == "TypeLinkItem")
         return "TypeLinkItemValueType";
     if (property.control_kind == model::ControlKind::chart && property.api_name == "SummarySeries") return "ChartSummarySeriesType";
@@ -1183,6 +1185,7 @@ void append_document_types(std::string& output) {
         </xs:sequence>
         <xs:attribute name="name" type="NonEmptyTokenType" use="required"/>
         <xs:attribute name="role" type="TableColumnDataRoleType" use="required"/>
+        <xs:attribute name="id" type="xs:unsignedInt" use="optional"/>
       </xs:complexType></xs:element>
     </xs:choice>
     <xs:attribute name="attributeId" type="AttributeIdType" use="optional"/>
@@ -1428,6 +1431,10 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "  </xs:annotation>\n";
 
     append_value_types(output);
+    const auto* client_os = metamodel.property(model::ControlKind::input_field, "ClientOSInfo");
+    if (!client_os) throw std::logic_error("missing ClientOSInfo descriptor");
+    std::set<std::string_view> emitted_enumerations;
+    append_chart_enum_type(output, client_os->enumeration_type, client_os->enumeration_members, emitted_enumerations);
     append_document_types(output);
     append_position_type(output, metamodel.panel_placement_properties());
 
@@ -2082,6 +2089,24 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "<xs:group ref=\"ChartData\"/>"
         "</xs:sequence></xs:complexType>\n";
 
+    output += R"XSD(  <xs:simpleType name="GraphicalSchemaGridDrawModeType">
+    <xs:restriction base="xs:string">
+)XSD";
+    for (const auto name : model::graphical_schema_grid_draw_mode_names)
+        output += "      <xs:enumeration value=\"" + std::string(name) + "\"/>\n";
+    output += R"XSD(    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="GraphicalSchemaType">
+    <xs:sequence>
+      <xs:element name="BackColor" type="ColorValueType" minOccurs="0"/>
+      <xs:element name="GridEnabled" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="GridHorizontalStep" type="xs:int" minOccurs="0"/>
+      <xs:element name="GridVerticalStep" type="xs:int" minOccurs="0"/>
+      <xs:element name="DrawGridMode" type="GraphicalSchemaGridDrawModeType" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+)XSD";
+
     for (const auto& control : controls) {
         const std::string type_name = std::string(control.public_name) + "Type";
         output += "  <xs:complexType";
@@ -2148,6 +2173,9 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         if (control.kind == model::ControlKind::gantt_chart || control.kind == model::ControlKind::dendrogram ||
             control.kind == model::ControlKind::pivot_chart)
             output += "      <xs:element name=\"Chart\" type=\"OwnedChartType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+
+        if (control.kind == model::ControlKind::graphical_schema_field)
+            output += "      <xs:element name=\"GraphicalSchema\" type=\"GraphicalSchemaType\" minOccurs=\"0\"/>\n";
 
         if (control.kind == model::ControlKind::table) {
             for (const auto& extension : model::metamodel::table_source_extension_descriptors()) {
@@ -2380,6 +2408,14 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         append_palette_events(output, model::metamodel::table_source_event_descriptors(extension.kind), "          ");
         output += "        </Events></NamedConcept>\n";
     }
+    output += R"XSD(        <NamedConcept name="GraphicalSchema" apiName="GraphicalSchema" russianName="ГрафическаяСхема" russianType="ГрафическаяСхема"><Properties>
+          <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
+          <Property name="GridEnabled" apiName="GridEnabled" russianName="ИспользоватьСетку" russianType="Булево" valueCodec="boolean"/>
+          <Property name="GridHorizontalStep" apiName="GridHorizontalStep" russianName="ГоризонтальныйШагСетки" russianType="Число" valueCodec="integer32"/>
+          <Property name="GridVerticalStep" apiName="GridVerticalStep" russianName="ВертикальныйШагСетки" russianType="Число" valueCodec="integer32"/>
+          <Property name="DrawGridMode" apiName="DrawGridMode" russianName="РежимОтрисовкиСетки" russianType="РежимОтрисовкиСеткиГрафическойСхемы" valueCodec="enumeration"/>
+        </Properties></NamedConcept>
+)XSD";
     output += "        <Controls>\n";
 
     for (const auto& control : metamodel.controls()) {

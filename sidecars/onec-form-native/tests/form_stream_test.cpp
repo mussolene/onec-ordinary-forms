@@ -1628,10 +1628,25 @@ void test_table_appearance_properties() {
         expect(doc.set_prop_val(key, id, std::string("bad")) == model::PropertyMutationStatus::invalid_value,
             "appearance must reject invalid type");
     }
+    const auto back_color = model::PropertyId::from_name("BackColor");
+    const auto field_back_color = model::PropertyId::from_name("FieldBackColor");
+    model::ColorValue window_background;
+    window_background.kind = model::ColorKind::style_reference;
+    window_background.style = model::QualifiedName{"StyleColors.FormBackColor"};
+    expect(combined.set_prop_val(key, back_color, window_background) == model::PropertyMutationStatus::applied &&
+        combined.set_prop_val(key, field_back_color, rgb) == model::PropertyMutationStatus::applied,
+        "Table window and field background must accept independent values");
     const auto encoded = form_stream::encode_document(combined);
     expect(encoded.ok(), "combined appearance must encode");
+    const auto* table_record = find_record_with_guid(encoded.value(),
+        model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(table_record && list_stream::dump_compact(table_record->items.at(2).items.at(2).items.at(0).items.at(2)) ==
+        "{4,3,{-1},3}", "the window background must occupy the shared WinControl color slot");
     const auto decoded = form_stream::decode_document(encoded.value(), "TableAppearance");
     expect(decoded.ok() && decoded.value().reconstruction_complete(), "combined appearance must decode completely");
+    expect(decoded.value().get_prop_val(key, back_color).value == model::PropertyValue{window_background} &&
+        decoded.value().get_prop_val(key, field_back_color).value == model::PropertyValue{rgb},
+        "Table window and field background must round-trip independently");
     for (const auto& spec : cases) {
         const auto value = decoded.value().get_prop_val(key, model::PropertyId::from_name(spec.name));
         expect(value.value && *value.value == (spec.font ? model::PropertyValue{font} : model::PropertyValue{rgb}),
@@ -3861,6 +3876,112 @@ void test_input_type_link_item_storage() {
         "A named numeric field still requires its owning Table");
     expect(!source::parse_form_xml(column_target(R"XML(attributeId="9223372036854775808">)XML")),
         "A dangling Attribute ID must fit its signed storage identity");
+}
+
+void test_repeated_table_column_names_keep_typed_targets() {
+    const auto authored = [](std::string_view type) {
+        return std::string(R"XML(<Form id="1" name="RepeatedColumns" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term=")XML") + std::string(type) + R"XML("/></TypeDomain></Attribute></Attributes>
+        <ChildItems>
+          <InputField id="4" name="FirstReader">
+            <DataPath tableId="3"><Column name="Repeated" role="DataPath" id="43"/></DataPath>
+            <ValueType><Entry term="string" length="20" variable="true"/></ValueType><Position/>
+          </InputField>
+          <InputField id="5" name="SecondReader">
+            <DataPath tableId="3"><Column name="Repeated" role="DataPath" id="71"/></DataPath>
+            <ValueType><Entry term="string" length="20" variable="true"/></ValueType><Position/>
+          </InputField>
+          <Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column name="Repeated" id="43"><DataPath>First</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="string" length="20" variable="true"/></ValueType>
+              <Events><OnChange id="11">FirstChanged</OnChange></Events>
+            </Control></Column>
+            <Column name="Repeated" id="71"><DataPath>Second</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="string" length="20" variable="true"/></ValueType>
+              <Events><OnChange id="12">SecondChanged</OnChange></Events>
+            </Control></Column>
+            <Column name="Editor" id="52"><DataPath>Reference</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/></ValueType>
+              <TypeLink tableId="3"><Column name="Repeated" role="DataPath" id="71"/></TypeLink>
+              <CatalogInputFieldExtension>
+                <ChoiceByOwner tableId="3"><Column name="Repeated" role="DataPath" id="43"/></ChoiceByOwner>
+              </CatalogInputFieldExtension>
+            </Control></Column>
+          </Columns></Table>
+        </ChildItems></Form>)XML";
+    };
+    for (const auto [type, first_key] : {std::pair{"valueTable", 0U}, std::pair{"valueTree", 43U}}) {
+        auto text = authored(type);
+        const std::string first_id = " id=\"" + std::to_string(first_key) + "\"";
+        constexpr std::string_view prototype_id = " id=\"43\"";
+        for (auto offset = text.find(prototype_id); offset != std::string::npos;
+            offset = text.find(prototype_id, offset + first_id.size()))
+            text.replace(offset, prototype_id.size(), first_id);
+        const auto named = source::parse_form_xml(text);
+        expect(named.ok(), named ? "repeated names with explicit IDs must parse" : named.diagnostics().front().message);
+        const auto bin = form_stream::encode_document(named.value());
+        expect(bin.ok(), bin ? "independent repeated columns must encode" : bin.diagnostics().front().message);
+        const auto reloaded = form_stream::decode_document(bin.value(), "RepeatedColumns");
+        expect(reloaded.ok() && reloaded.value().reconstruction_complete(),
+            reloaded ? "repeated columns must stay complete" : reloaded.diagnostics().front().message);
+        const auto& document = reloaded.value();
+        const auto* table = document.find_control(model::ObjectId{3});
+        const auto& selectable = std::get<model::TablePayload>(table->payload);
+        expect(!document.find_current_data_column(*table, "Repeated"), "a name-only reference must never select the first duplicate");
+        for (const auto [id, key] : {std::pair{4U, first_key}, std::pair{5U, 71U}}) {
+            const auto* reader = document.find_control(model::ObjectId{id});
+            const auto& reference = *reader->data_path->column;
+            expect(reference.name == "Repeated" && reference.local_id == model::TableColumnLocalId{key},
+                "CurrentData must preserve the separate column identity");
+            const auto target = document.find_current_data_column(*table, reference.name, reference.local_id);
+            const auto* event = document.find_event(target->column->control->events.front().id());
+            expect(event && event->handler == (key == first_key ? "FirstChanged" : "SecondChanged"),
+                "each repeated column must receive its own handler");
+            expect(std::get<model::TableColumnControlRef>(event->owner).local_id == reference.local_id,
+                "event ownership must carry the same local column identity");
+        }
+        const auto& links = selectable.columns[2].control->links;
+        expect(links.type_link->column->local_id == model::TableColumnLocalId{71} &&
+            links.choice_by_owner->column->local_id == model::TableColumnLocalId{first_key},
+            "TypeLink and ChoiceByOwner must keep independent repeated column targets");
+        const auto detached = source::serialize_form_xml(document, nullptr, source::FormXmlMetadataAnnotations::omit);
+        expect(detached.ok(), "detached XML must retain local column selectors");
+        const auto reopened = source::parse_form_xml(detached.value());
+        expect(reopened.ok(), "detached XML must parse without metadata");
+        const auto rebuilt = form_stream::encode_document(reopened.value());
+        expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(bin.value()),
+            "detached named XML must rebuild all owned actions and column references");
+        auto with_pictures = named.value();
+        auto& table_pictures = std::get<model::TablePayload>(
+            const_cast<model::ControlNode*>(with_pictures.find_control(model::ObjectId{3}))->payload);
+        for (const auto i : {0U, 1U}) {
+            const model::ObjectId id{1000U + i};
+            with_pictures.add_asset({id, "Pictures/" + std::to_string(i) + ".gif",
+                model::PictureFormat::gif, {'G', 'I', 'F', '8', i == 0 ? std::uint8_t{'7'} : std::uint8_t{'9'}, 'a'}});
+            table_pictures.columns[i].header_picture = model::PictureRef{model::PictureAssetRef{id}};
+        }
+        const auto picture_bin = form_stream::encode_document(with_pictures);
+        expect(picture_bin.ok(), "repeated columns with pictures must encode");
+        const auto picture_readback = form_stream::decode_document(picture_bin.value(), "RepeatedColumns");
+        expect(picture_readback && picture_readback.value().reconstruction_complete(), "pictures on repeated columns must decode");
+        const auto& picture_document = picture_readback.value();
+        const auto& picture_columns = std::get<model::TablePayload>(
+            picture_document.find_control(model::ObjectId{3})->payload).columns;
+        for (const auto& column : std::span(picture_columns).first(2)) {
+            const auto* picture = picture_document.find_asset(column.header_picture->asset.id());
+            expect(picture && picture->relative_path ==
+                "Items/Grid/Columns/Repeated/Occurrences/" + std::to_string(*column.local_id) + "/HeaderPicture.gif",
+                "assets of repeated names must use distinct paths derived from their local identity");
+        }
+        for (const auto replacement : {"", " id=\"100\""}) {
+            auto ambiguous = text;
+            const auto key = ambiguous.find(first_id);
+            ambiguous.replace(key, first_id.size(), replacement);
+            const auto invalid = source::parse_form_xml(ambiguous);
+            expect(!invalid || !form_stream::encode_document(invalid.value()),
+                "a missing or invalid ID must reject an ambiguous target");
+        }
+    }
 }
 
 void test_table_current_data_column_roles() {
@@ -6126,7 +6247,7 @@ void test_choice_field_static_profile_round_trip_and_validation() {
     expect(residual_choice_result.ok(), "known disabled ChoiceField profile must encode before residual mutation");
     auto residual_choice = residual_choice_result.value();
     auto& residual_choice_info = residual_choice.items[1].items[2].items[2].items[1].items[2];
-    residual_choice_info.items[1].items[0].items[17] = list_stream::ListValue::raw_atom("4");
+    residual_choice_info.items[1].items[0].items[17] = list_stream::ListValue::raw_atom("7");
     auto partial_choice = form_stream::decode_document(residual_choice, "ChoiceFieldResidualProfile");
     expect(partial_choice.ok() && !partial_choice.value().reconstruction_complete() &&
                std::ranges::any_of(partial_choice.diagnostics(), [](const auto& diagnostic) {
@@ -11570,7 +11691,7 @@ void test_label_partial_reconstruction_warning_and_build() {
     expect(source_label != nullptr, "seed stream must contain LabelDecoration");
     auto& label_properties = source_label->items[2].items[1];
     auto& base_properties = label_properties.items[0];
-    base_properties.items[17] = list_stream::ListValue::raw_atom("1");
+    base_properties.items[17] = list_stream::ListValue::raw_atom("7");
     label_properties.items[15] = list_stream::ListValue::raw_atom("1");
 
     const auto decoded = form_stream::decode_document(source_stream.value(), "LabelPartialRead");
@@ -11664,7 +11785,7 @@ void test_control_unknown_common_state_warning_and_build() {
         auto& base_properties = kind == model::ControlKind::check_box
             ? record->items[2].items[1].items[0].items[0]
             : record->items[2].items[1].items[0];
-        base_properties.items[17] = list_stream::ListValue::raw_atom("3");
+        base_properties.items[17] = list_stream::ListValue::raw_atom("7");
 
         const auto decoded = form_stream::decode_document(stream.value(), "UnknownControlState");
         expect(decoded.ok(), "unknown valid common state must produce a partial control with warning");
@@ -15758,7 +15879,7 @@ void test_legacy_common_control_base10_batch() {
                 base_for(zero_state, kind).items[16].atom = "2";
             expect(rebuilt_state && list_stream::dump_compact(rebuilt_state.value()) == list_stream::dump_compact(zero_state),
                 name + " must rebuild the window settings through the named document");
-            base_for(zero_state, kind).items[17].atom = "1";
+            base_for(zero_state, kind).items[17].atom = "7";
             const auto unsupported_os = form_stream::decode_document(zero_state, "LegacyCommonBase");
             expect(unsupported_os && !unsupported_os.value().reconstruction_complete(),
                 name + " must report the OS variant whose name is unconfirmed");
@@ -20386,6 +20507,91 @@ void test_input_field_tooltip_and_format_round_trip() {
     }
 }
 
+void test_shared_client_os_info() {
+    using namespace model;
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="OS" ordinaryFormVersion="2.1">
+        <Attributes>
+          <Attribute id="2" name="Value"><TypeDomain><Entry term="string" length="50"/></TypeDomain></Attribute>
+          <Attribute id="3" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute>
+        </Attributes>
+        <ChildItems>
+          <InputField id="4" name="Input"><DataPath attributeId="2"/><Position/><ClientOSInfo type="ClientOSInfo" member="Windows"/></InputField>
+          <LabelDecoration id="5" name="Label"><Position/><ClientOSInfo type="ClientOSInfo" member="MacOS"/></LabelDecoration>
+          <PictureDecoration id="6" name="Picture"><Position/>
+            <ClientInterfaceTheme type="ClientInterfaceTheme" member="Dark"/>
+            <ClientWindowTheme type="ClientInterfaceTheme" member="Unspecified"/>
+            <ClientWindowScale type="ClientInterfaceScale" member="Unspecified"/>
+            <ClientOSInfo type="ClientOSInfo" member="iOS"/>
+          </PictureDecoration>
+          <CheckBox id="7" name="Check"><Position/><ClientOSInfo type="ClientOSInfo" member="Android"/></CheckBox>
+          <ChoiceField id="8" name="Choice"><Position/><ClientOSInfo type="ClientOSInfo" member="WindowsRuntime"/></ChoiceField>
+          <UsualGroup id="9" name="Group"><Position/><ClientOSInfo type="ClientOSInfo" member="Aurora"/></UsualGroup>
+          <Table id="10" name="Grid"><DataPath attributeId="3"/><Position/>
+            <Columns><Column id="11" name="Text"><DataPath>Text</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="string" length="50"/></ValueType>
+              <ClientOSInfo type="ClientOSInfo" member="Windows"/>
+              <ClientInterfaceTheme type="ClientInterfaceTheme" member="Unspecified"/>
+              <ClientInterfaceScale type="ClientInterfaceScale" member="Unspecified"/>
+            </Control></Column></Columns>
+            <ClientOSInfo type="ClientOSInfo" member="Linux"/>
+          </Table>
+        </ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto decoded = form_stream::decode_document(encoded.value(), "OS");
+    expect(decoded && decoded.value().reconstruction_complete(), "named client OS values must decode completely");
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml && xml.value().find("<ClientWindowTheme type=\"ClientInterfaceTheme\" member=\"Unspecified\"") != std::string::npos &&
+           xml.value().find("<ClientInterfaceTheme type=\"ClientInterfaceTheme\" member=\"Dark\"") != std::string::npos,
+        "PictureStyle and WinControl retain independent theme values");
+    const auto from_xml = source::parse_form_xml(xml.value());
+    expect(from_xml.ok(), "all named WinControl values must parse");
+    const auto rebuilt = form_stream::encode_document(from_xml.value());
+    expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "standalone controls and the column editor must roundtrip named OS values");
+
+    auto inherited_column = encoded.value();
+    auto editor_info = table_column_editor_info(inherited_column, 0);
+    auto& column_base = editor_info.items[2].items[0].items[0];
+    for (const auto slot : {17U, 18U, 19U}) column_base.items[slot].atom = "0";
+    replace_table_column_editor_info(inherited_column, 0, editor_info);
+    const auto normalized_column = form_stream::decode_document(inherited_column, "OS");
+    expect(normalized_column && normalized_column.value().reconstruction_complete(),
+        "the inherited column editor context must normalize before reading its named properties");
+    const auto& column = std::get<TablePayload>(
+        normalized_column.value().find_control(ObjectId{10})->payload).columns.front();
+    for (const auto property : {"ClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"})
+        expect(!column.control->properties.contains(PropertyId::from_name(property)),
+            "an inherited column context must not produce an explicit window property");
+
+    auto older = encoded.value();
+    auto& input_base = older.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[0];
+    input_base.items[0].atom = "16";
+    input_base.items.resize(18);
+    const auto legacy = form_stream::decode_document(older, "OS");
+    expect(legacy && legacy.value().reconstruction_complete(), "legacy v16 must preserve the Windows value");
+    const auto* input = legacy.value().find_control(ObjectId{4});
+    const auto* theme = input->properties().find(PropertyId::from_name("ClientInterfaceTheme"));
+    const auto* scale = input->properties().find(PropertyId::from_name("ClientInterfaceScale"));
+    expect(theme && scale && std::get<EnumerationValue>(theme->value).member == "Unspecified" &&
+            std::get<EnumerationValue>(scale->value).member == "Unspecified",
+        "legacy omitted window slots must remain inherited");
+
+    for (const auto raw : {"7", "8"}) {
+        input_base.items[17].atom = raw;
+        const auto unrepresented = form_stream::decode_document(older, "OS", {}, oof::FormReadMode::draft);
+        expect(unrepresented && !unrepresented.value().reconstruction_complete(),
+            "unidentified client OS values must retain diagnostics");
+    }
+    auto conflict = parsed.value();
+    auto* conflict_editor = const_cast<ControlNode*>(conflict.find_control(ObjectId{4}));
+    conflict_editor->properties().set_explicit(PropertyId::from_name("InheritClientOSInfo"), true);
+    expect(!form_stream::encode_document(conflict), "explicit OS and inherited OS cannot encode together");
+}
+
 void test_input_field_persists_client_window() {
     const auto parsed = source::parse_form_xml(R"XML(
       <Form id="1" name="InputActivation" ordinaryFormVersion="2.1">
@@ -24851,12 +25057,12 @@ void test_separator_inactive_representation_projection() {
         <CommandBar id="2" name="Tools"><Position/><Buttons>
           <CommandBarButton name="Sep" type="Separator">
             <Text><Item language="ru">Разделитель</Item><Item language="en">Separator</Item></Text>
-            <Explanation/><ToolTip><Item language="en">First&#13;Second</Item></ToolTip>
+            <Explanation/><ToolTip><Item language="en">First&#13;Second</Item></ToolTip><Enabled>false</Enabled>
           </CommandBarButton>
           <CommandBarButton name="WithoutText" type="Separator"/>
         </Buttons></CommandBar>
         <Button id="3" name="Menu"><Position/><Buttons>
-          <CommandBarButton name="Sep" type="Separator"><Text/><Explanation><DefaultText>Default</DefaultText><Item language="ru"/><Item language="en">Explanation</Item></Explanation><ToolTip/></CommandBarButton>
+          <CommandBarButton name="Sep" type="Separator"><Text/><Explanation><DefaultText>Default</DefaultText><Item language="ru"/><Item language="en">Explanation</Item></Explanation><ToolTip/><Checked>true</Checked></CommandBarButton>
         </Buttons><MenuMode type="MenuMode" member="UseExtra"/></Button>
       </ChildItems>
     </Form>)XML";
@@ -24865,15 +25071,17 @@ void test_separator_inactive_representation_projection() {
     const auto separator_source = source::serialize_form_xml(separator_document.value());
     const auto separator_stream = form_stream::encode_document(separator_document.value());
     expect(separator_source.ok() && separator_stream.ok(), "separator text must serialize from XML without a baseline");
-    const auto separator_readback = form_stream::decode_document(separator_stream.value(), "SeparatorText");
-    expect(separator_readback.ok() && separator_readback.value().reconstruction_complete() &&
-        source::serialize_form_xml(separator_readback.value()).value() == separator_source.value(),
-        "both menu owners must retain absent, empty, and nonempty separator text");
+    for (const auto mode : {oof::FormReadMode::strict, oof::FormReadMode::draft}) {
+        const auto separator_readback = form_stream::decode_document(separator_stream.value(), "SeparatorText", {}, mode);
+        expect(separator_readback.ok() && separator_readback.value().reconstruction_complete() &&
+            source::serialize_form_xml(separator_readback.value()).value() == separator_source.value(),
+            "both menu owners must retain separator display flags and localized text");
+    }
 
     for (const std::string field : {"<Representation>Auto</Representation>", "<Representation>Picture</Representation>",
              "<Representation>Text</Representation>", "<Representation>PictureText</Representation>",
-             "<ClientInterfaceVariant>UnknownVariant</ClientInterfaceVariant>", "<Checked>true</Checked>",
-             "<Order>Ascending</Order>", "<Enabled>false</Enabled>"}) {
+             "<ClientInterfaceVariant>UnknownVariant</ClientInterfaceVariant>", "<ChangesData>true</ChangesData>",
+             "<Order>Ascending</Order>"}) {
         const auto xml = std::string("<Form id=\"1\" name=\"InvalidSeparator\" ordinaryFormVersion=\"2.1\"><ChildItems>") +
             "<CommandBar id=\"2\" name=\"Tools\"><Position/><Buttons><CommandBarButton name=\"Sep\" type=\"Separator\">" +
             field + "</CommandBarButton></Buttons></CommandBar></ChildItems></Form>";
@@ -28086,6 +28294,118 @@ void test_schema_field_output() {
             }
         }
     }
+}
+
+void test_graphical_schema_field_read_only_and_appearance() {
+    constexpr auto xml = R"XML(
+      <Form id="1" name="GraphicalSchemaFieldCase" ordinaryFormVersion="2.1">
+        <ChildItems><GraphicalSchemaField id="2" name="Schema">
+          <Position/>
+          <Output type="Output" member="Enable"/>
+          <ReadOnly>true</ReadOnly>
+          <Border kind="absolute" borderType="WithoutBorder" width="1"/>
+          <GraphicalSchema><BackColor kind="styleReference" styleName="StyleColors.FormBackColor"/></GraphicalSchema>
+          <Events><Selection id="100">Handler</Selection></Events>
+        </GraphicalSchemaField></ChildItems>
+      </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), "named graphical schema field properties must parse");
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), "named graphical schema field properties must encode");
+
+    auto native = encoded.value();
+    auto* record = find_record_with_guid(native,
+        model::metamodel::descriptor_for(model::ControlKind::graphical_schema_field).guid);
+    expect(record != nullptr, "graphical schema field record must exist");
+    auto& info = record->items[2].items;
+    expect(info[1].atom == "5" && info[4].atom == "1" && info[5].atom == "1",
+        "v5 ReadOnly and Output must occupy independent platform fields");
+    expect(info[0].items[2].items[2].items[0].atom == "-1" &&
+        info[0].items[11].items[1].atom == "0" && info[0].items[11].items[4].atom == "1",
+        "BackColor and Border must occupy their shared base fields");
+    info[0].items[2].items[0] = list_stream::ListValue::raw_atom("3");
+    info[0].items[2].items.pop_back();
+    const auto decoded = form_stream::decode_document(native);
+    expect(decoded.ok() && decoded.value().reconstruction_complete(),
+        "GraphicalSchemaField must decode ReadOnly, legacy BackColor and absolute Border completely");
+    const auto written = source::serialize_form_xml(decoded.value());
+    expect(written.ok(), "named graphical schema field properties must serialize");
+    expect(written.value().find("<ReadOnly>true</ReadOnly>") != std::string::npos &&
+        written.value().find("<CurrentItem") == std::string::npos,
+        "ReadOnly must be persisted while CurrentItem is runtime state");
+    const auto reparsed = source::parse_form_xml(written.value());
+    expect(reparsed.ok(), "serialized GraphicalSchemaField must parse");
+    const auto rebuilt = form_stream::encode_document(reparsed.value());
+    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "GraphicalSchemaField named XML must rebuild with the current color encoding");
+
+    info[4] = list_stream::ListValue::raw_atom("0");
+    const auto editable = form_stream::decode_document(native);
+    expect(editable.ok() && editable.value().reconstruction_complete(),
+        "GraphicalSchemaField ReadOnly=false must decode");
+    const auto property = editable.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{2}},
+        model::PropertyId::from_name("ReadOnly"));
+    expect(property.value && *property.value == model::PropertyValue{false},
+        "GraphicalSchemaField ReadOnly default must be false");
+    info[4] = list_stream::ListValue::raw_atom("2");
+    expect(!form_stream::decode_document(native), "v5 GraphicalSchemaField ReadOnly must be Boolean");
+}
+
+void test_empty_graphical_schema_settings() {
+    constexpr auto xml = R"XML(
+      <Form id="1" name="GraphicalSchemaSettingsCase" ordinaryFormVersion="2.1">
+        <ChildItems><GraphicalSchemaField id="2" name="Schema">
+          <Position/>
+          <GraphicalSchema>
+            <BackColor kind="absolute" red="12" green="34" blue="56"/>
+            <GridEnabled>false</GridEnabled>
+            <GridHorizontalStep>17</GridHorizontalStep>
+            <GridVerticalStep>31</GridVerticalStep>
+            <DrawGridMode>Chess</DrawGridMode>
+          </GraphicalSchema>
+        </GraphicalSchemaField></ChildItems>
+      </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), "named graphical schema settings must parse");
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), "named graphical schema settings must encode");
+    auto native = encoded.value();
+    auto* field = find_record_with_guid(native,
+        model::metamodel::descriptor_for(model::ControlKind::graphical_schema_field).guid);
+    expect(field != nullptr, "graphical schema field record must exist");
+    auto& schema = field->items[2].items[2].items[0].items;
+    auto& settings = schema[1].items[0].items;
+    field->items[2].items[0].items[2] = list_stream::parse("{3,3,{-1}}");
+    expect(schema[0].atom == "5" && schema[2].atom == "0" &&
+        settings[2].atom == "0" && settings[3].atom == "17" &&
+        settings[4].atom == "31" && settings[5].atom == "2",
+        "v5 empty GraphicalSchema must store independent grid settings");
+    settings[1].items[0] = list_stream::ListValue::raw_atom("3");
+    settings[1].items.pop_back();
+    const auto decoded = form_stream::decode_document(native);
+    expect(decoded.ok() && decoded.value().reconstruction_complete(), "legacy schema color must decode completely");
+    expect(std::ranges::any_of(decoded.diagnostics(), [](const auto& issue) {
+        return issue.code == "OOF1146" && issue.property == "BackColor";
+    }), "the outdated window background must be normalized using the owned schema");
+    const auto written = source::serialize_form_xml(decoded.value());
+    expect(written.ok() && written.value().find("<DrawGridMode>Chess</DrawGridMode>") != std::string::npos,
+        "empty GraphicalSchema settings must serialize as named XML");
+    const auto reparsed = source::parse_form_xml(written.value());
+    expect(reparsed.ok(), "serialized GraphicalSchema settings must parse");
+    const auto rebuilt = form_stream::encode_document(reparsed.value());
+    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "empty GraphicalSchema settings must rebuild and supply the window background");
+    settings[5] = list_stream::ListValue::raw_atom("4");
+    expect(!form_stream::decode_document(native), "out-of-domain GraphicalSchema DrawGridMode must fail");
+    settings[5] = list_stream::ListValue::raw_atom("2");
+    schema[2] = list_stream::ListValue::raw_atom("1");
+    schema.insert(schema.end() - 1, {list_stream::ListValue::raw_atom("42"), list_stream::ListValue::list({})});
+    const auto populated = form_stream::decode_document(native);
+    expect(populated.ok() && !populated.value().reconstruction_complete() &&
+        std::ranges::any_of(populated.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1140" && issue.property == "GraphicalSchema.Items";
+        }), "populated GraphicalSchema must report its unsupported item collection");
+
 }
 
 void test_complex_control_named_events() {
@@ -35439,6 +35759,7 @@ int main() {
         test_geographical_schema_runtime_scale();
         test_input_type_link_item_storage();
         test_table_current_data_column_roles();
+        test_repeated_table_column_names_keep_typed_targets();
         test_accounting_dimension_editor_links_round_trip();
         test_gantt_periodic_properties();
         test_chart_allocator_history();
@@ -35601,6 +35922,7 @@ int main() {
         test_input_field_text_edit_round_trip();
         test_input_field_tooltip_and_format_round_trip();
         test_input_field_persists_client_window();
+        test_shared_client_os_info();
         test_input_field_alignment_and_choice_list_height_round_trip();
         test_input_incomplete_choice_mode_round_trip();
         test_input_list_choice_mode_round_trip();
@@ -35658,6 +35980,8 @@ int main() {
         test_chart_named_events();
         test_dendrogram_named_events();
         test_schema_field_output();
+        test_graphical_schema_field_read_only_and_appearance();
+        test_empty_graphical_schema_settings();
         test_form_context_menu_roundtrip();
         test_context_menu_named_reference_roundtrip();
         test_common_extension_metadata_for_all_control_types();

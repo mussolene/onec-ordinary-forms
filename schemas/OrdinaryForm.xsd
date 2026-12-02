@@ -1558,6 +1558,7 @@
   </xs:simpleType>
   <xs:simpleType name="PictureReferenceContentType"><xs:union memberTypes="ObjectIdType"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value=""/></xs:restriction></xs:simpleType></xs:union></xs:simpleType>
   <xs:complexType name="PictureReferenceValueType"><xs:simpleContent><xs:extension base="PictureReferenceContentType"><xs:attribute name="standardName" type="StandardPictureNameType" use="optional"/><xs:attribute name="commonPicture" type="UuidValueType" use="optional"/><xs:attribute name="resourceUri" type="xs:anyURI"/><xs:attribute name="fragmentX" type="xs:long"/><xs:attribute name="fragmentY" type="xs:long"/><xs:attribute name="transparentX" type="xs:long"/><xs:attribute name="transparentY" type="xs:long"/><xs:attribute name="transparent" type="xs:boolean"/></xs:extension></xs:simpleContent></xs:complexType>
+  <xs:complexType name="ClientOSInfoValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="ClientOSInfo"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Windows"/><xs:enumeration value="Linux"/><xs:enumeration value="MacOS"/><xs:enumeration value="iOS"/><xs:enumeration value="Android"/><xs:enumeration value="WindowsRuntime"/><xs:enumeration value="Aurora"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
 
   <xs:simpleType name="AccountingFieldSideType"><xs:restriction base="xs:string">
     <xs:enumeration value="Debit"/><xs:enumeration value="Credit"/>
@@ -1587,6 +1588,7 @@
         </xs:sequence>
         <xs:attribute name="name" type="NonEmptyTokenType" use="required"/>
         <xs:attribute name="role" type="TableColumnDataRoleType" use="required"/>
+        <xs:attribute name="id" type="xs:unsignedInt" use="optional"/>
       </xs:complexType></xs:element>
     </xs:choice>
     <xs:attribute name="attributeId" type="AttributeIdType" use="optional"/>
@@ -2823,6 +2825,9 @@
       <xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChoiceButtonPicture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Shortcut" type="ShortcutValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientOSInfo" type="ClientOSInfoValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Mask" type="xs:string" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MinValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MaxValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
@@ -3215,6 +3220,23 @@
   </xs:sequence></xs:group>
   <xs:complexType name="OwnedChartType"><xs:annotation><xs:documentation xml:lang="ru">Сохраняемый агрегат Chart, созданный ChartExtensionBase для владельца. Не является отдельным контролом и не объявляет свойство BSL API.</xs:documentation></xs:annotation><xs:sequence><xs:group ref="ChartPropertiesBeforeBackColor"/><xs:group ref="ChartPropertiesAfterBackColor"/><xs:group ref="ChartData"/></xs:sequence></xs:complexType>
   <xs:complexType name="DrawingChartType"><xs:sequence><xs:group ref="ChartPropertiesBeforeBackColor"/><xs:element name="BackColor" type="ColorValueType" minOccurs="0"/><xs:group ref="ChartPropertiesAfterBackColor"/><xs:group ref="ChartData"/></xs:sequence></xs:complexType>
+  <xs:simpleType name="GraphicalSchemaGridDrawModeType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="None"/>
+      <xs:enumeration value="Dots"/>
+      <xs:enumeration value="Chess"/>
+      <xs:enumeration value="Lines"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="GraphicalSchemaType">
+    <xs:sequence>
+      <xs:element name="BackColor" type="ColorValueType" minOccurs="0"/>
+      <xs:element name="GridEnabled" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="GridHorizontalStep" type="xs:int" minOccurs="0"/>
+      <xs:element name="GridVerticalStep" type="xs:int" minOccurs="0"/>
+      <xs:element name="DrawGridMode" type="GraphicalSchemaGridDrawModeType" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
   <xs:complexType name="PanelType">
     <xs:sequence>
       <xs:element name="DataPath" type="DataPathType" minOccurs="0" maxOccurs="1"/>
@@ -3368,6 +3390,9 @@
       <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientWindowTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientWindowScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientOSInfo" type="ClientOSInfoValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="PictureDecorationEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -3403,6 +3428,9 @@
       <xs:element name="ButtonBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="UseNumericValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientOSInfo" type="ClientOSInfoValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="CheckBoxEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -3444,6 +3472,9 @@
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextEdit" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientOSInfo" type="ClientOSInfoValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ChoiceFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -3563,6 +3594,7 @@
       <xs:element name="ClientInterfaceVariant" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientOSInfo" type="ClientOSInfoValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="InheritClientOSInfo" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HorizontalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="VerticalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
@@ -3596,6 +3628,9 @@
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientOSInfo" type="ClientOSInfoValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="UsualGroupEventsType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChildItems" type="ControlChildItemsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
@@ -3961,6 +3996,9 @@
       <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ReadOnly" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="GraphicalSchema" type="GraphicalSchemaType" minOccurs="0"/>
       <xs:element name="Events" type="GraphicalSchemaFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -4024,8 +4062,10 @@
       <xs:element name="DragAutoScroll" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientOSInfo" type="ClientOSInfoValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="InheritClientOSInfo" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
@@ -4139,6 +4179,9 @@
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientOSInfo" type="ClientOSInfoValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="LabelDecorationEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

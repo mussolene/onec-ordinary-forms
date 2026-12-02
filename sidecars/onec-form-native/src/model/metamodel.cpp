@@ -20,6 +20,7 @@ namespace oof::model::metamodel {
 namespace {
 
 constexpr TableSourceFieldDescriptor catalog_ref_field{"Ref", -8, u8"Ссылка"};
+constexpr TableSourceFieldDescriptor characteristic_ref_field{"Ref", -2, u8"Ссылка"};
 
 }  // namespace
 
@@ -34,7 +35,7 @@ std::span<const TableSourceFieldDescriptor> standard_binding_members(
         {"Code", -2}, {"Description", -3}, {"SentNo", -9}, {"ReceivedNo", -10},
     };
     static constexpr TableSourceFieldDescriptor characteristic_type[]{
-        {"Parent", -6}, {"Code", -8}, {"Description", -9}, {"ValueType", -11},
+        characteristic_ref_field, {"Parent", -6}, {"Code", -8}, {"Description", -9}, {"ValueType", -11},
     };
     static constexpr TableSourceFieldDescriptor calculation_type[]{
         catalog_list_fields[0], catalog_list_fields[1],
@@ -79,6 +80,7 @@ std::span<const TableSourceFieldDescriptor> standard_object_fields(
     static constexpr std::array profiles{
         Profile{"DocumentObject.", "Object", document},
         Profile{"CatalogObject.", "Object", catalog},
+        Profile{"ChartOfCharacteristicTypesObject.", "Object", std::span{&characteristic_ref_field, 1}},
         Profile{"InformationRegisterRecordManager.", "RecordManager", std::span(register_list_fields).first<1>()},
         Profile{"TaskObject.", "Object", task_list_fields},
     };
@@ -1673,6 +1675,21 @@ void apply_proven_storage_overrides(
     current_item->persistence = PersistenceClass::runtime_only;
     current_item->storage_codec = StorageCodec::none;
     current_item->default_value = {DefaultKind::undefined, "undefined"};
+    for (const auto& [name, russian_name, russian_type, value_kind, value_codec,
+                         storage_codec, default_kind, default_value, authoring_id] : std::array{
+             std::tuple{"ReadOnly", u8"ТолькоПросмотр", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+                 StorageCodec::control_info, DefaultKind::boolean, "false", 7U},
+             std::tuple{"Border", u8"Рамка", u8"Рамка", ValueKind::border, ValueCodec::border,
+                 StorageCodec::control_base, DefaultKind::border, "StyleBorders.ControlBorder", 5U}}) {
+        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::graphical_schema_field,
+            std::ranges::max_element(graphical_schema, {}, &PropertyDescriptor::order)->order + 1,
+            name, name, russian_name, russian_type, value_kind, value_codec,
+            ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+            storage_codec, {default_kind, default_value}};
+        property.authoring_id = authoring_id;
+        graphical_schema.push_back(property);
+    }
 
     auto& geographical_schema = properties[static_cast<std::size_t>(ControlKind::geographical_schema_field)];
     const auto showed_area = std::ranges::find(geographical_schema, "ShowedArea", &PropertyDescriptor::api_name);
@@ -1991,6 +2008,7 @@ void apply_proven_storage_overrides(
     document->platform_type = u8"ВнешнийОбъект";
 
 
+    add_inherited_appearance(ControlKind::table, "BackColor");
     auto& table = properties[static_cast<std::size_t>(ControlKind::table)];
     for (const auto name : {"ChoiceMode", "CurrentRow", "CurrentData", "SelectedRows", "CurrentColumn", "CurrentParent"}) {
         if (const auto property = std::ranges::find(table, name, &PropertyDescriptor::api_name);
@@ -2009,15 +2027,23 @@ void apply_proven_storage_overrides(
         property.value_codec = ValueCodec::enumeration;
         property.allows_undefined = spec.allows_undefined;
     }
-    for (const auto kind : {ControlKind::table, ControlKind::button, ControlKind::input_field, ControlKind::list_box}) {
+    for (const auto kind : {ControlKind::table, ControlKind::button, ControlKind::input_field, ControlKind::list_box,
+             ControlKind::label_decoration, ControlKind::picture_decoration, ControlKind::check_box,
+             ControlKind::choice_field, ControlKind::usual_group}) {
         auto& owner_properties = properties[static_cast<std::size_t>(kind)];
         auto order = std::ranges::max_element(owner_properties, {}, &PropertyDescriptor::order)->order + 1;
         for (const auto& [name, russian_name, members, default_value] : interface_properties) {
             const bool variant = std::string_view(name) == detail::control_base_interface_variant.property;
             if (variant && kind != ControlKind::input_field) continue;
-            PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+            auto property_name = std::string_view{name};
+            if (kind == ControlKind::picture_decoration) {
+                const auto& specs = detail::picture_control_base_window_enum_specs;
+                const auto matched = std::ranges::find(specs, name, &detail::ControlEnumSpec::type_name);
+                property_name = matched->property;
+            }
+            PropertyDescriptor property{PropertyId::from_name(property_name), DescriptorOwner::control,
                 PropertySurface::control_payload, kind, order++,
-                name, name, russian_name, russian_name, ValueKind::enumeration, ValueCodec::enumeration,
+                property_name, property_name, russian_name, russian_name, ValueKind::enumeration, ValueCodec::enumeration,
                 ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
                 StorageCodec::control_base, {DefaultKind::enumeration,
                     variant ? detail::control_base_interface_variant.default_qualified : default_value}};
@@ -2026,7 +2052,21 @@ void apply_proven_storage_overrides(
             property.enumeration_members = variant ? detail::control_base_interface_variant.members : members;
             owner_properties.push_back(property);
         }
-        {
+        if (detail::has_named_client_os_info(kind)) {
+            constexpr auto name = detail::client_os_info;
+            PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+                PropertySurface::control_payload, kind, order++,
+                name, name, u8"Сведения об ОС клиента", u8"Сведения об ОС клиента", ValueKind::enumeration,
+                ValueCodec::enumeration, ApiAccess::unknown, VersionMask::platform_8_5,
+                PersistenceClass::persisted_editable, StorageCodec::control_base,
+                {DefaultKind::enumeration, "ClientOSInfo.Linux"}};
+            property.designer_only = true;
+            property.enumeration_type = name;
+            property.enumeration_members = detail::client_os_info_members;
+            owner_properties.push_back(property);
+        }
+        if (kind == ControlKind::table || kind == ControlKind::button || kind == ControlKind::input_field ||
+            kind == ControlKind::list_box) {
             constexpr auto name = detail::inherit_client_os_info;
             PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
                 PropertySurface::control_payload, kind, order++,
@@ -2682,7 +2722,9 @@ std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties(std::opti
                 if (editor == ControlKind::check_box &&
                     (name == "ThreeState" || name == "TitleLocation" || name == "Transparent" ||
                      name == "HorizontalAlign" || name == "VerticalAlign")) continue;
-                if (name != "ValueListItemType" && name != "TypeLinkItem")
+                if (name != "ValueListItemType" && name != "TypeLinkItem" && name != detail::client_os_info &&
+                    std::ranges::find(detail::control_base_window_enum_specs, name, &detail::ControlEnumSpec::property) ==
+                        detail::control_base_window_enum_specs.end())
                     append(name);
             }
             if (editor == ControlKind::input_field) append("ValueType");

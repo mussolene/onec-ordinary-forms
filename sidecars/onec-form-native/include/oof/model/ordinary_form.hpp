@@ -563,10 +563,16 @@ struct DataPathMember {
 
 enum class TableColumnDataRole : std::uint8_t { data_path, check_data, picture_data };
 
+struct TableColumnLocalId {
+    std::uint32_t value{};
+    friend bool operator==(const TableColumnLocalId&, const TableColumnLocalId&) = default;
+};
+
 struct TableColumnDataRef {
     std::string name;
     TableColumnDataRole role = TableColumnDataRole::data_path;
     std::optional<TypeDomainPatternValue> type{};
+    std::optional<TableColumnLocalId> local_id{};
 
     friend bool operator==(const TableColumnDataRef&, const TableColumnDataRef&) = default;
 };
@@ -1192,6 +1198,7 @@ struct Command {
 struct TableColumnControlRef {
     ControlRef table;
     std::string column;
+    std::optional<TableColumnLocalId> local_id{};
     friend bool operator==(const TableColumnControlRef&, const TableColumnControlRef&) = default;
 };
 struct FormPanelRef {
@@ -1610,8 +1617,24 @@ struct TextDocumentFieldPayload final
     : TypedControlPayload<ControlKind::text_document_field> {};
 struct GeographicalSchemaFieldPayload final
     : TypedControlPayload<ControlKind::geographical_schema_field> {};
-struct GraphicalSchemaFieldPayload final
-    : TypedControlPayload<ControlKind::graphical_schema_field> {};
+enum class GraphicalSchemaGridDrawMode : std::uint8_t { none, dots, chess, lines };
+
+inline constexpr std::array<std::string_view, 4> graphical_schema_grid_draw_mode_names{
+    "None", "Dots", "Chess", "Lines"};
+
+struct GraphicalSchema {
+    ColorValue back_color{ColorKind::style_reference, 0, 0, 0, 255, QualifiedName{"StyleColors.FieldBackColor"}};
+    bool grid_enabled = true;
+    std::int32_t grid_horizontal_step = 20;
+    std::int32_t grid_vertical_step = 20;
+    GraphicalSchemaGridDrawMode draw_grid_mode = GraphicalSchemaGridDrawMode::lines;
+
+    friend bool operator==(const GraphicalSchema&, const GraphicalSchema&) = default;
+};
+
+struct GraphicalSchemaFieldPayload final : TypedControlPayload<ControlKind::graphical_schema_field> {
+    GraphicalSchema graphical_schema;
+};
 struct SpreadsheetDocumentFormat final {
     PropertySet properties;
     friend bool operator==(const SpreadsheetDocumentFormat&, const SpreadsheetDocumentFormat&) = default;
@@ -1930,6 +1953,9 @@ struct TablePayload final : TypedControlPayload<ControlKind::table> {
     std::optional<TableSourceExtensionKind> source_extension;
     std::vector<TableSourceBinding> source_bindings;
 
+    [[nodiscard]] std::optional<TableColumnLocalId> reference_id(const TableColumn& column) const;
+    [[nodiscard]] const TableColumn* find_column(
+        std::string_view name, std::optional<TableColumnLocalId> local_id = {}) const;
 };
 
 struct TableColumnDataTarget {
@@ -2285,7 +2311,7 @@ public:
     [[nodiscard]] const Page* find_page(ObjectId id) const noexcept;
     [[nodiscard]] const Attribute* find_attribute(ObjectId id) const noexcept;
     [[nodiscard]] std::optional<TableColumnDataTarget> find_current_data_column(
-        const ControlNode& owner, std::string_view name) const;
+        const ControlNode& owner, std::string_view name, std::optional<TableColumnLocalId> local_id = {}) const;
     [[nodiscard]] const Command* find_command(ObjectId id) const noexcept;
     [[nodiscard]] const Event* find_event(ObjectId id) const noexcept;
     [[nodiscard]] const PictureAsset* find_asset(ObjectId id) const noexcept;

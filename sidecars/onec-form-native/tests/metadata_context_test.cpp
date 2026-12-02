@@ -1,6 +1,8 @@
+#include "oof/model/metamodel.hpp"
 #include "oof/source/metadata_xml.hpp"
 #include "oof/storage/value_codec.hpp"
 
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <string>
@@ -565,6 +567,29 @@ bool test_role_specific_exported_metadata_fields() {
         "account flag and task addressing attribute must resolve with the declared types");
 }
 
+bool test_characteristic_object_ref() {
+    const auto type = object_type("11111111-1111-4111-8111-111111111111");
+    const auto context = MetadataContext::create(
+        {{*type.entries.front().type_uuid, UuidValue{"22222222-2222-4222-8222-222222222222"},
+            "ChartOfCharacteristicTypesObject.Probe", "Object"}}, {});
+    if (!expect(context.ok(), "characteristic object type must be registered")) return false;
+
+    const std::array names{std::string{"Ref"}};
+    const std::array keys{MetadataMemberKey{std::int64_t{-2}}};
+    const auto by_name = context.value().resolve_names(type, names);
+    const auto by_key = context.value().resolve_keys(type, keys);
+    if (!expect(by_name && by_key && by_name.value() == by_key.value() &&
+        by_key.value().members == std::vector<std::string>{"Ref"} &&
+        by_name.value().keys == std::vector<MetadataMemberKey>{std::int64_t{-2}},
+        "characteristic object Ref must round-trip by name and native key")) return false;
+
+    const auto members = oof::model::metamodel::standard_binding_members(
+        oof::model::FormExtensionKind::characteristic_item);
+    return expect(std::ranges::any_of(members, [](const auto& member) {
+        return member.name == "Ref" && member.storage_identity == -2;
+    }), "the characteristic form must resolve Ref without a metadata index");
+}
+
 bool test_constants_share_configuration_owner() {
     const auto constant = [](std::string_view uuid, std::string_view name, std::string_view type) {
         return "<MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\" "
@@ -857,7 +882,7 @@ int main() {
         test_platform_binding_owners() &&
         test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&
         test_tabular_section_path_and_field_owner() && test_role_specific_exported_metadata_fields() &&
-        test_constants_share_configuration_owner() &&
+        test_characteristic_object_ref() && test_constants_share_configuration_owner() &&
         test_generated_type_categories_use_nominal_identity() &&
         test_characteristic_type_set_alias() &&
         test_rejections() && test_factory_validation_and_unresolved_type() ? 0 : 1;

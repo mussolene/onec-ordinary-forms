@@ -1540,11 +1540,11 @@ inline constexpr std::initializer_list<std::string_view> table_column_input_bool
 inline constexpr std::array<std::string_view, 3> table_column_input_scalar_properties{"Mask", "MinValue", "MaxValue"};
 
 inline constexpr auto table_column_input_properties = [] {
-    constexpr std::array<std::string_view, 21> other_properties{
+    constexpr std::array<std::string_view, 24> other_properties{
         "BorderColor", "Border", "HorizontalAlign", "VerticalAlign", "ChoiceListHeight", "ChoiceListWidth",
         "IncompleteChoiceMode", "Format", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
         "ButtonBackColor", "ButtonTextColor", "HorizontalScrollBar", "VerticalScrollBar", "ValueListItemType", "TypeLinkItem",
-        "Picture", "ChoiceButtonPicture", "Shortcut"};
+        "Picture", "ChoiceButtonPicture", "Shortcut", "ClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"};
     std::array<std::string_view, table_column_input_boolean_properties.size() + other_properties.size() +
         table_column_input_scalar_properties.size() + 2> names{};
     std::size_t index = 0;

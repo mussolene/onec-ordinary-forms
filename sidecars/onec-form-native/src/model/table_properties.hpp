@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -14,6 +15,19 @@ inline constexpr std::string_view table_tree_row_appearance = "TreeRowAppearance
 inline constexpr std::string_view table_drag_auto_scroll = "DragAutoScroll";
 inline constexpr std::string_view table_change_row_order = "ChangeRowOrder";
 inline constexpr std::string_view inherit_client_os_info = "InheritClientOSInfo";
+inline constexpr std::string_view client_os_info = "ClientOSInfo";
+inline constexpr std::array<std::string_view, 7> client_os_info_members{
+    "Windows", "Linux", "MacOS", "iOS", "Android", "WindowsRuntime", "Aurora"};
+inline constexpr std::array<unsigned, client_os_info_members.size()> client_os_info_ordinals{1, 2, 3, 4, 5, 6, 9};
+
+inline constexpr std::array client_os_info_controls{
+    ControlKind::input_field, ControlKind::label_decoration, ControlKind::picture_decoration,
+    ControlKind::check_box, ControlKind::choice_field, ControlKind::usual_group, ControlKind::table};
+
+[[nodiscard]] constexpr bool has_named_client_os_info(ControlKind kind) {
+    return std::ranges::find(client_os_info_controls, kind) != client_os_info_controls.end();
+}
+
 
 inline bool table_tree_appearance_property(PropertyId id) {
     return id == PropertyId::from_name(table_tree_cell_appearance) ||
@@ -92,6 +106,15 @@ inline constexpr std::array<ControlEnumSpec, 2> control_base_window_enum_specs{{
     {"ClientInterfaceScale", "ClientInterfaceScale", client_interface_scales, 19, 2,
         "ClientInterfaceScale.Normal"},
 }};
+
+inline constexpr std::array<ControlEnumSpec, 2> picture_control_base_window_enum_specs{{
+    {"ClientWindowTheme", "ClientInterfaceTheme", client_interface_themes, 18, 1, "ClientInterfaceTheme.Light"},
+    {"ClientWindowScale", "ClientInterfaceScale", client_interface_scales, 19, 2, "ClientInterfaceScale.Normal"},
+}};
+
+[[nodiscard]] constexpr std::span<const ControlEnumSpec> control_window_theme_and_scale(ControlKind kind) {
+    return kind == ControlKind::picture_decoration ? picture_control_base_window_enum_specs : control_base_window_enum_specs;
+}
 
 inline constexpr ControlEnumSpec control_base_interface_variant{
     "ClientInterfaceVariant", "ControlClientInterfaceVariant", control_client_interface_variants, 16, 2,

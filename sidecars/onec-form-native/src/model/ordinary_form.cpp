@@ -1651,10 +1651,26 @@ OrdinaryFormDocument::OrdinaryFormDocument(
     rebuild_index();
 }
 
+std::optional<TableColumnLocalId> TablePayload::reference_id(const TableColumn& column) const {
+    if (!column.local_id || std::ranges::count(columns, column.name, &TableColumn::name) < 2) return std::nullopt;
+    return TableColumnLocalId{*column.local_id};
+}
+
+const TableColumn* TablePayload::find_column(
+    std::string_view name, std::optional<TableColumnLocalId> local_id) const {
+    const TableColumn* result = nullptr;
+    for (const auto& column : columns) {
+        if (local_id ? column.local_id != local_id->value : (name.empty() || column.name != name)) continue;
+        if (result) return nullptr;
+        result = &column;
+    }
+    return result;
+}
+
 std::optional<TableColumnDataTarget> OrdinaryFormDocument::find_current_data_column(
-    const ControlNode& owner, std::string_view name) const {
+    const ControlNode& owner, std::string_view name, std::optional<TableColumnLocalId> local_id) const {
     const auto* table = std::get_if<TablePayload>(&owner.payload);
-    if (!table || table->source_extension || name.empty())
+    if (!table || table->source_extension)
         return std::nullopt;
     const auto source = table_source_type(owner);
     if (!source || source->entries.size() != 1) return std::nullopt;
@@ -1662,14 +1678,18 @@ std::optional<TableColumnDataTarget> OrdinaryFormDocument::find_current_data_col
     if (term != TypeDomainTerm::value_table && term != TypeDomainTerm::value_tree) return std::nullopt;
     const bool tree_source = term == TypeDomainTerm::value_tree;
     const auto& columns = table->columns;
-    const auto column = std::ranges::find(columns, name, &TableColumn::name);
-    if (column == columns.end()) return std::nullopt;
-    const auto key = column->local_key(static_cast<std::size_t>(column - columns.begin()), tree_source);
-    std::size_t matched = 0;
-    for (std::size_t ordinal = 0; ordinal < columns.size(); ++ordinal)
-        if (columns[ordinal].local_key(ordinal, tree_source) == key) ++matched;
-    if (matched != 1) return std::nullopt;
-    return TableColumnDataTarget{&*column, key};
+    const auto* named_column = local_id ? nullptr : table->find_column(name);
+    if (!local_id && !named_column) return std::nullopt;
+    const auto key = local_id ? local_id->value
+        : named_column->local_key(static_cast<std::size_t>(named_column - columns.data()), tree_source);
+    const TableColumn* selected = nullptr;
+    for (std::size_t ordinal = 0; ordinal < columns.size(); ++ordinal) {
+        if (columns[ordinal].local_key(ordinal, tree_source) != key) continue;
+        if (selected) return std::nullopt;
+        selected = &columns[ordinal];
+    }
+    if (!selected) return std::nullopt;
+    return TableColumnDataTarget{selected, key};
 }
 
 bool InputFieldLinks::has_independent_column_target(const DataPath& path) noexcept {
@@ -1689,7 +1709,7 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
     if (const auto table_ref = path.table()) {
         const auto* table = find_control(table_ref.id());
         if (path.column) {
-            const auto target = table ? find_current_data_column(*table, path.column->name) : std::nullopt;
+            const auto target = table ? find_current_data_column(*table, path.column->name, path.column->local_id) : std::nullopt;
             if (!target || !path.members.empty()) return std::nullopt;
             if (path.column->type) return path.column->type;
             const auto* column = target->column;
@@ -2980,8 +3000,9 @@ PropertyMutationStatus OrdinaryFormDocument::assign_input_field_type(
     if (!location) return PropertyMutationStatus::unknown_owner;
     auto* table = std::get_if<TablePayload>(&collections_.controls[location->index].payload);
     if (!table) return PropertyMutationStatus::unknown_owner;
-    auto column = std::ranges::find(table->columns, owner.column, &TableColumn::name);
-    if (column == table->columns.end() || !column->control) return PropertyMutationStatus::unknown_owner;
+    const auto* selected = table->find_column(owner.column, owner.local_id);
+    if (!selected || !selected->control) return PropertyMutationStatus::unknown_owner;
+    auto* column = table->columns.data() + (selected - table->columns.data());
     if (column->control->kind != ControlKind::input_field) return PropertyMutationStatus::unsupported_surface;
     if (column->control->value_type == type ||
         (!column->control->value_type && type.entries.empty())) return PropertyMutationStatus::applied;
@@ -4403,7 +4424,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
         } else require_attribute(source, path.attribute());
         if (path.column && (!path.members.empty() ||
             static_cast<std::size_t>(path.column->role) >= metamodel::table_column_data_role_names.size() ||
-            !table || !find_current_data_column(*table, path.column->name))) {
+            !table || !find_current_data_column(*table, path.column->name, path.column->local_id))) {
             add_violation(report, InvariantCode::invalid_property, source, path.table().id(),
                 "Column data path requires a unique collection column and one named role");
         }
@@ -5123,7 +5144,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                             item.type == CommandBarButtonKind::separator || !valid_localized_string(item.automatic_text)))
                         invalid("AutomaticText requires valid localized text without an explicit caption or handler action");
                     if (item.type == CommandBarButtonKind::separator &&
-                        (!item.enabled || item.checked || item.changes_data ||
+                        (item.changes_data ||
                          item.representation != ButtonRepresentation::automatic || item.shortcut != ShortcutValue{} ||
                          item.picture || item.clear_picture || item.action || item.standard_action))
                         invalid("Separator contains unsupported action or display properties");
@@ -5870,7 +5891,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const bool row_fields = source_descriptor && source_descriptor->column_layout == metamodel::TableSourceColumnLayout::row_fields;
             const auto standard_fields = metamodel::table_source_fields(table->source_extension,
                 metamodel::table_row_kind(*this, control));
-            std::set<std::string> column_names;
             for (const auto& column : table->columns) {
                 if (column.show_totals_in_footer && has_source_extension && !row_fields)
                     invalid_table("ShowTotalsInFooter requires a collection or a Table source with editable row fields");
@@ -5896,9 +5916,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
                 try { (void)storage::value_codec::encode_font(column.text_font); }
                 catch (const std::exception&) { invalid_table("Table Column TextFont is invalid"); }
-                if (column.name.empty() || !column_names.insert(column.name).second) {
-                    invalid_table("Table Column names must be non-empty and unique");
-                }
+                const auto local_id = table->reference_id(column);
+                if (column.name.empty() || table->find_column(column.name, local_id) != &column)
+                    invalid_table("Table Column requires a non-empty name and a unique local ID when that name repeats");
                 if (has_source_extension && !column.source) invalid_table("Table columns require the selected source's named bindings");
                 if (!has_source_extension && column.source) invalid_table("Table column source requires a named Table extension");
                 if (column.source && (!column.data_path.empty() || !column.check_data.empty() || !column.picture_data.empty()))
@@ -5991,7 +6011,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
                 std::set<std::string_view> editor_event_names;
                 for (const auto reference : column.control->events) {
-                    require_owned_event(control.id, reference, TableColumnControlRef{ControlRef{control.id}, column.name},
+                    require_owned_event(control.id, reference, TableColumnControlRef{ControlRef{control.id}, column.name, local_id},
                         [&](std::string_view name) { return metamodel::find_event(column.control->kind, name); });
                     if (const auto* event = find_event(reference.id()); event && !editor_event_names.insert(event->name).second)
                         invalid_table("Table Column editor event names must be unique");

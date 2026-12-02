@@ -1703,7 +1703,8 @@ model::BorderValue control_border_default(std::optional<model::ControlKind> owne
     } else if (owner == model::ControlKind::calendar_field || owner == model::ControlKind::choice_field ||
         owner == model::ControlKind::input_field || owner == model::ControlKind::list_box ||
         owner == model::ControlKind::progress_bar || owner == model::ControlKind::spreadsheet_document_field ||
-        owner == model::ControlKind::html_document_field || owner == model::ControlKind::table) {
+        owner == model::ControlKind::html_document_field || owner == model::ControlKind::graphical_schema_field ||
+        owner == model::ControlKind::table) {
         value.kind = model::BorderKind::style_reference;
         value.style = model::QualifiedName{"StyleBorders.ControlBorder"};
     }
@@ -1816,7 +1817,7 @@ model::FontValue decode_control_font(const LV& value, std::string_view path) {
 }
 
 enum class ControlColorDefault : std::uint8_t {
-    automatic, button_text, button_back, special_text, field_selection_back, field_selected_text
+    automatic, button_text, button_back, special_text, field_back, field_selection_back, field_selected_text
 };
 
 struct ControlColorPropertySpec {
@@ -1886,6 +1887,7 @@ constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::track_bar, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::track_bar, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::track_bar, "ButtonBackColor", 9, ControlColorDefault::button_back},
+    {model::ControlKind::table, "BackColor", 2, ControlColorDefault::automatic},
     {model::ControlKind::table, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::table, "FieldBackColor", 7, ControlColorDefault::automatic},
     {model::ControlKind::table, "FieldTextColor", 8, ControlColorDefault::automatic},
@@ -1909,6 +1911,8 @@ model::ColorValue control_color_property_default(const ControlColorPropertySpec&
             return button_color_default("ButtonTextColor");
         case ControlColorDefault::button_back:
             return button_color_default("ButtonBackColor");
+        case ControlColorDefault::field_back:
+            return {model::ColorKind::style_reference, 0, 0, 0, 255, model::QualifiedName{"StyleColors.FieldBackColor"}};
         case ControlColorDefault::special_text:
         case ControlColorDefault::field_selection_back:
         case ControlColorDefault::field_selected_text: {
@@ -1971,6 +1975,7 @@ struct CommonControlBaseFields {
     std::optional<model::BorderValue> border{};
     std::optional<model::ControlKind> named_transparent_control{};
     bool transparent = false;
+    model::PropertySet client_window{};
 };
 
 void normalize_common_base_value_encodings(LV& base, std::string_view path) {
@@ -2047,6 +2052,7 @@ struct CommonControlBaseReadContext {
     std::uint64_t owner_id;
     std::string_view owner_name;
     CommonControlBaseStatePolicy state_policy = CommonControlBaseStatePolicy::preserve;
+    bool named_client_os = false;
 };
 
 // Older common bases omit the suffix supplied by the current control constructor.
@@ -2112,10 +2118,14 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
     const bool inherited_button_window = read_context.state_policy == CommonControlBaseStatePolicy::button_inherited_window &&
         version == "16" && same_list_value(base.items[state_slots[0]], raw("2")) &&
         same_list_value(base.items[state_slots[1]], raw("0"));
+    const bool legacy_explicit_client_os = read_context.named_client_os && version == "16" &&
+        std::ranges::any_of(model::detail::client_os_info_ordinals, [&](const auto ordinal) {
+            return ordinal != 2 && same_list_value(base.items[state_slots[1]], raw(std::to_string(ordinal)));
+        });
     if ((legacy_interface_state && !legacy_zero_state &&
             (read_context.state_policy == CommonControlBaseStatePolicy::choice_editor_window ||
                 read_context.state_policy == CommonControlBaseStatePolicy::named_client_window)) ||
-        inherited_button_window) {
+        inherited_button_window || legacy_explicit_client_os) {
         // WinControl::Load zeroes window state that the historical base did not store.
         for (const auto slot : state_slots)
             if (slot >= base.items.size()) current.items[slot] = raw("0");
@@ -2169,6 +2179,9 @@ bool common_control_transparent_default(model::ControlKind kind) {
 void apply_common_control_base(
     model::PropertySet& properties, const CommonControlBaseFields& fields,
     const model::FontValue& default_font = {}) {
+    fields.client_window.for_each_explicit([&](const model::PropertyEntry& property) {
+        properties.set_explicit(property.id, property.value);
+    });
     if (!fields.enabled) properties.set_explicit(model::PropertyId::from_name(control_base_enabled.name), false);
     if (fields.tool_tip != model::PropertyValue{std::string{}})
         properties.set_explicit(model::PropertyId::from_name(control_base_tool_tip.name), fields.tool_tip);
@@ -3016,6 +3029,8 @@ model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, 
                         std::ranges::count(columns, id, &TableRowProvider::ColumnKey::id) == 1) {
                         result.column = model::TableColumnDataRef{column->name,
                             static_cast<model::TableColumnDataRole>(*key % 3)};
+                        if (std::ranges::count(columns, column->name, &TableRowProvider::ColumnKey::name) > 1)
+                            result.column->local_id = model::TableColumnLocalId{id};
                         return result;
                     }
                 }
@@ -3053,11 +3068,14 @@ StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
         std::optional<std::uint32_t> id;
         if (provider && !provider->source) {
             const auto& columns = provider->columns;
-            const auto column = std::ranges::find(columns, value.column->name, &TableRowProvider::ColumnKey::name);
-            if (column != columns.end() && std::ranges::count(columns, column->id, &TableRowProvider::ColumnKey::id) == 1)
-                id = column->id;
+            if (value.column->local_id) {
+                id = value.column->local_id->value;
+            } else if (std::ranges::count(columns, value.column->name, &TableRowProvider::ColumnKey::name) == 1) {
+                id = std::ranges::find(columns, value.column->name, &TableRowProvider::ColumnKey::name)->id;
+            }
+            if (id && std::ranges::count(columns, *id, &TableRowProvider::ColumnKey::id) != 1) id.reset();
         } else if (control) {
-            if (const auto column = document.find_current_data_column(*control, value.column->name))
+            if (const auto column = document.find_current_data_column(*control, value.column->name, value.column->local_id))
                 id = column->local_key;
         }
         const auto role = static_cast<std::int64_t>(value.column->role);
@@ -3894,20 +3912,41 @@ LV write_control_enumeration(const model::PropertySet& properties, const model::
 
 bool explicit_bool(const model::PropertySet& properties, std::string_view name, bool default_value);
 
-void write_client_window(LV& base, const model::PropertySet& properties, std::string_view owner,
+void write_client_window(LV& base, const model::PropertySet& properties, model::ControlKind kind,
     bool editable_variant) {
     using namespace model::detail;
+    const auto owner = model::metamodel::descriptor_for(kind).public_name;
     if (editable_variant)
         base.items[control_base_interface_variant.slot] = write_control_enumeration(properties, control_base_interface_variant, owner);
-    if (explicit_bool(properties, inherit_client_os_info, false))
-        base.items[common_base_state_slots[1]] = raw("0");
-    for (const auto& spec : control_base_window_enum_specs)
+    const auto os = common_base_state_slots[1];
+    const auto* entry = properties.find(model::PropertyId::from_name(client_os_info));
+    if (explicit_bool(properties, inherit_client_os_info, false)) {
+        if (entry)
+            fail("OOF1122", "$/" + std::string(owner) + "/ClientOSInfo", "inherited or explicit OS", {},
+                "ClientOSInfo conflicts with InheritClientOSInfo");
+        base.items[os] = raw("0");
+    } else if (entry) {
+        const auto* value = std::get_if<model::EnumerationValue>(&entry->value);
+        const auto member = value ? std::ranges::find(client_os_info_members, value->member) : client_os_info_members.end();
+        if (!value || value->type_name != client_os_info || member == client_os_info_members.end())
+            fail("OOF1122", "$/" + std::string(owner) + "/ClientOSInfo", "known ClientOSInfo member", {},
+                "ClientOSInfo is outside the platform storage domain");
+        base.items[os] = raw(std::to_string(client_os_info_ordinals[member - client_os_info_members.begin()]));
+    }
+    for (const auto& spec : control_window_theme_and_scale(kind)) {
+        if (kind != model::ControlKind::input_field && kind != model::ControlKind::table &&
+            kind != model::ControlKind::list_box && same_list_value(base.items[os], raw("2")) &&
+            properties.contains(model::PropertyId::from_name(spec.property)))
+            fail("OOF1122", "$/" + std::string(owner) + "/" + std::string(spec.property),
+                "named settings of a nondefault client OS", {}, "Window appearance uses its standard client context");
         base.items[spec.slot] = write_control_enumeration(properties, spec, owner);
+    }
 }
 
 void read_client_window(LV& base, LV& expected, model::PropertySet& properties, std::string_view path,
-    std::string_view owner, bool editable_variant) {
+    model::ControlKind kind, bool editable_variant) {
     using namespace model::detail;
+    const auto owner = model::metamodel::descriptor_for(kind).public_name;
     const auto variant = control_base_interface_variant.slot;
     const auto os = common_base_state_slots[1];
     const auto read_enum = [&](const ControlEnumSpec& spec) {
@@ -3918,12 +3957,25 @@ void read_client_window(LV& base, LV& expected, model::PropertySet& properties, 
         }
     };
     if (editable_variant) read_enum(control_base_interface_variant);
-    else if (same_list_value(base.items[variant], raw("0")) || same_list_value(base.items[variant], raw("1")))
+    else if ((kind == model::ControlKind::table || kind == model::ControlKind::list_box) &&
+            (same_list_value(base.items[variant], raw("0")) || same_list_value(base.items[variant], raw("1"))))
         base.items[variant] = expected.items[variant]; // Grid loads the ordinary application variant.
-    if (same_list_value(base.items[os], raw("0")))
+    if (same_list_value(base.items[os], raw("0")) && (editable_variant || kind == model::ControlKind::table ||
+            kind == model::ControlKind::list_box)) {
         properties.set_explicit(model::PropertyId::from_name(inherit_client_os_info), true);
-    for (const auto& spec : control_base_window_enum_specs) read_enum(spec);
-    write_client_window(expected, properties, owner, editable_variant);
+    } else if (has_named_client_os_info(kind) && !same_list_value(base.items[os], expected.items[os])) {
+        const auto member = std::ranges::find_if(client_os_info_ordinals, [&](const auto ordinal) {
+            return same_list_value(base.items[os], raw(std::to_string(ordinal)));
+        });
+        if (member != client_os_info_ordinals.end())
+            properties.set_explicit(model::PropertyId::from_name(client_os_info),
+                model::EnumerationValue{std::string(client_os_info),
+                    std::string(client_os_info_members[member - client_os_info_ordinals.begin()])});
+    }
+    if (kind == model::ControlKind::input_field || kind == model::ControlKind::table ||
+            kind == model::ControlKind::list_box || properties.contains(model::PropertyId::from_name(client_os_info)))
+        for (const auto& spec : control_window_theme_and_scale(kind)) read_enum(spec);
+    write_client_window(expected, properties, kind, editable_variant);
 }
 
 void read_input_field_scroll_bars(const LV& payload, model::PropertySet& properties, std::string_view path) {
@@ -6852,6 +6904,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         write_input_field_scroll_bars(info, control.properties);
         write_input_field_bounds(info, control.properties, list_choice, path);
         write_input_field_definition(info, control.scalar_controller, path);
+        write_client_window(info.items[2].items[0].items[0], control.properties, model::ControlKind::input_field, false);
         if (control.default_string_length)
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
@@ -7040,7 +7093,8 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
     const model::OrdinaryFormDocument* document = nullptr, model::ObjectId table_id = {},
     std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt,
     const TableRowProviders* providers = nullptr,
-    model::metamodel::TableRowKind rows = model::metamodel::TableRowKind::standard) {
+    model::metamodel::TableRowKind rows = model::metamodel::TableRowKind::standard,
+    std::optional<model::TableColumnLocalId> local_id = std::nullopt) {
     const bool has_editor = column.control.has_value();
     auto properties = canonical_table_column_properties(has_editor);
     properties.items[1] = encoded_localized(column.header);
@@ -7120,7 +7174,7 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
         properties.items[38] = raw(std::string(model::metamodel::descriptor_for(column.control->kind).guid));
         PictureAttachmentBytes attachments;
         const auto editor = canonical_table_column_editor_info(*column.control, document,
-            {model::ControlRef{table_id}, column.name}, providers, &attachments);
+            {model::ControlRef{table_id}, column.name, local_id}, providers, &attachments);
         properties.items[39] = encode_table_column_editor_packet(
             editor, column.control->kind, std::string(path) + "/Control", attachments);
     }
@@ -7721,14 +7775,15 @@ LV canonical_table_control_info(
     std::vector<LV> column_records;
     column_records.reserve(columns.size() + 1);
     column_records.push_back(raw(std::to_string(columns.size())));
-    const auto* control = document && source_extension == model::TableSourceExtensionKind::tabular_section
-        ? document->find_control(table_id) : nullptr;
-    const auto rows = control ? model::metamodel::table_row_kind(*document, *control)
-        : model::metamodel::TableRowKind::standard;
+    const auto* control = document ? document->find_control(table_id) : nullptr;
+    const auto* table = control ? std::get_if<model::TablePayload>(&control->payload) : nullptr;
+    const auto rows = table && source_extension == model::TableSourceExtensionKind::tabular_section
+        ? model::metamodel::table_row_kind(*document, *control) : model::metamodel::TableRowKind::standard;
     for (std::size_t index = 0; index < columns.size(); ++index) {
         column_records.push_back(canonical_table_column_record(
             columns[index], std::string(path) + "/Columns/Column[" + std::to_string(index) + "]",
-            tree_source, index, document, table_id, source_extension, nullptr, rows));
+            tree_source, index, document, table_id, source_extension, nullptr, rows,
+            table ? table->reference_id(columns[index]) : std::nullopt));
     }
     properties.items[23] = list(std::move(column_records));
     const auto change_row_order = raw(!source_properties ||
@@ -9497,11 +9552,9 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 require_arity(action, cursor, action_path);
             }
             if (mode == FormReadMode::draft && entry.type == model::CommandBarButtonKind::separator &&
-                (!entry.enabled || entry.checked || entry.changes_data || entry.shortcut != model::ShortcutValue{} ||
+                (entry.changes_data || entry.shortcut != model::ShortcutValue{} ||
                     entry.picture || entry.clear_picture || entry.action || entry.standard_action)) {
                 warn_incomplete_profile(warnings, reconstruction_complete, id, path, "Separator");
-                entry.enabled = true;
-                entry.checked = false;
                 entry.changes_data = false;
                 entry.shortcut = {};
                 entry.picture.reset();
@@ -9672,7 +9725,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
 }
 
 struct DecodedTableColumnEvent {
-    std::string column;
+    std::size_t column_ordinal;
     DecodedControlEvent event;
 };
 
@@ -9884,6 +9937,44 @@ LV canonical_graphical_schema_field_info() {
     return parse_constant(R"OOF({{19,1,{4,3,{-10},3},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},{3,1,{-18},0,0,0},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}},5,{{5,{{1,{4,3,{-10},3},1,20,20,3,6,6,{"N",10},7,{"N",10},8,{"N",10},9,{"N",10},13,{"N",0},16,{"N",0}}},0,0}},{0},0,0})OOF");
 }
 
+std::optional<model::GraphicalSchema> decode_graphical_schema(LV& envelope, const LV& canonical, std::string_view path,
+    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete) {
+    model::GraphicalSchema schema;
+    if (!envelope.is_list || envelope.items.size() != 1) return std::nullopt;
+    auto& stored = envelope.items[0];
+    const auto& expected = canonical.items[0];
+    if (!stored.is_list || stored.items.size() < expected.items.size() ||
+        !same_list_value(stored.items[0], expected.items[0])) return std::nullopt;
+
+    const auto owned_path = child_path(path, 0);
+    const auto count_path = child_path(owned_path, 2);
+    const auto count = integer_atom<std::uint32_t>(stored.items[2], count_path);
+    if (count != 0 && stored.items.size() - expected.items.size() == 2ULL * count) {
+        warn_incomplete_profile(warnings, reconstruction_complete, id, count_path, "GraphicalSchema.Items");
+        stored.items.erase(stored.items.begin() + 3, stored.items.end() - 1);
+        stored.items[2] = expected.items[2];
+    }
+
+    auto& settings = stored.items[1];
+    if (!settings.is_list || settings.items.size() != 1 || !settings.items[0].is_list) return std::nullopt;
+    auto& fields = settings.items[0].items;
+    const auto& defaults = expected.items[1].items[0].items;
+    if (fields.size() < 7 || !same_list_value(fields[0], defaults[0])) return std::nullopt;
+    const auto settings_path = child_path(child_path(owned_path, 1), 0);
+    schema.back_color = decode_control_color(fields[1], child_path(settings_path, 1));
+    schema.grid_enabled = bool_atom(fields[2], child_path(settings_path, 2));
+    schema.grid_horizontal_step = integer_atom<std::int32_t>(fields[3], child_path(settings_path, 3));
+    schema.grid_vertical_step = integer_atom<std::int32_t>(fields[4], child_path(settings_path, 4));
+    const auto mode_path = child_path(settings_path, 5);
+    const auto mode = integer_atom<std::uint32_t>(fields[5], mode_path);
+    if (mode >= model::graphical_schema_grid_draw_mode_names.size())
+        fail("OOF1114", mode_path, "GraphicalSchemaGridDrawMode member", std::to_string(mode),
+            "Unsupported GraphicalSchema DrawGridMode");
+    schema.draw_grid_mode = static_cast<model::GraphicalSchemaGridDrawMode>(mode);
+    std::copy(defaults.begin() + 1, defaults.begin() + 6, fields.begin() + 1);
+    return schema;
+}
+
 LV canonical_geographical_schema_field_info() {
     return parse_constant("{19,1,{4,3,{-10},3},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},{3,0,{0},0,1,3,48312c09-257f-4b29-b280-284dd89efc1e},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}}");
 }
@@ -9910,26 +10001,47 @@ DecodedControl decode_default_complex_control(
     std::vector<DecodedControlEvent> named_events;
     CommonControlBaseFields common;
     model::ColorValue border_color;
+    bool read_only = false;
     std::int32_t output = 0;
     auto back_color = chart_back_color_default();
     std::int32_t pivot_chart_type = 1;
+    model::GraphicalSchema graphical_schema;
     std::optional<model::ChartPayload> pivot_renderer;
     if (kind == model::ControlKind::graphical_schema_field) {
-        require_arity(record.items[2], 6, child_path(path, 2));
+        const auto info_path = child_path(path, 2);
+        require_arity(record.items[2], 6, info_path);
+        const auto canonical = canonical_graphical_schema_field_info();
         auto normalized_info = record.items[2];
-        read_common_control_base(normalized_info.items[0], child_path(child_path(path, 2), 0), [] {
-            return canonical_graphical_schema_field_info().items[0];
+        read_common_control_base(normalized_info.items[0], child_path(info_path, 0), [&canonical] {
+            return canonical.items[0];
         }, {warnings, id, "GraphicalSchemaField", CommonControlBaseStatePolicy::strict_default_layouts});
-        common = decode_common_control_base(normalized_info.items[0], child_path(child_path(path, 2), 0),
-            CommonControlBaseCapabilities{false, false, {}, {}, kind, false});
+        const auto base_path = child_path(child_path(path, 2), 0);
+        if (same_list_value(normalized_info.items[1], canonical.items[1])) {
+            if (auto schema = decode_graphical_schema(normalized_info.items[2], canonical.items[2],
+                    child_path(info_path, 2), id, warnings, reconstruction_complete)) {
+                graphical_schema = std::move(*schema);
+                const auto color_path = child_path(base_path, 2);
+                auto& window_color = normalized_info.items[0].items[2];
+                if (decode_control_color(window_color, color_path) != graphical_schema.back_color)
+                    warnings.push_back({"OOF1146", DiagnosticSeverity::info, std::to_string(id), color_path,
+                        "BackColor", "GraphicalSchema.BackColor", {},
+                        "Graphical schema field background is derived from its schema."});
+                window_color = canonical.items[0].items[2];
+            }
+        }
+        common = decode_common_control_base(normalized_info.items[0], base_path, {false, false, kind, kind, kind, false});
+        normalize_control_base_appearance(normalized_info.items[0], kind, base_path);
+        normalize_named_control_border(normalized_info.items[0], kind, base_path);
         write_common_control_base_scalars(normalized_info.items[0], kind);
         border_color = decode_control_color(normalized_info.items[0].items[6], child_path(child_path(child_path(path, 2), 0), 6));
-        normalized_info.items[0].items[6] = canonical_graphical_schema_field_info().items[0].items[6];
+        normalized_info.items[0].items[6] = canonical.items[0].items[6];
         named_events = decode_control_event_collection(normalized_info.items[3], child_path(child_path(path, 2), 3), kind);
         normalized_info.items[3] = list({raw("0")});
+        read_only = bool_atom(normalized_info.items[4], child_path(child_path(path, 2), 4));
+        normalized_info.items[4] = raw("0");
         output = integer_atom<std::int32_t>(normalized_info.items[5], child_path(child_path(path, 2), 5));
         normalized_info.items[5] = raw("0");
-        report_unrepresented_fields(normalized_info, canonical_graphical_schema_field_info(), child_path(path, 2), "GraphicalSchemaField", id, warnings, reconstruction_complete);
+        report_unrepresented_fields(normalized_info, canonical, info_path, "GraphicalSchemaField", id, warnings, reconstruction_complete);
     } else if (kind == model::ControlKind::pivot_chart) {
         const auto info_path = child_path(path, 2);
         require_arity(record.items[2], 13, info_path);
@@ -9995,9 +10107,12 @@ DecodedControl decode_default_complex_control(
         ? model::ControlPayload{model::PivotChartPayload{}}
         : model::ControlPayload{model::GeographicalSchemaFieldPayload{}};
     model::ControlNode control{model::ObjectId{id}, name, std::move(payload)};
+    if (auto* field = std::get_if<model::GraphicalSchemaFieldPayload>(&control.payload))
+        field->graphical_schema = std::move(graphical_schema);
     if (pivot_renderer) std::get<model::PivotChartPayload>(control.payload).chart = std::move(pivot_renderer);
     decode_control_metadata(metadata, metadata_path, control);
     apply_common_control_base(control.properties(), common);
+    if (read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), true);
     if (output != 0) {
         constexpr std::array<std::string_view, 3> members{"Auto", "Enable", "Disable"};
         control.properties().set_explicit(model::PropertyId::from_name("Output"),
@@ -10903,8 +11018,8 @@ DecodedControl decode_usual_group(const LV& record, std::string_view path, const
     const auto base_path = child_path(properties_path, 0);
     read_common_control_base(base, base_path, [&] {
         return canonical_usual_group_properties(true, std::string{}, std::string{}).items[1].items[0];
-    }, {warnings, raw_id, "UsualGroup", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(base, base_path,
+    }, {warnings, raw_id, "UsualGroup", CommonControlBaseStatePolicy::strict_default_layouts, true});
+    auto common = decode_common_control_base(base, base_path,
         CommonControlBaseCapabilities{true, true, model::ControlKind::usual_group, std::nullopt,
             model::ControlKind::usual_group});
     const bool enabled = common.enabled;
@@ -10927,9 +11042,11 @@ DecodedControl decode_usual_group(const LV& record, std::string_view path, const
     normalized.items[2] = encoded_localized_text(caption, child_path(properties_path, 2));
     normalized.items[3] = encode_control_border(border, child_path(properties_path, 3),
         model::ControlKind::usual_group);
-    report_unrepresented_fields(normalized,
-        canonical_usual_group_properties(enabled, caption, tool_tip, &border_color, &font, &border).items[1],
-        properties_path, "UsualGroup", raw_id, warnings, reconstruction_complete);
+    auto expected = canonical_usual_group_properties(enabled, caption, tool_tip, &border_color, &font, &border).items[1];
+    read_client_window(normalized.items[0], expected.items[0], common.client_window, base_path,
+        model::ControlKind::usual_group, false);
+    report_unrepresented_fields(normalized, expected, properties_path, "UsualGroup", raw_id,
+        warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -11263,7 +11380,7 @@ DecodedControl decode_picture_decoration(
     const std::string base_path = child_path(properties_path, 0);
     read_common_control_base(base_properties, base_path, [&] {
         return canonical_picture_properties(true).items[0];
-    }, {warnings, raw_id, "PictureDecoration", CommonControlBaseStatePolicy::strict_default_layouts});
+    }, {warnings, raw_id, "PictureDecoration", CommonControlBaseStatePolicy::strict_default_layouts, true});
     const auto common = decode_common_control_base(base_properties, base_path,
         CommonControlBaseCapabilities{true, true, model::ControlKind::picture_decoration,
             model::ControlKind::picture_decoration, model::ControlKind::picture_decoration});
@@ -11337,7 +11454,9 @@ DecodedControl decode_picture_decoration(
     };
     decode_control_metadata(metadata, metadata_path, control);
     apply_common_control_base(control.properties(), common);
-    const auto expected = canonical_picture_properties(enabled, tool_tip, nullptr, nullptr, false, picture_info);
+    auto expected = canonical_picture_properties(enabled, tool_tip, nullptr, nullptr, false, picture_info);
+    read_client_window(normalized_properties.items[0], expected.items[0], control.properties(), base_path,
+        model::ControlKind::picture_decoration, false);
     for (const auto& [slot, property_name] : picture_interface_fields) {
         const auto& field = picture_slot.items[slot];
         const auto& default_field = expected.items[4].items[slot];
@@ -11786,8 +11905,8 @@ DecodedControl decode_label(
     const std::string base_properties_path = child_path(properties_path, 0);
     read_common_control_base(base_properties, base_properties_path, [&] {
         return canonical_label_properties(std::string{}, 0, {}).items[0];
-    }, {warnings, raw_id, "LabelDecoration", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(
+    }, {warnings, raw_id, "LabelDecoration", CommonControlBaseStatePolicy::strict_default_layouts, true});
+    auto common = decode_common_control_base(
         base_properties, base_properties_path, CommonControlBaseCapabilities{true, true,
             model::ControlKind::label_decoration, model::ControlKind::label_decoration,
             model::ControlKind::label_decoration});
@@ -11855,6 +11974,8 @@ DecodedControl decode_label(
     canonical_properties.items.at(6) = raw(mark_negatives ? "1" : "0");
     canonical_properties.items.at(9) = raw(std::to_string(scrolling_text));
     canonical_properties.items.at(10) = encoded_localized(format);
+    read_client_window(normalized_properties.items[0], canonical_properties.items[0], common.client_window,
+        base_properties_path, model::ControlKind::label_decoration, false);
     report_unrepresented_fields(normalized_properties, canonical_properties, properties_path, "LabelDecoration", raw_id, warnings, reconstruction_complete);
     auto named_events = decode_control_event_collection(
         info.items[2], child_path(info_path, 2), model::ControlKind::label_decoration);
@@ -14587,7 +14708,7 @@ DecodedControl decode_list_box(
         if (generation == "10") flags |= 0x06000000U;
     }
     model::PropertySet named_properties;
-    read_client_window(base, canonical_info.items[1].items[0], named_properties, base_path, "ListBox", false);
+    read_client_window(base, canonical_info.items[1].items[0], named_properties, base_path, model::ControlKind::list_box, false);
     read_grid_appearance(grid, default_grid, named_properties, flags_path, true);
     const auto& initial_list_view = model::detail::grid_initial_list_view;
     read_control_enumeration(grid, initial_list_view, named_properties, flags_path, "ListBox", true);
@@ -14658,8 +14779,8 @@ DecodedControl decode_check_box(
     const auto base_path = child_path(properties_path, 0);
     read_common_control_base(base_properties, base_path, [&] {
         return canonical_check_box_info(true, std::string{}, std::string{}).items[1].items[0].items[0];
-    }, {warnings, raw_id, "CheckBox", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(base_properties, base_path,
+    }, {warnings, raw_id, "CheckBox", CommonControlBaseStatePolicy::strict_default_layouts, true});
+    auto common = decode_common_control_base(base_properties, base_path,
         CommonControlBaseCapabilities{true, true, model::ControlKind::check_box, model::ControlKind::check_box,
             model::ControlKind::check_box});
     auto named_events = decode_control_event_collection(info.items[2], child_path(info_path, 2),
@@ -14696,10 +14817,11 @@ DecodedControl decode_check_box(
     normalized_info.items[1].items[0].items[2] = encoded_localized_text(
         caption, child_path(child_path(child_path(info_path, 1), 0), 2));
     normalized_info.items[2] = list({raw("0")});
-    report_unrepresented_fields(normalized_info,
-        canonical_check_box_info(enabled, caption, tool_tip, &font, &border_color, false,
-            title_location, horizontal_align, vertical_align, three_state, use_numeric_value),
-        info_path, "CheckBox", raw_id, warnings, reconstruction_complete);
+    auto expected = canonical_check_box_info(enabled, caption, tool_tip, &font, &border_color, false,
+        title_location, horizontal_align, vertical_align, three_state, use_numeric_value);
+    read_client_window(normalized_info.items[1].items[0].items[0], expected.items[1].items[0].items[0],
+        common.client_window, base_path, model::ControlKind::check_box, false);
+    report_unrepresented_fields(normalized_info, expected, info_path, "CheckBox", raw_id, warnings, reconstruction_complete);
 
     const auto geometry_path = child_path(path, 3);
     auto decoded_geometry = decode_geometry(record.items[3], geometry_path, context);
@@ -14766,7 +14888,7 @@ DecodedControl decode_choice_field(
     read_common_control_base(base_properties, base_path, [&] {
         return canonical_choice_field_info(true, std::string{}, {}).items[1].items[0];
     }, {warnings, raw_id, "ChoiceField", CommonControlBaseStatePolicy::choice_editor_window});
-    const auto common = decode_common_control_base(base_properties, base_path,
+    auto common = decode_common_control_base(base_properties, base_path,
         CommonControlBaseCapabilities{true, true, model::ControlKind::choice_field, model::ControlKind::choice_field,
             model::ControlKind::choice_field});
     const bool enabled = common.enabled;
@@ -14797,10 +14919,15 @@ DecodedControl decode_choice_field(
         encode_control_color(border_color, child_path(base_path, 6));
     normalized_info.items[1].items[0].items[12] = encoded_localized_text(
         tool_tip, child_path(child_path(info_path, 1), 0) + "/12");
-    const LV canonical_info = canonical_choice_field_info(enabled, tool_tip, border_color, &font, false,
+    LV canonical_info = canonical_choice_field_info(enabled, tool_tip, border_color, &font, false,
         choice_button, clear_button, spin_button, open_button, read_only,
         choice_list_height, choice_list_width, text_edit);
-    normalize_editor_window_context(normalized_info.items[1], canonical_info.items[1], model::ControlKind::choice_field);
+    auto& payload = normalized_info.items[1];
+    const auto kind = model::ControlKind::choice_field;
+    if (same_list_value(payload.items[0].items[common_base_state_slots[1]], raw("0")))
+        normalize_editor_window_context(payload, canonical_info.items[1], kind);
+    read_client_window(payload.items[0], canonical_info.items[1].items[0], common.client_window, base_path, kind, false);
+    normalize_editor_window_context(payload, canonical_info.items[1], kind);
     require_list_stream_shape(normalized_info, canonical_info, info_path,
         "ChoiceField profile with valid record arity and atom types");
     report_unrepresented_fields(normalized_info, canonical_info, info_path, "ChoiceField", raw_id, warnings, reconstruction_complete);
@@ -17219,7 +17346,7 @@ DecodedControl decode_input_field(
     auto& normalized_payload = normalized_info.items[2].items[0];
     auto& expected_payload = expected_info.items[2].items[0];
     read_client_window(normalized_payload.items[0], expected_payload.items[0], named_properties,
-        base_info_path, "InputField", true);
+        base_info_path, model::ControlKind::input_field, true);
     write_input_field_window_mirror(expected_payload);
     auto& mirror = normalized_payload.items[editor_interface_variant_slot];
     if (!mirror.is_list && mirror.atom_kind == LV::AtomKind::raw) {
@@ -17423,7 +17550,7 @@ model::TableColumn decode_table_column(
         source_resolves_check_data = !column.check_data.empty();
     }
     const auto local_id = integer_atom<std::uint32_t>(properties.items[5], child_path(properties_path, 5));
-    if (metadata_column || tree_source || local_id != 0) column.local_id = local_id;
+    column.local_id = local_id;
     // Владелец пересоздает индекс колонки при загрузке формы; DataPath хранится отдельно.
     (void)integer_atom<std::int32_t>(properties.items[6], child_path(properties_path, 6));
     const auto read_column_text = [&](std::size_t slot, std::string_view name) {
@@ -17505,7 +17632,7 @@ model::TableColumn decode_table_column(
             auto& base = payload.items[0];
             read_common_control_base(base, base_path, [&] {
                 return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
-            }, {warnings, table_id, "TableColumn.InputField", CommonControlBaseStatePolicy::strict_default_layouts});
+            }, {warnings, table_id, "TableColumn.InputField", CommonControlBaseStatePolicy::strict_default_layouts, true});
             decode_embedded_editor_base(base, editor_kind, column.control->properties, base_path);
             const auto format = decoded_single_language_text(payload.items[34], child_path(payload_path, 34));
             if (!format.empty())
@@ -17666,7 +17793,7 @@ model::TableColumn decode_table_column(
         }
         const auto event_slot = editor_kind == model::ControlKind::input_field ? 4U : 2U;
         for (auto& event : decode_control_event_collection(editor_info.items[event_slot], child_path(editor_path, event_slot), editor_kind))
-            column_events.push_back({column.name, std::move(event)});
+            column_events.push_back({ordinal, std::move(event)});
         editor_info.items[event_slot] = list({raw("0")});
         LV canonical_editor = canonical_table_column_editor_info(*column.control, &document,
             {model::ControlRef{model::ObjectId{table_id}}, column.name}, &providers);
@@ -17705,6 +17832,8 @@ model::TableColumn decode_table_column(
                 contexts = expected_contexts;
             normalize_input_field_runtime_state(editor_info, canonical_editor, editor_type, editor_path,
                 InputFieldOwner::table_column);
+            read_client_window(editor_info.items[2].items[0].items[0], canonical_editor.items[2].items[0].items[0],
+                column.control->properties, editor_path + "/base", model::ControlKind::input_field, false);
             const auto& payload = editor_info.items[2].items[0];
             const bool text_length = same_list_value(payload.items[input_field_mode_slot], raw("0")) &&
                 (!bool_atom(editor_info.items[9], child_path(editor_path, 9)) ||
@@ -17923,7 +18052,6 @@ DecodedControl decode_table(
     table.source_extension = source_extension;
     std::vector<DecodedTableColumnEvent> column_events;
     std::vector<DecodedTableColumnPicture> column_pictures;
-    std::unordered_set<std::string> column_names;
     table.columns.reserve(stored_columns.items.size() - 1);
     const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_categories.empty();
     const auto* source_type = (requires_column_owner || list_source) && metadata_context
@@ -17939,9 +18067,13 @@ DecodedControl decode_table(
             auto column = decode_table_column(stored_columns.items[index], column_path, raw_id,
                 mode, warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
                 document, providers, source_extension, rows);
-            if (column.name.empty() || !column_names.insert(column.name).second)
-                fail("OOF1122", column_path, "non-empty unique Table Column name", column.name,
-                    "Table Column name is blank or duplicated");
+            if (column.name.empty())
+                fail("OOF1122", column_path, "non-empty Table Column name", {}, "Table Column name is blank");
+            if (std::ranges::any_of(table.columns, [&](const auto& peer) {
+                    return peer.name == column.name && peer.local_id == column.local_id;
+                }))
+                fail("OOF1122", column_path, "unique local ID for repeated Table Column name", column.name,
+                    "Table Column identity is duplicated");
             return column;
         });
         if (!read) {
@@ -17961,8 +18093,9 @@ DecodedControl decode_table(
             }
             continue;
         }
-        // Deferred pictures use the retained collection index; storage validation
-        // above uses the original ordinal.
+        // Deferred items use the retained collection index.
+        for (auto& event : std::span(column_events).subspan(event_count))
+            event.column_ordinal = table.columns.size();
         for (auto& picture : std::span(column_pictures).subspan(picture_count))
             picture.column_ordinal = table.columns.size();
         auto column = read.take_value();
@@ -17988,10 +18121,14 @@ DecodedControl decode_table(
         }
         table.columns.push_back(std::move(column));
     }
+    if (!tree_source) {
+        for (auto& column : table.columns)
+            if (!column.source && column.local_id == 0 && !table.reference_id(column)) column.local_id.reset();
+    }
     const auto flags = integer_atom<std::uint32_t>(properties.items[1],
         child_path(child_path(child_path(info_path, 2), 1), 1));
     const bool read_only = (flags & 0x400U) == 0;
-    const LV canonical_info = canonical_table_control_info(stored_type, {}, read_only,
+    LV canonical_info = canonical_table_control_info(stored_type, {}, read_only,
         info_path, tree_mode, source_extension, &document, model::ObjectId{raw_id}, &control.properties());
     const auto base_path = child_path(child_path(info_path, 2), 0);
     auto base = info.items[2].items[0];
@@ -18007,17 +18144,8 @@ DecodedControl decode_table(
     if (base_generation < 16) base.items[os] = raw("0");
     if (base_generation < 17) base.items[theme] = raw("0");
     if (base_generation < 18) base.items[scale] = raw("0");
-    for (const auto& spec : model::detail::control_base_window_enum_specs) {
-        const auto stored = integer_atom<std::int64_t>(base.items[spec.slot], child_path(base_path, spec.slot));
-        if (stored >= 0 && static_cast<std::uint64_t>(stored) < spec.members.size()) {
-            read_control_enumeration(base, spec, control.properties(), base_path, "Table");
-            base.items[spec.slot] = canonical_info.items[2].items[0].items[spec.slot];
-        }
-    }
-    if (same_list_value(base.items[os], raw("0"))) {
-        control.properties().set_explicit(model::PropertyId::from_name(model::detail::inherit_client_os_info), true);
-        base.items[os] = canonical_info.items[2].items[0].items[os];
-    }
+    read_client_window(base, canonical_info.items[2].items[0], control.properties(), base_path,
+        model::ControlKind::table, false);
     const auto common = decode_common_control_base(base, base_path,
         CommonControlBaseCapabilities{true, true, model::ControlKind::table, model::ControlKind::table,
             model::ControlKind::table});
@@ -18196,6 +18324,11 @@ void require_allowed_properties(
     for (const auto& descriptor : extension)
         allowed.insert(descriptor.id);
     if (common_base_kind) {
+        if (model::detail::has_named_client_os_info(*common_base_kind)) {
+            allowed.insert(model::PropertyId::from_name(model::detail::client_os_info));
+            for (const auto& spec : model::detail::control_window_theme_and_scale(*common_base_kind))
+                allowed.insert(model::PropertyId::from_name(spec.property));
+        }
         for (const auto& scalar : common_control_base_scalars)
             if (const auto* descriptor = common_control_base_scalar(*common_base_kind, scalar.name))
                 allowed.insert(descriptor->id);
@@ -18374,7 +18507,7 @@ LV encode_picture_decoration(
         "FieldBackColor", "FieldTextColor",
         "Font", "BorderColor", "Transparent", "Hyperlink", "UseContextMenu", "Zoomable", "EnableStartDrag",
         "EnableDrag", "NonselectedPictureText", "PictureSize", "FileDropValueType", "ClientInterfaceVariant", "ClientInterfaceTheme",
-        "ClientInterfaceScale"}, "$/PictureDecoration");
+        "ClientInterfaceScale"}, "$/PictureDecoration", model::ControlKind::picture_decoration);
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/PictureDecoration");
     const auto font = explicit_control_font(control.properties(), "$/PictureDecoration/Font");
@@ -18398,6 +18531,7 @@ LV encode_picture_decoration(
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::picture_decoration);
     auto picture_properties = canonical_picture_properties(enabled, tool_tip, &font, &border_color,
         transparent, picture_info);
+    write_client_window(picture_properties.items[0], control.properties(), model::ControlKind::picture_decoration, false);
     encode_named_control_colors(picture_properties.items[0], model::ControlKind::picture_decoration,
         control.properties(), "$/PictureDecoration");
     encode_named_control_border(picture_properties.items[0], model::ControlKind::picture_decoration,
@@ -18485,7 +18619,8 @@ LV encode_label(const model::OrdinaryFormDocument& document, const model::Contro
     require_allowed_properties(
         control.properties(), {"Caption", "Format", "Picture", "LabelPictureLocation", "PictureSize", "Hyperlink", "Shortcut",
             "HorizontalAlign", "VerticalAlign", "MarkNegatives", "ScrollingText", "Enabled", "ToolTip", "BorderColor", "Font",
-            "TextColor", "BackColor", "FieldBackColor", "FieldTextColor", "Border", "Transparent"}, "$/LabelDecoration");
+            "TextColor", "BackColor", "FieldBackColor", "FieldTextColor", "Border", "Transparent"}, "$/LabelDecoration",
+            model::ControlKind::label_decoration);
     const auto caption = explicit_localized_text(control.properties(), "Caption", "$/LabelDecoration");
     const bool hyperlink = explicit_bool(control.properties(), "Hyperlink", false);
     const auto shortcut = explicit_named_shortcut(control.properties(), "$/LabelDecoration/Shortcut");
@@ -18534,6 +18669,7 @@ LV encode_label(const model::OrdinaryFormDocument& document, const model::Contro
     label_properties.items.at(9) = raw(std::to_string(explicit_enum_storage_value(control.properties(),
         "LabelDecoration", "ScrollingText", "ScrollingTextMode", 0,
         {{"DontUse", 0}, {"Slow", 2}, {"Normal", 3}, {"Fast", 4}, {"VeryFast", 5}})));
+    write_client_window(label_properties.items[0], control.properties(), model::ControlKind::label_decoration, false);
     encode_named_control_colors(label_properties.items[0], model::ControlKind::label_decoration,
         control.properties(), "$/LabelDecoration");
     encode_named_control_border(label_properties.items[0], model::ControlKind::label_decoration,
@@ -18719,7 +18855,7 @@ LV encode_list_box(
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ListBox");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::list_box);
     auto list_info = canonical_list_box_info(true, show_picture, show_check_box, read_only, std::string{}, border_color);
-    write_client_window(list_info.items[1].items[0], control.properties(), "ListBox", false);
+    write_client_window(list_info.items[1].items[0], control.properties(), model::ControlKind::list_box, false);
     auto& grid = list_info.items[1].items[1];
     write_grid_appearance(grid, control.properties(), "$/ListBox");
     const auto& initial_list_view = model::detail::grid_initial_list_view;
@@ -18755,7 +18891,7 @@ LV encode_check_box(
         fail("OOF1122", "$/CheckBox", "named CheckBox with optional resolved DataPath and plain Position", control.name,
             "CheckBox uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "UseNumericValue", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "ButtonBackColor", "ButtonTextColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox");
+    require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "UseNumericValue", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "ButtonBackColor", "ButtonTextColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox", model::ControlKind::check_box);
     if (control.data_path && !resolve_binding(document, *control.data_path))
         fail("OOF1123", "$/CheckBox/DataPath", "existing linked Attribute",
             std::to_string(control.data_path->attribute().id().value()), "CheckBox DataPath does not resolve");
@@ -18776,6 +18912,7 @@ LV encode_check_box(
     auto check_info = canonical_check_box_info(enabled, caption, tool_tip, &font, &border_color, transparent,
         title_location, horizontal_align, vertical_align, three_state,
         explicit_bool(control.properties(), "UseNumericValue", false));
+    write_client_window(check_info.items[1].items[0].items[0], control.properties(), model::ControlKind::check_box, false);
     encode_named_control_colors(check_info.items[1].items[0].items[0], model::ControlKind::check_box,
         control.properties(), "$/CheckBox");
     encode_named_control_border(check_info.items[1].items[0].items[0], model::ControlKind::check_box,
@@ -18807,7 +18944,7 @@ LV encode_choice_field(
         fail("OOF1122", "$/ChoiceField", "named ChoiceField with optional resolved DataPath and plain Position", control.name,
             "ChoiceField uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture", "TextEdit"}, "$/ChoiceField");
+    require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "ToolTip", "Font", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Border", "Transparent", "ChoiceButton", "ClearButton", "SpinButton", "OpenButton", "ReadOnly", "ChoiceListHeight", "ChoiceListWidth", "Picture", "ChoiceButtonPicture", "TextEdit"}, "$/ChoiceField", model::ControlKind::choice_field);
     const auto& choices = std::get<model::ChoiceFieldPayload>(control.payload).choices;
     if (control.data_path && !resolve_binding(document, *control.data_path))
         fail("OOF1123", "$/ChoiceField/DataPath", "existing linked Attribute",
@@ -18831,6 +18968,7 @@ LV encode_choice_field(
         choice_button, clear_button, spin_button, open_button, read_only,
         choice_list_height, choice_list_width, explicit_bool(control.properties(), "TextEdit", true));
     choice_info.items.at(2) = encode_control_event_collection(document, control, "$/ChoiceField/Events");
+    write_client_window(choice_info.items[1].items[0], control.properties(), model::ControlKind::choice_field, false);
     encode_named_control_colors(choice_info.items[1].items[0], model::ControlKind::choice_field,
         control.properties(), "$/ChoiceField");
     encode_named_control_border(choice_info.items[1].items[0], model::ControlKind::choice_field,
@@ -18992,6 +19130,9 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
             "Default complex control uses an unsupported storage concept");
     if (control.kind() == model::ControlKind::pivot_chart) {
         require_allowed_properties(control.properties(), {"BackColor", "PivotChartType"}, path);
+    } else if (control.kind() == model::ControlKind::graphical_schema_field) {
+        require_allowed_properties(control.properties(), {"BorderColor", "Output", "ReadOnly", "Border"},
+            path, control.kind());
     } else {
         require_allowed_properties(control.properties(), {"BorderColor", "Output"}, path, control.kind());
     }
@@ -19000,7 +19141,21 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
         fields.push_back(canonical_graphical_schema_field_info());
         write_common_control_base_scalars(fields.back().items[0], control.kind(), control.properties());
         fields.back().items[0].items[6] = encode_control_color(explicit_control_color(control.properties(), "BorderColor", "GraphicalSchemaField"), path + "/BorderColor");
+        encode_named_control_border(fields.back().items[0], control.kind(), control.properties(), path);
         fields.back().items[3] = encode_control_event_collection(document, control, path + "/Events");
+        const auto& schema = std::get<model::GraphicalSchemaFieldPayload>(control.payload).graphical_schema;
+        auto& settings = fields.back().items[2].items[0].items[1].items[0].items;
+        const auto mode = static_cast<std::size_t>(schema.draw_grid_mode);
+        if (mode >= model::graphical_schema_grid_draw_mode_names.size())
+            fail("OOF1122", path + "/GraphicalSchema/DrawGridMode", "GraphicalSchemaGridDrawMode member",
+                std::to_string(mode), "Unsupported GraphicalSchema DrawGridMode");
+        settings[1] = encode_control_color(schema.back_color, path + "/GraphicalSchema/BackColor");
+        fields.back().items[0].items[2] = settings[1];
+        settings[2] = raw(schema.grid_enabled ? "1" : "0");
+        settings[3] = raw(std::to_string(schema.grid_horizontal_step));
+        settings[4] = raw(std::to_string(schema.grid_vertical_step));
+        settings[5] = raw(std::to_string(mode));
+        fields.back().items[4] = raw(explicit_bool(control.properties(), "ReadOnly", false) ? "1" : "0");
         fields.back().items[5] = raw(std::to_string(explicit_enum_storage_value(control.properties(),
             "GraphicalSchemaField", "Output", "Output", 0, {{"Auto", 0}, {"Enable", 1}, {"Disable", 2}})));
     } else if (control.kind() == model::ControlKind::pivot_chart) {
@@ -19214,7 +19369,8 @@ LV encode_input_field(
         "ClearButton", "SpinButton", "ChoiceListButton", "ListChoiceMode", "Transparent", "MultiLine",
         "ExtendedEdit", "PasswordMode", "AutoChoiceIncomplete", "AutoMarkIncomplete", "Border", "Picture", "ChoiceButtonPicture",
         "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "ValueListItemType", "DefaultStringLength",
-        "ClientInterfaceVariant", "InheritClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"}, "$/InputField");
+        "ClientInterfaceVariant", "InheritClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"}, "$/InputField",
+        model::ControlKind::input_field);
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
     if (control.data_path && !attribute) {
         fail("OOF1123", "$/InputField/DataPath", "existing linked Attribute", std::to_string(control.data_path->attribute().id().value()), "InputField DataPath does not resolve");
@@ -19267,7 +19423,7 @@ LV encode_input_field(
         text_values, layout_values, &font, &border_color, shortcut, input_extensions, catalog_owner_link,
         InputFieldOwner::form, explicit_value_list_item_type(control.properties(), "$/InputField"), input.scalar_controller);
     auto& payload = input_info.items[2].items[0];
-    write_client_window(payload.items[0], control.properties(), "InputField", true);
+    write_client_window(payload.items[0], control.properties(), model::ControlKind::input_field, true);
     write_input_field_window_mirror(payload);
     write_input_field_scroll_bars(input_info, control.properties());
     write_input_field_type_link(input_info, links, control.properties(), &document, "$/InputField");
@@ -19327,7 +19483,7 @@ LV encode_table(
     const auto source_properties = has_source_extension
         ? model::metamodel::table_source_property_descriptors(*table.source_extension)
         : std::span<const model::metamodel::PropertyDescriptor>{};
-    require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "TextColor", "FieldBackColor", "FieldTextColor",
+    require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
         "ClientInterfaceTheme", "ClientInterfaceScale", model::detail::inherit_client_os_info,
         "AutoInsertNewRow", "Footer", "Header", "EnableStartDrag", "EnableDrag", "ChangeSettingOfColumns",
         "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines", "UseAlternationRowColor",
@@ -19431,10 +19587,7 @@ LV encode_table(
     encode_common_control_base(base, common, "$/Table");
     write_common_control_base_scalars(base, control.kind(), control.properties());
     encode_named_control_colors(base, model::ControlKind::table, control.properties(), "$/Table");
-    for (const auto& spec : model::detail::control_base_window_enum_specs)
-        base.items[spec.slot] = write_control_enumeration(control.properties(), spec, "Table");
-    if (explicit_bool(control.properties(), model::detail::inherit_client_os_info, false))
-        base.items[common_base_state_slots[1]] = raw("0");
+    write_client_window(base, control.properties(), model::ControlKind::table, false);
     return list({
         raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
         std::move(info),
@@ -21391,7 +21544,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 const auto table = tables.find(link->table().id().value());
                 if (link->column) {
                     if (table == tables.end()) return false;
-                    return document.find_current_data_column(*table->second, link->column->name).has_value();
+                    return document.find_current_data_column(*table->second, link->column->name, link->column->local_id).has_value();
                 }
                 if (table != tables.end()) {
                     const auto source = std::get<model::TablePayload>(table->second->payload).source_extension;
@@ -21940,14 +22093,17 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 });
             }
             for (const auto& entry : decoded_control.column_events) {
-                const auto id = event_id_for(decoded_control.control.id, entry.event.name, entry.column);
-                auto& columns = std::get<model::TablePayload>(decoded_control.control.payload).columns;
-                const auto column = std::ranges::find(columns, entry.column, &model::TableColumn::name);
-                if (column == columns.end() || !column->control)
+                auto& table = std::get<model::TablePayload>(decoded_control.control.payload);
+                auto& column = table.columns.at(entry.column_ordinal);
+                if (!column.control)
                     fail("OOF1123", "$/Table/Columns/Events", "existing editor owner", "missing", "Editor event owner is absent");
-                column->control->events.push_back(model::EventRef{id});
+                const auto local_id = table.reference_id(column);
+                auto event_key = column.name;
+                if (local_id) event_key.append(1, '\0').append(std::to_string(local_id->value));
+                const auto id = event_id_for(decoded_control.control.id, entry.event.name, event_key);
+                column.control->events.push_back(model::EventRef{id});
                 document.add_event({id, entry.event.name, entry.event.handler,
-                    model::TableColumnControlRef{model::ControlRef{decoded_control.control.id}, entry.column},
+                    model::TableColumnControlRef{model::ControlRef{decoded_control.control.id}, column.name, local_id},
                     entry.event.action_metadata, entry.event.standard_action});
             }
             if (decoded_control.picture_asset) {
@@ -21962,8 +22118,12 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
             }
             for (auto& picture : decoded_control.column_pictures) {
                 auto& owner = decoded_control.control;
+                auto& table = std::get<model::TablePayload>(owner.payload);
+                auto& column = table.columns.at(picture.column_ordinal);
+                if (const auto id = table.reference_id(column))
+                    picture.asset.relative_path.insert(std::string_view{"Columns/"}.size() + column.name.size() + 1,
+                        "Occurrences/" + std::to_string(id->value) + "/");
                 picture.asset.relative_path = "Items/" + owner.name + "/" + picture.asset.relative_path;
-                auto& column = std::get<model::TablePayload>(owner.payload).columns.at(picture.column_ordinal);
                 const model::PictureRef reference{add_picture(std::move(picture.asset))};
                 if (const auto* property = std::get_if<model::PropertyId>(&picture.member))
                     column.control->properties.set_explicit(*property, reference);
@@ -22451,6 +22611,7 @@ Result<list_stream::ListValue> encode_document(
                     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::usual_group);
                     auto group_properties = canonical_usual_group_properties(enabled, caption, tool_tip,
                         &border_color, font ? &*font : nullptr, &border, transparent);
+                    write_client_window(group_properties.items[1].items[0], control->properties(), model::ControlKind::usual_group, false);
                     encode_named_control_colors(group_properties.items[1].items[0], model::ControlKind::usual_group,
                         control->properties(), "$/UsualGroup");
                     record = list({raw(std::string(descriptor.guid)), raw(std::to_string(control->id.value())),

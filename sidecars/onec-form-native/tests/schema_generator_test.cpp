@@ -1272,6 +1272,8 @@ void test_control_surfaces_and_property_order(
             expect_element_shape(elements[cursor++], "DefaultControl", "OwnerDefaultControlType", "0", "1");
             expect_element_shape(elements[cursor++], "LevelLines", "LevelLinesType", "0", "1");
         }
+        if (control.kind == oof::model::ControlKind::graphical_schema_field)
+            expect_element_shape(elements[cursor++], "GraphicalSchema", "GraphicalSchemaType", "0", "");
         expect_element_shape(
             elements[cursor++],
             "Events",
@@ -1328,7 +1330,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     xmlNodePtr type = schema_component(schema, "complexType", "TableColumnControlType");
     expect(type != nullptr, "Table Column Control must have its named type");
     const auto elements = direct_children(direct_child(type, "sequence"), "element");
-    const std::array<std::pair<std::string_view, std::string_view>, 53> expected{{
+    const std::array<std::pair<std::string_view, std::string_view>, 56> expected{{
         {"ValueType", "TypeDomainValueType"}, {"DefaultStringLength", "xs:unsignedInt"},
         {"TypeLink", "DataPathType"}, {"Enabled", "xs:boolean"},
         {"ReadOnly", "xs:boolean"}, {"Wrap", "xs:boolean"}, {"ChooseType", "xs:boolean"},
@@ -1346,7 +1348,8 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         {"HorizontalScrollBar", "EnumerationValueType"}, {"VerticalScrollBar", "EnumerationValueType"},
         {"ValueListItemType", "TypeDomainValueType"}, {"TypeLinkItem", "TypeLinkItemValueType"},
         {"Picture", "PictureReferenceValueType"}, {"ChoiceButtonPicture", "PictureReferenceValueType"},
-        {"Shortcut", "ShortcutValueType"},
+        {"Shortcut", "ShortcutValueType"}, {"ClientOSInfo", "ClientOSInfoValueType"},
+        {"ClientInterfaceTheme", "EnumerationValueType"}, {"ClientInterfaceScale", "EnumerationValueType"},
         {"Mask", "xs:string"}, {"MinValue", "TypedValueType"}, {"MaxValue", "TypedValueType"},
         {"TitleLocation", "IndicatorTitleLocationValueType"}, {"ThreeState", "xs:boolean"},
         {"UseNumericValue", "xs:boolean"},
@@ -2016,9 +2019,10 @@ void test_standard_menu_command_schema(xmlNodePtr schema) {
 
 void test_forbidden_vocabulary(const GeneratedSchemas& schemas) {
     std::string generated = lowercase(schemas.ordinary_form_xsd + schemas.ordinary_form_palette_xsd);
-    // Drawing is the public Moxel object. Its spelling contains "raw".
-    for (auto position = generated.find("drawing"); position != std::string::npos; position = generated.find("drawing", position + 1))
-        generated.replace(position, std::string_view("drawing").size(), "shape");
+    // These platform-derived names contain the letters "raw".
+    for (const std::string_view name : {"drawing", "drawgridmode", "graphicalschemagriddrawmodetype"})
+        for (auto position = generated.find(name); position != std::string::npos; position = generated.find(name, position + 1))
+            generated.replace(position, name.size(), "named");
     constexpr std::array forbidden{
         "objectmodel",
         "liststream",

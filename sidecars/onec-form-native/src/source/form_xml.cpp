@@ -2546,6 +2546,8 @@ private:
                         "Column data role is invalid");
                 model::TableColumnDataRef column{required_attribute(field, "name", owner_id),
                     static_cast<model::TableColumnDataRole>(slot - names.begin())};
+                if (const auto id = optional_attribute(field, "id"))
+                    column.local_id = model::TableColumnLocalId{parse_integer<std::uint32_t>(*id, field, "id", owner_id)};
                 const auto type = element_children(field);
                 if (!type.empty()) column.type = parse_type_domain(type.front());
                 return {table, {}, std::move(column)};
@@ -3894,6 +3896,7 @@ private:
         bool dendrogram_items_seen = false;
         bool dendrogram_links_seen = false;
         bool spreadsheet_document_seen = false;
+        bool graphical_schema_seen = false;
         for (xmlNodePtr child : element_children(node)) {
             const std::string name = node_name(child);
             if (name == "ChoiceList" && choice_field) {
@@ -3918,6 +3921,30 @@ private:
                     (**owned_chart).properties.contains(model::PropertyId::from_name("ChartType")))
                     fail("OOF2003", child, id_text, "ChartType", "type on the owning PivotChart", "duplicate type",
                         "Set PivotChartType on the owner");
+            }
+            else if (name == "GraphicalSchema" && descriptor->kind == model::ControlKind::graphical_schema_field) {
+                if (graphical_schema_seen) fail("OOF2003", child, id_text, name, "one owned GraphicalSchema", "duplicate",
+                    "Duplicate owned GraphicalSchema");
+                graphical_schema_seen = true;
+                auto& schema = std::get<model::GraphicalSchemaFieldPayload>(control.payload).graphical_schema;
+                for (auto* field : element_children(child)) {
+                    const auto field_name = node_name(field);
+                    if (field_name == "BackColor") schema.back_color = parse_color(field);
+                    else if (field_name == "GridEnabled") schema.grid_enabled = parse_boolean(node_text(field), field, field_name, id_text);
+                    else if (field_name == "GridHorizontalStep")
+                        schema.grid_horizontal_step = parse_integer<std::int32_t>(node_text(field), field, field_name, id_text);
+                    else if (field_name == "GridVerticalStep")
+                        schema.grid_vertical_step = parse_integer<std::int32_t>(node_text(field), field, field_name, id_text);
+                    else if (field_name == "DrawGridMode") {
+                        const auto value = node_text(field);
+                        const auto names = std::span{model::graphical_schema_grid_draw_mode_names};
+                        const auto mode = std::ranges::find(names, value);
+                        if (mode == names.end()) fail("OOF2003", field, id_text, field_name, "GraphicalSchemaGridDrawMode member",
+                            value, "Unsupported GraphicalSchema DrawGridMode");
+                        schema.draw_grid_mode = static_cast<model::GraphicalSchemaGridDrawMode>(mode - names.begin());
+                    } else fail("OOF2003", field, id_text, field_name, "GraphicalSchema property", field_name,
+                        "Unsupported property on owned GraphicalSchema");
+                }
             }
             else if (name == "Document" && descriptor->kind == model::ControlKind::spreadsheet_document_field) {
                 if (spreadsheet_document_seen)
@@ -4226,8 +4253,11 @@ private:
 
     std::vector<model::TableColumn> parse_table_columns(xmlNodePtr node, std::string_view owner) {
         std::vector<model::TableColumn> columns;
-        std::set<std::string> names;
-        for (xmlNodePtr column_node : element_children(node)) {
+        const auto nodes = element_children(node);
+        std::unordered_map<std::string, std::size_t> names;
+        for (auto* child : nodes)
+            if (const auto name = optional_attribute(child, "name")) ++names[*name];
+        for (xmlNodePtr column_node : nodes) {
             if (node_name(column_node) != "Column") {
                 fail("OOF2003", column_node, std::string(owner), node_name(column_node),
                     "Column", node_name(column_node), "Unknown Table column object");
@@ -4244,10 +4274,11 @@ private:
             column.name = required_attribute(column_node, "name", owner);
             if (const auto id = optional_attribute(column_node, "id"))
                 column.local_id = parse_integer<std::uint32_t>(*id, column_node, "id", owner);
-            if (column.name.empty() || !names.insert(column.name).second) {
+            const bool repeated_name = names.at(column.name) > 1;
+            if (column.name.empty() || (repeated_name && !column.local_id))
                 fail("OOF2003", column_node, std::string(owner), "name",
-                    "non-empty unique Column name", column.name, "Table Column name is empty or duplicated");
-            }
+                    "non-empty name and explicit ID when repeated", column.name, "Table Column identity is incomplete");
+            const auto local_id = repeated_name ? std::optional{model::TableColumnLocalId{*column.local_id}} : std::nullopt;
             std::set<std::string> seen;
             bool data_path_seen = false;
             bool header_seen = false;
@@ -4405,7 +4436,7 @@ private:
                                     "one editor Events collection", "duplicate", "Invalid editor Events");
                             const auto owner_id = parse_object_id(std::string(owner), property_node, "ownerId");
                             column.control->events = parse_owned_events(property_node, owner_id,
-                                model::TableColumnControlRef{model::ControlRef{owner_id}, column.name},
+                                model::TableColumnControlRef{model::ControlRef{owner_id}, column.name, local_id},
                                 mm::event_descriptors(column.control->kind));
                             continue;
                         }
@@ -4666,7 +4697,8 @@ private:
             std::any_of(seen.begin(), seen.end(), [](const auto& field) {
                 return field != "ClientInterfaceVariant" && field != "ClientInterfaceTheme" &&
                     field != "CommandControlKind" && field != "AutomaticInsertionLocks" && field != "PlacementPriority" &&
-                    field != "Text" && field != "Explanation" && field != "ToolTip";
+                    field != "Text" && field != "Explanation" && field != "ToolTip" &&
+                    field != "Enabled" && field != "Checked";
             }))
             fail("OOF2003", node, std::string(owner), "fields", "supported separator properties", "unsupported field",
                 "Separator contains an unsupported field");
@@ -6296,8 +6328,14 @@ private:
             const XmlAttributes attributes{{"tableId", object_id_text(table.id())}};
             if (path.column) {
                 writer_.open(name, attributes);
-                const XmlAttributes column_attributes{{"name", path.column->name},
+                XmlAttributes column_attributes{{"name", path.column->name},
                     {"role", std::string(mm::table_column_data_role_names.at(static_cast<std::size_t>(path.column->role)))}};
+                if (path.column->local_id) {
+                    if (const auto* owner = document_.find_control(path.table().id()))
+                        if (const auto target = document_.find_current_data_column(*owner, path.column->name, path.column->local_id))
+                            column_attributes.front().second = target->column->name;
+                    column_attributes.emplace_back("id", std::to_string(path.column->local_id->value));
+                }
                 if (path.column->type &&
                     (metadata_annotations_ == FormXmlMetadataAnnotations::include || !leaf_type_from_metadata)) {
                     writer_.open("Column", column_attributes);
@@ -7476,6 +7514,27 @@ private:
             writer_.open("Chart");
             write_chart_content(**owned_chart, id, true);
             writer_.close("Chart");
+        }
+        if (const auto* field = std::get_if<model::GraphicalSchemaFieldPayload>(&control.payload)) {
+            const auto& schema = field->graphical_schema;
+            const model::GraphicalSchema defaults;
+            if (schema != defaults) {
+                writer_.open("GraphicalSchema");
+                if (schema.back_color != defaults.back_color) write_color("BackColor", schema.back_color, id);
+                if (schema.grid_enabled != defaults.grid_enabled)
+                    writer_.text("GridEnabled", schema.grid_enabled ? "true" : "false");
+                if (schema.grid_horizontal_step != defaults.grid_horizontal_step)
+                    writer_.text("GridHorizontalStep", std::to_string(schema.grid_horizontal_step));
+                if (schema.grid_vertical_step != defaults.grid_vertical_step)
+                    writer_.text("GridVerticalStep", std::to_string(schema.grid_vertical_step));
+                const auto mode = static_cast<std::size_t>(schema.draw_grid_mode);
+                if (mode >= model::graphical_schema_grid_draw_mode_names.size())
+                    serialization_fail(id, "GraphicalSchema/DrawGridMode", "GraphicalSchemaGridDrawMode member",
+                        std::to_string(mode), "Unsupported GraphicalSchema DrawGridMode");
+                if (schema.draw_grid_mode != defaults.draw_grid_mode)
+                    writer_.text("DrawGridMode", model::graphical_schema_grid_draw_mode_names[mode]);
+                writer_.close("GraphicalSchema");
+            }
         }
         auto common_events = control.events;
         if (const auto* table = std::get_if<model::TablePayload>(&control.payload); table && table->source_extension) {
