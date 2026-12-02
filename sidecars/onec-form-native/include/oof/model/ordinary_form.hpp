@@ -1957,6 +1957,8 @@ struct TablePayload final : TypedControlPayload<ControlKind::table> {
     std::optional<TableSourceExtensionKind> source_extension;
     std::vector<TableSourceBinding> source_bindings;
 
+    [[nodiscard]] static bool value_table_type_clears_columns(
+        const TypeDomainPatternValue& type, const DataPath* path) noexcept;
     [[nodiscard]] std::optional<TableColumnLocalId> reference_id(const TableColumn& column) const;
     [[nodiscard]] const TableColumn* find_column(
         std::string_view name, std::optional<TableColumnLocalId> local_id = {}) const;

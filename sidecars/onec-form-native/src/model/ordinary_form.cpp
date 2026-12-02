@@ -1651,6 +1651,12 @@ OrdinaryFormDocument::OrdinaryFormDocument(
     rebuild_index();
 }
 
+bool TablePayload::value_table_type_clears_columns(const TypeDomainPatternValue& type, const DataPath* path) noexcept {
+    if (!path) return type.entries.empty();
+    return path->attribute() && !path->column && path->members.empty() && type.entries.size() == 1 &&
+        type.entries.front().term == TypeDomainTerm::string && !type.entries.front().type_uuid;
+}
+
 std::optional<TableColumnLocalId> TablePayload::reference_id(const TableColumn& column) const {
     if (!column.local_id || std::ranges::count(columns, column.name, &TableColumn::name) < 2) return std::nullopt;
     return TableColumnLocalId{*column.local_id};
@@ -4997,6 +5003,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
         const auto* command_bar = std::get_if<CommandBarPayload>(&control.payload);
         if (command_bar != nullptr) {
+            const auto* secondary = control.properties().find(PropertyId::from_name("Secondary"));
+            if (control.name.empty() && secondary && secondary->value == PropertyValue{false})
+                add_violation(report, InvariantCode::invalid_property, control.id, {},
+                    "Primary CommandBar requires a name");
             owned_buttons = &command_bar->buttons;
             owned_buttons_state = &command_bar->buttons_state;
         }
@@ -5817,7 +5827,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     !binding_roles.insert(binding.role).second)
                     invalid_table("Table source binding role is unknown or duplicated");
                 if (const auto* path = std::get_if<DataPath>(&binding.source)) {
-                    require_attribute(control.id, path->attribute());
+                    (void)validate_data_path_target(control.id, *path);
                     if (path->members.size() > MetadataContext::max_path_depth)
                         invalid_table("Table source binding DataPath exceeds its depth limit");
                     for (const auto& member : path->members) {
@@ -5884,7 +5894,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 invalid_table("Table source must match the generated metadata type of its column owner");
                         } else if (source_descriptor->list_layout) column_owner = metadata;
                     }
-                } else if (!type || type->entries.size() != 1 ||
+                } else if (TablePayload::value_table_type_clears_columns(*type,
+                               control.data_path ? &*control.data_path : nullptr)) {
+                    if (!table->columns.empty())
+                        invalid_table("A ValueTable grid with an incompatible ValueType cannot own columns");
+                } else if (type->entries.size() != 1 ||
                     (type->entries.front() != value_table && type->entries.front() != value_tree)) {
                     invalid_table("Table DataPath must reference the named ValueTable or ValueTree type");
                 } else {

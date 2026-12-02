@@ -1402,6 +1402,30 @@ void test_catalog_table_source_metadata_context() {
         expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
             "The verified CatalogList flag must rebuild canonically");
     }
+    for (const auto check : {"0", "1"}) {
+        auto legacy = encoded.value();
+        auto* legacy_table = find_record_with_guid(legacy,
+            model::metamodel::descriptor_for(model::ControlKind::table).guid);
+        auto& descriptor = legacy_table->items[2].items[3].items[1].items;
+        descriptor.pop_back();
+        descriptor[0].atom = "11";
+        descriptor[10].items[0].atom = "1";
+        descriptor[10].items[1].atom = check;
+        const auto restored = form_stream::decode_document(legacy, "Catalog");
+        expect(restored && restored.value().reconstruction_complete(), "Legacy CatalogList row check remains editable");
+        const auto xml = source::serialize_form_xml(restored.value());
+        expect(xml.ok(), "Legacy CatalogList row check has named source");
+        const auto parsed = source::parse_form_xml(xml.value());
+        expect(parsed.ok(), "Legacy CatalogList row check parses from named source");
+        const auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt.ok(), "Legacy CatalogList row check rebuilds from named source");
+        auto fresh = rebuilt.value();
+        const auto* fresh_table = find_record_with_guid(fresh,
+            model::metamodel::descriptor_for(model::ControlKind::table).guid);
+        const auto& fresh_descriptor = fresh_table->items[2].items[3].items[1].items;
+        expect(fresh_descriptor[0].atom == "12" && fresh_descriptor[10].items[0].atom == "3" &&
+            fresh_descriptor[10].items[1].atom == check, "CatalogList upgrades the record and preserves NewRowShowCheck");
+    }
 }
 
 void test_list_source_standard_fields() {
@@ -5544,6 +5568,66 @@ void test_menu_action_values_and_optional_overrides_round_trip() {
         "absent button Text and ToolTip must differ from explicit empty Explanation");
     expect(payload->buttons == std::vector<model::CommandBarButton>{explicit_empty, absent_overrides},
         "handler, independent Action name/localizations, and override presence must round-trip exactly");
+}
+
+void test_unnamed_secondary_command_bars() {
+    model::Form form;
+    form.id = model::ObjectId{1};
+    form.name = "UnnamedSecondaryBars";
+    form.children = {model::ControlRef{model::ObjectId{10}}, model::ControlRef{model::ObjectId{11}},
+        model::ControlRef{model::ObjectId{12}}};
+    model::OrdinaryFormDocument document(std::move(form));
+    for (const auto id : {10U, 11U, 12U}) {
+        const model::ObjectId asset_id{id + 10};
+        const auto relative = (id == 12 ? "Items/10" : "CommandBars/" + std::to_string(id)) + "/Buttons/Same/Picture.gif";
+        document.add_asset({asset_id, relative, model::PictureFormat::gif,
+            {'G', 'I', 'F', '8', '9', 'a', static_cast<std::uint8_t>(id)}});
+        model::ControlNode bar{model::ObjectId{id}, id == 12 ? "10" : "", model::CommandBarPayload{}};
+        model::CommandBarButton button;
+        button.name = "Same";
+        button.action = model::CommandBarAction{"Run" + std::to_string(id), "", {}, {}, {}};
+        button.picture = model::PictureRef{model::PictureAssetRef{asset_id}};
+        std::get<model::CommandBarPayload>(bar.payload).buttons.push_back(std::move(button));
+        document.add_control(std::move(bar));
+    }
+    const auto encoded = form_stream::encode_document(document);
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto legacy = encoded.value();
+    auto* legacy_bar = const_cast<list_stream::ListValue*>(find_control_record(legacy, 10));
+    auto& props = legacy_bar->items[2].items[1];
+    props.items[1] = list_stream::ListValue::raw_atom("8");
+    props.items.resize(12);
+    const auto decoded = form_stream::decode_document(legacy, "UnnamedSecondaryBars");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(),
+        "unnamed secondary command bars in both generations must decode completely");
+    for (const auto id : {10U, 11U, 12U}) {
+        const auto* bar = decoded.value().find_control(model::ObjectId{id});
+        expect(bar && bar->name == (id == 12 ? "10" : ""), "both empty names and the numeric name must survive");
+        const auto& button = std::get<model::CommandBarPayload>(bar->payload).buttons.front();
+        const auto* image = decoded.value().find_asset(button.picture->asset.id());
+        expect(button.action->handler == "Run" + std::to_string(id) && image && image->bytes.back() == id &&
+            image->relative_path == (id == 12 ? "Items/10" : "CommandBars/" + std::to_string(id)) + "/Buttons/Same/Picture.gif",
+            "the three owners must keep distinct actions and picture paths");
+    }
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml.ok() && xml.value().find("<CommandBar name=\"\" id=\"10\"") != std::string::npos &&
+        xml.value().find("<CommandBar name=\"\" id=\"11\"") != std::string::npos,
+        "public XML must preserve both empty names and stable IDs");
+    auto parsed = source::parse_form_xml(xml.value());
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    for (const auto& asset : decoded.value().assets()) parsed.value().set_asset_bytes(asset.id, asset.bytes);
+    const auto rebuilt = form_stream::encode_document(parsed.value());
+    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "standalone XML must rebuild the controls and images");
+
+    auto primary = encoded.value();
+    auto* primary_bar = const_cast<list_stream::ListValue*>(find_control_record(primary, 10));
+    primary_bar->items[2].items[1].items[5] = list_stream::ListValue::raw_atom("0");
+    expect(!form_stream::decode_document(primary, "UnnamedSecondaryBars"),
+        "the unproven primary case must remain unsupported");
+    expect(!source::parse_form_xml(R"XML(<Form id="1" name="Primary" ordinaryFormVersion="2.1">
+      <ChildItems><CommandBar name="" id="2"><Position/><Secondary>false</Secondary></CommandBar></ChildItems>
+    </Form>)XML"), "named XML must also reject the unnamed primary case");
 }
 
 void test_shared_menu_action_round_trip() {
@@ -36006,6 +36090,7 @@ int main() {
         test_button_standard_close_event_round_trip();
         test_button_click_action_metadata_warning_round_trip();
         test_menu_action_values_and_optional_overrides_round_trip();
+        test_unnamed_secondary_command_bars();
         test_shared_menu_action_round_trip();
         test_missing_local_menu_commands();
         test_button_multiline_round_trip_and_validation();

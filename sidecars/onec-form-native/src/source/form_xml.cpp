@@ -1891,6 +1891,7 @@ constexpr std::string_view picture_path_contract =
     "CaptionPicture.<format> or Panel/Picture.<format> or "
     "Items/<ElementName>[/Buttons/<ItemName>[/Occurrences/<Number>]]/Picture.<format> or "
     "Items/<ElementName>/CommandSources/<SourceId>/Buttons/<ItemName>/Picture.<format> or "
+    "CommandBars/<ObjectId>/[CommandSources/<SourceId>/]Buttons/<ItemName>/Picture.<format> or "
     "Items/<ElementName>/ChoiceButtonPicture.<format> or Items/<ElementName>/Document/<PictureName>/Picture.<format> or "
     "Items/<Table>/Columns/<Column>/<PictureProperty>.<format> or "
     "Panel/Pages/<Number>/TitlePicture.<format> or Items/<Panel>/Pages/<Number>/TitlePicture.<format>";
@@ -1908,6 +1909,14 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
         parts.push_back(part);
         if (separator == std::string_view::npos) break;
         begin = separator + 1;
+    }
+    if (parts.size() >= 5 && parts[0] == "CommandBars" &&
+        (parts[2] == "Buttons" || parts[2] == "CommandSources")) {
+        const auto owner = parts[1];
+        std::uint64_t owner_id = 0;
+        const auto parsed = std::from_chars(owner.data(), owner.data() + owner.size(), owner_id);
+        if (parsed.ec != std::errc{} || owner_id == 0 || parsed.ptr != owner.data() + owner.size()) return false;
+        parts[0] = "Items";
     }
     if (parts.size() == 1 || (parts.size() == 2 && parts[0] == "Panel")) {
         const auto file = parts.back();

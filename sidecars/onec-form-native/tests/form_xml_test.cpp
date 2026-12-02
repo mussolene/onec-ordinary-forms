@@ -3609,9 +3609,11 @@ void test_catalog_source_bindings_matrix() {
     const std::string prefix = R"XML(<Form id="1" name="CatalogBindings" ordinaryFormVersion="2.1"><Attributes>
 <Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute>
 <Attribute id="2" name="Current"><TypeDomain><Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/></TypeDomain></Attribute>
+<Attribute id="13" name="Values"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute>
 </Attributes><ChildItems><Table id="3" name="Rows"><DataPath attributeId="0"/><Position/><Columns><Column name="Code" id="0"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column></Columns><CatalogListTableExtension><Bindings>)XML";
     const std::string suffix = R"XML(</Bindings></CatalogListTableExtension></Table>
 <Table id="8" name="EventOwner"><DataPath attributeId="0"/><Position/><Columns><Column name="Code" id="0"><Source><MetadataField name="Code"/></Source><Header/><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column></Columns><CatalogListTableExtension/></Table>
+<Table id="9" name="Values"><DataPath attributeId="13"/><Position/><Columns><Column name="Reference"><DataPath>Reference</DataPath><Header/></Column></Columns></Table>
 </ChildItems></Form>)XML";
     constexpr std::array<std::string_view, 3> roles{"Owner", "Parent", "ActiveRow"};
     std::vector<std::string> variants;
@@ -3626,6 +3628,7 @@ void test_catalog_source_bindings_matrix() {
         variants.push_back("<" + std::string(role) + "><EventSource event=\"BeforeExpand\"><ControlRef id=\"8\"/></EventSource></" + std::string(role) + ">");
     }
     variants.push_back("<ActiveRow><EventSource event=\"BeforeExpand\"><ControlRef id=\"8\"/></EventSource></ActiveRow><Owner><DataPath attributeId=\"2\"/></Owner><Parent><EventSource event=\"ObjectActivationProcessing\"><FormRef id=\"1\"/></EventSource></Parent>");
+    variants.push_back(R"XML(<Owner><DataPath tableId="9"><Column name="Reference" role="DataPath"/></DataPath></Owner>)XML");
     for (const auto& variant : variants) {
         const auto parsed = source::parse_form_xml(prefix + variant + suffix);
         expect(parsed.ok(), parsed ? "Catalog source binding matrix parses" : parsed.diagnostics().front().message);
