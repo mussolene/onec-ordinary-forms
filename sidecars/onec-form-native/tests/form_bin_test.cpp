@@ -321,6 +321,36 @@ void test_unmapped_source_fields_keep_form_incomplete() {
         "an incomplete graph must not overwrite its original form stream");
 }
 
+void test_related_information_register_action_round_trip() {
+    constexpr std::string_view xml = R"XML(<Form id="1" name="RelatedRegister" ordinaryFormVersion="2.1">
+      <ChildItems><CommandBar id="2" name="Commands"><Position/><Buttons>
+        <CommandBarButton name="Records" type="Action">
+          <RelatedInformationRegisterAction name="Related records"
+              referenceTypeUuid="2c83f03f-915f-4aa9-951e-8261e16ee332" dimensionUuid="00ee0be7-25ef-45a3-b737-2c2d42321410">
+            <Text/><ToolTip/><Description/>
+          </RelatedInformationRegisterAction>
+        </CommandBarButton>
+      </Buttons></CommandBar></ChildItems>
+    </Form>)XML";
+    auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    parsed.value().set_module(model::FormModule{"// Related register action\n"});
+    const auto binary = oof::save_form_bin(parsed.value());
+    expect(binary.ok(), binary ? "" : binary.diagnostics().front().message);
+    const auto reloaded = oof::load_form_bin(binary.value(), "RelatedRegister");
+    expect(reloaded.ok() && reloaded.value().reconstruction_complete(), "Wrapped action must load completely");
+    expect(reloaded.value().module().text == parsed.value().module().text, "Module must be preserved");
+    const auto& original = std::get<model::CommandBarPayload>(parsed.value().find_control(model::ObjectId{2})->payload);
+    const auto& decoded = std::get<model::CommandBarPayload>(reloaded.value().find_control(model::ObjectId{2})->payload);
+    expect(decoded.buttons.front().action == original.buttons.front().action, "Named command target and metadata must survive BIN");
+    const auto result = source::serialize_form_xml(reloaded.value());
+    expect(result.ok() && result.value().find("<RelatedInformationRegisterAction ") != std::string::npos &&
+        result.value().find("b5ee9460-dce9-11d5-a3c1-0050bae0a776") == std::string::npos,
+        "XML must expose the named action, without the platform factory");
+    const auto reparsed = source::parse_form_xml(result.value());
+    expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
+}
+
 void test_generated_submenu_platform85_round_trip() {
     model::Form form;
     form.id = model::ObjectId{1};
@@ -709,6 +739,7 @@ int main() {
     try {
         test_unmapped_source_fields_keep_form_incomplete();
         test_generated_submenu_platform85_round_trip();
+        test_related_information_register_action_round_trip();
         test_product_composition_roundtrip();
         test_label_pictures_roundtrip();
         test_button_base_state_normalization();

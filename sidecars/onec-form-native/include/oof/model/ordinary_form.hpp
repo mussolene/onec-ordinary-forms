@@ -730,12 +730,19 @@ struct StandardMenuAction {
     friend bool operator==(const StandardMenuAction&, const StandardMenuAction&) = default;
 };
 
+struct RelatedInformationRegisterTarget {
+    UuidValue reference_type;
+    UuidValue dimension;
+    friend bool operator==(const RelatedInformationRegisterTarget&, const RelatedInformationRegisterTarget&) = default;
+};
+
 struct CommandBarAction {
     std::string handler;
     std::string name;
     LocalizedStringValue text;
     LocalizedStringValue tooltip;
     LocalizedStringValue description;
+    std::optional<RelatedInformationRegisterTarget> related_information_register = std::nullopt;
     friend bool operator==(const CommandBarAction&, const CommandBarAction&) = default;
 };
 

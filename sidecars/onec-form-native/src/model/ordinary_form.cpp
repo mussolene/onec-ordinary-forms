@@ -5206,7 +5206,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (action_count > 1) invalid("Action menu item cannot combine action values");
                     if (item.missing_local_command && item.missing_local_command->empty())
                         invalid("MissingLocalCommand requires a local name");
-                    if (item.action && item.action->handler.empty()) invalid("Action menu item requires a handler");
+                    if (const auto& action = item.action) {
+                        if (const auto& target = action->related_information_register) {
+                            if (!action->handler.empty() || !canonical_nonzero_uuid(target->reference_type.canonical) ||
+                                !canonical_nonzero_uuid(target->dimension.canonical))
+                                invalid("RelatedInformationRegisterAction requires a reference type and dimension UUID");
+                        } else if (action->handler.empty()) {
+                            invalid("Action menu item requires a handler");
+                        }
+                    }
                     if (item.type != CommandBarButtonKind::action && action_count != 0)
                         invalid("only Action menu items may have an action value");
                     for (const auto* identity : {&item.menu_reference, &item.command_identity}) {

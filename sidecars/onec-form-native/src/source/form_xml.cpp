@@ -4746,17 +4746,30 @@ private:
                     item.clear_picture = true;
                 else item.picture = parse_picture_reference(child, "Picture", owner);
             }
-            else if (name == "Action") {
+            else if (name == "Action" || name == "RelatedInformationRegisterAction") {
+                const bool related_register = name == "RelatedInformationRegisterAction";
+                model::CommandBarAction action;
+                action.name = required_attribute(child, "name", owner);
+                if (related_register) {
+                    action.related_information_register = model::RelatedInformationRegisterTarget{
+                        model::UuidValue{canonical_uuid(required_attribute(child, "referenceTypeUuid", owner))},
+                        model::UuidValue{canonical_uuid(required_attribute(child, "dimensionUuid", owner))}};
+                } else {
+                    action.handler = required_attribute(child, "handler", owner);
+                    if (action.handler.empty())
+                        fail("OOF2003", child, std::string(owner), name, "non-empty action handler",
+                            "empty", "Action requires a handler");
+                }
                 for (xmlAttrPtr attr = child->properties; attr != nullptr; attr = attr->next) {
                     const std::string_view attr_name(reinterpret_cast<const char*>(attr->name));
-                    if (attr_name != "handler" && attr_name != "name") {
+                    const bool target_attribute = related_register
+                        ? attr_name == "referenceTypeUuid" || attr_name == "dimensionUuid"
+                        : attr_name == "handler";
+                    if (!target_attribute && attr_name != "name") {
                         fail("OOF2003", child, std::string(owner), std::string(attr_name),
-                            "handler and name attributes", std::string(attr_name), "Unsupported Action attribute");
+                            "declared action attributes", std::string(attr_name), "Unsupported Action attribute");
                     }
                 }
-                model::CommandBarAction action;
-                action.handler = required_attribute(child, "handler", owner);
-                action.name = required_attribute(child, "name", owner);
                 std::set<std::string> action_fields;
                 bool has_text = false;
                 bool has_tooltip = false;
@@ -4852,8 +4865,6 @@ private:
             static_cast<unsigned>(item.menu_reference.has_value());
         if (action_count > 1)
             fail("OOF2003", node, std::string(owner), "Action", "at most one action value", "duplicated", "Action item cannot combine action values");
-        if (item.action && item.action->handler.empty())
-            fail("OOF2003", node, std::string(owner), "Action", "non-empty action handler", "empty", "Action requires a handler");
         if (item.type != model::CommandBarButtonKind::action && action_count != 0)
             fail("OOF2003", node, std::string(owner), "Action", "Action item only", "present", "Only Action items may declare an action value");
         if (item.type != model::CommandBarButtonKind::submenu && has_order)
@@ -6812,11 +6823,17 @@ private:
             else if (item.picture) write_picture_reference("Picture", *item.picture, owner);
             if (item.command_identity) write_composite_id("CommandIdentity", *item.command_identity, owner);
             if (item.action) {
-                writer_.open("Action", {{"handler", item.action->handler}, {"name", item.action->name}});
+                const auto& target = item.action->related_information_register;
+                const char* element = target ? "RelatedInformationRegisterAction" : "Action";
+                if (target)
+                    writer_.open(element, {{"name", item.action->name},
+                        {"referenceTypeUuid", target->reference_type.canonical}, {"dimensionUuid", target->dimension.canonical}});
+                else
+                    writer_.open(element, {{"handler", item.action->handler}, {"name", item.action->name}});
                 write_localized("Text", item.action->text, owner);
                 write_localized("ToolTip", item.action->tooltip, owner);
                 write_localized("Description", item.action->description, owner);
-                writer_.close("Action");
+                writer_.close(element);
             }
             if (item.standard_action) {
                 write_standard_action(*item.standard_action);

@@ -6063,24 +6063,27 @@ std::vector<DecodedControlEvent> decode_control_event_collection(
     return decode_named_control_events(value, path, model::metamodel::event_descriptors(kind));
 }
 
-LV encode_menu_action(const model::CommandBarAction& action, std::string_view path) {
-    if (action.handler.empty()) {
-        fail("OOF1122", std::string(path), "non-empty Action handler", "empty", "Action handler cannot be empty");
-    }
+LV encode_action_metadata(const model::CommandBarAction& action, std::string_view path) {
     validate_localized_languages(action.text, child_path(path, 0));
     validate_localized_languages(action.tooltip, child_path(path, 1));
     validate_localized_languages(action.description, child_path(path, 2));
     try {
-        return list({raw("3"), string_value(action.handler), list({
+        return list({
             raw("1"), string_value(action.name), encoded_localized(action.text),
             encoded_localized(action.tooltip), encoded_localized(action.description),
-            parse_constant("{4,0,{0},\"\",-1,-1,1,0,\"\"}"), parse_constant("{0,0,0}")})});
+            parse_constant("{4,0,{0},\"\",-1,-1,1,0,\"\"}"), parse_constant("{0,0,0}")});
     } catch (const DecodeFailure&) {
         throw;
     } catch (const std::exception& error) {
         fail("OOF1108", std::string(path), "encodable localized Action values", error.what(),
             "Action localized values cannot be encoded");
     }
+}
+
+LV encode_menu_action(const model::CommandBarAction& action, std::string_view path) {
+    if (action.handler.empty())
+        fail("OOF1122", std::string(path), "non-empty Action handler", "empty", "Action handler cannot be empty");
+    return list({raw("3"), string_value(action.handler), encode_action_metadata(action, path)});
 }
 
 model::LocalizedStringValue decode_action_localized(const LV& value, std::string_view path) {
@@ -6107,28 +6110,31 @@ model::LocalizedStringValue decode_action_localized(const LV& value, std::string
     return decoded;
 }
 
-model::CommandBarAction decode_menu_action(const LV& payload, std::string_view path) {
-    require_arity(payload, 3, path);
-    require_raw_constant(payload.items[0], "3", child_path(path, 0));
+model::CommandBarAction decode_action_metadata(const LV& metadata, std::string_view metadata_path) {
     model::CommandBarAction action;
-    action.handler = string_atom(payload.items[1], child_path(path, 1));
-    if (action.handler.empty()) {
-        fail("OOF1115", child_path(path, 1), "non-empty Action handler", "empty", "Action handler cannot be empty");
-    }
-    const auto& metadata = payload.items[2];
-    const auto metadata_path = child_path(path, 2);
     require_arity(metadata, 7, metadata_path);
     require_raw_constant(metadata.items[0], "1", child_path(metadata_path, 0));
     action.name = string_atom(metadata.items[1], child_path(metadata_path, 1));
     action.text = decode_action_localized(metadata.items[2], child_path(metadata_path, 2));
     action.tooltip = decode_action_localized(metadata.items[3], child_path(metadata_path, 3));
     action.description = decode_action_localized(metadata.items[4], child_path(metadata_path, 4));
-    const auto expected = encode_menu_action(action, path).items[2];
+    const auto expected = encode_action_metadata(action, metadata_path);
     if (!is_empty_picture_descriptor(metadata.items[5])) {
         require_exact(metadata.items[5], expected.items[5], child_path(metadata_path, 5),
             "Action style record is unsupported");
     }
     require_exact(metadata.items[6], expected.items[6], child_path(metadata_path, 6), "Action tail record is unsupported");
+    return action;
+}
+
+model::CommandBarAction decode_menu_action(const LV& payload, std::string_view path) {
+    require_arity(payload, 3, path);
+    require_raw_constant(payload.items[0], "3", child_path(path, 0));
+    auto handler = string_atom(payload.items[1], child_path(path, 1));
+    if (handler.empty())
+        fail("OOF1115", child_path(path, 1), "non-empty Action handler", "empty", "Action handler cannot be empty");
+    auto action = decode_action_metadata(payload.items[2], child_path(path, 2));
+    action.handler = std::move(handler);
     return action;
 }
 
@@ -8501,11 +8507,60 @@ LV encode_named_control_picture(
 
 constexpr std::string_view menu_owner_guid = "31946946-0a9b-40a2-95cf-82f200778341";
 constexpr std::string_view menu_action_guid = "e1692cc2-605b-4535-84dd-28440238746c";
+constexpr std::string_view control_handler_wrapper = "fb3652fd-bf0c-4e8d-b542-dd1312ca02a7";
+constexpr std::string_view collection_handler_wrapper = "e1f4b379-8c3e-4db9-893c-1b6a8e13ce55";
+constexpr std::string_view interface_source_handler = "88feaf15-7cd4-4fe8-9868-ed69cbea1957";
+constexpr std::string_view basic_ui_common_func_class = "b5ee9460-dce9-11d5-a3c1-0050bae0a776";
 constexpr std::string_view menu_reference_guid = "abde0c9a-18a6-4e0c-bbaa-af26b911b3e6";
 constexpr std::string_view generated_submenu_reference_guid = "c93a51ed-b2d1-47f1-948d-38373f8710af";
 
 // frame.so stores this default-context GUID followed by INT32_MAX in .rodata.
 constexpr std::string_view standard_menu_default_context_marker = "357c6a54-357d-425d-a2bd-22f4f6e86c87";
+
+LV encode_related_register_action(const model::CommandBarAction& action, std::string_view path) {
+    const auto& target = *action.related_information_register;
+    const auto wrap = [](std::string selector, std::string_view factory, LV payload) {
+        return list({raw("1"), raw(std::move(selector)), raw("1"), raw(std::string(factory)), std::move(payload)});
+    };
+    auto handler = list({raw("6"), raw(target.dimension.canonical),
+        raw(std::string(model::metamodel::list_standard_command_namespace)), raw("22"),
+        raw("0"), raw("1"), list({string_value("U")}),
+        list({raw("1"), raw("0"), raw(std::string(standard_menu_default_context_marker)),
+            raw("2147483647"), raw("0")}), raw("1"), encode_action_metadata(action, path)});
+    // BasicUICommonFunc creates the source for the requested reference type.
+    auto source = wrap(std::string(basic_ui_common_func_class), interface_source_handler, std::move(handler));
+    auto typed_source = wrap(target.reference_type.canonical, collection_handler_wrapper, std::move(source));
+    return wrap("4294967295", collection_handler_wrapper, std::move(typed_source));
+}
+
+model::CommandBarAction decode_related_register_action(const LV& payload, std::string_view path) {
+    const auto unwrap = [](const LV& value, std::string_view expected_factory, std::string_view at) -> const LV& {
+        require_arity(value, 5, at);
+        require_raw_constant(value.items[0], "1", child_path(at, 0));
+        require_raw_constant(value.items[2], "1", child_path(at, 2));
+        require_raw_constant(value.items[3], expected_factory, child_path(at, 3));
+        return value.items[4];
+    };
+    const auto& typed_source = unwrap(payload, collection_handler_wrapper, path);
+    require_raw_constant(payload.items[1], "4294967295", child_path(path, 1));
+    const auto typed_path = child_path(path, 4);
+    const auto& source = unwrap(typed_source, collection_handler_wrapper, typed_path);
+    auto type = uuid_atom(typed_source.items[1], child_path(typed_path, 1));
+    const auto source_path = child_path(typed_path, 4);
+    const auto& handler = unwrap(source, interface_source_handler, source_path);
+    require_raw_constant(source.items[1], basic_ui_common_func_class, child_path(source_path, 1));
+    const auto handler_path = child_path(source_path, 4);
+    require_arity(handler, 10, handler_path);
+    auto action = decode_action_metadata(handler.items[9], child_path(handler_path, 9));
+    action.related_information_register = model::RelatedInformationRegisterTarget{
+        std::move(type), uuid_atom(handler.items[1], child_path(handler_path, 1))};
+    const auto canonical = encode_related_register_action(action, path);
+    const auto& expected = canonical.items[4].items[4].items[4];
+    for (const auto slot : {0, 2, 3, 4, 5, 6, 7, 8})
+        require_exact(handler.items[slot], expected.items[slot], child_path(handler_path, slot),
+            "Unsupported related information register action setting");
+    return action;
+}
 
 LV encode_automatic_menu_context(std::uint64_t collection_id, bool automatic = true,
     std::string_view collection_namespace = command_bar_root_marker) {
@@ -8966,8 +9021,13 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
             }
             action = encode_standard_menu_action(*entry.standard_action, document, "$/Button/Buttons/StandardAction", submenu);
         } else if (entry.action) {
-            action_kind = menu_action_guid;
-            action = encode_menu_action(*entry.action, "$/Button/Buttons/Action");
+            if (entry.action->related_information_register) {
+                action_kind = control_handler_wrapper;
+                action = encode_related_register_action(*entry.action, "$/Button/Buttons/RelatedInformationRegisterAction");
+            } else {
+                action_kind = menu_action_guid;
+                action = encode_menu_action(*entry.action, "$/Button/Buttons/Action");
+            }
         } else if (entry.missing_local_command) {
             action = list({raw("1"), raw(owner), raw(std::to_string(missing_commands.at(*entry.missing_local_command)))});
         } else if (const auto& reference = entry.menu_reference) {
@@ -9598,10 +9658,13 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             if (!shared_reference) {
                 if (type == 0) {
                     try {
-                        if (raw_atom(action.items[3], child_path(action_path, 3)) == standard_menu_action_guid) {
+                        const auto kind = raw_atom(action.items[3], child_path(action_path, 3));
+                        if (kind == standard_menu_action_guid) {
                             entry.standard_action = decode_standard_menu_action(
                                 action.items[4], child_path(action_path, 4), &local_submenus);
-                        } else if (raw_atom(action.items[3], child_path(action_path, 3)) == menu_reference_guid) {
+                        } else if (kind == control_handler_wrapper) {
+                            entry.action = decode_related_register_action(action.items[4], child_path(action_path, 4));
+                        } else if (kind == menu_reference_guid) {
                             const auto& reference = action.items[4];
                             const auto reference_path = child_path(action_path, 4);
                             require_arity(reference, 3, reference_path);
