@@ -1381,6 +1381,8 @@ struct ScalarControllerPlacement {
 [[nodiscard]] bool input_field_list_choice_type_compatible(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] bool input_field_has_independent_text_length(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] std::uint32_t input_field_default_text_length(const TypeDomainPatternValue& type, bool has_mask = false) noexcept;
+[[nodiscard]] NumericQualifiers input_field_default_qualifiers(const TypeDomainPatternValue& type, bool has_mask = false) noexcept;
+[[nodiscard]] bool table_column_supports_input_qualifiers(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] NumericQualifiers spreadsheet_cell_default_input_qualifiers(
     const TypeDomainPatternValue& type, bool has_mask) noexcept;
 

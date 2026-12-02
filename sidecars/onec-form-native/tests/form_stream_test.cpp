@@ -35647,6 +35647,9 @@ void test_table_column_scalar_settings() {
         <ChildItems><Table id="3" name="RowsGrid"><DataPath attributeId="2"/><Position/><Columns>
           <Column name="Amount"><DataPath>Amount</DataPath><Header/><Control type="InputField">
             <ValueType><Entry term="numeric" length="12" precision="2"/></ValueType>
+            <ScalarInputFieldController><FieldSettings>
+              <InputQualifiers length="9" precision="1" nonNegative="true"/>
+            </FieldSettings></ScalarInputFieldController>
             <HorizontalScrollBar type="ScrollBarUse" member="UseAlways"/>
             <VerticalScrollBar type="ScrollBarUse" member="AutoUse"/>
             <MinValue><Number>-1.25</Number></MinValue><MaxValue><Number>42.5</Number></MaxValue>
@@ -35654,6 +35657,12 @@ void test_table_column_scalar_settings() {
           </Control></Column>
           <Column name="Code"><DataPath>Code</DataPath><Header/><Control type="InputField">
             <ValueType><Entry term="string" length="6" variable="true"/></ValueType><Mask>999999</Mask>
+          </Control></Column>
+          <Column name="Mixed"><DataPath>Mixed</DataPath><Header/><Control type="InputField">
+            <ValueType><Entry term="list"/><Entry term="numeric" length="15" precision="2" nonNegative="true"/></ValueType>
+            <ScalarInputFieldController><FieldSettings>
+              <InputQualifiers length="15" precision="2" nonNegative="false"/>
+            </FieldSettings></ScalarInputFieldController>
           </Control></Column>
         </Columns></Table></ChildItems>
       </Form>)XML");
@@ -35675,6 +35684,26 @@ void test_table_column_scalar_settings() {
     expect(decoded && decoded.value().reconstruction_complete(), "column settings must read completely");
     expect(source::serialize_form_xml(decoded.value()).value() == source::serialize_form_xml(parsed.value()).value(),
         "numeric and string editor properties must survive the named XML cycle");
+    auto reassigned = decoded.value();
+    const model::TableColumnControlRef mixed{model::ControlRef{model::ObjectId{3}}, "Mixed"};
+    auto type = *std::get<model::TablePayload>(reassigned.find_control(mixed.table.id())->payload)
+        .columns.back().control->value_type;
+    std::ranges::find(type.entries, model::TypeDomainTerm::numeric, &model::TypeDomainEntry::term)->numeric = {12, 1, false};
+    expect(reassigned.assign_input_field_type(mixed, type) == model::PropertyMutationStatus::applied &&
+        std::get<model::TablePayload>(reassigned.find_control(mixed.table.id())->payload).columns.back().control
+            ->scalar_controller->input_qualifiers == model::NumericQualifiers{15, 2, false},
+        "a compatible Change of ValueType must retain the independently saved Edit tuple");
+
+    auto reconnected = encoded.value();
+    auto stale_pattern = bounds;
+    stale_pattern.items[1] = list_stream::parse(R"LS({"Pattern",{"N",9,1,1}})LS");
+    replace_table_column_editor_info(reconnected, 0, stale_pattern);
+    auto collected = form_stream::decode_document(reconnected, "ColumnScalarProperties");
+    expect(collected && collected.value().reconstruction_complete(), "ValueTable reconnect must restore numeric type coherence");
+    const auto& amount = *std::get<model::TablePayload>(collected.value().find_control(model::ObjectId{3})->payload)
+        .columns.front().control;
+    expect(!amount.scalar_controller || !amount.scalar_controller->input_qualifiers,
+        "a mismatched inner Pattern must refresh qualifiers from the column during reconnect");
 
     auto unknown_scroll_bar = encoded.value();
     auto unknown_editor = bounds;
@@ -35700,7 +35729,7 @@ void test_table_column_scalar_settings() {
         named.value().find("<Mask>") == std::string::npos,
         "both named bound settings must survive an independent mask conflict");
     const auto& columns = std::get<model::TablePayload>(draft.value().find_control(model::ObjectId{3})->payload).columns;
-    expect(columns.size() == 2 && columns[0].control && columns[1].control,
+    expect(columns.size() == 3 && columns[0].control && columns[1].control,
         "both editors must survive independent malformed settings");
 }
 

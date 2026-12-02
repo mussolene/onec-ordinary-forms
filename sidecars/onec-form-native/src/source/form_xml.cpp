@@ -7996,12 +7996,25 @@ private:
                     if (!column.control->value_type->entries.empty())
                         write_type_domain("ValueType", *column.control->value_type, owner);
                 }
-                if (column.control->default_string_length)
-                    writer_.text("DefaultStringLength", std::to_string(*column.control->default_string_length));
+                auto length = column.control->default_string_length;
+                std::optional<model::NumericQualifiers> qualifiers_default;
+                const auto& scalar = column.control->scalar_controller;
+                if (scalar && scalar->input_qualifiers && column.control->value_type) {
+                    qualifiers_default = model::input_field_default_qualifiers(*column.control->value_type);
+                    const auto& qualifiers = *scalar->input_qualifiers;
+                    if (qualifiers.precision == qualifiers_default->precision &&
+                        qualifiers.non_negative == qualifiers_default->non_negative &&
+                        qualifiers.length != qualifiers_default->length) {
+                        length = qualifiers.length;
+                        qualifiers_default->length = qualifiers.length;
+                    }
+                }
+                if (length)
+                    writer_.text("DefaultStringLength", std::to_string(*length));
                 if (column.control->links.type_link)
                     write_type_link(*column.control->links.type_link);
                 write_input_field_extensions(column.control->extensions, column.control->links,
-                    column.control->scalar_controller, column.control->value_type, owner);
+                    scalar, column.control->value_type, owner, qualifiers_default);
                 const auto write_editor_property = [&](std::string_view name) {
                     const auto* descriptor = metamodel_.property(column.control->kind, name);
                     if (descriptor == nullptr) return;

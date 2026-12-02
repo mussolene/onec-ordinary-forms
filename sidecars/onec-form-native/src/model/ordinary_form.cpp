@@ -1651,13 +1651,27 @@ std::uint32_t input_field_default_text_length(const TypeDomainPatternValue& type
     return 0;
 }
 
-NumericQualifiers spreadsheet_cell_default_input_qualifiers(const TypeDomainPatternValue& type, bool has_mask) noexcept {
+NumericQualifiers input_field_default_qualifiers(const TypeDomainPatternValue& type, bool has_mask) noexcept {
     if (type.entries.size() == 1 && type.entries.front().term == TypeDomainTerm::numeric) {
-        const auto qualifiers = type.entries.front().numeric;
-        if (qualifiers.length == 0) return {10, 0, qualifiers.non_negative};
+        auto qualifiers = type.entries.front().numeric;
+        if (qualifiers.length == 0) qualifiers.precision = 0;
         return qualifiers;
     }
     return {input_field_default_text_length(type, has_mask), 0, false};
+}
+
+bool table_column_supports_input_qualifiers(const TypeDomainPatternValue& type) noexcept {
+    const TypeDomainEntry list_term{.term = TypeDomainTerm::list};
+    return std::ranges::count(type.entries, TypeDomainTerm::numeric, &TypeDomainEntry::term) == 1 &&
+        (type.entries.size() == 1 ||
+            (type.entries.size() == 2 && std::ranges::find(type.entries, list_term) != type.entries.end()));
+}
+
+NumericQualifiers spreadsheet_cell_default_input_qualifiers(const TypeDomainPatternValue& type, bool has_mask) noexcept {
+    auto qualifiers = input_field_default_qualifiers(type, has_mask);
+    if (type.entries.size() == 1 && type.entries.front().term == TypeDomainTerm::numeric && qualifiers.length == 0)
+        qualifiers.length = 10;
+    return qualifiers;
 }
 
 InvariantError::InvariantError(ValidationReport report)
@@ -2265,6 +2279,8 @@ PropertyMutationStatus select_input_field_controllers(Editor& editor, PropertySe
                 return entry.date.date || entry.date.time;
             case TypeDomainTerm::value_list:
                 return true;
+            case TypeDomainTerm::list:
+                return table_column && table_column_supports_input_qualifiers(type);
             default:
                 return false;
         }
@@ -3065,8 +3081,18 @@ PropertyMutationStatus OrdinaryFormDocument::assign_input_field_type(
 
     auto candidate = *column;
     auto& editor = *candidate.control;
+    auto previous = std::move(editor.scalar_controller);
     const auto status = select_input_field_controllers(editor, editor.properties, type, metadata_context_.get(), true);
     if (status != PropertyMutationStatus::applied) return status;
+    if (previous && input_field_type_has_scalar(type, metadata_context_.get())) {
+        if (!table_column_supports_input_qualifiers(type)) previous->input_qualifiers.reset();
+        if (!previous->field_settings.empty() || previous->input_qualifiers) {
+            if (!editor.scalar_controller)
+                editor.scalar_controller.emplace(default_scalar_controller_anchor(editor.extensions));
+            editor.scalar_controller->field_settings = std::move(previous->field_settings);
+            editor.scalar_controller->input_qualifiers = previous->input_qualifiers;
+        }
+    }
     if (!candidate.source) candidate.value_type.reset();
     if (type.entries.empty()) editor.value_type.reset();
     else editor.value_type = std::move(type);
@@ -4830,7 +4856,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 input_field_defined_type_value_list(*type, metadata_context_.get())));
         if (!scalar_type || (list_choice && list_choice->value == PropertyValue{true}) ||
             (placement->after && !has_input_field_extension(extensions, *placement->after)) ||
-            (placement->input_qualifiers && controller_owner != ScalarControllerOwner::spreadsheet_cell))
+            (placement->input_qualifiers && controller_owner != ScalarControllerOwner::spreadsheet_cell &&
+                !(controller_owner == ScalarControllerOwner::table_column && type &&
+                    table_column_supports_input_qualifiers(*type))))
             add_violation(report, InvariantCode::invalid_property, owner, {},
                 "Scalar controller requires a compatible ValueType and a valid placement");
         if (!placement->mask.empty() && (controller_owner != ScalarControllerOwner::input_field ||
@@ -6177,6 +6205,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (column.control->default_string_length) {
                     if (column.control->kind != ControlKind::input_field)
                         invalid_table("DefaultStringLength requires an InputField editor");
+                    if (column.control->scalar_controller && column.control->scalar_controller->input_qualifiers)
+                        invalid_table("DefaultStringLength and InputQualifiers cannot both set the editor length");
                 }
                 if (column.control->properties.contains(PropertyId::from_name("ValueListItemType")) &&
                     (!column.control->value_type ||

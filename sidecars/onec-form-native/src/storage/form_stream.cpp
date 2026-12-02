@@ -3886,7 +3886,8 @@ void write_input_field_bounds(LV& info, const model::PropertySet& properties,
 
 void read_input_field_definition(const LV& info, const InputFieldBounds& bounds, const InputFieldFlagValues& flags,
     bool composite_reference, std::string_view path, bool retain_editor,
-    std::optional<model::InputFieldExtensionKind> after, std::optional<model::ScalarControllerPlacement>& controller) {
+    std::optional<model::InputFieldExtensionKind> after, std::optional<model::ScalarControllerPlacement>& controller,
+    bool column_editor = false) {
     const auto& payload = info.items[2].items[0];
     const auto payload_path = child_path(child_path(path, 2), 0);
     model::PropertySet settings;
@@ -3899,14 +3900,13 @@ void read_input_field_definition(const LV& info, const InputFieldBounds& bounds,
             if (!retain_editor) throw;
         }
     }
-    if (!composite_reference) {
-        for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
-            const auto& mapping = input_field_flag_mappings[index];
-            if (mapping.paired_slot == no_paired_slot) continue;
-            const auto value = bool_atom(input_field_flag_value(info, mapping), child_path(payload_path, mapping.slot));
-            if (value != flags[index])
-                settings.set_explicit(model::PropertyId::from_name(mapping.name), value);
-        }
+    for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
+        const auto& mapping = input_field_flag_mappings[index];
+        if (mapping.paired_slot == no_paired_slot ||
+            (composite_reference && !(column_editor && mapping.name == "MultiLine"))) continue;
+        const auto value = bool_atom(input_field_flag_value(info, mapping), child_path(payload_path, mapping.slot));
+        if (value != (!composite_reference && flags[index]))
+            settings.set_explicit(model::PropertyId::from_name(mapping.name), value);
     }
     if (!settings.empty()) {
         if (!controller) controller.emplace(after);
@@ -4219,21 +4219,30 @@ unsigned input_field_date_parts(const model::DateQualifiers& date) {
     return date.time ? (date.date ? 2 : 1) : 0;
 }
 
+model::NumericQualifiers read_input_field_qualifiers(const LV& payload, std::string_view path) {
+    return {
+        integer_atom<std::uint32_t>(payload.items[input_field_length_slot], child_path(path, input_field_length_slot)),
+        integer_atom<std::uint32_t>(payload.items[input_field_precision_slot], child_path(path, input_field_precision_slot)),
+        bool_atom(payload.items[input_field_sign_slot], child_path(path, input_field_sign_slot))};
+}
+
+void write_input_field_qualifiers(LV& payload, const model::NumericQualifiers& qualifiers) {
+    payload.items[input_field_length_slot] = raw(std::to_string(qualifiers.length));
+    payload.items[input_field_precision_slot] = raw(std::to_string(qualifiers.precision));
+    payload.items[input_field_sign_slot] = raw(qualifiers.non_negative ? "1" : "0");
+}
+
 void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatternValue& type,
     InputFieldOwner owner, bool has_mask) {
     const bool cell = owner == InputFieldOwner::spreadsheet_cell;
-    auto qualifiers = cell ? model::spreadsheet_cell_default_input_qualifiers(type, has_mask) :
-        model::NumericQualifiers{model::input_field_default_text_length(type, has_mask), 0, false};
+    write_input_field_qualifiers(payload, cell ? model::spreadsheet_cell_default_input_qualifiers(type, has_mask) :
+        model::input_field_default_qualifiers(type, has_mask));
     unsigned mode = 0;
     unsigned date_parts = 0;
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         switch (entry.term) {
             case model::TypeDomainTerm::numeric:
-                if (!cell) {
-                    qualifiers = entry.numeric;
-                    if (qualifiers.length == 0) qualifiers.precision = 0;
-                }
                 mode = cell ? 1 : 0;
                 break;
             case model::TypeDomainTerm::date:
@@ -4244,9 +4253,6 @@ void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatter
                 break;
         }
     }
-    payload.items[input_field_length_slot] = raw(std::to_string(qualifiers.length));
-    payload.items[input_field_precision_slot] = raw(std::to_string(qualifiers.precision));
-    payload.items[input_field_sign_slot] = raw(qualifiers.non_negative ? "1" : "0");
     payload.items[input_field_mode_slot] = raw(std::to_string(mode));
     payload.items[input_field_date_parts_slot] = raw(std::to_string(date_parts));
 }
@@ -4412,7 +4418,8 @@ bool input_field_has_composite_reference(const model::TypeDomainPatternValue& ty
 }
 
 bool normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatternValue& type,
-    const InputFieldFlagValues& flags, std::string_view path, bool list_choice_mode) {
+    const InputFieldFlagValues& flags, std::string_view path, bool list_choice_mode,
+    bool preserve_editor_multiline = false) {
     auto& payload = info.items[2].items[0];
     const auto payload_path = child_path(child_path(path, 2), 0);
     const auto read_setting = [&](std::size_t slot) {
@@ -4427,7 +4434,8 @@ bool normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatt
     bool matches_text_flags = true;
     for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
         const auto& mapping = input_field_flag_mappings[index];
-        if (mapping.paired_slot == no_paired_slot) continue;
+        if (mapping.paired_slot == no_paired_slot || (preserve_editor_multiline && mapping.name == "MultiLine"))
+            continue;
         const bool cached = bool_atom(input_field_flag_value(info, mapping), payload_path);
         neutral_flags = neutral_flags && !cached;
         matches_text_flags = matches_text_flags && cached == flags[index];
@@ -4478,7 +4486,8 @@ bool normalize_input_field_composite_cache(LV& info, const model::TypeDomainPatt
     payload.items[input_field_mode_slot] = raw("0");
     payload.items[input_field_date_parts_slot] = raw("0");
     for (const auto& mapping : input_field_flag_mappings)
-        if (mapping.paired_slot != no_paired_slot) input_field_flag_value(info, mapping) = raw("0");
+        if (mapping.paired_slot != no_paired_slot && !(preserve_editor_multiline && mapping.name == "MultiLine"))
+            input_field_flag_value(info, mapping) = raw("0");
     return true;
 }
 
@@ -6648,12 +6657,8 @@ LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
     auto& editor = info.items[2].items[0];
     write_input_field_bounds(info, properties, list_choice, path);
     write_input_field_definition(info, control.scalar_controller, path);
-    if (control.scalar_controller && control.scalar_controller->input_qualifiers) {
-        const auto& qualifiers = *control.scalar_controller->input_qualifiers;
-        editor.items[input_field_length_slot] = raw(std::to_string(qualifiers.length));
-        editor.items[input_field_precision_slot] = raw(std::to_string(qualifiers.precision));
-        editor.items[input_field_sign_slot] = raw(qualifiers.non_negative ? "1" : "0");
-    }
+    if (control.scalar_controller && control.scalar_controller->input_qualifiers)
+        write_input_field_qualifiers(editor, *control.scalar_controller->input_qualifiers);
     if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
         editor.items[34] = encoded_localized_text(format->value, path);
     write_input_field_scroll_bars(info, properties);
@@ -6869,10 +6874,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
         }
         try {
             const auto payload_path = child_path(child_path(path, 2), 0);
-            const auto qualifiers = model::NumericQualifiers{
-                integer_atom<std::uint32_t>(payload.items[input_field_length_slot], child_path(payload_path, input_field_length_slot)),
-                integer_atom<std::uint32_t>(payload.items[input_field_precision_slot], child_path(payload_path, input_field_precision_slot)),
-                bool_atom(payload.items[input_field_sign_slot], child_path(payload_path, input_field_sign_slot))};
+            const auto qualifiers = read_input_field_qualifiers(payload, payload_path);
             const bool has_mask = control.properties.contains(model::PropertyId::from_name("Mask"));
             if (qualifiers != model::spreadsheet_cell_default_input_qualifiers(editor_type, has_mask)) {
                 if (!control.scalar_controller) control.scalar_controller.emplace();
@@ -7087,6 +7089,8 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         write_input_field_scroll_bars(info, control.properties);
         write_input_field_bounds(info, control.properties, list_choice, path);
         write_input_field_definition(info, control.scalar_controller, path);
+        if (control.scalar_controller && control.scalar_controller->input_qualifiers)
+            write_input_field_qualifiers(info.items[2].items[0], *control.scalar_controller->input_qualifiers);
         write_client_window(info.items[2].items[0].items[0], control.properties, model::ControlKind::input_field, false);
         if (control.default_string_length)
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
@@ -18231,6 +18235,9 @@ model::TableColumn decode_table_column(
                 column.control->properties.set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
             const auto type_path = child_path(editor_path, 1);
             auto stored_type = type_domain(editor_info.items[1], type_path);
+            const bool reconnect_numeric = !metadata_column && !tree_source && !source_extension &&
+                is_single_numeric_type_domain(column_type) && is_single_numeric_type_domain(stored_type) &&
+                stored_type != column_type;
             // ValueTable and ValueTree seed the editor from the enclosing column on load.
             editor_type = metadata_column ? std::move(stored_type) : column_type;
             editor_info.items[1] = encoded_type_domain(editor_type, type_path);
@@ -18346,7 +18353,24 @@ model::TableColumn decode_table_column(
                 auto bounds = read_input_field_bounds(editor_info, list_choice, editor_path, true);
                 if (!list_choice && !editor_type.entries.empty())
                     read_input_field_definition(editor_info, bounds, flags, composite_reference, editor_path,
-                        true, scalar_after, column.control->scalar_controller);
+                        true, scalar_after, column.control->scalar_controller, true);
+                if (!list_choice && model::table_column_supports_input_qualifiers(editor_type)) {
+                    const auto defaults = model::input_field_default_qualifiers(editor_type);
+                    const auto& edit_mode = payload.items[input_field_mode_slot];
+                    if (reconnect_numeric) {
+                        // A different inner Pattern makes ValueTable initialize Edit from its column type.
+                        write_input_field_qualifiers(payload, defaults);
+                    } else if (same_list_value(edit_mode, raw("0")) ||
+                        (is_single_numeric_type_domain(editor_type) && same_list_value(edit_mode, raw("1")))) {
+                        const auto stored = read_input_field_qualifiers(payload, payload_path);
+                        if (stored.precision != defaults.precision || stored.non_negative != defaults.non_negative) {
+                            if (!column.control->scalar_controller) column.control->scalar_controller.emplace(scalar_after);
+                            column.control->scalar_controller->input_qualifiers = stored;
+                        } else if (stored.length != defaults.length) {
+                            column.control->default_string_length = stored.length;
+                        }
+                    }
+                }
                 for (std::size_t index = 0; index < bounds.size(); ++index)
                     if (bounds[index])
                         column.control->properties.set_explicit(model::PropertyId::from_name(input_field_bound_names[index]),
@@ -18359,8 +18383,11 @@ model::TableColumn decode_table_column(
                 }
             }
             normalize_input_field_inactive_qualifiers(editor_info, editor_type, InputFieldOwner::table_column, list_choice);
-            if (composite_reference)
-                normalize_input_field_composite_cache(editor_info, editor_type, flags, editor_path, list_choice);
+            if (composite_reference) {
+                const auto& scalar = column.control->scalar_controller;
+                normalize_input_field_composite_cache(editor_info, editor_type, flags, editor_path, list_choice,
+                    scalar && scalar->field_settings.contains(model::PropertyId::from_name("MultiLine")));
+            }
             for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
                 const auto& mapping = input_field_flag_mappings[index];
                 if (std::ranges::find(model::metamodel::table_column_input_boolean_properties, mapping.name) !=
@@ -18443,14 +18470,16 @@ model::TableColumn decode_table_column(
                 InputFieldOwner::table_column);
             read_client_window(editor_info.items[2].items[0].items[0], canonical_editor.items[2].items[0].items[0],
                 column.control->properties, editor_path + "/base", model::ControlKind::input_field, false);
-            const auto& payload = editor_info.items[2].items[0];
+            auto& payload = editor_info.items[2].items[0];
             const bool text_length = same_list_value(payload.items[input_field_mode_slot], raw("0")) &&
                 (!bool_atom(editor_info.items[9], child_path(editor_path, 9)) ||
                     model::input_field_has_independent_text_length(editor_type));
-            auto& actual_length = editor_info.items[2].items[0].items[input_field_length_slot];
-            if (text_length) {
+            const auto& scalar = column.control->scalar_controller;
+            if (scalar && scalar->input_qualifiers) {
+                write_input_field_qualifiers(payload, *scalar->input_qualifiers);
+            } else if (text_length && !column.control->default_string_length) {
                 column.control->default_string_length = read_default_string_length(canonical_editor, editor_info, editor_path);
-                actual_length = canonical_editor.items[2].items[0].items[input_field_length_slot];
+                payload.items[input_field_length_slot] = canonical_editor.items[2].items[0].items[input_field_length_slot];
             }
         }
         if (editor_kind == model::ControlKind::choice_field) {
