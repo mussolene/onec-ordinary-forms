@@ -864,6 +864,10 @@ void test_document_package_types(
     expect_element_shape(catalog_input_properties[2], "ChoiceForm", "UuidValueType", "0", "1");
     expect_element_shape(characteristic_input_properties[2], "ChoiceForm", "UuidValueType", "0", "1");
     expect_element_shape(catalog_input_properties[3], "ChoiceByOwner", "DataPathType", "0", "1");
+    const auto document_input_properties = direct_children(
+        sequence_for_type(schema, "DocumentInputFieldExtensionType"), "element");
+    expect(document_input_properties.size() == 1, "the document controller exposes its choice form");
+    expect_element_shape(document_input_properties.front(), "ChoiceForm", "UuidValueType", "0", "1");
     const auto input_extensions = direct_children(input_choices.front(), "element");
     expect(attribute(input_extensions.back(), "name") == "ScalarInputFieldController",
         "standalone InputField must expose a named scalar controller");
@@ -955,7 +959,7 @@ void test_document_package_types(
 
     const auto page_elements =
         direct_children(sequence_for_type(schema, "PageType"), "element");
-    expect(page_elements.size() == 9, "PageType surface drift");
+    expect(page_elements.size() == 10, "PageType surface drift");
     expect_element_shape(
         page_elements[0], "Title", "LocalizedStringValueType", "0", "1");
     expect_element_shape(
@@ -967,13 +971,15 @@ void test_document_package_types(
     expect_element_shape(
         page_elements[4], "Enabled", "xs:boolean", "0", "1");
     expect_element_shape(
-        page_elements[5], "Position", "PositionType", "0", "1");
+        page_elements[5], "IsOpen", "xs:boolean", "0", "1");
     expect_element_shape(
-        page_elements[6], "DefaultControl", "OwnerDefaultControlType", "0", "1");
+        page_elements[6], "Position", "PositionType", "0", "1");
     expect_element_shape(
-        page_elements[7], "LevelLines", "LevelLinesType", "0", "1");
+        page_elements[7], "DefaultControl", "OwnerDefaultControlType", "0", "1");
     expect_element_shape(
-        page_elements[8], "ChildItems", "ControlChildItemsType", "0", "1");
+        page_elements[8], "LevelLines", "LevelLinesType", "0", "1");
+    expect_element_shape(
+        page_elements[9], "ChildItems", "ControlChildItemsType", "0", "1");
     expect_type_attribute(schema, "PageType", "name", "xs:string", "required");
 }
 

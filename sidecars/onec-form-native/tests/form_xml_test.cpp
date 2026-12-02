@@ -630,11 +630,11 @@ void test_page_boolean_defaults_and_rejections() {
             "</Page></ChildItems></Form>");
     };
     auto defaults = parse_page_properties("");
-    auto explicit_defaults = parse_page_properties("<Visible>true</Visible><Enabled>1</Enabled>");
+    auto explicit_defaults = parse_page_properties("<Visible>true</Visible><Enabled>1</Enabled><IsOpen>true</IsOpen>");
     expect(defaults.ok() && explicit_defaults.ok(), "Page true defaults must parse");
     const auto* page = explicit_defaults.value().find_page(model::ObjectId{1});
-    expect(page != nullptr && page->visible.value() && page->enabled.value() &&
-               !page->visible.is_explicit() && !page->enabled.is_explicit(),
+    expect(page != nullptr && page->visible.value() && page->enabled.value() && page->is_open.value() &&
+               !page->visible.is_explicit() && !page->enabled.is_explicit() && !page->is_open.is_explicit(),
         "Page true defaults must normalize to implicit values");
     auto default_xml = source::serialize_form_xml(defaults.value());
     auto normalized_xml = source::serialize_form_xml(explicit_defaults.value());
@@ -644,6 +644,8 @@ void test_page_boolean_defaults_and_rejections() {
         "invalid Page visibility must be rejected by XSD");
     expect_code(parse_page_properties("<Enabled>false</Enabled><Enabled>true</Enabled>"), "OOF2002",
         "duplicate Page enabled state must be rejected by XSD");
+    expect_code(parse_page_properties("<IsOpen>no</IsOpen>"), "OOF2002",
+        "invalid Page open state must be rejected by XSD");
 }
 
 void test_page_position_roundtrip_and_rejections() {

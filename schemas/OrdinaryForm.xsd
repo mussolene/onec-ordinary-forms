@@ -2267,6 +2267,7 @@
       <xs:element name="ClientInterfaceVariant" type="ClientInterfaceVariantType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Visible" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="IsOpen" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Position" type="PositionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DefaultControl" type="OwnerDefaultControlType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="LevelLines" type="LevelLinesType" minOccurs="0" maxOccurs="1"/>
@@ -2740,6 +2741,9 @@
     <xs:element name="ChoiceFoldersAndItems" type="FoldersAndItemsUseValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChoiceForm" type="UuidValueType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
+  <xs:complexType name="DocumentInputFieldExtensionType"><xs:sequence>
+    <xs:element name="ChoiceForm" type="UuidValueType" minOccurs="0" maxOccurs="1"/>
+  </xs:sequence></xs:complexType>
   <xs:complexType name="TypeDescriptionInputFieldExtensionType"><xs:sequence>
     <xs:element name="EnableDomain" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="LikeTree" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -2785,7 +2789,7 @@
         <xs:element name="ChartOfAccountsInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="ChartOfCharacteristicTypesInputFieldExtension" type="ChartOfCharacteristicTypesInputFieldExtensionType"/>
         <xs:element name="EnumInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
-        <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="DocumentInputFieldExtension" type="DocumentInputFieldExtensionType"/>
         <xs:element name="TypeDescriptionInputFieldExtension" type="TypeDescriptionInputFieldExtensionType"/>
         <xs:element name="DataCompositionFieldInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="DataCompositionAppearanceFieldsInputFieldExtension"><xs:complexType/></xs:element>
@@ -3545,7 +3549,7 @@
         <xs:element name="ChartOfAccountsInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="ChartOfCharacteristicTypesInputFieldExtension" type="ChartOfCharacteristicTypesInputFieldExtensionType"/>
         <xs:element name="EnumInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
-        <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="DocumentInputFieldExtension" type="DocumentInputFieldExtensionType"/>
         <xs:element name="TypeDescriptionInputFieldExtension" type="TypeDescriptionInputFieldExtensionType"/>
         <xs:element name="DataExchangeEndpointInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="CalculationKindInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>

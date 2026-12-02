@@ -1365,6 +1365,8 @@ struct ScalarControllerPlacement {
         return InputFieldExtensionKind::data_composition_field;
     return std::nullopt;
 }
+[[nodiscard]] bool input_field_defined_type_value_list(const TypeDomainPatternValue& type,
+    const ::oof::MetadataContext* metadata) noexcept;
 [[nodiscard]] bool input_field_type_has_scalar(const TypeDomainPatternValue& type,
     const ::oof::MetadataContext* metadata = nullptr, bool allow_unresolved_nominal = false) noexcept;
 [[nodiscard]] bool input_field_reference_type_compatible(
@@ -2104,6 +2106,7 @@ struct Page {
     std::optional<PictureRef> title_picture{};
     Property<bool> visible{true};
     Property<bool> enabled{true};
+    Property<bool> is_open{true};
     Property<Position> position{Position{}};
     std::vector<ChildItemRef> children;
     std::vector<LevelLine> level_lines;

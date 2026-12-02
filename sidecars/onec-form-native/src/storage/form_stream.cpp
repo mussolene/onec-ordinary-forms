@@ -1275,7 +1275,7 @@ LV encode_page_record(const model::Page& page, std::string_view path, const mode
         raw(page.visible.value() ? "1" : "0"),
         raw(page.enabled.value() ? "1" : "0"),
         string_value(page.name),
-        raw("1"),
+        raw(page.is_open.value() ? "1" : "0"),
         parse_constant("{4,4,{0},4}"),
         parse_constant("{4,4,{0},4}"),
         parse_constant("{8,3,0,1,100}"),
@@ -1368,7 +1368,7 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
     const bool visible = bool_atom(row.items[4], child_path(path, 4));
     const bool enabled = bool_atom(row.items[5], child_path(path, 5));
     const auto name = string_atom(row.items[6], child_path(path, 6));
-    require_raw_constant(row.items[7], "1", child_path(path, 7));
+    const bool is_open = bool_atom(row.items[7], child_path(path, 7));
     if (!legacy_v3) {
         for (const auto slot : {8U, 9U}) {
             read_decoration("Page/Color", [&] {
@@ -1398,6 +1398,7 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
     page.client_interface_variant = client_interface_variant;
     if (!visible) page.visible.set(false);
     if (!enabled) page.enabled.set(false);
+    if (!is_open) page.is_open.set(false);
     return page;
 }
 
@@ -3556,6 +3557,13 @@ bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& valu
     });
 }
 
+bool is_defined_type_value_list_editor(const model::TypeDomainPatternValue& type,
+    const model::InputFieldExtensions& extensions, bool list_choice, bool scalar_controller,
+    const MetadataContext* metadata) {
+    return scalar_controller && !list_choice && extensions.empty() &&
+        model::input_field_defined_type_value_list(type, metadata);
+}
+
 bool is_supported_form_input_field_domain(const model::TypeDomainPatternValue& type,
     const model::InputFieldExtensions& extensions, bool list_choice_mode, const MetadataContext* metadata) {
     if (!extensions.empty()) return model::input_field_reference_type_compatible(type, extensions, true, metadata);
@@ -4473,7 +4481,8 @@ LV canonical_input_field_info(
     const model::InputFieldExtensions& extensions = {},
     const std::optional<LV>& catalog_owner_link = {}, InputFieldOwner owner = InputFieldOwner::form,
     const model::TypeDomainPatternValue& value_list_item_type = {},
-    const std::optional<model::ScalarControllerPlacement>& scalar_controller = {}) {
+    const std::optional<model::ScalarControllerPlacement>& scalar_controller = {},
+    bool defined_type_value_list = false) {
     auto value = parse_constant(R"OOF(
 {9,{"Pattern",{"S",10,1}},{{{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},{3,1,{-18},0,0,0},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}},31,0,0,1,0,0,0,0,0,0,1,0,0,10,0,0,4,0,{"U"},{"U"},"",0,1,0,0,0,0,{4,0,{0},"",-1,-1,1,0,""},{4,0,{0},"",-1,-1,1,0,""},0,0,0,{0,0,0},{1,0},0,0,0,0,0,0,0,16777215,2,0,0}},{0},{0},0,1,0,{1,0},0}
 )OOF");
@@ -4501,7 +4510,7 @@ LV canonical_input_field_info(
             "ValueList controller placement is inapplicable to this ValueType");
     if ((has_extensions && list_choice_mode) ||
         (owner == InputFieldOwner::form && generic_reference && !plain_reference && !has_extensions &&
-         !list_choice_mode && !system_enum_context))
+         !list_choice_mode && !system_enum_context && !defined_type_value_list))
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
             "Reference extension is inapplicable in list-choice mode");
     const bool data_composition_field = model::has_input_field_extension(extensions, model::InputFieldExtensionKind::data_composition_field);
@@ -12060,8 +12069,8 @@ DecodedControl decode_label(
             std::to_string(vertical_align), "LabelDecoration.VerticalAlign storage value is unsupported");
     const bool mark_negatives = bool_atom(properties.items.at(6), child_path(properties_path, 6));
     const auto scrolling_text = integer_atom<std::int32_t>(properties.items.at(9), child_path(properties_path, 9));
-    if (scrolling_text < 0 || scrolling_text > 5 || scrolling_text == 1)
-        fail("OOF1114", child_path(properties_path, 9), "ScrollingText storage value 0, 2, 3, 4, or 5",
+    if (scrolling_text < 0 || scrolling_text > 5)
+        fail("OOF1114", child_path(properties_path, 9), "ScrollingText storage value 0 through 5",
             std::to_string(scrolling_text), "LabelDecoration.ScrollingText storage value is unsupported");
     const bool hyperlink = bool_atom(properties.items[5], child_path(properties_path, 5));
     const auto format = decoded_single_language_text(properties.items[10], child_path(properties_path, 10));
@@ -12154,7 +12163,7 @@ DecodedControl decode_label(
     }
     if (mark_negatives) control.properties().set_explicit(model::PropertyId::from_name("MarkNegatives"), true);
     if (scrolling_text != 0) {
-        constexpr std::array members{"DontUse", "", "Slow", "Normal", "Fast", "VeryFast"};
+        constexpr std::array members{"DontUse", "VerySlow", "Slow", "Normal", "Fast", "VeryFast"};
         control.properties().set_explicit(model::PropertyId::from_name("ScrollingText"),
             model::EnumerationValue{"ScrollingTextMode", members.at(static_cast<std::size_t>(scrolling_text))});
     }
@@ -17366,12 +17375,16 @@ DecodedControl decode_input_field(
         place_input_field_scalar_controller(pairs.items, scalar_controller);
     }
     const bool plain_reference = model::input_field_reference_type_compatible(control_type, {}, false);
+    const auto* metadata_context = document.metadata_context().get();
+    const bool defined_type_value_list = is_defined_type_value_list_editor(control_type, input_extensions,
+        list_choice_mode, scalar_pair_present, metadata_context);
     if ((!list_choice_mode && !default_system_enum && value_list_type != value_list_pair_present) ||
-        !is_supported_form_input_field_domain(control_type, input_extensions, list_choice_mode,
-            document.metadata_context().get()))
+        !(defined_type_value_list ||
+            is_supported_form_input_field_domain(control_type, input_extensions, list_choice_mode, metadata_context)))
         fail("OOF1122", child_path(info_path, 1), "supported InputField type for the active editor",
             describe(info.items[1]), "InputField editor cannot represent its ValueType");
-    if (scalar_controller && !model::input_field_type_has_scalar(control_type, document.metadata_context().get(), true))
+    if (scalar_controller && !defined_type_value_list &&
+        !model::input_field_type_has_scalar(control_type, metadata_context, true))
         fail("OOF1122", child_path(info_path, 3), "scalar context compatible with the named ValueType",
             describe(info.items[3]), "InputField scalar controller requires a compatible ValueType");
     const auto& control_info = info.items[2];
@@ -17492,7 +17505,8 @@ DecodedControl decode_input_field(
         child_path(child_path(child_path(info_path, 2), 0), 0));
     auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
-        input_extensions, catalog_owner_link, InputFieldOwner::form, value_list_item_type, scalar_controller);
+        input_extensions, catalog_owner_link, InputFieldOwner::form, value_list_item_type, scalar_controller,
+        defined_type_value_list);
     write_input_field_bounds(expected_info, bounds_properties, list_choice_mode, info_path);
     write_input_field_definition(expected_info, scalar_controller, info_path);
     write_input_field_scroll_bars(expected_info, named_properties);
@@ -18827,7 +18841,7 @@ LV encode_label(const model::OrdinaryFormDocument& document, const model::Contro
     label_properties.items.at(6) = raw(explicit_bool(control.properties(), "MarkNegatives", false) ? "1" : "0");
     label_properties.items.at(9) = raw(std::to_string(explicit_enum_storage_value(control.properties(),
         "LabelDecoration", "ScrollingText", "ScrollingTextMode", 0,
-        {{"DontUse", 0}, {"Slow", 2}, {"Normal", 3}, {"Fast", 4}, {"VeryFast", 5}})));
+        {{"DontUse", 0}, {"VerySlow", 1}, {"Slow", 2}, {"Normal", 3}, {"Fast", 4}, {"VeryFast", 5}})));
     write_client_window(label_properties.items[0], control.properties(), model::ControlKind::label_decoration, false);
     encode_named_control_colors(label_properties.items[0], model::ControlKind::label_decoration,
         control.properties(), "$/LabelDecoration");
@@ -19552,9 +19566,12 @@ LV encode_input_field(
     if (links.choice_by_owner)
         catalog_owner_link = encode_input_field_link(*links.choice_by_owner, document, "$/InputField/ChoiceByOwner");
     const bool list_choice_mode = explicit_bool(control.properties(), "ListChoiceMode", false);
+    const auto* metadata_context = document.metadata_context().get();
+    const bool defined_type_value_list = is_defined_type_value_list_editor(*effective_type, input_extensions,
+        list_choice_mode, input.scalar_controller.has_value(), metadata_context);
     if ((!input_extensions.empty() && list_choice_mode) ||
-        !is_supported_form_input_field_domain(*effective_type, input_extensions, list_choice_mode,
-            document.metadata_context().get())) {
+        !(defined_type_value_list ||
+            is_supported_form_input_field_domain(*effective_type, input_extensions, list_choice_mode, metadata_context))) {
         fail("OOF1122", attribute.has_value() ? "$/InputField/DataPath" : "$/InputField/ValueType",
             "supported editor TypeDomainPattern", {},
             "InputField type is outside the supported profile");
@@ -19582,7 +19599,8 @@ LV encode_input_field(
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::input_field);
     auto input_info = canonical_input_field_info(*effective_type, enabled, read_only, input_field_flags,
         text_values, layout_values, &font, &border_color, shortcut, input_extensions, catalog_owner_link,
-        InputFieldOwner::form, explicit_value_list_item_type(control.properties(), "$/InputField"), input.scalar_controller);
+        InputFieldOwner::form, explicit_value_list_item_type(control.properties(), "$/InputField"), input.scalar_controller,
+        defined_type_value_list);
     auto& payload = input_info.items[2].items[0];
     write_client_window(payload.items[0], control.properties(), model::ControlKind::input_field, true);
     write_input_field_window_mirror(payload);

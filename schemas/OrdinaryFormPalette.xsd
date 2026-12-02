@@ -167,7 +167,9 @@
         <NamedConcept name="EnumInputFieldExtension" russianName="Расширение поля ввода перечисления"><Properties>
           <Property name="QuickChoice" apiName="QuickChoice" russianName="БыстрыйВыбор" russianType="Булево" valueCodec="boolean"/>
         </Properties></NamedConcept>
-        <NamedConcept name="DocumentInputFieldExtension" russianName="Расширение поля ввода документа"/>
+        <NamedConcept name="DocumentInputFieldExtension" russianName="Расширение поля ввода документа"><Properties>
+          <Property name="ChoiceForm" apiName="ChoiceForm" russianName="ФормаВыбора" russianType="УникальныйИдентификатор" valueCodec="uuid"/>
+        </Properties></NamedConcept>
         <NamedConcept name="TypeDescriptionInputFieldExtension" russianName="Расширение поля ввода описания типов"><Properties>
           <Property name="EnableDomain" apiName="EnableDomain" russianName="Разрешить описание типов" russianType="Булево" valueCodec="boolean"/>
           <Property name="LikeTree" apiName="LikeTree" russianName="В виде дерева" russianType="Булево" valueCodec="boolean"/>
@@ -2083,6 +2085,9 @@
         </Properties></NamedConcept>
         <NamedConcept name="GaugeChartQualityBand" russianName="ПолосаИзмерительнойДиаграммы"><Properties>
           <Property name="Begin" russianName="Начало" russianType="Число"/><Property name="End" russianName="Конец" russianType="Число"/><Property name="BackColor" russianName="ЦветФона" russianType="Цвет"/><Property name="Text" russianName="Текст" russianType="Строка"/><Property name="ToolTip" russianName="Подсказка" russianType="Строка"/>
+        </Properties></NamedConcept>
+        <NamedConcept name="Page" russianName="СтраницаПанели"><Properties>
+          <Property name="IsOpen" russianName="Раскрыта" russianType="Булево" source="LayouterTab" valueCodec="boolean"/>
         </Properties></NamedConcept>
         <NamedConcept name="CommandBarButton" russianName="КнопкаКоманднойПанели"><Properties>
           <Property name="Name" russianName="Имя"/><Property name="Type" russianName="ТипКнопки"/>

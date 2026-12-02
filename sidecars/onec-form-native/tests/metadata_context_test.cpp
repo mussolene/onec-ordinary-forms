@@ -168,6 +168,45 @@ bool test_list_filter_paths() {
         expect(!context.value().resolve_keys(root, journal), "filter column from another owner must be rejected");
 }
 
+bool test_filter_criterion_select_value() {
+    constexpr std::string_view criterion_list_id = "11111111-1111-4111-8111-111111111111";
+    constexpr std::string_view catalog_list_id = "22222222-2222-4222-8222-222222222222";
+    const std::array xml{
+        metadata_document("FilterCriterion", "Customer", "99999999-9999-4999-8999-999999999999",
+            "FilterCriterionList.Customer", criterion_list_id, {}, "List"),
+        metadata_document("Catalog", "Customer", "88888888-8888-4888-8888-888888888888",
+            "CatalogList.Customer", catalog_list_id, {}, "List"),
+    };
+    const auto context = oof::source::parse_metadata_context(xml);
+    if (!expect(context.ok(), "criterion list metadata must load")) return false;
+    const auto root = object_type(std::string(criterion_list_id));
+    const std::array<std::string, 3> names{"Filter", "SelectValue", "Value"};
+    const std::array<MetadataMemberKey, 3> keys{std::int64_t{-60001}, std::int64_t{-60002}, std::int64_t{-2}};
+    const std::array<oof::model::DataPathMember, 3> members{oof::model::DataPathMember{"Filter"}, {"SelectValue"}, {"Value"}};
+    const auto by_name = context.value().resolve_names(root, names);
+    const auto by_key = context.value().resolve_keys(root, keys);
+    if (!expect(by_name && by_key && by_name.value() == by_key.value() &&
+            by_name.value().keys == std::vector<MetadataMemberKey>(keys.begin(), keys.end()) &&
+            !by_key.value().leaf_type,
+            "SelectValue.Value must resolve under a criterion list and use the control's stored domain")) return false;
+
+    constexpr auto extension = oof::model::FormExtensionKind::filter_criterion_list;
+    const auto detached_names = MetadataContext::resolve_composite_path(root, members, extension);
+    const auto detached_keys = MetadataContext::resolve_composite_path(root, keys, extension);
+    const auto detached_unscoped = MetadataContext::resolve_composite_path(root, keys, std::nullopt);
+    const auto unrelated_root = object_type(std::string(catalog_list_id));
+    auto invalid_leaf_keys = keys;
+    invalid_leaf_keys.back() = std::int64_t{-3};
+    const auto detached_invalid_leaf = MetadataContext::resolve_composite_path(root, invalid_leaf_keys, extension);
+    return expect(detached_names && *detached_names && detached_keys && *detached_keys &&
+            detached_names->value() == by_name.value() && detached_keys->value() == by_key.value(),
+            "a criterion-list form extension must identify the detached MainAttribute filter") &&
+        expect(detached_unscoped && !*detached_unscoped && !context.value().resolve_keys(unrelated_root, keys),
+            "SelectValue must require criterion-list ownership") &&
+        expect(detached_invalid_leaf && !*detached_invalid_leaf && !context.value().resolve_keys(root, invalid_leaf_keys),
+            "SelectValue exposes Value only");
+}
+
 bool test_journal_filter_criteria() {
     const UuidValue criterion_id{"99999999-9999-4999-8999-999999999999"};
     const UuidValue journal_id{"88888888-8888-4888-8888-888888888888"};
@@ -906,7 +945,8 @@ bool test_configuration_type_schema_rejections() {
 
 int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
-        test_context_lookup_and_path() && test_list_filter_paths() && test_journal_filter_criteria() &&
+        test_context_lookup_and_path() && test_list_filter_paths() && test_filter_criterion_select_value() &&
+        test_journal_filter_criteria() &&
         test_document_register_records() && test_register_list_filter_fields() &&
         test_platform_binding_owners() && test_standard_period_binding_members() &&
         test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&

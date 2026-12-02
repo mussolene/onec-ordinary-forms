@@ -16,6 +16,9 @@ constexpr std::int64_t list_filter_key = -60001;
 constexpr std::int64_t register_records_key = -8;
 constexpr std::string_view register_records_name = "RegisterRecords";
 
+constexpr model::metamodel::TableSourceFieldDescriptor criterion_select_value_field{
+    "SelectValue", -60002, u8"ЗначениеОтбора"};
+
 constexpr std::array list_filter_properties{
     model::metamodel::TableSourceFieldDescriptor{"Value", -2},
     model::metamodel::TableSourceFieldDescriptor{"Use", -3},
@@ -133,6 +136,8 @@ std::span<const model::metamodel::TableSourceFieldDescriptor> standard_list_filt
     static constexpr std::array profiles{
         Profile{"CatalogList", model::FormExtensionKind::catalog_list, catalog_fields},
         Profile{"AccountingRegisterList", model::FormExtensionKind::accounting_register_record_list, accounting_fields},
+        Profile{"FilterCriterionList", model::FormExtensionKind::filter_criterion_list,
+            std::span{&criterion_select_value_field, 1}},
     };
     const std::string_view type_name = owner ? std::string_view{owner->name}
         : declared_type ? std::string_view{declared_type->value} : std::string_view{};
@@ -187,7 +192,8 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
     }
     const auto found = std::ranges::find_if(list_filter_properties,
         [&](const auto& descriptor) { return property.matches(descriptor); });
-    if (found == list_filter_properties.end())
+    const bool criterion_select_value = standard != standard_fields.end() && &*standard == &criterion_select_value_field;
+    if (found == list_filter_properties.end() || (criterion_select_value && found->name != "Value"))
         return path_failure("$/Path/" + std::to_string(offset + 2), "named list filter property",
             property.describe(), "List filter property is unknown");
     resolved.keys.emplace_back(found->storage_identity);

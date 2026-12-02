@@ -17647,9 +17647,10 @@ void test_common_control_named_scalar_properties() {
              {enumeration("VerticalAlign", "Bottom"), 2}}, 4, false},
         {model::ControlKind::label_decoration, "LabelDecoration", "MarkNegatives", false, {{false, 0}, {true, 1}}, 6, false, false, "2"},
         {model::ControlKind::label_decoration, "LabelDecoration", "ScrollingText", enumeration("ScrollingTextMode", "DontUse"),
-            {{enumeration("ScrollingTextMode", "DontUse"), 0}, {enumeration("ScrollingTextMode", "Slow"), 2},
-             {enumeration("ScrollingTextMode", "Normal"), 3}, {enumeration("ScrollingTextMode", "Fast"), 4},
-             {enumeration("ScrollingTextMode", "VeryFast"), 5}}, 9, false, false, "1"},
+            {{enumeration("ScrollingTextMode", "DontUse"), 0}, {enumeration("ScrollingTextMode", "VerySlow"), 1},
+             {enumeration("ScrollingTextMode", "Slow"), 2}, {enumeration("ScrollingTextMode", "Normal"), 3},
+             {enumeration("ScrollingTextMode", "Fast"), 4}, {enumeration("ScrollingTextMode", "VeryFast"), 5}},
+            9, false, false, "6"},
         {model::ControlKind::picture_decoration, "PictureDecoration", "Hyperlink", false, {{false, 0}, {true, 1}}, 3, false},
         {model::ControlKind::picture_decoration, "PictureDecoration", "UseContextMenu", true, {{false, 0}, {true, 1}}, 7, false},
         {model::ControlKind::picture_decoration, "PictureDecoration", "Zoomable", true, {{false, 0}, {true, 1}}, 6, false},
@@ -31044,19 +31045,21 @@ void test_page_table_codec() {
         edited_legacy.items[2].items[4] = list_stream::ListValue::raw_atom("0");
         edited_legacy.items[2].items[5] = list_stream::ListValue::raw_atom("0");
         edited_legacy.items[2].items[6] = list_stream::ListValue::string_atom("LegacyPage");
+        edited_legacy.items[2].items[7] = list_stream::ListValue::raw_atom("0");
         auto expected_edited_canonical = expected;
         expected_edited_canonical.items[2].items[1].items[2].items[1] =
             list_stream::ListValue::string_atom("Legacy title");
         expected_edited_canonical.items[2].items[4] = list_stream::ListValue::raw_atom("0");
         expected_edited_canonical.items[2].items[5] = list_stream::ListValue::raw_atom("0");
         expected_edited_canonical.items[2].items[6] = list_stream::ListValue::string_atom("LegacyPage");
+        expected_edited_canonical.items[2].items[7] = list_stream::ListValue::raw_atom("0");
         const auto decoded_edited_legacy = form_stream::decode_page_table(edited_legacy, 60);
         expect(decoded_edited_legacy.ok() && decoded_edited_legacy.value().size() == 1 &&
                    decoded_edited_legacy.value()[0].id == model::ObjectId{60} &&
                    decoded_edited_legacy.value()[0].name == "LegacyPage" &&
                    decoded_edited_legacy.value()[0].title.value().items[0].text == "Legacy title" &&
                    !decoded_edited_legacy.value()[0].visible.value() &&
-                   !decoded_edited_legacy.value()[0].enabled.value(),
+                   !decoded_edited_legacy.value()[0].enabled.value() && !decoded_edited_legacy.value()[0].is_open.value(),
             "Page4 and Page5 must preserve edited named Page properties");
         const auto canonical_edited = form_stream::encode_page_table(decoded_edited_legacy.value());
         expect(canonical_edited.ok() &&
@@ -32704,7 +32707,9 @@ void test_document_input_context_for_fields_and_columns() {
     const auto xml = R"XML(<Form id="1" name="DocumentEditors" ordinaryFormVersion="2.1">
         <Attributes><Attribute id="3" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
         <ChildItems>
-            <InputField id="2" name="Document"><DocumentInputFieldExtension/><ValueType>
+            <InputField id="2" name="Document"><DocumentInputFieldExtension>
+                <ChoiceForm>11111111-1111-4111-8111-111111111111</ChoiceForm>
+            </DocumentInputFieldExtension><ValueType>
                 <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
                 <Entry term="object" typeUuid="33333333-3333-3333-3333-333333333333"/>
                 <Entry term="string" length="47"/>
@@ -32714,7 +32719,9 @@ void test_document_input_context_for_fields_and_columns() {
                     <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
                     <Entry term="object" typeUuid="33333333-3333-3333-3333-333333333333"/>
                     <Entry term="numeric" length="12" precision="2"/>
-                </ValueType><DocumentInputFieldExtension/></Control></Column>
+                </ValueType><DocumentInputFieldExtension>
+                    <ChoiceForm>44444444-4444-4444-8444-444444444444</ChoiceForm>
+                </DocumentInputFieldExtension></Control></Column>
             </Columns></Table>
         </ChildItems>
     </Form>)XML";
@@ -32727,7 +32734,7 @@ void test_document_input_context_for_fields_and_columns() {
     const auto named = source::serialize_form_xml(decoded.value());
     const auto canonical = source::serialize_form_xml(parsed.value());
     expect(named.ok() && canonical.ok() && named.value() == canonical.value(),
-        "Nominal document types and independent scalar members must survive in both editor owners");
+        "Nominal document types, independent scalar members, and distinct ChoiceForm UUIDs must survive in both editor owners");
     auto incorrect = named.value();
     for (auto at = incorrect.find("<Entry term=\"object\""); at != std::string::npos;
          at = incorrect.find("<Entry term=\"object\"", at)) {
@@ -34646,6 +34653,44 @@ void test_data_composition_field_column_editor() {
         "the named extension, type, and default string length must survive reconstruction");
 }
 
+void test_defined_type_value_list_field_roundtrip() {
+    constexpr std::string_view xml = R"XML(
+      <Form id="1" name="NominalEditor" ordinaryFormVersion="2.1"><ChildItems>
+        <InputField id="2" name="Probe"><ScalarInputFieldController/>
+          <ValueType>
+            <Entry term="object" typeUuid="88888888-8888-4888-8888-888888888888"/>
+            <Entry term="valueList"/>
+          </ValueType>
+          <Position/>
+          <ValueListItemType><Entry term="string" length="12" variable="true"/></ValueListItemType>
+        </InputField>
+      </ChildItems></Form>)XML";
+    const auto source_document = source::parse_form_xml(xml);
+    expect(source_document.ok(), "a detached editor must preserve the nominal domain and its explicit scalar");
+    const auto bin = oof::save_form_bin(source_document.value());
+    expect(bin.ok(), "nominal ValueList editor must compile from the explicit scalar and item type");
+    const model::UuidValue alias{"88888888-8888-4888-8888-888888888888"};
+    const auto metadata = [&](model::TypeDomainTerm term) {
+        const model::TypeDomainPatternValue expansion{{model::TypeDomainEntry{.term = term}}};
+        auto index = oof::MetadataContext::create({
+            {alias, alias, "DefinedType.ProbeAlias", "DefinedType", expansion}}, {});
+        expect(index.ok(), "metadata for the nominal scalar must be valid");
+        return std::make_shared<const oof::MetadataContext>(index.take_value());
+    };
+    for (const auto& context : {metadata(model::TypeDomainTerm::string), std::shared_ptr<const oof::MetadataContext>{}}) {
+        const auto loaded = oof::load_form_bin(bin.value(), "NominalEditor", context);
+        expect(loaded && loaded.value().reconstruction_complete(), "both indexed and detached reading must retain the editor");
+        const auto named = source::serialize_form_xml(loaded.value(), nullptr, source::FormXmlMetadataAnnotations::omit);
+        expect(named && named.value() == source::serialize_form_xml(source_document.value()).value(),
+            "the named model must preserve its UUID, scalar placement and list item type");
+        const auto reparsed = source::parse_form_xml(named.value());
+        const auto stable = oof::save_form_bin(reparsed.value());
+        expect(stable && stable.value() == bin.value(), "autonomous binary round-trip must preserve both explicit controllers");
+    }
+    expect(!oof::load_form_bin(bin.value(), "NominalEditor", metadata(model::TypeDomainTerm::numeric)),
+        "indexed reading must require the confirmed DefinedType expansion");
+}
+
 void test_input_field_controller_domains() {
     using Kind = model::InputFieldExtensionKind;
     constexpr auto filter_type = model::metamodel::data_composition_filter_editor_types.front();
@@ -36126,6 +36171,7 @@ int main() {
         test_input_editors_after_type_change();
         test_composite_editor_active_types_and_column_length();
         test_data_composition_field_column_editor();
+        test_defined_type_value_list_field_roundtrip();
         test_input_field_controller_domains();
         test_assign_input_field_controller_types();
         test_input_field_controller_properties_round_trip();

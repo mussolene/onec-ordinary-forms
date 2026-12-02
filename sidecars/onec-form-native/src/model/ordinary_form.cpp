@@ -489,8 +489,9 @@ bool property_value_matches(
                 }
                 if (descriptor.control_kind == ControlKind::label_decoration && descriptor.api_name == "ScrollingText")
                     return typed_value.type_name == "ScrollingTextMode" &&
-                        (typed_value.member == "DontUse" || typed_value.member == "Slow" ||
-                         typed_value.member == "Normal" || typed_value.member == "Fast" || typed_value.member == "VeryFast");
+                        (typed_value.member == "DontUse" || typed_value.member == "VerySlow" ||
+                         typed_value.member == "Slow" || typed_value.member == "Normal" ||
+                         typed_value.member == "Fast" || typed_value.member == "VeryFast");
                 if (descriptor.control_kind == ControlKind::label_decoration && descriptor.api_name == "VerticalAlign")
                     return typed_value.type_name == "VerticalAlign" &&
                         (typed_value.member == "Top" || typed_value.member == "Center" || typed_value.member == "Bottom");
@@ -1459,6 +1460,23 @@ bool visit_input_field_types(const TypeDomainPatternValue& type, const ::oof::Me
     };
     return std::ranges::all_of(type.entries, [&](const auto& entry) { return resolve(resolve, entry, 0); });
 }
+}
+
+bool input_field_defined_type_value_list(const TypeDomainPatternValue& type,
+    const ::oof::MetadataContext* metadata) noexcept {
+    if (type.entries.size() != 2 ||
+        std::ranges::count(type.entries, TypeDomainEntry{.term = TypeDomainTerm::value_list}) != 1)
+        return false;
+    const auto alias = std::ranges::find(type.entries, TypeDomainTerm::object, &TypeDomainEntry::term);
+    if (alias == type.entries.end() || !is_nominal_input_type(*alias)) return false;
+    if (metadata) {
+        const auto* declaration = metadata->lookup_type(*alias->type_uuid);
+        return declaration && declaration->name.starts_with("DefinedType.") && declaration->type_set &&
+            declaration->type_set->entries.size() == 1 &&
+            declaration->type_set->entries.front().term == TypeDomainTerm::string;
+    }
+    // A detached source can preserve this nominal domain when its scalar controller is explicit.
+    return !alias->type_name || alias->type_name->value.starts_with("DefinedType.");
 }
 
 bool input_field_type_has_scalar(const TypeDomainPatternValue& type, const ::oof::MetadataContext* metadata,
@@ -4775,8 +4793,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
         const PropertySet& properties, ScalarControllerOwner controller_owner) {
         if (!placement) return;
         const auto* list_choice = properties.find(PropertyId::from_name("ListChoiceMode"));
-        if (!type || !input_field_type_has_scalar(*type, metadata_context_.get(), true) ||
-            (list_choice && list_choice->value == PropertyValue{true}) ||
+        const bool scalar_type = type && (input_field_type_has_scalar(*type, metadata_context_.get(), true) ||
+            (controller_owner == ScalarControllerOwner::input_field && extensions.empty() &&
+                input_field_defined_type_value_list(*type, metadata_context_.get())));
+        if (!scalar_type || (list_choice && list_choice->value == PropertyValue{true}) ||
             (placement->after && !has_input_field_extension(extensions, *placement->after)) ||
             (placement->input_qualifiers && controller_owner != ScalarControllerOwner::spreadsheet_cell))
             add_violation(report, InvariantCode::invalid_property, owner, {},

@@ -2757,6 +2757,8 @@ private:
                 if (!parse_boolean(node_text(child), child, "Visible", id)) page.visible.set(false);
             } else if (node_name(child) == "Enabled") {
                 if (!parse_boolean(node_text(child), child, "Enabled", id)) page.enabled.set(false);
+            } else if (node_name(child) == "IsOpen") {
+                if (!parse_boolean(node_text(child), child, "IsOpen", id)) page.is_open.set(false);
             } else if (node_name(child) == "Position") {
                 page.position.set(parse_position(child, id));
             } else if (node_name(child) == "DefaultControl") {
@@ -6528,6 +6530,7 @@ private:
         write_client_interface_variant(page.client_interface_variant, model::ClientInterfaceVariant::version8_0);
         if (!page.visible.value()) writer_.text("Visible", "false");
         if (!page.enabled.value()) writer_.text("Enabled", "false");
+        if (!page.is_open.value()) writer_.text("IsOpen", "false");
         if (page.position.is_explicit()) write_position(page.position.value(), id);
         write_owner_default_control(page.unavailable_default_control);
         write_level_lines(page.level_lines);

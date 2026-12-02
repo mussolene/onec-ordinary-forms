@@ -1777,6 +1777,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "      <xs:element name=\"Visible\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
 
         "      <xs:element name=\"Enabled\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"IsOpen\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Position\" type=\"PositionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"DefaultControl\" type=\"OwnerDefaultControlType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"LevelLines\" type=\"LevelLinesType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
@@ -2595,6 +2596,9 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"GaugeChartQualityBand\" russianName=\"ПолосаИзмерительнойДиаграммы\"><Properties>\n"
         "          <Property name=\"Begin\" russianName=\"Начало\" russianType=\"Число\"/><Property name=\"End\" russianName=\"Конец\" russianType=\"Число\"/><Property name=\"BackColor\" russianName=\"ЦветФона\" russianType=\"Цвет\"/><Property name=\"Text\" russianName=\"Текст\" russianType=\"Строка\"/><Property name=\"ToolTip\" russianName=\"Подсказка\" russianType=\"Строка\"/>\n"
+        "        </Properties></NamedConcept>\n"
+        "        <NamedConcept name=\"Page\" russianName=\"СтраницаПанели\"><Properties>\n"
+        "          <Property name=\"IsOpen\" russianName=\"Раскрыта\" russianType=\"Булево\" source=\"LayouterTab\" valueCodec=\"boolean\"/>\n"
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"CommandBarButton\" russianName=\"КнопкаКоманднойПанели\"><Properties>\n"
         "          <Property name=\"Name\" russianName=\"Имя\"/><Property name=\"Type\" russianName=\"ТипКнопки\"/>\n"
