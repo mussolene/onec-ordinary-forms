@@ -2573,10 +2573,14 @@ int main() {
                validate_document(compiled_form.get(),
                    R"XML(<Form id="1" name="Styled" ordinaryFormVersion="2.1"><Style styleId="21436500-0000-4000-8000-000000000001"/></Form>)XML") == 0 &&
                validate_document(compiled_form.get(),
+                   R"XML(<Form id="1" name="Styled" ordinaryFormVersion="2.1"><Style mode="Unassigned"/></Form>)XML") == 0 &&
+               validate_document(compiled_form.get(),
+                   R"XML(<Form id="1" name="Styled" ordinaryFormVersion="2.1"><Style mode="Unknown"/></Form>)XML") != 0 &&
+               validate_document(compiled_form.get(),
                    R"XML(<Form id="1" name="Styled" ordinaryFormVersion="2.1"><Style unexpected="x"/></Form>)XML") != 0 &&
                validate_document(compiled_form.get(),
                    R"XML(<Form id="1" name="Styled" ordinaryFormVersion="2.1"><Style><Unknown/></Style></Form>)XML") != 0,
-            "StyleValueType accepts empty Auto or UUID reference and rejects unknown content");
+            "StyleValueType accepts Auto, Unassigned, and UUID references and rejects unknown content");
         expect(validate_document(compiled_form.get(), R"XML(<Form id="1" name="Collections" ordinaryFormVersion="2.1"><Controls/></Form>)XML") != 0 &&
                validate_document(compiled_form.get(), R"XML(<Form id="1" name="Collections" ordinaryFormVersion="2.1"><ChildItems><Panel id="2" name="Tabs"><Position/><Pages/></Panel></ChildItems></Form>)XML") != 0 &&
                validate_document(compiled_form.get(), R"XML(<Form id="1" name="Collections" ordinaryFormVersion="2.1"><ChildItems><Panel id="2" name="Tabs"><Position/><CurrentPage>3</CurrentPage></Panel></ChildItems></Form>)XML") != 0,

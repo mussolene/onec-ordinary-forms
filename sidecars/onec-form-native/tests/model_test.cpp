@@ -885,10 +885,15 @@ void test_form_style_property() {
     expect(document.set_prop_val(owner, property, custom) == PropertyMutationStatus::applied &&
         document.get_prop_val(owner, property).value == PropertyValue{custom} && document.validate().ok(),
         "Form.Style accepts and validates a named configuration style UUID");
+    const StyleValue unassigned{std::nullopt, true};
+    expect(document.set_prop_val(owner, property, unassigned) == PropertyMutationStatus::applied &&
+        document.get_prop_val(owner, property).value == PropertyValue{unassigned} && document.validate().ok(),
+        "Form.Style preserves an explicitly unassigned style");
     expect(document.reset_prop_val(owner, property) == PropertyMutationStatus::reset &&
         document.get_prop_val(owner, property).value == PropertyValue{StyleValue{}},
         "Form.Style resets to Auto");
     for (const PropertyValue& invalid : {PropertyValue{UuidValue{"21436500-0000-4000-8000-000000000001"}},
+             PropertyValue{StyleValue{custom.configuration_style, true}},
              PropertyValue{StyleValue{UuidValue{"00000000-0000-0000-0000-000000000000"}}},
              PropertyValue{StyleValue{UuidValue{"not-a-uuid"}}}}) {
         expect(document.set_prop_val(owner, property, invalid) == PropertyMutationStatus::invalid_value &&

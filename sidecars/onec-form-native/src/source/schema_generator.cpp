@@ -424,6 +424,9 @@ void append_value_types(std::string& output) {
 
   <xs:complexType name="StyleValueType">
     <xs:attribute name="styleId" type="UuidValueType" use="optional"/>
+    <xs:attribute name="mode" use="optional"><xs:simpleType><xs:restriction base="xs:string">
+      <xs:enumeration value="Unassigned"/>
+    </xs:restriction></xs:simpleType></xs:attribute>
   </xs:complexType>
 
   <xs:simpleType name="UndefinedValueType">
@@ -1446,7 +1449,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   <xs:simpleType name="StandardMenuActionContextType"><xs:restriction base="xs:string"><xs:enumeration value="Default"/><xs:enumeration value="CommandBar"/><xs:enumeration value="Form"/><xs:enumeration value="Submenu"/><xs:enumeration value="CommandSource"/><xs:enumeration value="Unassigned"/><xs:enumeration value="CommandGroup"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="StandardMenuSourceControlIdType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="2147483647"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="TypeLinkItemValueType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="2147483647"/></xs:restriction></xs:simpleType>
-  <xs:complexType name="StandardMenuActionType"><xs:sequence><xs:element name="Button" type="CommandBarButtonReferenceType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="command" type="StandardMenuCommandType" use="required"/><xs:attribute name="context" type="StandardMenuActionContextType" use="required"/><xs:attribute name="commandBarId" type="ObjectIdType"/><xs:attribute name="contextSourceId" type="ObjectIdType"/><xs:attribute name="contextGroup" type="StandardCommandGroupType"/><xs:attribute name="source" type="StandardMenuActionSourceType" use="required"/><xs:attribute name="sourceControlId" type="StandardMenuSourceControlIdType"/><xs:attribute name="sourcePlacementPriority" type="xs:decimal"/></xs:complexType>
+  <xs:complexType name="StandardMenuActionType"><xs:sequence><xs:element name="Button" type="CommandBarButtonReferenceType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="command" type="StandardMenuCommandType" use="required"/><xs:attribute name="context" type="StandardMenuActionContextType" use="required"/><xs:attribute name="commandBarId" type="ObjectIdType"/><xs:attribute name="contextSourceId" type="ObjectIdType"/><xs:attribute name="contextGroup" type="StandardCommandGroupType"/><xs:attribute name="source" type="StandardMenuActionSourceType" use="required"/><xs:attribute name="sourceControlId" type="StandardMenuSourceControlIdType"/><xs:attribute name="sourcePlacementPriority" type="xs:decimal"/><xs:attribute name="automaticContext" type="xs:boolean" default="true"/></xs:complexType>
   <xs:complexType name="CommandBarButtonType"><xs:sequence>
     <xs:element name="AutomaticInsertionLocks" type="xs:unsignedLong" minOccurs="0"><xs:annotation><xs:documentation xml:lang="ru">Счетчик удержаний IAutomaticDesignObject: положительное значение подавляет признак автоматического объекта, 0 снимает подавление. По умолчанию 1. Состояние механизма проектирования, не свойство встроенного языка.</xs:documentation></xs:annotation></xs:element>
     <xs:element name="Text" type="LocalizedTextValueType" minOccurs="0"/><xs:element name="AutomaticText" type="LocalizedStringValueType" minOccurs="0"/><xs:element name="Explanation" type="LocalizedTextValueType" minOccurs="0"/><xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0"/>
@@ -2480,7 +2483,7 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "          <Property name=\"Button\" russianName=\"Кнопка\"/><Property name=\"selected\" russianName=\"Выбрано формой\"/>\n"
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"StandardAction\" russianName=\"СтандартноеДействие\"><Properties>\n"
-        "          <Property name=\"command\" russianName=\"Команда\"/><Property name=\"context\" russianName=\"Контекст\"/><Property name=\"commandBarId\" russianName=\"КоманднаяПанель\"/><Property name=\"source\" russianName=\"Источник\"/><Property name=\"sourceControlId\" russianName=\"ЭлементИсточника\" source=\"IControlIdConvertor\"/>\n"
+        "          <Property name=\"command\" russianName=\"Команда\"/><Property name=\"context\" russianName=\"Контекст\"/><Property name=\"commandBarId\" russianName=\"КоманднаяПанель\"/><Property name=\"source\" russianName=\"Источник\"/><Property name=\"sourceControlId\" russianName=\"ЭлементИсточника\" source=\"IControlIdConvertor\"/><Property name=\"automaticContext\" russianName=\"Автоматический контекст\"/>\n"
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"Action\" russianName=\"Действие\"><Properties>\n"
         "          <Property name=\"handler\" russianName=\"Обработчик\"/><Property name=\"Name\" russianName=\"Имя\"/><Property name=\"Text\" russianName=\"Текст\"/><Property name=\"ToolTip\" russianName=\"Подсказка\"/><Property name=\"Description\" russianName=\"Пояснение\"/>\n"

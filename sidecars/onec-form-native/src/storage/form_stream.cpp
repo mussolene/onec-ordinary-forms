@@ -8250,6 +8250,10 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
     const auto* descriptor = model::metamodel::find_standard_menu_command(action.command);
     if (descriptor == nullptr)
         fail("OOF1122", std::string(path), "known standard menu command", "unknown", "Standard command is unsupported");
+    if (!action.automatic_context && (action.context != model::StandardMenuActionContext::platform_group ||
+        !model::metamodel::allows_explicit_standard_menu_group(action.command, action.source, action.context_group)))
+        fail("OOF1122", std::string(path), "supported explicit platform command group", {},
+            "StandardAction explicit context is unsupported");
     const bool uses_default_collection = action.context == model::StandardMenuActionContext::default_context &&
         action.command != model::StandardMenuCommand::close &&
         action.source != model::StandardMenuActionSource::missing_control;
@@ -8324,9 +8328,10 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
         case model::StandardMenuActionContext::platform_group: {
             const auto* group = action.context_group
                 ? model::metamodel::find_platform_command_group(*action.context_group) : nullptr;
-            if (!group || action.command == model::StandardMenuCommand::close)
+            if (!group || (action.command == model::StandardMenuCommand::close &&
+                group->kind != model::PlatformCommandGroup::actions))
                 fail("OOF1123", std::string(path), "supported platform command group", {}, "Standard command group is invalid");
-            context = encode_automatic_menu_context(group->storage_id, true, group->storage_namespace);
+            context = encode_automatic_menu_context(group->storage_id, action.automatic_context, group->storage_namespace);
             break;
         }
         default: fail("OOF1122", std::string(path), "Default or CommandBar", "unknown", "Standard command context is unsupported");
@@ -8382,19 +8387,21 @@ model::StandardMenuAction decode_standard_menu_action(const LV& value, std::stri
                 return action;
             }
         }
-        if (descriptor->kind != model::StandardMenuCommand::close) {
-            if (marker == command_bar_root_marker && id == 4) {
-                action.context = model::StandardMenuActionContext::default_context;
-                return action;
-            }
-            if (const auto* group = model::metamodel::find_platform_command_group(marker, id)) {
-                action.context = model::StandardMenuActionContext::platform_group;
-                action.context_group = group->kind;
-                return action;
-            }
+        if (descriptor->kind != model::StandardMenuCommand::close &&
+            marker == command_bar_root_marker && id == 4) {
+            action.context = model::StandardMenuActionContext::default_context;
+            return action;
+        }
+        if (const auto* group = model::metamodel::find_platform_command_group(marker, id);
+            group && (descriptor->kind != model::StandardMenuCommand::close ||
+                group->kind == model::PlatformCommandGroup::actions)) {
+            action.context = model::StandardMenuActionContext::platform_group;
+            action.context_group = group->kind;
+            return action;
+        }
+        if (descriptor->kind != model::StandardMenuCommand::close)
             fail("OOF1123", context_path, "recognized standard command group or Default context", describe(context),
                 "Standard command context is unsupported");
-        }
     }
     if (!automatic && marker == standard_menu_default_context_marker &&
         id == static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) &&
@@ -20153,14 +20160,13 @@ Result<model::OrdinaryFormDocument> decode_document(
         require_list(style_reference, "$/12");
         if (style_reference.items.size() != 1 && style_reference.items.size() != 2)
             fail("OOF1114", "$/12", "automatic style or one configuration style reference", describe(style_reference), "Invalid Form Style reference record");
-        if (mode == FormReadMode::draft && style_reference.items.size() == 1 && same_list_value(style_reference.items[0], raw("-1")))
-            report_draft_loss({"OOF1114", DiagnosticSeverity::warning, "1", "$/12/0", "Style",
-                "canonical automatic style", "-1", "Legacy form style setting omitted from draft"});
-        else require_raw_constant(style_reference.items[0], "0", "$/12/0");
-        std::optional<model::UuidValue> configuration_style;
+        model::StyleValue style;
+        // kInvalidV8StyleId is a separate state from kAutoV8StyleId.
+        style.unassigned = style_reference.items.size() == 1 && same_list_value(style_reference.items[0], raw("-1"));
+        if (!style.unassigned) require_raw_constant(style_reference.items[0], "0", "$/12/0");
         if (style_reference.items.size() == 2) {
-            configuration_style = uuid_atom(style_reference.items[1], "$/12/1");
-            if (configuration_style->canonical == null_uuid)
+            style.configuration_style = uuid_atom(style_reference.items[1], "$/12/1");
+            if (style.configuration_style->canonical == null_uuid)
                 fail("OOF1114", "$/12/1", "non-null configuration style UUID", std::string(null_uuid), "Form Style reference cannot use the null UUID");
         }
         std::optional<DecodedPictureDescriptor> caption_picture;
@@ -20393,7 +20399,8 @@ Result<model::OrdinaryFormDocument> decode_document(
         if (!enable_level_lines) form.properties.set_explicit(model::PropertyId::from_name("EnableLevelLines"), false);
         if (grid_step_hor != 4) form.properties.set_explicit(model::PropertyId::from_name("GridStepHor"), grid_step_hor);
         if (grid_step_ver != 4) form.properties.set_explicit(model::PropertyId::from_name("GridStepVer"), grid_step_ver);
-        if (configuration_style) form.properties.set_explicit(model::PropertyId::from_name("Style"), model::StyleValue{configuration_style});
+        if (style.unassigned || style.configuration_style)
+            form.properties.set_explicit(model::PropertyId::from_name("Style"), std::move(style));
         if (appearance_mode != 1) form.properties.set_explicit(model::PropertyId::from_name("WindowAppearanceMode"),
             model::EnumerationValue{"WindowAppearanceModeVariant", appearance_mode == 0 ? "Minimized" : "Maximized"});
         if (connectable_window) form.properties.set_explicit(model::PropertyId::from_name("ConnectableWindow"), true);
@@ -20946,9 +20953,30 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (resolve_leaf_type) link->members.back().type = resolved.value().leaf_type;
                 return true;
             };
+            const auto preserve_unavailable_table_member = [&](const model::DataPath& path) {
+                if (!metadata_context || !path.table() || path.column || path.members.size() != 1 ||
+                    !path.members.front().uuid) return false;
+                const auto table = tables.find(path.table().id().value());
+                if (table == tables.end() || std::get<model::TablePayload>(table->second->payload).source_extension !=
+                    model::TableSourceExtensionKind::tabular_section) return false;
+                const auto type = document.table_source_type(*table->second);
+                if (!type || type->entries.size() != 1) return false;
+                const auto& entry = type->entries.front();
+                if (entry.term != model::TypeDomainTerm::object || !entry.type_uuid) return false;
+                const auto* owner = metadata_context->lookup_type(*entry.type_uuid);
+                return owner && owner->category == "TabularSection" &&
+                    !metadata_context->lookup_member(owner->owner_id, MetadataMemberKey{*path.members.front().uuid});
+            };
             const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links) {
                 const auto resolve = [&](std::string_view name, std::optional<model::DataPath>& link) {
-                    if (resolve_table_link(link) || mode == FormReadMode::strict) return false;
+                    if (resolve_table_link(link)) return false;
+                    if (preserve_unavailable_table_member(*link)) {
+                        warnings.push_back({"OOF1143", DiagnosticSeverity::warning, std::to_string(owner.value()),
+                            "$/References", std::string(name), "member declared by Table row source",
+                            "unavailable member", "Table row member is unavailable in the metadata context. Its UUID is preserved."});
+                        return false;
+                    }
+                    if (mode == FormReadMode::strict) return false;
                     report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
                         "$/References", std::string(name), "available Attribute or Table row field",
                         std::to_string((link->table() ? link->table().id() : link->attribute().id()).value()),
@@ -21300,7 +21328,18 @@ Result<model::OrdinaryFormDocument> decode_document(
             if (standard->context == model::StandardMenuActionContext::command_bar) {
                 const auto key = menu_group_key(command_bar_root_marker, standard->command_bar.id().value());
                 const auto found = command_bar_contexts.find(key);
-                if (found == command_bar_contexts.end() || found->second.size() != 1) {
+                const auto* group = model::metamodel::find_platform_command_group(
+                    command_bar_root_marker, standard->command_bar.id().value());
+                if (found != command_bar_contexts.end() && found->second.size() == 1) {
+                    standard->command_bar = model::ControlRef{found->second.front()};
+                } else if (found == command_bar_contexts.end() && group &&
+                    model::metamodel::allows_explicit_standard_menu_group(standard->command, standard->source, group->kind)) {
+                    // Automatic registered groups resolve in the owning menu before this stage.
+                    standard->context = model::StandardMenuActionContext::platform_group;
+                    standard->context_group = group->kind;
+                    standard->automatic_context = false;
+                    standard->command_bar = {};
+                } else {
                     report_draft_loss({"OOF1123", DiagnosticSeverity::error,
                         std::to_string(owner.value()), std::string(path), std::string(property),
                         "unique CommandBar collection context", "missing or ambiguous",
@@ -21308,7 +21347,6 @@ Result<model::OrdinaryFormDocument> decode_document(
                     standard.reset();
                     return;
                 }
-                standard->command_bar = model::ControlRef{found->second.front()};
             }
             if (standard->source != model::StandardMenuActionSource::control) return;
             const auto id = standard->source_control.id().value();
@@ -22186,7 +22224,9 @@ Result<list_stream::ListValue> encode_document(
             const auto* style = std::get_if<model::StyleValue>(&entry->value);
             if (!style)
                 fail("OOF1122", "$/Form/Style", "typed Style value", "invalid type", "Form Style has the wrong value type");
-            if (style->configuration_style) {
+            if (style->unassigned) {
+                form_style_reference.items[0] = raw("-1");
+            } else if (style->configuration_style) {
                 const auto uuid = uuid_atom(raw(style->configuration_style->canonical), "$/Form/Style");
                 if (uuid.canonical == null_uuid || uuid.canonical != style->configuration_style->canonical)
                     fail("OOF1122", "$/Form/Style", "canonical non-null style UUID", style->configuration_style->canonical, "Invalid configuration Style reference");

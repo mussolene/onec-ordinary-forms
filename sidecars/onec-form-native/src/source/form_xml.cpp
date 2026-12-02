@@ -1567,14 +1567,21 @@ model::PropertyValue parse_property_value(
             return model::UuidValue{canonical_uuid(std::string(trim_ascii(node_text(node))))};
         case mm::ValueCodec::style: {
             for (xmlAttrPtr attribute = node->properties; attribute != nullptr; attribute = attribute->next) {
-                if (attribute->name == nullptr || std::string_view(reinterpret_cast<const char*>(attribute->name)) != "styleId")
-                    fail("OOF2003", node, std::string(object_id), property, "styleId attribute only", "unexpected attribute",
-                        "Style accepts only the named configuration style reference");
+                const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                if (attribute->ns != nullptr || (name != "styleId" && name != "mode"))
+                    fail("OOF2003", node, std::string(object_id), property, "styleId or mode attribute", std::string(name),
+                        "Style has an unknown attribute");
             }
             if (!element_children(node).empty() || !trim_ascii(node_text(node)).empty())
                 fail("OOF2003", node, std::string(object_id), property, "empty Style element", "child or text content",
                     "Style cannot contain child elements or text");
             const auto style_id = optional_attribute(node, "styleId");
+            if (const auto mode = optional_attribute(node, "mode")) {
+                if (*mode != "Unassigned" || style_id)
+                    fail("OOF2003", node, std::string(object_id), property, "Unassigned without styleId", *mode,
+                        "Invalid Style mode or conflicting reference");
+                return model::StyleValue{std::nullopt, true};
+            }
             if (!style_id) return model::StyleValue{};
             const std::string canonical = canonical_uuid(*style_id);
             if (canonical == "00000000-0000-0000-0000-000000000000")
@@ -2166,7 +2173,8 @@ private:
             const std::string_view attr_name(reinterpret_cast<const char*>(attr->name));
             if (attr_name != "command" && attr_name != "context" && attr_name != "commandBarId" &&
                 attr_name != "contextSourceId" && attr_name != "contextGroup" &&
-                attr_name != "source" && attr_name != "sourceControlId" && attr_name != "sourcePlacementPriority") {
+                attr_name != "source" && attr_name != "sourceControlId" && attr_name != "sourcePlacementPriority" &&
+                attr_name != "automaticContext") {
                 fail("OOF2003", child, std::string(owner), std::string(attr_name),
                     "registered StandardAction attribute", std::string(attr_name), "Unsupported StandardAction attribute");
             }
@@ -2234,6 +2242,13 @@ private:
         } else fail("OOF2003", child, std::string(owner), "source", "Form, AllSources, Control, or MissingControl", source, "Unknown standard menu action source");
         if (source != "Control" && source_control_id)
             fail("OOF2003", child, std::string(owner), "sourceControlId", "absent unless source is Control", *source_control_id, "Standard action source attributes are inconsistent");
+        if (const auto automatic = optional_attribute(child, "automaticContext")) {
+            action.automatic_context = parse_boolean(*automatic, child, "automaticContext", owner);
+            if (!action.automatic_context && (action.context != model::StandardMenuActionContext::platform_group ||
+                !mm::allows_explicit_standard_menu_group(action.command, action.source, action.context_group)))
+                fail("OOF2003", child, std::string(owner), "automaticContext", "supported explicit platform command group",
+                    context, "StandardAction explicit context is unsupported");
+        }
         if (const auto priority = optional_attribute(child, "sourcePlacementPriority")) {
             if (action.context == model::StandardMenuActionContext::unassigned ||
                 (action.context == model::StandardMenuActionContext::default_context &&
@@ -5591,7 +5606,9 @@ private:
                 return;
             case mm::ValueCodec::style: {
                 const auto& style = require_value<model::StyleValue>(value, object_id, name, "Style value");
-                if (style.configuration_style) {
+                if (style.unassigned) {
+                    writer_.empty(name, {{"mode", "Unassigned"}});
+                } else if (style.configuration_style) {
                     const std::string uuid = canonical_uuid(style.configuration_style->canonical);
                     if (uuid == "00000000-0000-0000-0000-000000000000")
                         serialization_fail(std::string(object_id), std::string(name), "nonzero configuration style UUID", uuid,
@@ -5879,6 +5896,8 @@ private:
             attributes.emplace_back("sourceControlId", object_id_text(action.source_control.id()));
         if (action.source_placement_priority && action.source_placement_priority->canonical != "99")
             attributes.emplace_back("sourcePlacementPriority", action.source_placement_priority->canonical);
+        if (!action.automatic_context)
+            attributes.emplace_back("automaticContext", "false");
         if (action.submenu && !action.submenu->path.empty()) {
             writer_.open("StandardAction", attributes);
             for (const auto& name : action.submenu->path) writer_.empty("Button", {{"name", name}});

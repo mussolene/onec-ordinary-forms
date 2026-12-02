@@ -730,6 +730,14 @@ inline constexpr std::array platform_command_groups{
     PlatformCommandGroupDescriptor{PlatformCommandGroup::add, "Add", u8"Добавить", "206a2abe-8e83-45dc-95d3-0d325b6339f5", 1},
 };
 
+// These are the confirmed explicit group contexts in the standard action format.
+[[nodiscard]] constexpr bool allows_explicit_standard_menu_group(StandardMenuCommand command,
+    StandardMenuActionSource source, std::optional<PlatformCommandGroup> group) noexcept {
+    return command == StandardMenuCommand::toggle_activity && source == StandardMenuActionSource::form &&
+        group == PlatformCommandGroup::actions;
+}
+
+
 [[nodiscard]] constexpr const PlatformCommandGroupDescriptor* find_platform_command_group(
     PlatformCommandGroup group) noexcept {
     for (const auto& descriptor : platform_command_groups)

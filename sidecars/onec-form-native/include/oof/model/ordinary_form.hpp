@@ -298,6 +298,7 @@ struct UuidValue {
 
 struct StyleValue {
     std::optional<UuidValue> configuration_style;
+    bool unassigned = false;
 
     friend bool operator==(const StyleValue&, const StyleValue&) = default;
 };
@@ -702,6 +703,7 @@ struct StandardMenuAction {
     std::optional<ObjectId> context_source = std::nullopt;
     std::optional<PlatformCommandGroup> context_group = std::nullopt;
     std::optional<DecimalValue> source_placement_priority = std::nullopt;
+    bool automatic_context = true;
     friend bool operator==(const StandardMenuAction&, const StandardMenuAction&) = default;
 };
 

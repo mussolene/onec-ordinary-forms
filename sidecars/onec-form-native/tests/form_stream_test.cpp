@@ -8323,6 +8323,61 @@ void test_command_bar_standard_menu_action_round_trip_and_guards() {
                 .items.at(4).items.at(4).items.at(4).atom == "0",
             "platform-generated Close must rebuild with the canonical CommandBar context");
 
+        auto actions_group_context = generated_command_bar;
+        auto* group_secondary = const_cast<list_stream::ListValue*>(find_control_record(actions_group_context, 5));
+        auto& group_action = group_secondary->items.at(2).items.at(1).items.at(7).items.at(5).items.at(4);
+        group_action.items.at(4).items.at(3) = list_stream::ListValue::raw_atom("55");
+        const auto group_decoded = form_stream::decode_document(actions_group_context, "CloseInActionsGroup");
+        expect(group_decoded.ok(), "Close must resolve the platform Actions group without a named CommandBar");
+        const auto group_xml = source::serialize_form_xml(group_decoded.value());
+        expect(group_xml.ok() &&
+            group_xml.value().find("<StandardAction command=\"Close\" context=\"CommandGroup\" contextGroup=\"Actions\"") !=
+                std::string::npos, "Close must expose the named Actions context");
+        const auto group_parsed = source::parse_form_xml(group_xml.value());
+        expect(group_parsed.ok(), "Close in the Actions group must parse from named XML");
+        const auto group_rebuilt = form_stream::encode_document(group_parsed.value());
+        expect(group_rebuilt.ok() && list_stream::dump_compact(
+            find_control_record(group_rebuilt.value(), 5)->items.at(2).items.at(1).items.at(7).items.at(5).items.at(4)) ==
+                list_stream::dump_compact(group_action), "Close must preserve the Actions group and automatic flag");
+
+        if (menu_source == model::StandardMenuActionSource::form) {
+            auto explicit_group_context = actions_group_context;
+            auto* explicit_bar = const_cast<list_stream::ListValue*>(find_control_record(explicit_group_context, 5));
+            auto& explicit_action = explicit_bar->items.at(2).items.at(1).items.at(7).items.at(5).items.at(4);
+            explicit_action.items.at(2) = list_stream::ListValue::raw_atom("55c7732c-0c33-4394-adca-9d15082552b6");
+            explicit_action.items.at(3) = list_stream::ListValue::raw_atom("25");
+            explicit_action.items.at(4).items.at(4) = list_stream::ListValue::raw_atom("0");
+            const auto explicit_decoded = form_stream::decode_document(explicit_group_context, "ExplicitActionsGroup");
+            expect(explicit_decoded.ok(), "ToggleActivity must resolve the explicit Actions group without a named CommandBar");
+            const auto explicit_xml = source::serialize_form_xml(explicit_decoded.value());
+            expect(explicit_xml.ok() &&
+                explicit_xml.value().find("<StandardAction command=\"ToggleActivity\" context=\"CommandGroup\" contextGroup=\"Actions\" source=\"Form\" automaticContext=\"false\"") !=
+                    std::string::npos, "ToggleActivity must expose its explicit group context");
+            const auto explicit_parsed = source::parse_form_xml(explicit_xml.value());
+            expect(explicit_parsed.ok(), "Explicit Actions group must parse from named XML");
+            const auto explicit_rebuilt = form_stream::encode_document(explicit_parsed.value());
+            expect(explicit_rebuilt.ok() && list_stream::dump_compact(
+                find_control_record(explicit_rebuilt.value(), 5)->items.at(2).items.at(1).items.at(7).items.at(5).items.at(4)) ==
+                    list_stream::dump_compact(explicit_action), "ToggleActivity must preserve the explicit Actions group");
+
+            auto exact_root_context = explicit_group_context;
+            auto* exact_main = const_cast<list_stream::ListValue*>(find_control_record(exact_root_context, 4));
+            auto& exact_properties = exact_main->items.at(2).items.at(1);
+            exact_properties.items.at(9) = list_stream::ListValue::raw_atom("55");
+            exact_properties.items.at(7).items.at(6 + root_entry_count).items.at(2) = list_stream::ListValue::raw_atom("55");
+            const auto exact_decoded = form_stream::decode_document(exact_root_context, "ExplicitActionsExactRoot");
+            expect(exact_decoded.ok(), "An exact CommandBar root must resolve before an explicit platform group");
+            const auto exact_xml = source::serialize_form_xml(exact_decoded.value());
+            expect(exact_xml.ok() &&
+                exact_xml.value().find("<StandardAction command=\"ToggleActivity\" context=\"CommandBar\" commandBarId=\"4\"") !=
+                    std::string::npos, "An exact root must retain its CommandBar reference");
+
+            auto unsupported = explicit_xml.value();
+            const auto group_name = unsupported.find("contextGroup=\"Actions\"");
+            unsupported.replace(group_name, std::string_view{ "contextGroup=\"Actions\"" }.size(), "contextGroup=\"Add\"");
+            expect(!source::parse_form_xml(unsupported), "An unverified explicit platform group must reject");
+        }
+
         const auto rejects_wire_mutation = [&](const std::function<void(list_stream::ListValue&)>& mutate,
                                                std::string_view label) {
             auto invalid = encoded.value();
@@ -28300,24 +28355,29 @@ void test_form_style_named_reference_storage() {
         form.children = {model::ControlRef{model::ObjectId{2}}};
         const auto suffix = std::string(i < 10 ? "0" : "") + std::to_string(i);
         const model::StyleValue reference{model::UuidValue{"21436500-0000-4000-8000-0000000000" + suffix}};
-        if (i % 3 == 1) form.properties.set_explicit(property, model::StyleValue{});
-        if (i % 3 == 2) form.properties.set_explicit(property, reference);
+        const model::StyleValue unassigned{std::nullopt, true};
+        const std::array styles{model::StyleValue{}, model::StyleValue{}, reference, unassigned};
+        if (i % styles.size() != 0) form.properties.set_explicit(property, styles[i % styles.size()]);
         model::OrdinaryFormDocument document(std::move(form));
         document.add_control(model::ControlNode{model::ObjectId{2}, "Label", model::LabelDecorationPayload{}});
         const auto encoded = form_stream::encode_document(document);
         expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
         const auto decoded = form_stream::decode_document(encoded.value(), document.form().name);
-        expect(decoded.ok() && decoded.value().reconstruction_complete(), "twelve Forms with Auto and named Style references decode completely");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(), "All supported Form.Style states decode completely");
         const model::OrdinaryFormDocument::ObjectKey owner{model::ObjectCategory::form, model::ObjectId{1}};
         expect(decoded.value().get_prop_val(owner, property).value ==
-            model::PropertyValue{i % 3 == 2 ? reference : model::StyleValue{}},
-            "Style configuration UUID or Auto survives the primary codec");
+            model::PropertyValue{styles[i % styles.size()]},
+            "Style configuration UUID, Auto, and Unassigned survive the primary codec");
+        if (i % styles.size() == 3)
+            expect(list_stream::dump_compact(encoded.value().items[12]) == "{-1}",
+                "Unassigned Form.Style saves the native invalid style identity");
         const auto rebuilt = form_stream::encode_document(decoded.value());
         expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
             "Form Style storage reconstruction is canonical");
         if (i == 0) for (const auto& bad_style : {
                 list_stream::ListValue::list({}),
                 list_stream::ListValue::list({list_stream::ListValue::raw_atom("1")}),
+                list_stream::parse("{-1,21436500-0000-4000-8000-000000000001}"),
                 list_stream::ListValue::list({list_stream::ListValue::raw_atom("0"), list_stream::ListValue::raw_atom("broken")}),
                 list_stream::ListValue::list({list_stream::ListValue::raw_atom("0"), list_stream::ListValue::raw_atom("00000000-0000-0000-0000-000000000000")}),
                 list_stream::ListValue::list({list_stream::ListValue::raw_atom("0"), list_stream::ListValue::string_atom("21436500-0000-4000-8000-000000000001")}),
@@ -34026,6 +34086,86 @@ void test_draft_table_column_source_fields() {
     }
 }
 
+void test_unavailable_optional_table_member_round_trip() {
+    const model::UuidValue rows_type{"11111111-1111-4111-8111-111111111111"};
+    const model::UuidValue other_type{"22222222-2222-4222-8222-222222222222"};
+    const model::UuidValue row_owner{"33333333-3333-4333-8333-333333333333"};
+    const model::UuidValue other_owner{"44444444-4444-4444-8444-444444444444"};
+    const model::UuidValue foreign_member{"55555555-5555-4555-8555-555555555555"};
+    const model::UuidValue actual_member{"66666666-6666-4666-8666-666666666666"};
+    const model::UuidValue absent_member{"77777777-7777-4777-8777-777777777777"};
+    const auto context = oof::MetadataContext::create(
+        {{rows_type, row_owner, "DocumentTabularSection.Probe.Rows", "TabularSection"},
+         {other_type, other_owner, "DocumentTabularSection.Other.Rows", "TabularSection"}},
+        {{row_owner, "Shared", actual_member, {}, {}}, {other_owner, "Shared", foreign_member, {}, {}}});
+    expect(context.ok(), "fixture metadata must declare two distinct owners with equally named fields");
+    const auto indexed = std::make_shared<const oof::MetadataContext>(context.value());
+    const std::string xml = R"XML(
+      <Form id="1" name="UnavailableMember" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+          <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems>
+          <InputField id="4" name="Selector">
+            <TypeLink tableId="3"><Member uuid="77777777-7777-4777-8777-777777777777"/></TypeLink>
+            <CatalogInputFieldExtension>
+              <ChoiceByOwner tableId="3"><Member uuid="55555555-5555-4555-8555-555555555555"/></ChoiceByOwner>
+            </CatalogInputFieldExtension>
+            <ValueType><Entry term="object" typeUuid="99999999-9999-4999-8999-999999999999"/></ValueType><Position/>
+            <TypeLinkItem>2</TypeLinkItem>
+          </InputField>
+          <Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column id="0" name="Number"><Source><MetadataField name="LineNumber"/></Source><Header/></Column>
+          </Columns><TabularSectionTableExtension/></Table>
+        </ChildItems>
+      </Form>)XML";
+    const auto form = source::parse_form_xml(xml);
+    expect(form.ok(), form ? "" : form.diagnostics().front().message);
+    const auto binary = oof::save_form_bin(form.value());
+    expect(binary.ok(), binary ? "" : binary.diagnostics().front().message);
+    const auto expected = source::serialize_form_xml(form.value(), nullptr, source::FormXmlMetadataAnnotations::omit);
+    expect(expected.ok(), "portable XML must serialize");
+    for (const auto& metadata : {std::shared_ptr<const oof::MetadataContext>{}, indexed}) {
+        for (const auto mode : {oof::FormReadMode::strict, oof::FormReadMode::draft}) {
+            const auto reopened = oof::load_form_bin(binary.value(), "UnavailableMember", metadata, mode);
+            expect(reopened && reopened.value().reconstruction_complete(), reopened ?
+                "Unavailable optional row members must not make reconstruction incomplete" : reopened.diagnostics().front().message);
+            const auto diagnostics = std::ranges::count_if(reopened.diagnostics(), [](const auto& issue) {
+                return issue.code == "OOF1143" &&
+                    (issue.property == "ChoiceByOwner" || issue.property == "TypeLink");
+            });
+            expect(diagnostics == (metadata ? 2 : 0), "only an index with the actual owner diagnoses unavailable members");
+            const auto* selector = reopened.value().find_control(model::ObjectId{4});
+            expect(selector != nullptr, "selector must survive");
+            const auto& links = std::get<model::InputFieldPayload>(selector->payload).links;
+            expect(links.choice_by_owner && links.choice_by_owner->members.front() == model::DataPathMember{"", foreign_member} &&
+                   links.type_link && links.type_link->members.front() == model::DataPathMember{"", absent_member},
+                "preserve each original UUID without inventing a member name");
+            const auto source_xml = source::serialize_form_xml(reopened.value(), nullptr, source::FormXmlMetadataAnnotations::omit);
+            expect(source_xml && source_xml.value() == expected.value() &&
+                source_xml.value().find("<TypeLinkItem>2</TypeLinkItem>") != std::string::npos,
+                "named XML must retain both row paths and the nondefault TypeLinkItem");
+            const auto reparsed = source::parse_form_xml(source_xml.value(), metadata);
+            expect(reparsed.ok(), reparsed ? "" : reparsed.diagnostics().front().message);
+            const auto rebuilt = oof::save_form_bin(reparsed.value());
+            expect(rebuilt && rebuilt.value() == binary.value(), "named XML must rebuild byte-for-byte with either context");
+        }
+    }
+
+    auto damaged_stream = form_stream::encode_document(form.value());
+    expect(damaged_stream.ok(), "fixture must have a form stream");
+    auto* selector = find_record_with_guid(damaged_stream.value(),
+        model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+    auto& type_link_target = selector->items.at(2).items.at(8).items.at(2).items.at(2).items.at(3);
+    type_link_target.items.at(0).atom = "99";
+    const auto draft = form_stream::decode_document(damaged_stream.value(), "UnavailableMember", indexed, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete(), "unavailable table owner must still make reconstruction incomplete");
+    const auto* retained = draft.value().find_control(model::ObjectId{4});
+    expect(retained != nullptr && !std::get<model::InputFieldPayload>(retained->payload).links.type_link &&
+        !retained->properties().contains(model::PropertyId::from_name("TypeLinkItem")),
+        "an absent owner must still remove both the invalid link and its nondefault item");
+}
+
 void test_table_current_data_binding_round_trip() {
     const model::UuidValue list_id{"11111111-1111-4111-8111-111111111111"};
     const model::UuidValue owner_id{"22222222-2222-4222-8222-222222222222"};
@@ -34661,6 +34801,7 @@ int main() {
         test_metadata_member_binding_shared_round_trip();
         test_constants_form_content_and_events();
         test_table_current_data_binding_round_trip();
+        test_unavailable_optional_table_member_round_trip();
         test_button_then_label_decoration_round_trip();
         test_legacy_properties_restore_whole_controls();
         test_decoration_property_and_picture_generations();

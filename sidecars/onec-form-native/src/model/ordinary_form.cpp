@@ -359,7 +359,7 @@ bool property_value_matches(
             } else if constexpr (std::is_same_v<Value, StyleValue>) {
                 return expected == metamodel::ValueCodec::style &&
                     (!typed_value.configuration_style ||
-                     canonical_nonzero_uuid(typed_value.configuration_style->canonical));
+                     (!typed_value.unassigned && canonical_nonzero_uuid(typed_value.configuration_style->canonical)));
             } else if constexpr (std::is_same_v<Value, CompositeIdValue>) {
                 return expected == metamodel::ValueCodec::composite_id;
             } else if constexpr (std::is_same_v<Value, TypeDomainPatternValue>) {
@@ -4717,10 +4717,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
             invalid("StandardAction contextSourceId requires CommandSource context");
         if (standard.context_group.has_value() != (standard.context == StandardMenuActionContext::platform_group))
             invalid("StandardAction contextGroup requires CommandGroup context");
+        if (!standard.automatic_context && (standard.context != StandardMenuActionContext::platform_group ||
+            !metamodel::allows_explicit_standard_menu_group(standard.command, standard.source, standard.context_group)))
+            invalid("StandardAction explicit context requires a supported platform command group");
         switch (standard.context) {
             case StandardMenuActionContext::platform_group:
                 if (!standard.context_group || !metamodel::find_platform_command_group(*standard.context_group) ||
-                    standard.command == StandardMenuCommand::close ||
+                    (standard.command == StandardMenuCommand::close &&
+                     standard.context_group != PlatformCommandGroup::actions) ||
                     standard.command_bar.id() || standard.submenu)
                     invalid("StandardAction requires a supported platform command group");
                 break;

@@ -2348,6 +2348,16 @@ void test_form_style_xml_roundtrip_and_rejections() {
     expect(automatic_output.ok() && automatic_output.value().find("<Style") == std::string::npos,
         "Auto Form.Style is omitted as the descriptor default");
 
+    const auto unassigned = source::parse_form_xml(
+        R"XML(<Form id="1" name="Styled" ordinaryFormVersion="2.1"><Style mode="Unassigned"/></Form>)XML");
+    expect(unassigned.ok() && unassigned.value().get_prop_val(
+        {model::ObjectCategory::form, model::ObjectId{1}}, model::PropertyId::from_name("Style")).value ==
+            model::PropertyValue{model::StyleValue{std::nullopt, true}},
+        "Form.Style parses the named Unassigned mode");
+    const auto unassigned_output = source::serialize_form_xml(unassigned.value());
+    expect(unassigned_output.ok() && unassigned_output.value().find(R"(<Style mode="Unassigned"/>)") != std::string::npos,
+        "Explicitly unassigned Form.Style remains in XML");
+
     constexpr std::string_view custom_xml =
         "<Form id=\"1\" name=\"Styled\" ordinaryFormVersion=\"2.1\"><Style styleId=\"21436500-0000-4000-8000-000000000001\"/></Form>";
     auto custom = source::parse_form_xml(custom_xml);
@@ -2365,6 +2375,8 @@ void test_form_style_xml_roundtrip_and_rejections() {
     for (const auto invalid : {
              "<Style styleId=\"00000000-0000-0000-0000-000000000000\"/>",
              "<Style styleId=\"broken\"/>",
+             "<Style mode=\"Unknown\"/>",
+             "<Style mode=\"Unassigned\" styleId=\"21436500-0000-4000-8000-000000000001\"/>",
              "<Style unexpected=\"value\"/>",
              "<Style><Unknown/></Style>",
              "<Style>text</Style>"}) {
