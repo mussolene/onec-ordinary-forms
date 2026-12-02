@@ -643,12 +643,17 @@ inline constexpr std::array information_register_list_fields_layout{
     TableListField{TableListFieldKind::property, "ChangeEditingMode"},
     register_list_fields_layout[0], register_list_fields_layout[1],
 };
+inline constexpr std::array document_list_generations{StorageRecordLayout{"2", 3}};
+inline constexpr std::array document_list_fields_layout{
+    TableListField{TableListFieldKind::events}, register_list_fields_layout[1],
+};
 inline constexpr TableSourceExtensionDescriptor document_list_table_extension{
-    TableSourceExtensionKind::document_list,
-    "8d9c2111-ed81-11d5-b9b6-0050bae0a95d",
-    "DocumentListTableExtension",
-    u8"Расширение табличного поля списка документов",
-    document_list_fields,
+    .kind = TableSourceExtensionKind::document_list,
+    .guid = "8d9c2111-ed81-11d5-b9b6-0050bae0a95d",
+    .xml_name = "DocumentListTableExtension",
+    .russian_name = u8"Расширение табличного поля списка документов",
+    .standard_fields = document_list_fields,
+    .list_layout = TableListSourceLayout{document_list_generations, document_list_fields_layout},
 };
 inline constexpr TableSourceExtensionDescriptor catalog_list_table_extension{
     .kind = TableSourceExtensionKind::catalog_list,

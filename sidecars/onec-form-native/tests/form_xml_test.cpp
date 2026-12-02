@@ -3326,8 +3326,10 @@ void test_metadata_list_source_authoring() {
         const auto verification = source::verify_form_xml_readback(parsed.value(), loaded.value(),
             source::FormXmlMetadataAnnotations::omit);
         expect(verification.ok(), verification ? "" : extension + ": " + verification.diagnostics().front().message);
-        xml.replace(xml.find(type), type.size(), "CatalogRef.Probe");
-        expect(!source::parse_form_xml(xml), "list controller must reject a mismatched generated type family");
+        if (!descriptor.generated_type_prefix.empty()) {
+            xml.replace(xml.find(type), type.size(), "CatalogRef.Probe");
+            expect(!source::parse_form_xml(xml), "list controller with a declared family must reject a mismatched type");
+        }
     }
 }
 
@@ -3741,7 +3743,8 @@ void test_document_list_table_source_xml_and_native() {
 <Column name="Date"><Source><MetadataField name="Date"/></Source><Header><Item language="en">Date</Item></Header><Width unit="form">140</Width><Control type="InputField"><ValueType><Entry term="date" date="true" time="true"/></ValueType></Control></Column>
 <Column name="Number"><Source><MetadataField name="Number"/></Source><Header><Item language="en">Number</Item></Header><ValueType><Entry term="string" length="9" variable="true"/></ValueType></Column>
 <Column name="Custom"><Source><MetadataField uuid="44444444-4444-4444-4444-444444444444"/></Source><Header/><ValueType><Entry term="boolean"/></ValueType></Column>
-</Columns><DocumentListTableExtension><EnablePeriodSetting>false</EnablePeriodSetting><Events>
+</Columns><DocumentListTableExtension><EnablePeriodSetting>false</EnablePeriodSetting>
+<NewRowShowCheck type="NewRowShowCheckVariant" member="DontCheck"/><Events>
 <BeforeSetDeletionMark id="20">HandleDeletion</BeforeSetDeletionMark><BeforePosting id="21">HandlePosting</BeforePosting><BeforeUndoPosting id="22">HandleUndo</BeforeUndoPosting><BeforeDateChange id="23">HandleDate</BeforeDateChange>
 </Events></DocumentListTableExtension><Events><Selection id="24">HandleSelection</Selection></Events></Table></ChildItems></Form>)XML";
     auto parsed = source::parse_form_xml(xml);
@@ -3825,10 +3828,15 @@ void test_document_list_table_source_xml_and_native() {
     expect(decoded.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{3}},
         model::PropertyId::from_name("EnablePeriodSetting")).value == model::PropertyValue{false},
         "the source Boolean must survive native serialization");
+    expect(decoded.value().get_prop_val({model::ObjectCategory::control, model::ObjectId{3}},
+        model::PropertyId::from_name("NewRowShowCheck")).value ==
+            model::PropertyValue{model::EnumerationValue{"NewRowShowCheckVariant", "DontCheck"}},
+        "DocumentList must preserve the row check separately from configuration of the period");
     expect(decoded_control->events.size() == 5, "common and four extension events must survive separate event tables");
     const auto decoded_xml = source::serialize_form_xml(decoded.value());
     expect(decoded_xml.ok() && decoded_xml.value().find("<BeforePosting") != std::string::npos &&
-        decoded_xml.value().find("<Selection") != std::string::npos,
+        decoded_xml.value().find("<Selection") != std::string::npos &&
+        decoded_xml.value().find("member=\"DontCheck\"") != std::string::npos,
         "source and common event scopes must both remain editable XML");
     for (const auto& property : model::metamodel::table_column_boolean_descriptors()) {
         if (!property.mask) continue;

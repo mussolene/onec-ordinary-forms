@@ -1192,7 +1192,11 @@ struct TableColumnControlRef {
     std::string column;
     friend bool operator==(const TableColumnControlRef&, const TableColumnControlRef&) = default;
 };
-using EventOwner = std::variant<FormRef, ControlRef, TableColumnControlRef>;
+struct FormPanelRef {
+    FormRef form;
+    friend bool operator==(const FormPanelRef&, const FormPanelRef&) = default;
+};
+using EventOwner = std::variant<FormRef, ControlRef, TableColumnControlRef, FormPanelRef>;
 
 struct EventActionMetadata {
     std::string name;
@@ -2110,6 +2114,7 @@ struct Form {
     std::vector<UuidValue> constants_content;
     AttributeRef main_attribute;
     PanelPayload panel;
+    std::vector<EventRef> panel_events;
 };
 
 struct FormModule {

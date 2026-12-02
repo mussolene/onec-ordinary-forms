@@ -3060,7 +3060,7 @@ void test_document_list_table_named_model() {
         OrdinaryFormDocument document(std::move(form));
         TypeDomainEntry object; object.term = TypeDomainTerm::object;
         object.type_uuid = UuidValue{"11111111-1111-1111-1111-111111111111"};
-        object.type_name = QualifiedName{"Documents.Invoice"};
+        object.type_name = QualifiedName{"DocumentList.Invoice"};
         document.add_attribute(Attribute{ObjectId{2}, "Rows", TypeDomainPatternValue{{object}}});
         TablePayload payload;
         if (extension) payload.source_extension = TableSourceExtensionKind::document_list;

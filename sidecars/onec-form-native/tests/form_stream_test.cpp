@@ -21076,7 +21076,8 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         model::PictureRef{model::PictureAssetRef{}, model::QualifiedName{"PictureLib.ActivateTask"}});
     editor.properties.set_explicit(model::PropertyId::from_name("Shortcut"),
         model::ShortcutValue{"F2", true, false, false});
-    editor.events.push_back({"OnChange", "ИзменениеЯчейки", std::nullopt});
+    editor.events.push_back({"OnChange", "ИзменениеЯчейки",
+        model::EventActionMetadata{"E1692CC2-605B-4535-84DD-28440238746C", {}, {}, {}}});
     auto& check = *qualified_cells[2].control;
     check.kind = model::ControlKind::check_box;
     check.properties.clear();
@@ -21107,6 +21108,18 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     const auto rebuilt = form_stream::encode_document(parsed.value());
     expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(qualified_encoded.value()),
         "standalone XML must rebuild separate Cell and InputField types alongside settings and handlers");
+    auto upper_case_editor = qualified_encoded.value();
+    auto& action_packet = upper_case_editor.items[1].items[2].items[2].items[1].items[2].items[11].items[20].items[3];
+    auto action_envelope = envelope_from_chunks(action_packet);
+    auto& factory = action_envelope.items[3].items[0].items[4].items[1].items[1];
+    expect(factory.atom == "e1692cc2-605b-4535-84dd-28440238746c", "fixture must contain a named Cell editor action");
+    factory.atom = "E1692CC2-605B-4535-84DD-28440238746C";
+    action_packet = chunks_for_envelope(action_envelope);
+    const auto upper_case_decoded = form_stream::decode_document(upper_case_editor, "Cells");
+    expect(upper_case_decoded && upper_case_decoded.value().reconstruction_complete(),
+        "upper case action factory inside the editor packet must decode");
+    expect(source::serialize_form_xml(upper_case_decoded.value()).value() == xml.value(),
+        "normalizing the factory must preserve quoted action name, handler and other Cell properties");
     auto legacy_check = qualified_encoded.value();
     auto& check_packet = legacy_check.items[1].items[2].items[2].items[1].items[2].items[11].items[24].items[3];
     auto check_envelope = envelope_from_chunks(check_packet);
@@ -21717,6 +21730,7 @@ void test_spreadsheet_document_field_named_properties_and_events() {
 void test_spreadsheet_print_layout() {
     const auto source_xml = R"XML(<Form id="1" name="PrintLayout" ordinaryFormVersion="2.1"><ChildItems>
       <SpreadsheetDocumentField id="2" name="MainColumns"><Position/><Document width="6" height="6">
+        <NamedArea name="NativeArea" firstRow="1" firstColumn="2" lastRow="3" lastColumn="4"/>
         <TemplateMode>true</TemplateMode>
         <StepDirection type="SpreadsheetDocumentStepDirectionType" member="WithoutMove"/>
         <PrintArea firstRow="1" firstColumn="2" lastRow="3" lastColumn="4" type="Rectangle"/>
@@ -21724,7 +21738,10 @@ void test_spreadsheet_print_layout() {
         <RepeatOnColumnPrint defaultColumnSet="true"/>
       </Document></SpreadsheetDocumentField>
       <SpreadsheetDocumentField id="3" name="ExtraColumns"><Position/><Document width="6" height="6">
-        <ColumnSet uuid="4c2b1f44-a1c3-4f91-b4be-0ddc49ed5109" width="6"><DefaultColumnFormat/></ColumnSet>
+        <ColumnSet uuid="4c2b1f44-a1c3-4f91-b4be-0ddc49ed5109" width="6"><DefaultColumnFormat/>
+          <Column index="0"><Format><Width>29</Width></Format></Column>
+          <Column index="1"><Format><Width>30</Width></Format></Column>
+        </ColumnSet>
         <StepDirection type="SpreadsheetDocumentStepDirectionType" member="ByRows"/>
         <RepeatOnRowPrint firstRow="2" rowCount="0"/>
         <RepeatOnColumnPrint firstColumn="3" columnCount="2" columnSetUuid="4c2b1f44-a1c3-4f91-b4be-0ddc49ed5109"/>
@@ -21743,6 +21760,25 @@ void test_spreadsheet_print_layout() {
     expect(decoded && decoded.value().reconstruction_complete(), "spreadsheet print layout must read completely");
     expect(source::verify_form_xml_readback(parsed.value(), decoded.value(), source::FormXmlMetadataAnnotations::omit).ok(),
         "spreadsheet print layout must keep its area, singleton row, empty span and distinct column sets");
+    const auto& column_set = std::get<model::SpreadsheetDocumentFieldPayload>(
+        decoded.value().find_control(model::ObjectId{3})->payload).document.column_sets.front();
+    expect(column_set.columns.size() == 2 && column_set.columns.front().index == 0 &&
+        column_set.columns.front().format != column_set.default_column_format &&
+        column_set.columns.front().format != column_set.columns.back().format,
+        "leading ColumnSet format must remain distinct from default and other column formats");
+    auto transient = form_stream::encode_document(parsed.value()).take_value();
+    auto& area = transient.items[1].items[2].items[2].items[1].items[2].items[11].items[29].items[2];
+    expect(area.items.size() == 3 && area.items[0].atom == "1", "fixture must contain a persisted NamedArea");
+    area.items[2] = list_stream::ListValue::raw_atom("1");
+    area.items.push_back(list_stream::ListValue::raw_atom("1"));
+    const auto normalized = form_stream::decode_document(transient, "PrintLayout");
+    expect(normalized.ok() && normalized.value().reconstruction_complete(), "Designer-normalized transient area must decode");
+    const auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(
+        normalized.value().find_control(model::ObjectId{2})->payload).document;
+    expect(sheet.named_items.empty() && sheet.print_layout.area && sheet.template_mode,
+        "transient NamedArea must be omitted independently of persisted layout and template properties");
+    area.items.back() = list_stream::ListValue::raw_atom("0");
+    expect(!form_stream::decode_document(transient, "PrintLayout"), "unknown NamedArea flags must remain a diagnostic");
 }
 
 void test_spreadsheet_format_owners_and_assets() {
@@ -23609,6 +23645,46 @@ void test_owned_panel_auto_tab_order_round_trip() {
     }
 }
 
+void test_root_panel_page_change_event() {
+    const auto source = source::parse_form_xml(R"XML(
+<Form id="1" name="RootEvent" ordinaryFormVersion="2.1">
+  <Panel><Events><OnCurrentPageChange id="90">RootChanged<Action name="RootAction">
+    <Text><Item language="en">Changed</Item></Text>
+    <ToolTip><Item language="en">Tip</Item></ToolTip>
+    <Description><Item language="en">Description</Item></Description>
+  </Action></OnCurrentPageChange></Events></Panel>
+  <Events><OnOpen id="91">FormOpened</OnOpen></Events>
+</Form>)XML");
+    expect(source.ok(), "Root Panel event XML must parse");
+    const auto encoded = form_stream::encode_document(source.value());
+    expect(encoded.ok(), "Root Panel event must encode");
+    const auto& wire = encoded.value().items[1].items[2].items[1].items[2];
+    expect(wire.items.size() == 2 && wire.items[0].atom == "1" && wire.items[1].items[0].atom == "0" &&
+        wire.items[1].items[1].atom == "e1692cc2-605b-4535-84dd-28440238746c",
+        "Root Panel must use its own event table and the Panel event descriptor");
+    const auto decoded = form_stream::decode_document(encoded.value(), "RootEvent");
+    expect(decoded.ok() && decoded.value().form().events.size() == 1 && decoded.value().form().panel_events.size() == 1,
+        "Root Panel and form events must remain independent");
+    const auto* event = decoded.value().find_event(decoded.value().form().panel_events.front().id());
+    const auto* original = source.value().find_event(model::ObjectId{90});
+    expect(event && original && event->owner == model::EventOwner{model::FormPanelRef{model::FormRef{model::ObjectId{1}}}} &&
+        event->name == "OnCurrentPageChange" && event->handler == "RootChanged" &&
+        event->action_metadata == original->action_metadata, "Root owner, handler and action metadata must survive");
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml.ok(), "Root Panel event must serialize in named XML");
+    const auto reparsed = source::parse_form_xml(xml.value());
+    expect(reparsed.ok(), "Root Panel event XML must parse independently");
+    const auto rebuilt = form_stream::encode_document(reparsed.value());
+    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "Independent XML rebuild must reproduce the root Panel event and the surrounding form");
+    auto invalid = encoded.value();
+    invalid.items[1].items[2].items[1].items[2].items[1].items[0] = list_stream::ListValue::raw_atom("1");
+    expect(!form_stream::decode_document(invalid, "UnknownRootEvent"), "Unknown root Panel event must fail strict reading");
+    const auto draft = form_stream::decode_document(invalid, "UnknownRootEvent", {}, oof::FormReadMode::draft);
+    expect(draft.ok() && !draft.value().reconstruction_complete() && draft.value().form().events.size() == 1 &&
+        draft.value().form().panel_events.empty(), "Draft diagnostic must preserve the separate Form event");
+}
+
 void test_root_panel_shared_layout_and_context_defaults() {
     using namespace model;
     Form form; form.id = ObjectId{1}; form.name = "SharedRoot";
@@ -24857,7 +24933,7 @@ void test_anchor_bindings_round_trip_and_fanout() {
         "unsupported root-panel envelope marker must be rejected");
     auto unsupported_root_trailer = encoded.value();
     unsupported_root_trailer.items[1].items[2].items[1].items[2] = list_stream::parse("{1}");
-    expect_failure(form_stream::decode_document(unsupported_root_trailer, "Bindings"), "OOF1114", "$/1/2/1/2",
+    expect_failure(form_stream::decode_document(unsupported_root_trailer, "Bindings"), "OOF1102", "$/1/2/1/2",
         "unsupported root-panel envelope trailer must be rejected");
     auto dangling_target = encoded.value();
     dangling_target.items[1].items[2].items[2].items[1].items[3].items[9].items[1].items[1] =
@@ -35230,6 +35306,7 @@ int main() {
         test_owned_panel_colors_and_repeated_background();
         test_root_owner_primary_picture();
         test_owned_panel_auto_tab_order_round_trip();
+        test_root_panel_page_change_event();
         test_root_panel_shared_layout_and_context_defaults();
         test_owned_panel_common_properties_and_page_event();
         test_owner_page_default_controls();

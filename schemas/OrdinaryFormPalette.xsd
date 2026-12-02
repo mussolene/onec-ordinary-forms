@@ -202,6 +202,7 @@
         </Properties></NamedConcept>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
+          <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
         </Properties><Fields>
           <Field name="Number" russianName="Номер"/>
           <Field name="Date" russianName="Дата"/>

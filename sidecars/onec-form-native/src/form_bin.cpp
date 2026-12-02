@@ -104,16 +104,7 @@ static Result<model::OrdinaryFormDocument> load_form_stream_impl(
             return Result<model::OrdinaryFormDocument>::failure({diagnostic(
                 "OOF1203", "Form.bin/form", "ordinary-form list stream", {}, error.what())});
         }
-        const auto normalize_guid_atoms = [&](const auto& self, storage::list_stream::ListValue& node) -> void {
-            if (node.is_list) {
-                for (auto& item : node.items) self(self, item);
-            } else if (node.atom_kind == storage::list_stream::ListValue::AtomKind::raw &&
-                storage::list_stream::detail::is_canonical_guid(node.atom)) {
-                for (auto& ch : node.atom)
-                    if (ch >= 'A' && ch <= 'F') ch = static_cast<char>(ch - 'A' + 'a');
-            }
-        };
-        normalize_guid_atoms(normalize_guid_atoms, payload);
+        storage::list_stream::normalize_guid_atoms(payload);
         if (authored) return storage::form_stream::decode_authored_document(payload, *authored);
         return storage::form_stream::decode_document(payload, form_name, std::move(metadata_context), mode);
     } catch (const std::exception& error) {

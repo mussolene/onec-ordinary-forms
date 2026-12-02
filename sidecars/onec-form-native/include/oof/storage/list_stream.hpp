@@ -465,6 +465,15 @@ inline ListValue parse(std::string_view text) {
     return detail::ListParser(text).parse_document();
 }
 
+inline void normalize_guid_atoms(ListValue& value) {
+    if (value.is_list) {
+        for (auto& item : value.items) normalize_guid_atoms(item);
+    } else if (detail::is_raw_atom(value) && detail::is_canonical_guid(value.atom)) {
+        for (auto& ch : value.atom)
+            if (ch >= 'A' && ch <= 'F') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+}
+
 class ListInStream {
 public:
     explicit ListInStream(ListValue root) : root_(std::move(root)) {}

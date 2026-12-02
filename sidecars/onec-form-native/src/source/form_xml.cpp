@@ -2133,6 +2133,11 @@ public:
                         form.panel.level_lines = parse_level_lines(property, form_id);
                         continue;
                     }
+                    if (property_name == "Events") {
+                        form.panel_events = parse_owned_events(property, form.id,
+                            model::FormPanelRef{model::FormRef{form.id}}, metamodel_.events_for(model::ControlKind::panel));
+                        continue;
+                    }
                     const auto* descriptor = metamodel_.root_panel_property(property_name);
                     if (descriptor == nullptr || descriptor->surface != mm::PropertySurface::control_payload ||
                         descriptor->persistence != mm::PersistenceClass::persisted_editable)
@@ -2352,11 +2357,11 @@ private:
         return references;
     }
 
-    std::vector<model::EventRef> parse_control_events(
+    std::vector<model::EventRef> parse_owned_events(
         xmlNodePtr node,
         model::ObjectId owner,
-        std::span<const mm::EventDescriptor> descriptors,
-        std::optional<std::string_view> column = std::nullopt
+        const model::EventOwner& event_owner,
+        std::span<const mm::EventDescriptor> descriptors
     ) {
         std::vector<model::EventRef> references;
         for (xmlNodePtr event_node : element_children(node)) {
@@ -2372,9 +2377,6 @@ private:
                 "id",
                 object_id_text(owner));
             auto [handler, metadata, standard] = parse_event_content(event_node);
-            const model::EventOwner event_owner = column
-                ? model::EventOwner{model::TableColumnControlRef{model::ControlRef{owner}, std::string(*column)}}
-                : model::EventOwner{model::ControlRef{owner}};
             objects_.events.push_back({id, std::string(descriptor->api_name), std::move(handler),
                 event_owner, std::move(metadata), std::move(standard)});
             references.push_back(model::EventRef{id});
@@ -3476,8 +3478,8 @@ private:
                     } else if (entry_name == "Column" && default_seen) {
                         require_typed_container(entry, id_text, "index");
                         const auto index = parse_integer<std::uint32_t>(required_attribute(entry, "index", id_text), entry, "index", id_text);
-                        if (index == 0 || !indices.insert(index).second)
-                            fail("OOF2003", entry, id_text, "index", "unique positive column index", "invalid", "Invalid ColumnSet column index");
+                        if (!indices.insert(index).second)
+                            fail("OOF2003", entry, id_text, "index", "unique column index", "invalid", "Invalid ColumnSet column index");
                         const auto children = element_children(entry);
                         if (children.size() != 1 || node_name(children.front()) != "Format")
                             fail("OOF2003", entry, id_text, entry_name, "one Format child", "invalid", "ColumnSet Column requires Format");
@@ -3947,7 +3949,7 @@ private:
                         if (descriptors.empty())
                             fail("OOF2003", property_node, id_text, property_name, "Table source with event descriptors", name,
                                 "Table source does not expose events");
-                        auto events = parse_control_events(property_node, id, descriptors);
+                        auto events = parse_owned_events(property_node, id, model::ControlRef{id}, descriptors);
                         control.events.insert(control.events.end(), events.begin(), events.end());
                         continue;
                     }
@@ -3992,7 +3994,7 @@ private:
                 if (control_events_seen)
                     fail("OOF2003", child, id_text, name, "one Events collection", "duplicate", "Control Events is duplicated");
                 control_events_seen = true;
-                auto events = parse_control_events(child, id, metamodel_.events_for(descriptor->kind));
+                auto events = parse_owned_events(child, id, model::ControlRef{id}, metamodel_.events_for(descriptor->kind));
                 control.events.insert(control.events.end(), events.begin(), events.end());
             } else if (name == "ChildItems") {
                 control.children = parse_child_items(child);
@@ -4324,9 +4326,10 @@ private:
                             if (!control_properties.insert(property_name).second)
                                 fail("OOF2003", property_node, std::string(owner), property_name,
                                     "one editor Events collection", "duplicate", "Invalid editor Events");
-                            column.control->events = parse_control_events(property_node,
-                                parse_object_id(std::string(owner), property_node, "ownerId"),
-                                mm::event_descriptors(column.control->kind), column.name);
+                            const auto owner_id = parse_object_id(std::string(owner), property_node, "ownerId");
+                            column.control->events = parse_owned_events(property_node, owner_id,
+                                model::TableColumnControlRef{model::ControlRef{owner_id}, column.name},
+                                mm::event_descriptors(column.control->kind));
                             continue;
                         }
                         if (property_name == "ValueType") {
@@ -5972,7 +5975,8 @@ private:
             if (descriptor.value_codec == mm::ValueCodec::owned_panel) {
                 const auto& panel = document_.form().panel;
                 const auto& properties = panel.properties;
-                bool explicit_panel = !panel.level_lines.empty();
+                const auto& events = document_.form().panel_events;
+                bool explicit_panel = !panel.level_lines.empty() || !events.empty();
                 properties.for_each_explicit([&](const model::PropertyEntry& entry) {
                     const auto* property = metamodel_.root_panel_property(entry.id);
                     if (property == nullptr)
@@ -5985,6 +5989,7 @@ private:
                     writer_.open(descriptor.xml_name);
                     write_property_set(properties, metamodel_.root_panel_properties(), object_id);
                     write_level_lines(panel.level_lines);
+                    write_events("Events", events, metamodel_.events_for(model::ControlKind::panel), object_id);
                     writer_.close(descriptor.xml_name);
                 }
                 continue;

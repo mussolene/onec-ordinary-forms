@@ -4393,6 +4393,7 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
             u8"РазрешитьНастройкуПериода", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
             ApiAccess::read_write, VersionMask::all_supported, PersistenceClass::persisted_editable,
             StorageCodec::control_info, {DefaultKind::boolean, "true"}},
+        [] { auto property = new_row_show_check; property.order = 1; return property; }(),
     };
     static constexpr std::array<std::string_view, 2> edit_modes{"InList", "InDialog"};
     static constexpr std::array<std::string_view, 3> folder_modes{"Items", "Folders", "FoldersAndItems"};

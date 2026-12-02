@@ -5059,9 +5059,6 @@ DecodedOwnerPages decode_owner_pages(
     };
     require_arity(envelope, 3, path);
     require_exact(envelope.items[0], raw("1"), child_path(path, 0), "Owner page envelope marker is unsupported");
-    if (!panel && !same_list_value(envelope.items[2], list({raw("0")})))
-        owner_loss({"OOF1114", DiagnosticSeverity::warning, {}, child_path(path, 2), {},
-            "empty root Page event collection", {}, "Unrepresented root Page events omitted from draft"}, "Events");
     const auto& payload = envelope.items[1];
     std::size_t incoming_end = 2;
     decode_incoming_anchor_lists(payload, incoming_end, path);
@@ -6483,18 +6480,12 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     catch (const std::exception&) {
         fail("OOF1114", std::string(path), "complete textual Cell editor stream", {}, "Cell editor stream is malformed");
     }
+    list_stream::normalize_guid_atoms(envelope);
     const auto envelope_version = integer_atom<unsigned>(at(envelope, 0, path), path);
     if (envelope_version != 1 && envelope_version != 2)
         fail("OOF1114", std::string(path), "Cell editor envelope 1 or 2", {}, "Cell editor envelope generation is unsupported");
     require_raw_constant(at(envelope, 1, path), "1", path);
-    const auto lookup_guid = [&](const LV& value) {
-        auto canonical = uuid_atom(value, path).canonical;
-        std::ranges::transform(canonical, canonical.begin(), [](char unit) {
-            return unit >= 'A' && unit <= 'F' ? static_cast<char>(unit + ('a' - 'A')) : unit;
-        });
-        return canonical;
-    };
-    const auto* descriptor = model::metamodel::find_by_guid(lookup_guid(at(envelope, 2, path)));
+    const auto* descriptor = model::metamodel::find_by_guid(uuid_atom(at(envelope, 2, path), path).canonical);
     if (!descriptor || std::ranges::find(model::metamodel::spreadsheet_cell_editor_kinds, descriptor->kind) ==
         model::metamodel::spreadsheet_cell_editor_kinds.end())
         fail("OOF1114", std::string(path), "named cell editor GUID", {}, "Cell editor type is unsupported");
@@ -6570,9 +6561,8 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
         require_arity(context, 2, path);
         require_arity(context.items[1], 2, path);
         auto& scalar = context.items[1].items[1];
-        if (lookup_guid(context.items[1].items[0]) != input_field_scalar_context_guid)
+        if (uuid_atom(context.items[1].items[0], path).canonical != input_field_scalar_context_guid)
             fail("OOF1114", std::string(path), "scalar InputField context", {}, "Legacy Cell editor context is unsupported");
-        context.items[1].items[0] = raw(std::string(input_field_scalar_context_guid));
         upgrade_legacy_scalar_input_field_settings(scalar, child_path(child_path(child_path(path, 3), 1), 1));
     }
     auto& base = payload.items[0];
@@ -7681,7 +7671,6 @@ LV canonical_table_control_info(
     std::string_view path,
     bool tree_mode = true,
     std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt,
-    bool enable_period_setting = true,
     const model::OrdinaryFormDocument* document = nullptr, model::ObjectId table_id = {},
     const model::PropertySet* source_properties = nullptr) {
     const bool tree_source = is_single_value_tree_type_domain(source_type);
@@ -7736,10 +7725,6 @@ LV canonical_table_control_info(
                     std::get<model::TablePayload>(owner->payload).source_bindings,
                     extension->binding_roles(), *document, path);
             }
-        } else if (*source_extension == model::TableSourceExtensionKind::document_list) {
-            source = list({raw(std::string(model::metamodel::document_list_table_extension.guid)),
-                list({raw("2"), list({raw("0")}), list({raw("3"), raw("1"),
-                    list({raw("0"), raw(enable_period_setting ? "1" : "0")})})})});
         } else if (*source_extension == model::TableSourceExtensionKind::tabular_section) {
             const model::PropertySet defaults;
             source = list({raw(std::string(model::metamodel::tabular_section_table_extension.guid)),
@@ -15960,7 +15945,7 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
             raw(std::to_string(format_reference(set.default_column_format))),
             raw(set.uuid.canonical), raw(std::to_string(set.columns.size()))};
         for (const auto& column : set.columns) {
-            values.push_back(raw(std::to_string(column.index - 1)));
+            values.push_back(raw(std::to_string(static_cast<std::int64_t>(column.index) - 1)));
             values.push_back(raw(std::to_string(format_reference(column.format))));
         }
         output.push_back(list(std::move(values)));
@@ -16273,14 +16258,16 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         if (count > (record.items.size() - 4) / 2)
             fail("OOF1114", set_path, "bounded ColumnSet column count", {}, "Spreadsheet ColumnSet columns exceed its record");
         require_arity(record, 4 + std::size_t(count) * 2, set_path);
-        std::optional<std::uint32_t> previous;
+        // Moxel's ColumnsItem XDTO keeps a signed, ordered index. Its -1 entry
+        // has a format of its own, distinct from the ColumnSet default format.
+        std::optional<std::int64_t> previous;
         for (std::uint32_t c = 0; c < count; ++c) {
-            const auto index = integer_atom<std::uint32_t>(record.items[4 + c * 2], set_path);
+            const auto index = integer_atom<std::int64_t>(record.items[4 + c * 2], set_path);
             const auto reference = integer_atom<std::uint32_t>(record.items[5 + c * 2], set_path);
-            if (index == UINT32_MAX || (previous && index <= *previous))
+            if (index < -1 || index >= UINT32_MAX || (previous && index <= *previous))
                 fail("OOF1114", set_path, "increasing ColumnSet column indices", {}, "Spreadsheet ColumnSet column index is invalid");
             previous = index;
-            set.columns.emplace_back(index + 1, reference);
+            set.columns.emplace_back(static_cast<std::uint32_t>(index + 1), reference);
         }
         additional_sets.push_back(std::move(set));
     }
@@ -16359,9 +16346,13 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     for (std::uint32_t i = 0; i < named_count; ++i) {
         const auto name = string_atom(named.items[1 + std::size_t(i) * 2], named_path);
         const auto& item = named.items[2 + std::size_t(i) * 2];
-        require_arity(item, 3, named_path);
-        require_raw_constant(item.items[2], "0", named_path);
-        const auto kind = integer_atom<unsigned>(item.items[0], named_path);
+        const auto kind = integer_atom<unsigned>(at(item, 0, named_path), named_path);
+        const bool design_only_area = kind == 1 && item.items.size() == 4 &&
+            same_list_value(item.items[2], raw("1")) && same_list_value(item.items[3], raw("1"));
+        if (!design_only_area) {
+            require_arity(item, 3, named_path);
+            require_raw_constant(item.items[2], "0", named_path);
+        }
         if (kind == 2) {
             payload.named_items.push_back({name, integer_atom<std::uint32_t>(item.items[1], named_path)});
         } else if (kind == 1) {
@@ -16373,7 +16364,13 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
             require_raw_constant(area.items[0], std::to_string(area_kind), named_path);
             const auto uuid = uuid_atom(area.items[5], named_path);
             if (uuid.canonical != "00000000-0000-0000-0000-000000000000") range.column_set = uuid;
-            payload.named_items.push_back({name, std::move(range)});
+            if (design_only_area) {
+                warnings.push_back({"OOF1146", DiagnosticSeverity::info, std::to_string(raw_id),
+                    named_path, "NamedArea", "persisted spreadsheet area", {},
+                    "Designer omits this transient named area after reopening the form."});
+            } else {
+                payload.named_items.push_back({name, std::move(range)});
+            }
         } else {
             fail("OOF1114", named_path, "named area or drawing", {}, "Spreadsheet named item kind is unsupported");
         }
@@ -17686,7 +17683,6 @@ DecodedControl decode_table(
             source_extension = source->kind;
         }
     }
-    const bool document_list_source = source_extension == model::TableSourceExtensionKind::document_list;
     const bool hierarchical_source = source_descriptor && source_descriptor->hierarchical_layout;
     const auto* source_property_layout = source_descriptor && source_descriptor->property_layout
         ? &*source_descriptor->property_layout : nullptr;
@@ -17705,7 +17701,6 @@ DecodedControl decode_table(
     const auto& properties = upgraded_properties ? *upgraded_properties : info.items[2].items[1];
     bool tree_mode = true;
     bool change_row_order = true;
-    bool enable_period_setting = true;
     std::vector<DecodedControlEvent> source_events;
     model::PropertySet source_properties;
     std::vector<PendingTableSourceBinding> source_bindings;
@@ -17719,20 +17714,6 @@ DecodedControl decode_table(
             source_descriptor->binding_roles(), child_path(source_path, 9));
         source_events = decode_named_control_events(info.items[3].items[1].items[8], child_path(source_path, 8),
             model::metamodel::table_source_event_descriptors(*source_extension));
-    } else if (document_list_source) {
-        const auto source_path = child_path(info_path, 3);
-        const auto& source = info.items[3].items[1];
-        require_arity(source, 3, child_path(source_path, 1));
-        require_raw_constant(source.items[0], "2", child_path(source_path, 1));
-        source_events = decode_named_control_events(source.items[1], child_path(child_path(source_path, 1), 1),
-            model::metamodel::table_source_event_descriptors(*source_extension));
-        const auto& settings = source.items[2];
-        require_arity(settings, 3, child_path(child_path(source_path, 1), 2));
-        require_raw_constant(settings.items[0], "3", source_path);
-        require_raw_constant(settings.items[1], "1", source_path);
-        require_arity(settings.items[2], 2, source_path);
-        require_raw_constant(settings.items[2].items[0], "0", source_path);
-        enable_period_setting = bool_atom(settings.items[2].items[1], source_path);
     } else if (tabular_section_source) {
         decode_tabular_section_table_source(info.items[3].items[1], source_properties, child_path(child_path(info_path, 3), 1));
     } else if (list_source) {
@@ -17796,7 +17777,6 @@ DecodedControl decode_table(
         control.properties().set_explicit(model::PropertyId::from_name(model::detail::table_change_row_order), false);
     auto& table = std::get<model::TablePayload>(control.payload);
     table.source_extension = source_extension;
-    if (!enable_period_setting) control.properties().set_explicit(model::PropertyId::from_name("EnablePeriodSetting"), false);
     std::vector<DecodedTableColumnEvent> column_events;
     std::vector<DecodedTableColumnPicture> column_pictures;
     std::unordered_set<std::string> column_names;
@@ -17868,7 +17848,7 @@ DecodedControl decode_table(
         child_path(child_path(child_path(info_path, 2), 1), 1));
     const bool read_only = (flags & 0x400U) == 0;
     const LV canonical_info = canonical_table_control_info(stored_type, {}, read_only,
-        info_path, tree_mode, source_extension, enable_period_setting, &document, model::ObjectId{raw_id}, &control.properties());
+        info_path, tree_mode, source_extension, &document, model::ObjectId{raw_id}, &control.properties());
     const auto base_path = child_path(child_path(info_path, 2), 0);
     auto base = info.items[2].items[0];
     const auto base_generation = integer_atom<unsigned>(at(base, 0, base_path), child_path(base_path, 0));
@@ -17903,7 +17883,6 @@ DecodedControl decode_table(
     normalized_info.items[0] = canonical_info.items[0];
     normalized_info.items[2].items[0] = std::move(base);
     normalized_info.items[4] = list({raw("0")});
-    if (document_list_source) normalized_info.items[3].items[1].items[1] = list({raw("0")});
     if (tree_source) normalized_info.items[3].items[1].items[3] = list({raw("0")});
     if (source_property_layout || hierarchical_source || tabular_section_source || list_source)
         normalized_info.items[3] = canonical_info.items[3];
@@ -19193,7 +19172,6 @@ LV encode_table(
     const auto& source_type = *type;
     const bool tree_source = is_single_value_tree_type_domain(source_type);
     const auto& table = std::get<model::TablePayload>(control.payload);
-    const bool document_list_source = table.source_extension == model::TableSourceExtensionKind::document_list;
     const bool catalog_list_source = table.source_extension == model::TableSourceExtensionKind::catalog_list;
     const bool has_source_extension = table.source_extension.has_value();
     const auto* source_descriptor = has_source_extension
@@ -19229,9 +19207,8 @@ LV encode_table(
         fail("OOF1122", "$/Table/Tree", "hierarchical source", "other source", "Tree requires a hierarchical Table source");
     const bool tree_mode = tree_source ? explicit_bool(control.properties(), "Tree", true) : true;
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::table);
-    const bool enable_period_setting = explicit_bool(control.properties(), "EnablePeriodSetting", true);
     auto info = canonical_table_control_info(source_type, table.columns, read_only, "$/Table", tree_mode,
-        table.source_extension, enable_period_setting, &document, control.id, &control.properties());
+        table.source_extension, &document, control.id, &control.properties());
     encode_named_control_border(info.items[2].items[0], model::ControlKind::table, control.properties(), "$/Table");
     std::vector<model::EventRef> common_events;
     std::vector<model::EventRef> source_events;
@@ -19250,9 +19227,9 @@ LV encode_table(
     if (tree_source)
         info.items[3].items[1].items[3] = encode_named_control_events(document, model::ControlRef{control.id}, source_events,
             source_descriptors, "$/Table/Events");
-    if (document_list_source || catalog_list_source)
-        info.items[3].items[1].items[catalog_list_source ? 8 : 1] = encode_named_control_events(document, model::ControlRef{control.id}, source_events,
-            source_descriptors, "$/Table/DocumentListTableExtension/Events");
+    if (catalog_list_source)
+        info.items[3].items[1].items[8] = encode_named_control_events(document, model::ControlRef{control.id}, source_events,
+            source_descriptors, "$/Table/CatalogListTableExtension/Events");
     if (source_descriptor && source_descriptor->list_layout) {
         const auto fields = source_descriptor->list_layout->fields;
         auto& source = info.items[3].items[1];
@@ -20648,6 +20625,17 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
         PendingPageAssets pending_page_assets;
         auto root_owner = decode_owner_pages(root_panel_envelope, next_page_id, std::nullopt,
             1, warnings, reconstruction_complete, "$/1/2/1", mode, pending_page_assets, "Panel");
+        std::vector<DecodedControlEvent> root_panel_events;
+        try {
+            root_panel_events = decode_control_event_collection(root_panel_envelope.items[2], "$/1/2/1/2",
+                model::ControlKind::panel);
+        } catch (const DecodeFailure& error) {
+            if (mode == FormReadMode::strict) throw;
+            auto issue = error.diagnostic();
+            issue.property = "Panel/Events";
+            issue.message = "Root Panel events omitted from draft: " + issue.message;
+            report_draft_loss(std::move(issue));
+        }
         std::optional<DecodedPictureDescriptor> root_panel_picture;
         if (root_owner.picture) {
             try {
@@ -21584,6 +21572,12 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
             form.events.push_back(model::EventRef{event_id});
             document.add_event(model::Event{event_id, named_event.name, named_event.handler, model::FormRef{form.id}, named_event.action_metadata});
         }
+        for (const auto& named_event : root_panel_events) {
+            const auto event_id = projection_id(projection_id_start, "Form/Panel/" + named_event.name);
+            form.panel_events.push_back(model::EventRef{event_id});
+            document.add_event({event_id, named_event.name, named_event.handler,
+                model::FormPanelRef{model::FormRef{form.id}}, named_event.action_metadata});
+        }
 
         {
             const auto& table = payload.items[11];
@@ -22457,6 +22451,9 @@ Result<list_stream::ListValue> encode_document(
 
         auto root_panel_payload = encode_owner_pages(document, root_pages, form_incoming, document.form().panel,
             "$/Panel", false, std::nullopt, width, height);
+        root_panel_payload.items[2] = encode_named_control_events(document,
+            model::FormPanelRef{model::FormRef{document.form().id}}, document.form().panel_events,
+            model::metamodel::event_descriptors(model::ControlKind::panel), "$/Panel/Events");
         const auto root_control_count = child_records.items.size() - 1;
         const auto root_panel = list({
             raw(std::string(root_panel_guid)),

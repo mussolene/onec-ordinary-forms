@@ -1933,7 +1933,8 @@
   <xs:complexType name="SpreadsheetDocumentCellType"><xs:sequence><xs:choice minOccurs="0"><xs:sequence><xs:element name="Text" type="LocalizedTextValueType"/><xs:element name="DetailParameter" type="xs:string" minOccurs="0"/></xs:sequence><xs:sequence><xs:element name="ContainsValue" type="xs:boolean" fixed="true"/><xs:element name="ValueType" type="TypeDomainValueType"/><xs:element name="Value" type="SpreadsheetDocumentStoredValueType" minOccurs="0"/><xs:element name="Control" type="SpreadsheetDocumentCellControlType" minOccurs="0"/><xs:element name="DetailParameter" type="xs:string" minOccurs="0"/></xs:sequence><xs:element name="DetailParameter" type="xs:string"/></xs:choice><xs:element name="Note" type="SpreadsheetCellNoteType" minOccurs="0"/><xs:element name="Format" type="SpreadsheetDocumentFormatType" minOccurs="0"/></xs:sequence><xs:attribute name="row" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="column" type="SpreadsheetCoordinateType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetLanguageInfoType"><xs:attribute name="id" type="xs:string" use="required"/><xs:attribute name="code" type="xs:string" use="required"/><xs:attribute name="description" type="xs:string"/></xs:complexType>
   <xs:complexType name="SpreadsheetLanguageSettingsType"><xs:sequence><xs:element name="Language" type="SpreadsheetLanguageInfoType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="currentLanguage" type="xs:string" use="required"/><xs:attribute name="defaultLanguage" type="xs:string" use="required"/></xs:complexType>
-  <xs:complexType name="SpreadsheetDocumentColumnSetType"><xs:sequence><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType"/><xs:element name="Column" type="SpreadsheetDocumentIndexedFormatType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="uuid" type="UuidValueType" use="required"/><xs:attribute name="width" type="xs:unsignedInt" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentColumnSetFormatType"><xs:sequence><xs:element name="Format" type="SpreadsheetDocumentFormatType"/></xs:sequence><xs:attribute name="index" type="xs:unsignedInt" use="required"/></xs:complexType>
+  <xs:complexType name="SpreadsheetDocumentColumnSetType"><xs:sequence><xs:element name="DefaultColumnFormat" type="SpreadsheetDocumentFormatType"/><xs:element name="Column" type="SpreadsheetDocumentColumnSetFormatType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="uuid" type="UuidValueType" use="required"/><xs:attribute name="width" type="xs:unsignedInt" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentRowColumnSetRefType"><xs:attribute name="row" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="columnSetUuid" type="UuidValueType" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentVerticalPageBreakType"><xs:attribute name="position" type="xs:int" use="required"/></xs:complexType>
   <xs:complexType name="SpreadsheetDocumentHorizontalPageBreakType"><xs:attribute name="position" type="xs:int" use="required"/><xs:attribute name="columnSetUuid" type="UuidValueType"/></xs:complexType>
@@ -2532,6 +2533,7 @@
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="LevelLines" type="LevelLinesType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Events" type="PanelEventsType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
   <xs:complexType name="FormType">
     <xs:sequence>
@@ -2890,6 +2892,7 @@
 
   <xs:complexType name="DocumentListTableExtensionType"><xs:sequence>
     <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Events" type="DocumentListTableExtensionEventsType" minOccurs="0"/></xs:sequence></xs:complexType>
   <xs:complexType name="CatalogTableSourceBindingsType"><xs:all>
     <xs:element name="Owner" type="TableSourceBindingType" minOccurs="0"/>

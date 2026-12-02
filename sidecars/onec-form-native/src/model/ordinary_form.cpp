@@ -4648,6 +4648,16 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 "event name occurs more than once for the same owner");
         }
     }
+    std::set<std::string_view> panel_event_names;
+    for (const EventRef event : form_.panel_events) {
+        require_owned_event(form_.id, event, FormPanelRef{FormRef{form_.id}},
+            [](std::string_view name) { return metamodel::find_event(ControlKind::panel, name); });
+        if (const Event* resolved = find_event(event.id());
+            resolved != nullptr && !panel_event_names.insert(resolved->name).second) {
+            add_violation(report, InvariantCode::invalid_property, form_.id, resolved->id,
+                "event name occurs more than once for the same owner");
+        }
+    }
     const auto validate_input_extension_properties = [&](ObjectId owner, const InputFieldExtensions& extensions) {
         for (const auto& extension : extensions) {
             const auto descriptors = metamodel::input_field_extension_property_descriptors(extension.kind);
@@ -4810,6 +4820,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 } else if constexpr (std::is_same_v<Owner, ControlRef>) {
                     require_control(event.id, owner);
+                } else if constexpr (std::is_same_v<Owner, FormPanelRef>) {
+                    if (owner.form.id() != form_.id)
+                        add_violation(report, InvariantCode::dangling_reference, event.id, owner.form.id(),
+                            "event owner does not resolve to the root Panel");
                 } else {
                     require_control(event.id, owner.table);
                     const auto* table = find_control(owner.table.id());
@@ -5246,12 +5260,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         "Spreadsheet header and footer text must be plain or localized text");
                 }
             }
-            const auto validate_indexed_formats = [&](const auto& items) {
-                std::uint32_t previous = 0;
+            const auto validate_indexed_formats = [&](const auto& items, bool allow_zero = false) {
+                std::optional<std::uint32_t> previous;
                 for (const auto& item : items) {
-                    if (item.index == 0 || item.index <= previous)
+                    if ((!allow_zero && item.index == 0) || (previous && item.index <= *previous))
                         add_violation(report, InvariantCode::invalid_property, control.id, control.id,
-                            "Spreadsheet row and column formats require unique positive indices in ascending order");
+                            "Spreadsheet formats require unique in-range indices in ascending order");
                     previous = item.index;
                     validate_format(item.format);
                 }
@@ -5264,7 +5278,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     add_violation(report, InvariantCode::invalid_property, control.id, control.id,
                         "Spreadsheet ColumnSet requires a unique nonzero UUID");
                 validate_format(set.default_column_format);
-                validate_indexed_formats(set.columns);
+                validate_indexed_formats(set.columns, true);
             }
             const auto invalid_spreadsheet = [&](std::string message) {
                 add_violation(report, InvariantCode::invalid_property, control.id, control.id, std::move(message));
