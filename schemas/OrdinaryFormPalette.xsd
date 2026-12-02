@@ -1434,6 +1434,7 @@
               <Property name="TreeRowAppearance" apiName="TreeRowAppearance" russianName="Оформление строки дерева" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="DragAutoScroll" apiName="DragAutoScroll" russianName="Прокрутка при перетаскивании" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="ChangeRowOrder" apiName="ChangeRowOrder" russianName="ИзменятьПорядокСтрок" russianType="Булево" valueCodec="boolean"/>
+              <Property name="ActivateInitialRowInAutoMode" apiName="ActivateInitialRowInAutoMode" russianName="Начальная активация строки в автоматическом режиме" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>

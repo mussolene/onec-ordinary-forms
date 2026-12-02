@@ -4186,6 +4186,7 @@
       <xs:element name="TreeRowAppearance" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DragAutoScroll" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChangeRowOrder" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ActivateInitialRowInAutoMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>

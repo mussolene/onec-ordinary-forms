@@ -2972,10 +2972,12 @@ struct Metamodel::Impl {
             ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write,
             VersionMask::platform_8_5, PersistenceClass::persisted_editable,
             StorageCodec::control_info, {DefaultKind::boolean, "true"}});
+        table_properties.push_back(change_row_order);
         for (const auto& [name, caption, default_value, order] : std::array{
                  std::tuple{detail::table_tree_cell_appearance, u8"Оформление ячейки дерева", DefaultValue{DefaultKind::none, {}}, 47U},
                  std::tuple{detail::table_tree_row_appearance, u8"Оформление строки дерева", DefaultValue{DefaultKind::none, {}}, 48U},
-                 std::tuple{detail::table_drag_auto_scroll, u8"Прокрутка при перетаскивании", DefaultValue{DefaultKind::boolean, "true"}, 49U}}) {
+                 std::tuple{detail::table_drag_auto_scroll, u8"Прокрутка при перетаскивании", DefaultValue{DefaultKind::boolean, "true"}, 49U},
+                 std::tuple{detail::table_activate_initial_row_in_auto_mode, u8"Начальная активация строки в автоматическом режиме", DefaultValue{DefaultKind::none, {}}, 51U}}) {
             table_properties.push_back(PropertyDescriptor{
                 PropertyId::from_name(name), DescriptorOwner::control,
                 PropertySurface::control_payload, ControlKind::table, order,
@@ -2983,7 +2985,6 @@ struct Metamodel::Impl {
                 ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
                 StorageCodec::control_info, default_value, {}, {}, {}, true});
         }
-        table_properties.push_back(change_row_order);
         auto& dendrogram_properties = properties[static_cast<std::size_t>(ControlKind::dendrogram)];
         dendrogram_properties.push_back(PropertyDescriptor{
             PropertyId::from_name("Items"), DescriptorOwner::control,
@@ -4203,7 +4204,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
         result[2].order = 2;
         return result;
     }();
-    constexpr std::uint32_t grid_automatic_row_activation = 0x20000U;
+    constexpr auto grid_automatic_row_activation = detail::table_activate_initial_row_flag;
     constexpr auto list_extension = [](TableSourceExtensionKind kind, std::string_view guid,
         std::string_view xml_name, std::u8string_view russian_name, std::string_view type_prefix,
         std::span<const TableSourceFieldDescriptor> fields, TableListSourceLayout layout,

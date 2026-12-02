@@ -7462,6 +7462,7 @@ constexpr std::array table_boolean_flags{
     TableBooleanFlag{model::detail::table_tree_cell_appearance, table_tree_cell_appearance_flag},
     TableBooleanFlag{model::detail::table_tree_row_appearance, table_tree_row_appearance_flag},
     TableBooleanFlag{model::detail::table_drag_auto_scroll, 0x10000U},
+    TableBooleanFlag{model::detail::table_activate_initial_row_in_auto_mode, model::detail::table_activate_initial_row_flag},
 };
 struct TableBooleanSlot {
     std::string_view name;
@@ -7930,9 +7931,7 @@ LV canonical_table_control_info(
     if (base.items.size() != 21)
         throw std::logic_error("canonical Table common base has the wrong arity");
     const auto* extension = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
-    std::uint32_t flags = 117643809U | (!read_only ? 0x400U : 0U);
-    if (extension)
-        flags = (flags & ~extension->grid_initial_flags_to_clear) | extension->grid_initial_flags_to_set;
+    auto flags = model::detail::table_grid_flags_for_source(extension) | (!read_only ? 0x400U : 0U);
     if (tree_source && !tree_mode) flags &= ~table_tree_appearance_flags;
     properties.items[1] = raw(std::to_string(flags));
     std::vector<LV> column_records;
@@ -20135,7 +20134,8 @@ LV encode_table(
         "HorizontalScrollBar", "VerticalScrollBar", "RowInputMode", "SelectionMode", "RowSelectionMode", "InitialListView", "InitialTreeView",
         "HeaderHeight", "FooterHeight", "FixedLeft", "FixedRight", "Output", "Border", "Tree",
         model::detail::table_tree_cell_appearance, model::detail::table_tree_row_appearance,
-        model::detail::table_drag_auto_scroll, model::detail::table_change_row_order},
+        model::detail::table_drag_auto_scroll, model::detail::table_activate_initial_row_in_auto_mode,
+        model::detail::table_change_row_order},
         "$/Table", control.kind(), source_properties);
     for (const auto& column : table.columns)
         if (column.source.has_value() != has_source_extension)

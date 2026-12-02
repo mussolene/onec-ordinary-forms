@@ -7729,7 +7729,9 @@ private:
                 else if (const auto* entry = control.properties().find(property.id);
                     entry != nullptr && !equals_descriptor_default(property, entry->value) &&
                     (!model::detail::table_tree_appearance_property(property.id) || entry->value != model::PropertyValue{
-                        model::detail::table_tree_appearance_default(document_, control)}))
+                        model::detail::table_tree_appearance_default(document_, control)}) &&
+                    (property.api_name != model::detail::table_activate_initial_row_in_auto_mode ||
+                        entry->value != model::PropertyValue{model::detail::table_auto_activation_default(*table)}))
                     write_property(property, entry->value, id);
             }
         } else if (const auto* dendrogram = std::get_if<model::DendrogramPayload>(&control.payload)) {

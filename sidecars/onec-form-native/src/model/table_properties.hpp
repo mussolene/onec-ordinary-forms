@@ -6,13 +6,16 @@
 #include <span>
 #include <string_view>
 
-#include "oof/model/ordinary_form.hpp"
+#include "oof/model/metamodel.hpp"
 
 namespace oof::model::detail {
 
 inline constexpr std::string_view table_tree_cell_appearance = "TreeCellAppearance";
 inline constexpr std::string_view table_tree_row_appearance = "TreeRowAppearance";
 inline constexpr std::string_view table_drag_auto_scroll = "DragAutoScroll";
+inline constexpr std::string_view table_activate_initial_row_in_auto_mode = "ActivateInitialRowInAutoMode";
+inline constexpr std::uint32_t table_activate_initial_row_flag = 0x20000U;
+inline constexpr std::uint32_t table_default_grid_flags = 117643809U;
 inline constexpr std::string_view table_change_row_order = "ChangeRowOrder";
 inline constexpr std::string_view list_box_search_by_value = "SearchByValue";
 inline constexpr std::string_view inherit_client_os_info = "InheritClientOSInfo";
@@ -40,6 +43,16 @@ inline bool table_tree_appearance_default(const OrdinaryFormDocument& document, 
     if (tree == nullptr || tree->value != PropertyValue{false}) return true;
     const auto type = document.table_source_type(control);
     return !type || type->entries.size() != 1 || type->entries.front().term != TypeDomainTerm::value_tree;
+}
+
+inline std::uint32_t table_grid_flags_for_source(const metamodel::TableSourceExtensionDescriptor* source) noexcept {
+    if (!source) return table_default_grid_flags;
+    return (table_default_grid_flags & ~source->grid_initial_flags_to_clear) | source->grid_initial_flags_to_set;
+}
+
+inline bool table_auto_activation_default(const TablePayload& table) {
+    const auto* source = table.source_extension ? metamodel::find_table_source_extension(*table.source_extension) : nullptr;
+    return (table_grid_flags_for_source(source) & table_activate_initial_row_flag) != 0;
 }
 
 struct ControlEnumSpec {

@@ -1279,6 +1279,7 @@ void test_table_boolean_properties() {
         Case{"TreeCellAppearance", true, 0x20U, false, 0, 0, 0},
         Case{"TreeRowAppearance", true, 0x200U, false, 0, 0, 0},
         Case{"DragAutoScroll", true, 0x10000U, false, 0, 0, 0},
+        Case{"ActivateInitialRowInAutoMode", true, 0x20000U, false, 0, 0, 0},
         Case{"ChangeRowSet", true, 0, false, 22, 0, 1}, Case{"HorizontalLines", true, 0, false, 34, 2, 1},
         Case{"VerticalLines", true, 0, false, 35, 2, 1}, Case{"UseAlternationRowColor", false, 0, false, 38, 2, 1},
     };
@@ -1340,6 +1341,35 @@ void test_table_boolean_properties() {
     unknown_flags = std::to_string(std::stoul(unknown_flags) | 0x80000U);
     const auto partial = form_stream::decode_document(unknown, "UnknownTableBit");
     expect(partial.ok() && !partial.value().reconstruction_complete(), "unknown Table flag bits must remain incomplete");
+
+    const auto named_sources = source::parse_form_xml(R"XML(
+      <Form id="1" name="SourceActivation" ordinaryFormVersion="2.1">
+        <Attributes>
+          <Attribute id="10" name="EnumRows"><TypeDomain><Entry term="object" typeUuid="cd277340-6108-5d24-b693-735b0859787a"/></TypeDomain></Attribute>
+          <Attribute id="11" name="RegisterRows"><TypeDomain><Entry term="object" typeUuid="85505280-20f1-431e-a39f-e3acb551cfe6"/></TypeDomain></Attribute>
+        </Attributes>
+        <ChildItems>
+          <Table id="2" name="Enum"><DataPath attributeId="10"/><Position/><Columns/><EnumListTableExtension/></Table>
+          <Table id="3" name="Register"><DataPath attributeId="11"/><Position/><Columns/><InformationRegisterRecordSetTableExtension/></Table>
+        </ChildItems>
+      </Form>)XML");
+    expect(named_sources.ok(), "named Table sources must parse");
+    auto authored = named_sources.value();
+    const auto property = model::PropertyId::from_name("ActivateInitialRowInAutoMode");
+    for (const auto raw_id : {2U, 3U}) {
+        const model::OrdinaryFormDocument::ObjectKey owner{model::ObjectCategory::control, model::ObjectId{raw_id}};
+        const auto initial = authored.get_prop_val(owner, property);
+        expect(initial.status == model::PropertyReadStatus::proven_default &&
+            initial.value == model::PropertyValue{false}, "list and record set sources must expose their own default");
+        expect(authored.set_prop_val(owner, property, true) == model::PropertyMutationStatus::applied,
+            "an explicit true must override the source default");
+    }
+    const auto explicit_stream = form_stream::encode_document(authored);
+    expect(explicit_stream.ok(), "source-specific Table activation overrides must encode");
+    const auto reopened = form_stream::decode_document(explicit_stream.value(), "SourceActivation");
+    expect(reopened && reopened.value().reconstruction_complete() &&
+        source::verify_form_xml_readback(authored, reopened.value(), source::FormXmlMetadataAnnotations::include).ok(),
+        "both source overrides must remain editable in named XML");
 }
 
 void test_catalog_table_source_metadata_context() {
@@ -35504,7 +35534,7 @@ void test_table_source_grid_authoring_flags() {
             source::serialize_form_xml(loaded.value()).value() == named.value(),
             "a confirmed source-dependent Grid flag must leave all named properties intact");
 
-        flags = std::to_string(original ^ mask ^ 0x20000U);
+        flags = std::to_string(original ^ mask ^ 0x80000000U);
         const auto unknown = form_stream::decode_document(encoded.value(), "GridAuthoringFlags");
         expect(unknown && !unknown.value().reconstruction_complete(),
             "an unconfirmed flag must still be reported");
@@ -35535,8 +35565,12 @@ void test_table_source_grid_authoring_flags() {
 
         flags = std::to_string(original | 0x20000U);
         const auto nondefault = form_stream::decode_document(encoded.value(), "ListSourceDefaults");
-        expect(nondefault && !nondefault.value().reconstruction_complete(),
-            "an explicit Grid flag different from the source default must still be reported");
+        expect(nondefault && nondefault.value().reconstruction_complete(),
+            "an explicit activation setting different from the source default must fully decode");
+        const auto value = nondefault.value().get_prop_val(
+            {model::ObjectCategory::control, model::ObjectId{3}}, model::PropertyId::from_name("ActivateInitialRowInAutoMode"));
+        expect(value.status == model::PropertyReadStatus::explicit_value && value.value == model::PropertyValue{true},
+            "the decoded object must expose the explicit setting independently of its source default");
     }
 }
 

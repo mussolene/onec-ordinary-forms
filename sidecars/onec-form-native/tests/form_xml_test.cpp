@@ -3079,9 +3079,13 @@ void test_register_record_set_table_sources() {
         const auto flags = std::stoul(table_flags.atom);
         expect((flags & 0x20000U) == 0, "Record-set controllers clear the common Grid activation flag");
         table_flags.atom = std::to_string(flags | 0x20000U);
-        const auto draft = storage::decode_document(other_initial_state, "Records");
-        expect(draft && !draft.value().reconstruction_complete() && draft.value().find_control(model::ObjectId{3}),
-            "A distinct loaded Grid state must remain diagnosed with its table still present");
+        const auto activated = storage::decode_document(other_initial_state, "Records");
+        expect(activated && activated.value().reconstruction_complete() &&
+            activated.value().find_control(model::ObjectId{3}), "a nondefault activation setting must fully decode");
+        const auto named_activation = source::serialize_form_xml(activated.value());
+        expect(named_activation && named_activation.value().find(
+            "<ActivateInitialRowInAutoMode>true</ActivateInitialRowInAutoMode>") != std::string::npos,
+            "a record set must retain its explicit activation setting in named XML");
         xml.replace(xml.find(type_name), type_name.size(), "CatalogList.Probe");
         expect(!source::parse_form_xml(xml), "record set source must reject a foreign generated type");
     }
