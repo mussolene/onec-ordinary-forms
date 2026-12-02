@@ -1198,18 +1198,19 @@ std::uint32_t picture_style_version(const LV& value) {
     return marker == "10" ? 10 : 0;
 }
 
+constexpr std::size_t picture_style_client_interface_variant = 6;
+
 enum class PictureStyleOwner { container, page_title, label };
 
 void normalize_picture_style_mode(LV& style, PictureStyleOwner owner) {
     if (picture_style_version(style) < 6 || style.items.size() < 7 ||
         !is_empty_picture_descriptor(style.items[3]) || !is_empty_picture_descriptor(style.items[4])) return;
-    auto& mode = style.items[6];
+    auto& mode = style.items[picture_style_client_interface_variant];
     if (owner == PictureStyleOwner::label) {
         // Designer saves both previous modes as 2 for a label with no alternate pictures.
         if (same_list_value(mode, raw("0")) || same_list_value(mode, raw("1"))) mode = raw("2");
-    } else if (is_empty_picture_descriptor(style.items[2]) &&
-        (same_list_value(mode, raw("2")) ||
-            (owner == PictureStyleOwner::page_title && same_list_value(mode, raw("1"))))) {
+    } else if (owner == PictureStyleOwner::container && is_empty_picture_descriptor(style.items[2]) &&
+        same_list_value(mode, raw("2"))) {
         mode = raw("0");
     }
 }
@@ -1274,6 +1275,11 @@ LV encode_page_record(const model::Page& page, std::string_view path, const mode
             "Page title cannot be encoded");
     }
     auto style = canonical_style_record(10);
+    const auto variant = static_cast<unsigned>(page.client_interface_variant);
+    if (variant > static_cast<unsigned>(model::ClientInterfaceVariant::version8_2_ordinary_app))
+        fail("OOF1122", std::string(path) + "/ClientInterfaceVariant", "known ClientInterfaceVariant",
+            std::to_string(variant), "Page client interface variant is invalid");
+    style.items[picture_style_client_interface_variant] = raw(std::to_string(variant));
     if (page.title_picture)
         style.items[2] = encode_picture_value(*page.title_picture,
             document ? std::span<const model::PictureAsset>{document->assets()} : std::span<const model::PictureAsset>{},
@@ -1335,6 +1341,7 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
             draft_warnings->push_back(std::move(issue));
         }
     };
+    auto client_interface_variant = model::ClientInterfaceVariant::version8_0;
     read_decoration("Page/Style", [&] {
         auto style = normalize_empty_picture_style(row.items[2], PictureStyleOwner::page_title);
         const auto style_version = picture_style_version(style);
@@ -1356,6 +1363,15 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
         if (style_version == 3) {
             require_exact(style, expected, style_path, "Legacy Page style contains an unsupported variation");
             return;
+        }
+        if (style_version >= 6) {
+            auto& field = style.items[picture_style_client_interface_variant];
+            if (same_list_value(field, raw("1")))
+                client_interface_variant = model::ClientInterfaceVariant::version8_2;
+            else if (same_list_value(field, raw("2")))
+                client_interface_variant = model::ClientInterfaceVariant::version8_2_ordinary_app;
+            if (client_interface_variant != model::ClientInterfaceVariant::version8_0)
+                field = expected.items[picture_style_client_interface_variant];
         }
         if (!title_picture && style_version >= 5 &&
             std::ranges::all_of(std::span(style.items).subspan(2, 3), is_empty_picture_descriptor)) {
@@ -1396,6 +1412,7 @@ model::Page decode_page_record(const LV& row, model::ObjectId id, std::string_vi
     page.id = id;
     page.name = name;
     page.title.set(std::move(title));
+    page.client_interface_variant = client_interface_variant;
     if (!visible) page.visible.set(false);
     if (!enabled) page.enabled.set(false);
     return page;
@@ -2519,7 +2536,7 @@ struct PictureDecorationInfoValues {
 
 // PictureStyle saves the client interface used to select and scale picture variants.
 constexpr std::array picture_interface_fields{
-    std::pair{6U, std::string_view{"ClientInterfaceVariant"}},
+    std::pair{static_cast<unsigned>(picture_style_client_interface_variant), std::string_view{"ClientInterfaceVariant"}},
     std::pair{9U, std::string_view{"ClientInterfaceTheme"}},
     std::pair{10U, std::string_view{"ClientInterfaceScale"}},
 };
@@ -14515,6 +14532,11 @@ DecodedControl decode_text_document_field(
         fail("OOF1122", child_path(path, 1), "positive int64 TextDocumentField ID", std::to_string(raw_id), "TextDocumentField ID is invalid");
     auto info = record.items[2];
     const auto info_path = child_path(path, 2);
+    if (info.is_list && info.items.size() == 6 && same_list_value(info.items[1], raw("5"))) {
+        // The trailing state slot was added in version 6.
+        info.items[1] = raw("6");
+        info.items.push_back(raw("0"));
+    }
     require_arity(info, 7, info_path);
     auto& base = info.items[0];
     const auto base_path = child_path(info_path, 0);
@@ -20306,7 +20328,8 @@ Result<model::OrdinaryFormDocument> decode_document(
         const model::LocalizedStringValue canonical_page_title{{{"ru", "Страница1"}}};
         bool implicit_default_page = root_pages.size() == 1 && root_pages[0].level_lines.empty() && root_pages[0].name == "Страница1" &&
             root_pages[0].title.value() == canonical_page_title && root_pages[0].visible.value() &&
-            root_pages[0].enabled.value() && !root_pages[0].title_picture;
+            root_pages[0].enabled.value() && !root_pages[0].title_picture &&
+            root_pages[0].client_interface_variant == model::ClientInterfaceVariant::version8_0;
         if (implicit_default_page) {
             const auto& position = root_pages[0].position.value();
             const auto& anchors = position.bindings.anchors;

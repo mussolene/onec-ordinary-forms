@@ -2627,6 +2627,15 @@ private:
         return position;
     }
 
+    model::ClientInterfaceVariant parse_client_interface_variant(xmlNodePtr node, std::string_view owner) {
+        const auto variant = node_text(node);
+        if (variant == "Version8_0") return model::ClientInterfaceVariant::version8_0;
+        if (variant == "Version8_2") return model::ClientInterfaceVariant::version8_2;
+        if (variant == "Version8_2_OrdinaryApp") return model::ClientInterfaceVariant::version8_2_ordinary_app;
+        fail("OOF2003", node, std::string(owner), "ClientInterfaceVariant", "Version8_0, Version8_2, or Version8_2_OrdinaryApp",
+            variant, "Unknown client interface variant");
+    }
+
     model::PageRef parse_page(xmlNodePtr node) {
         model::Page page;
         if (optional_attribute(node, "id").has_value()) {
@@ -2648,6 +2657,8 @@ private:
                 if (!title.items.empty()) page.title.set(std::move(title));
             } else if (node_name(child) == "TitlePicture") {
                 page.title_picture = parse_picture_reference(child, "TitlePicture", id);
+            } else if (node_name(child) == "ClientInterfaceVariant") {
+                page.client_interface_variant = parse_client_interface_variant(child, id);
             } else if (node_name(child) == "Visible") {
                 if (!parse_boolean(node_text(child), child, "Visible", id)) page.visible.set(false);
             } else if (node_name(child) == "Enabled") {
@@ -4292,11 +4303,7 @@ private:
                 else if (rep == "PictureText") item.representation = model::ButtonRepresentation::picture_text;
                 else fail("OOF2003", child, std::string(owner), name, "Auto, Picture, Text, or PictureText", rep, "Unknown button representation");
             } else if (name == "ClientInterfaceVariant") {
-                const auto variant = node_text(child);
-                if (variant == "Version8_0") item.client_interface_variant = model::ClientInterfaceVariant::version8_0;
-                else if (variant == "Version8_2") item.client_interface_variant = model::ClientInterfaceVariant::version8_2;
-                else if (variant == "Version8_2_OrdinaryApp") item.client_interface_variant = model::ClientInterfaceVariant::version8_2_ordinary_app;
-                else fail("OOF2003", child, std::string(owner), name, "Version8_0, Version8_2, or Version8_2_OrdinaryApp", variant, "Unknown client interface variant");
+                item.client_interface_variant = parse_client_interface_variant(child, owner);
             } else if (name == "ClientInterfaceTheme") {
                 const auto theme = node_text(child);
                 if (theme == "Light") item.client_interface_theme = model::ClientInterfaceTheme::light;
@@ -6156,6 +6163,23 @@ private:
         writer_.close("LevelLines");
     }
 
+    void write_client_interface_variant(model::ClientInterfaceVariant value, model::ClientInterfaceVariant default_value) {
+        if (value == default_value) return;
+        switch (value) {
+            case model::ClientInterfaceVariant::version8_0:
+                writer_.text("ClientInterfaceVariant", "Version8_0");
+                break;
+            case model::ClientInterfaceVariant::version8_2:
+                writer_.text("ClientInterfaceVariant", "Version8_2");
+                break;
+            case model::ClientInterfaceVariant::version8_2_ordinary_app:
+                writer_.text("ClientInterfaceVariant", "Version8_2_OrdinaryApp");
+                break;
+            default:
+                throw std::invalid_argument("Unknown ClientInterfaceVariant");
+        }
+    }
+
     void write_page(const model::Page& page) {
         const std::string id = object_id_text(page.id);
         writer_.open("Page", {{"name", page.name}});
@@ -6163,6 +6187,7 @@ private:
             write_localized("Title", page.title.value(), id);
         }
         if (page.title_picture) write_picture_reference("TitlePicture", *page.title_picture, id);
+        write_client_interface_variant(page.client_interface_variant, model::ClientInterfaceVariant::version8_0);
         if (!page.visible.value()) writer_.text("Visible", "false");
         if (!page.enabled.value()) writer_.text("Enabled", "false");
         if (page.position.is_explicit()) write_position(page.position.value(), id);
@@ -6218,18 +6243,7 @@ private:
                 item.representation == model::ButtonRepresentation::text ? "Text" : "PictureText";
             if (item.representation != model::ButtonRepresentation::automatic)
                 writer_.text("Representation", representation);
-            switch (item.client_interface_variant) {
-                case model::ClientInterfaceVariant::version8_0:
-                    writer_.text("ClientInterfaceVariant", "Version8_0");
-                    break;
-                case model::ClientInterfaceVariant::version8_2:
-                    writer_.text("ClientInterfaceVariant", "Version8_2");
-                    break;
-                case model::ClientInterfaceVariant::version8_2_ordinary_app:
-                    break;
-                default:
-                    throw std::invalid_argument("Unknown CommandBarButton ClientInterfaceVariant");
-            }
+            write_client_interface_variant(item.client_interface_variant, model::ClientInterfaceVariant::version8_2_ordinary_app);
             if (item.client_interface_theme) {
                 switch (*item.client_interface_theme) {
                     case model::ClientInterfaceTheme::light:

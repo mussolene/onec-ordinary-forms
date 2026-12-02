@@ -1984,6 +1984,7 @@ struct Page {
     Property<Position> position{Position{}};
     std::vector<ChildItemRef> children;
     std::vector<LevelLine> level_lines;
+    ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_0;
 };
 
 enum class FormExtensionKind : std::uint8_t {

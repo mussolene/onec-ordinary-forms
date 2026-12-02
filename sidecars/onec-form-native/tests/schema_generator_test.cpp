@@ -955,21 +955,23 @@ void test_document_package_types(
 
     const auto page_elements =
         direct_children(sequence_for_type(schema, "PageType"), "element");
-    expect(page_elements.size() == 7, "PageType surface drift");
+    expect(page_elements.size() == 8, "PageType surface drift");
     expect_element_shape(
         page_elements[0], "Title", "LocalizedStringValueType", "0", "1");
     expect_element_shape(
         page_elements[1], "TitlePicture", "PictureReferenceValueType", "0", "1");
     expect_element_shape(
-        page_elements[2], "Visible", "xs:boolean", "0", "1");
+        page_elements[2], "ClientInterfaceVariant", "ClientInterfaceVariantType", "0", "1");
     expect_element_shape(
-        page_elements[3], "Enabled", "xs:boolean", "0", "1");
+        page_elements[3], "Visible", "xs:boolean", "0", "1");
     expect_element_shape(
-        page_elements[4], "Position", "PositionType", "0", "1");
+        page_elements[4], "Enabled", "xs:boolean", "0", "1");
     expect_element_shape(
-        page_elements[5], "LevelLines", "LevelLinesType", "0", "1");
+        page_elements[5], "Position", "PositionType", "0", "1");
     expect_element_shape(
-        page_elements[6], "ChildItems", "ControlChildItemsType", "0", "1");
+        page_elements[6], "LevelLines", "LevelLinesType", "0", "1");
+    expect_element_shape(
+        page_elements[7], "ChildItems", "ControlChildItemsType", "0", "1");
     expect_type_attribute(schema, "PageType", "name", "xs:string", "required");
 }
 

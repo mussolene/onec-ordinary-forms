@@ -14157,6 +14157,24 @@ void test_text_document_field_persisted_profile_and_rejections() {
     auto* text_doc_record = find_text_document_record(changed);
     expect(text_doc_record != nullptr, "encoded TextDocumentField record must be discoverable in the stream");
     if (text_doc_record == nullptr) return;
+
+    auto current_read_only = encoded.value();
+    auto& current_info = find_text_document_record(current_read_only)->items[2].items;
+    current_info[5] = list_stream::ListValue::raw_atom("1");
+    auto legacy = current_read_only;
+    auto& legacy_info = find_text_document_record(legacy)->items[2].items;
+    legacy_info[1] = list_stream::ListValue::raw_atom("5");
+    legacy_info.pop_back();
+    const auto legacy_decoded = form_stream::decode_document(legacy, "TextDocumentForm");
+    expect(legacy_decoded && legacy_decoded.value().reconstruction_complete(),
+        "Version 5 has no trailing state slot and must preserve ReadOnly and the editor extension");
+    const auto legacy_rebuilt = form_stream::encode_document(legacy_decoded.value());
+    expect(legacy_rebuilt && list_stream::dump_compact(legacy_rebuilt.value()) == list_stream::dump_compact(current_read_only),
+        "Rebuilding a version 5 TextDocumentField emits its version 6 equivalent");
+    legacy_info[1] = list_stream::ListValue::raw_atom("6");
+    expect(!form_stream::decode_document(legacy, "TextDocumentForm"),
+        "A truncated version 6 TextDocumentField must still be rejected");
+
     // Synthetic runtime readback of WithoutBorder:0 retains state 3 instead of the default state 0.
     auto runtime_default_border = encoded.value();
     find_text_document_record(runtime_default_border)->items[2].items[0].items[11] =
@@ -22964,10 +22982,11 @@ void test_root_pages_round_trip_with_page_local_control_order() {
                     expect(control && model::payload_kind(control->payload) == model::payload_kind(payloads[index]),
                         "Page normalization must preserve each concrete child control type");
                 }
+                auto expected = batch_encoded.value();
+                if (style_version >= 6) find_batch_page_row(expected).items[2].items[6] = list_stream::ListValue::raw_atom("2");
                 const auto rebuilt = form_stream::encode_document(restored.value());
-                expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) ==
-                           list_stream::dump_compact(batch_encoded.value()),
-                    "aliased Page batches must rebuild through the current writer without control drift");
+                expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(expected),
+                    "aliased Page batches must retain the interface variant without control drift");
             }
         }
     }
@@ -29759,18 +29778,23 @@ void test_page_table_codec() {
         auto& style = empty_style.items[2].items[2].items;
         style[0] = list_stream::ListValue::raw_atom(std::to_string(version));
         style.resize(version + 1);
-        style[6] = list_stream::ListValue::raw_atom("1");
-        const auto decoded_page = form_stream::decode_page_table(empty_style, 40);
-        expect(decoded_page.ok(), "Page style mode 1 with empty title pictures must decode across generations");
-        const auto rebuilt = form_stream::encode_page_table(decoded_page.value());
-        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(expected),
-            "Empty title picture mode must rebuild as the canonical Page style");
+        for (const auto variant : {1U, 2U}) {
+            style[6] = list_stream::ListValue::raw_atom(std::to_string(variant));
+            const auto decoded_page = form_stream::decode_page_table(empty_style, 40);
+            expect(decoded_page.ok() && static_cast<unsigned>(decoded_page.value().front().client_interface_variant) == variant,
+                "Page ClientInterfaceVariant must decode independently of title picture presence");
+            const auto rebuilt = form_stream::encode_page_table(decoded_page.value());
+            auto expected_variant = expected;
+            expected_variant.items[2].items[2].items[6] = style[6];
+            expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(expected_variant),
+                "Page ClientInterfaceVariant must survive serialization with no title picture");
+        }
     }
     for (const auto flag : {"3", "C0"}) {
         auto unsupported_flag = expected;
         unsupported_flag.items[2].items[2].items[6] = list_stream::ListValue::raw_atom(flag);
         expect_failure(form_stream::decode_page_table(unsupported_flag, 40), "OOF1114", "$/Pages/2/2",
-            "Page style flags other than the proven empty-picture aliases must be rejected");
+            "Unknown Page client interface variants must be rejected");
     }
 
     auto legacy_title_picture = legacy_v3;
@@ -29807,8 +29831,8 @@ void test_page_table_codec() {
             auto& style = nonempty_page_picture.items[2].items[2];
             style.items[2] = picture_record->items[2].items[1].items[8];
             style.items[6] = list_stream::ListValue::raw_atom("2");
-            expect_failure(form_stream::decode_page_table(nonempty_page_picture, 40), "OOF1114",
-                "$/Pages/2/2", "a nonempty image must not be dropped when style flag 2 is present");
+            expect_failure(form_stream::decode_page_table(nonempty_page_picture, 40), "OOF1122",
+                "$/Pages/2/TitlePicture", "An embedded Page picture requires document asset context");
         }
     }
 
@@ -29824,6 +29848,7 @@ void test_page_table_codec() {
     auto picture_page = page;
     picture_page.id = model::ObjectId{2};
     picture_page.title_picture = model::PictureRef{model::PictureAssetRef{model::ObjectId{20}}};
+    picture_page.client_interface_variant = model::ClientInterfaceVariant::version8_2_ordinary_app;
     model::Position position;
     position.left.set(8);
     position.top.set(8);
@@ -29849,13 +29874,22 @@ void test_page_table_codec() {
         reopened_page.value().assets().front().bytes == image &&
         oof::source::verify_form_xml_readback(embedded_document, reopened_page.value(),
             oof::source::FormXmlMetadataAnnotations::omit).ok(),
-        "Page TitlePicture and image bytes must survive an independent document readback");
+        "Page TitlePicture, client interface variant, and image bytes must survive an independent document readback");
+    const auto named_page = oof::source::serialize_form_xml(reopened_page.value());
+    expect(named_page.ok() && named_page.value().find(
+        "<ClientInterfaceVariant>Version8_2_OrdinaryApp</ClientInterfaceVariant>") != std::string::npos,
+        "Page XML must name its client interface variant");
+    const auto parsed_page = oof::source::parse_form_xml(named_page.value());
+    expect(parsed_page.ok() && parsed_page.value().collections().pages.front().client_interface_variant ==
+        model::ClientInterfaceVariant::version8_2_ordinary_app,
+        "Named Page client interface variant must survive XML readback");
 
     auto with_other_page = embedded_document;
     auto other_page = *embedded_document.find_page(model::ObjectId{2});
     other_page.id = model::ObjectId{7};
     other_page.name = "OtherPage";
     other_page.title_picture.reset();
+    other_page.client_interface_variant = model::ClientInterfaceVariant::version8_0;
     auto form_with_other_page = with_other_page.form();
     form_with_other_page.children.insert(form_with_other_page.children.begin(), model::PageRef{other_page.id});
     with_other_page.set_form(std::move(form_with_other_page));

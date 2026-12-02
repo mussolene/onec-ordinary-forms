@@ -1661,6 +1661,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "    <xs:sequence>\n"
         "      <xs:element name=\"Title\" type=\"LocalizedStringValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"TitlePicture\" type=\"PictureReferenceValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"ClientInterfaceVariant\" type=\"ClientInterfaceVariantType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"Visible\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
 
         "      <xs:element name=\"Enabled\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
