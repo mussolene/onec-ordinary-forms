@@ -5295,6 +5295,33 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
             }
         }
+        if (const auto* field = std::get_if<GraphicalSchemaFieldPayload>(&control.payload)) {
+            const auto& graph = field->graphical_schema;
+            std::unordered_set<std::int32_t> ids;
+            std::unordered_set<std::int32_t> decorations;
+            if (graph.last_assigned_id < 0)
+                add_violation(report, InvariantCode::invalid_property, control.id, {},
+                    "GraphicalSchema LastAssignedId must be nonnegative");
+            for (const auto& item : graph.items) {
+                if (item.id <= 0 || !ids.insert(item.id).second)
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "GraphicalSchema item IDs must be positive and unique within the graph");
+                if (const auto* shape = std::get_if<GraphicalSchemaDecoration>(&item.geometry)) {
+                    decorations.insert(item.id);
+                    if (shape->picture) require_picture(control.id, *shape->picture);
+                }
+            }
+            for (const auto& item : graph.items) {
+                const auto* connector = std::get_if<GraphicalSchemaConnector>(&item.geometry);
+                if (!connector) continue;
+                if (!decorations.contains(connector->begin_item_id) || !decorations.contains(connector->end_item_id))
+                    add_violation(report, InvariantCode::dangling_reference, control.id, {},
+                        "GraphicalSchema connection endpoints must resolve to local Decoration items");
+                if (connector->points.size() < 2 || connector->line.type.type_name != "ConnectorLineType")
+                    add_violation(report, InvariantCode::invalid_property, control.id, {},
+                        "GraphicalSchema connections require at least two points and a ConnectorLineType");
+            }
+        }
         const auto& descriptor = metamodel::descriptor_for(control.kind());
         if (const auto* input = std::get_if<InputFieldPayload>(&control.payload)) {
             const auto item_type = PropertyId::from_name("ValueListItemType");
@@ -6786,6 +6813,12 @@ void OrdinaryFormDocument::remove_unreferenced_caption_asset(ObjectId id) {
                     const auto member = std::get_if<metamodel::TableColumnPictureMember>(&property.member);
                     if (member && column.*(*member) && matches(*(column.*(*member)))) return;
                 }
+            }
+        }
+        if (const auto* field = std::get_if<GraphicalSchemaFieldPayload>(&control.payload)) {
+            for (const auto& item : field->graphical_schema.items) {
+                const auto* shape = std::get_if<GraphicalSchemaDecoration>(&item.geometry);
+                if (shape && shape->picture && matches(*shape->picture)) return;
             }
         }
         if (const auto* field = std::get_if<SpreadsheetDocumentFieldPayload>(&control.payload)) {

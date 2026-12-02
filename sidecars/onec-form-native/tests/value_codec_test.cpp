@@ -57,7 +57,7 @@ void test_line() {
             else expect_rejected([&] { (void)codec::encode_line(value); }, "other families reject gap");
         }
     }
-    expect(count == 25, "line family registry must cover all members");
+    expect(count == 31, "line family registry must cover all members");
     for (const auto* text : {
         "{4,0,{0},1,1,0,e5cabe59-d992-4d31-8086-3116931aff81,0,0}",
         "{4,1,{0},1,1,0,e5cabe59-d992-4d31-8086-3116931aff81,0}",

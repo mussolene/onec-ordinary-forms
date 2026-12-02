@@ -3740,6 +3740,36 @@ void test_catalog_source_bindings_matrix() {
         "named source filter survives the autonomous cycle");
 }
 
+void test_task_list_view_mode_xml_and_native() {
+    const std::string prefix = R"XML(<Form id="1" name="TaskList" ordinaryFormVersion="2.1">
+<Attributes><Attribute id="0" name="Tasks"><TypeDomain>
+<Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+</TypeDomain></Attribute></Attributes>
+<ChildItems><Table id="3" name="Tasks"><DataPath attributeId="0"/><Position/><Columns>
+<Column name="Description"><Source><MetadataField name="Description"/></Source><Header/></Column>
+</Columns><TaskListTableExtension>)XML";
+    const std::string suffix = "</TaskListTableExtension></Table></ChildItems></Form>";
+    const auto wire_mode = [](const auto& stream) -> const auto& {
+        return stream.items.at(1).items.at(2).items.at(2).items.at(1)
+            .items.at(2).items.at(3).items.at(1).items.at(4);
+    };
+    for (const bool by_performer : {false, true}) {
+        const auto setting = by_performer ? R"XML(<TaskViewMode type="TaskListMode" member="ByPerformer"/>)XML" : "";
+        const auto parsed = source::parse_form_xml(prefix + setting + suffix);
+        expect(parsed.ok(), parsed ? "named TaskViewMode parses" : parsed.diagnostics().front().message);
+        const auto encoded = oof::storage::form_stream::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "named TaskViewMode encodes" : encoded.diagnostics().front().message);
+        expect(wire_mode(encoded.value()).atom == (by_performer ? "1" : "0"),
+            "TaskViewMode uses the platform ordinal in slot four");
+        const auto restored = oof::storage::form_stream::decode_document(encoded.value(), "TaskList");
+        expect(restored.ok() && restored.value().reconstruction_complete(), "complete TaskList decodes");
+        const auto xml = source::serialize_form_xml(restored.value());
+        expect(xml.ok() && (xml.value().find("TaskViewMode") != std::string::npos) == by_performer &&
+            (!by_performer || xml.value().find(setting) != std::string::npos),
+            "TaskViewMode preserves the named nondefault and omits the default");
+    }
+}
+
 void test_document_list_table_source_xml_and_native() {
     constexpr std::string_view xml = R"XML(<Form id="1" name="List" ordinaryFormVersion="2.1">
 <Attributes><Attribute id="0" name="Rows"><TypeDomain><Entry term="object" typeUuid="11111111-1111-1111-1111-111111111111"/></TypeDomain></Attribute></Attributes>
@@ -6717,6 +6747,7 @@ int main() {
         test_table_editor_links_roundtrip();
         test_catalog_list_table_source_matrix();
         test_catalog_source_bindings_matrix();
+        test_task_list_view_mode_xml_and_native();
         test_document_list_table_source_xml_and_native();
         test_table_columns_without_editors_xml();
         test_table_column_layout_xml();

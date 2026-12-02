@@ -1893,6 +1893,7 @@ constexpr std::string_view picture_path_contract =
     "Items/<ElementName>/CommandSources/<SourceId>/Buttons/<ItemName>/Picture.<format> or "
     "CommandBars/<ObjectId>/[CommandSources/<SourceId>/]Buttons/<ItemName>/Picture.<format> or "
     "Items/<ElementName>/ChoiceButtonPicture.<format> or Items/<ElementName>/Document/<PictureName>/Picture.<format> or "
+    "Items/<ElementName>/GraphicalSchema/<ItemId>/Picture.<format> or "
     "Items/<Table>/Columns/<Column>/<PictureProperty>.<format> or "
     "Panel/Pages/<Number>/TitlePicture.<format> or Items/<Panel>/Pages/<Number>/TitlePicture.<format>";
 
@@ -1952,8 +1953,15 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
         if (parsed.ec != std::errc{} || source_id <= 0 || parsed.ptr != source.data() + source.size()) return false;
         first_menu = 4;
     }
+    const bool graphical_picture = parts.size() == 5 && parts[2] == "GraphicalSchema";
+    if (graphical_picture) {
+        const auto item = parts[3];
+        std::int32_t item_id = 0;
+        const auto parsed = std::from_chars(item.data(), item.data() + item.size(), item_id);
+        if (parsed.ec != std::errc{} || item_id <= 0 || parsed.ptr != item.data() + item.size()) return false;
+    }
     const bool column_picture = parts.size() == 5 && parts[2] == "Columns";
-    if (!page_picture && !(parts.size() == 5 && parts[2] == "Document") && !column_picture)
+    if (!graphical_picture && !page_picture && !(parts.size() == 5 && parts[2] == "Document") && !column_picture)
         for (std::size_t index = first_menu; index + 1 < parts.size(); index += 2) {
             if (parts[index] != "Buttons") return false;
             if (index + 2 < parts.size() - 1 && parts[index + 2] == "Occurrences") {
@@ -3905,6 +3913,90 @@ private:
         return list;
     }
 
+    void parse_graphical_schema_items(xmlNodePtr node, model::GraphicalSchema& schema, std::string_view owner) {
+        const auto parse_member = [owner](xmlNodePtr property, const auto& names) {
+            const auto value = node_text(property);
+            const auto member = std::ranges::find(names, value);
+            if (member == names.end())
+                fail("OOF2003", property, std::string(owner), node_name(property), "named enumeration member", value,
+                    "Unknown graphical schema enumeration member");
+            return member - names.begin();
+        };
+        for (auto* child : element_children(node)) {
+            const auto kind = node_name(child);
+            const bool decoration = kind == "Decoration";
+            if (!decoration && kind != "DecorativeLine" && kind != "ConnectionLine")
+                fail("OOF2003", child, std::string(owner), kind, "Decoration, DecorativeLine or ConnectionLine", kind,
+                    "Unsupported graphical schema item class");
+            model::GraphicalSchemaItem item;
+            item.id = parse_integer<std::int32_t>(required_attribute(child, "id", owner), child, "id", owner);
+            model::GraphicalSchemaDecoration shape;
+            model::GraphicalSchemaConnector connector;
+            connector.decorative = kind == "DecorativeLine";
+            std::set<std::string> seen;
+            for (auto* field : element_children(child)) {
+                const auto name = node_name(field);
+                if (!seen.insert(name).second)
+                    fail("OOF2003", field, std::string(owner), name, "one graphical schema item property", "duplicate",
+                        "Duplicate graphical schema item property");
+                const auto number = [&](std::string_view attribute) {
+                    return parse_integer<std::int32_t>(required_attribute(field, attribute, owner), field, attribute, owner);
+                };
+                if (name == "Title") item.title = parse_localized_string(field);
+                else if (name == "Code") item.code = node_text(field);
+                else if (name == "TabOrder") item.tab_order = parse_integer<std::int32_t>(node_text(field), field, name, owner);
+                else if (name == "ZOrder") item.z_order = parse_integer<std::int32_t>(node_text(field), field, name, owner);
+                else if (name == "BackColor") item.back_color = parse_color(field);
+                else if (name == "TextColor") item.text_color = parse_color(field);
+                else if (name == "LineColor") item.line_color = parse_color(field);
+                else if (name == "Font") item.font = parse_font(field);
+                else if (name == "ToolTip") item.tool_tip = parse_localized_string(field);
+                else if (name == "PictureLocation")
+                    item.picture_location = static_cast<model::GraphicalSchemaPictureLocation>(
+                        parse_member(field, model::graphical_schema_side_names));
+                else if (name == "Transparent") item.transparent = parse_boolean(node_text(field), field, name, owner);
+                else if (name == "GroupNum") item.group_num = parse_integer<std::int32_t>(node_text(field), field, name, owner);
+                else if (decoration && name == "Bounds") {
+                    shape.top_left = {number("left"), number("top")};
+                    shape.bottom_right = {number("right"), number("bottom")};
+                } else if (decoration && name == "Shape")
+                    shape.shape = static_cast<model::GraphicalSchemaShape>(parse_member(field, model::graphical_schema_shape_names));
+                else if (decoration && name == "PictureSize")
+                    shape.picture_size = static_cast<model::GraphicalSchemaPictureSize>(parse_member(field, model::graphical_schema_picture_size_names));
+                else if (decoration && name == "Picture") shape.picture = parse_picture_reference(field, name, owner);
+                else if (!decoration && name == "BeginItem")
+                    connector.begin_item_id = parse_integer<std::int32_t>(node_text(field), field, name, owner);
+                else if (!decoration && name == "EndItem")
+                    connector.end_item_id = parse_integer<std::int32_t>(node_text(field), field, name, owner);
+                else if (!decoration && name == "BeginSide")
+                    connector.begin_side = static_cast<model::GraphicalSchemaSide>(parse_member(field, model::graphical_schema_side_names));
+                else if (!decoration && name == "EndSide")
+                    connector.end_side = static_cast<model::GraphicalSchemaSide>(parse_member(field, model::graphical_schema_side_names));
+                else if (!decoration && name == "BeginArrow")
+                    connector.begin_arrow = static_cast<model::GraphicalSchemaArrowStyle>(parse_member(field, model::graphical_schema_arrow_names));
+                else if (!decoration && name == "EndArrow")
+                    connector.end_arrow = static_cast<model::GraphicalSchemaArrowStyle>(parse_member(field, model::graphical_schema_arrow_names));
+                else if (!decoration && name == "Line") connector.line = parse_line(field);
+                else if (!decoration && name == "Points") {
+                    for (auto* value : element_children(field)) {
+                        if (node_name(value) != "Point")
+                            fail("OOF2003", value, std::string(owner), "Points", "Point elements", node_name(value),
+                                "Unsupported element in graphical schema Points");
+                        connector.points.push_back({
+                            parse_integer<std::int32_t>(required_attribute(value, "x", owner), value, "x", owner),
+                            parse_integer<std::int32_t>(required_attribute(value, "y", owner), value, "y", owner)});
+                    }
+                } else fail("OOF2003", field, std::string(owner), name, "property on the graphical schema item class", name,
+                    "Unknown graphical schema item property");
+            }
+            if (decoration && !seen.contains("Bounds"))
+                fail("OOF2003", child, std::string(owner), "Bounds", "Decoration bounds", "missing", "Decoration requires Bounds");
+            if (decoration) item.geometry = std::move(shape);
+            else item.geometry = std::move(connector);
+            schema.items.push_back(std::move(item));
+        }
+    }
+
     model::ControlRef parse_control(xmlNodePtr node) {
         const std::string type_name = node_name(node);
         const mm::ControlDescriptor* descriptor =
@@ -4007,8 +4099,12 @@ private:
                     "Duplicate owned GraphicalSchema");
                 graphical_schema_seen = true;
                 auto& schema = std::get<model::GraphicalSchemaFieldPayload>(control.payload).graphical_schema;
+                std::set<std::string> seen;
                 for (auto* field : element_children(child)) {
                     const auto field_name = node_name(field);
+                    if (!seen.insert(field_name).second)
+                        fail("OOF2003", field, id_text, field_name, "one GraphicalSchema property", "duplicate",
+                            "Duplicate property on owned GraphicalSchema");
                     if (field_name == "BackColor") schema.back_color = parse_color(field);
                     else if (field_name == "GridEnabled") schema.grid_enabled = parse_boolean(node_text(field), field, field_name, id_text);
                     else if (field_name == "GridHorizontalStep")
@@ -4022,7 +4118,10 @@ private:
                         if (mode == names.end()) fail("OOF2003", field, id_text, field_name, "GraphicalSchemaGridDrawMode member",
                             value, "Unsupported GraphicalSchema DrawGridMode");
                         schema.draw_grid_mode = static_cast<model::GraphicalSchemaGridDrawMode>(mode - names.begin());
-                    } else fail("OOF2003", field, id_text, field_name, "GraphicalSchema property", field_name,
+                    } else if (field_name == "LastAssignedId")
+                        schema.last_assigned_id = parse_integer<std::int64_t>(node_text(field), field, field_name, id_text);
+                    else if (field_name == "Items") parse_graphical_schema_items(field, schema, id_text);
+                    else fail("OOF2003", field, id_text, field_name, "GraphicalSchema property", field_name,
                         "Unsupported property on owned GraphicalSchema");
                 }
             }
@@ -6556,6 +6655,66 @@ private:
         if (target) writer_.empty("DefaultControl", {{"targetId", object_id_text(target->id())}});
     }
 
+    void write_graphical_schema_items(const model::GraphicalSchema& schema, std::string_view owner) {
+        const auto member = [this, owner](std::string_view property, const auto& names, auto value) {
+            const auto index = static_cast<std::size_t>(value);
+            if (index >= names.size())
+                serialization_fail(std::string(owner), std::string(property), "named enumeration member", {}, "Invalid graphical schema enumeration");
+            writer_.text(property, names[index]);
+        };
+        if (schema.last_assigned_id != 0)
+            writer_.text("LastAssignedId", std::to_string(schema.last_assigned_id));
+        if (schema.items.empty()) return;
+        writer_.open("Items");
+        for (const auto& item : schema.items) {
+            const auto* shape = std::get_if<model::GraphicalSchemaDecoration>(&item.geometry);
+            const auto* connector = std::get_if<model::GraphicalSchemaConnector>(&item.geometry);
+            const auto name = shape ? "Decoration" : connector->decorative ? "DecorativeLine" : "ConnectionLine";
+            writer_.open(name, {{"id", std::to_string(item.id)}});
+            if (!item.title.items.empty()) write_localized("Title", item.title, owner);
+            if (!item.code.empty()) writer_.text("Code", item.code);
+            writer_.text("TabOrder", std::to_string(item.tab_order));
+            writer_.text("ZOrder", std::to_string(item.z_order));
+            const model::GraphicalSchemaItem defaults;
+            if (item.back_color != defaults.back_color) write_color("BackColor", item.back_color, owner);
+            if (item.text_color != defaults.text_color) write_color("TextColor", item.text_color, owner);
+            if (item.line_color != defaults.line_color) write_color("LineColor", item.line_color, owner);
+            if (item.font != model::FontValue{}) write_font("Font", item.font, owner);
+            if (!item.tool_tip.items.empty()) write_localized("ToolTip", item.tool_tip, owner);
+            if (item.picture_location != model::GraphicalSchemaPictureLocation::left)
+                member("PictureLocation", model::graphical_schema_side_names, item.picture_location);
+            if (item.transparent) writer_.text("Transparent", "true");
+            if (item.group_num != 0) writer_.text("GroupNum", std::to_string(item.group_num));
+            if (shape) {
+                writer_.empty("Bounds", {{"left", std::to_string(shape->top_left.x)}, {"top", std::to_string(shape->top_left.y)},
+                    {"right", std::to_string(shape->bottom_right.x)}, {"bottom", std::to_string(shape->bottom_right.y)}});
+                if (shape->shape != model::GraphicalSchemaShape::block)
+                    member("Shape", model::graphical_schema_shape_names, shape->shape);
+                if (shape->picture_size != model::GraphicalSchemaPictureSize::auto_size)
+                    member("PictureSize", model::graphical_schema_picture_size_names, shape->picture_size);
+                if (shape->picture) write_picture_reference("Picture", *shape->picture, owner);
+            } else {
+                writer_.text("BeginItem", std::to_string(connector->begin_item_id));
+                writer_.text("EndItem", std::to_string(connector->end_item_id));
+                if (connector->begin_side)
+                    member("BeginSide", model::graphical_schema_side_names, *connector->begin_side);
+                if (connector->end_side)
+                    member("EndSide", model::graphical_schema_side_names, *connector->end_side);
+                if (connector->begin_arrow != model::GraphicalSchemaArrowStyle::none)
+                    member("BeginArrow", model::graphical_schema_arrow_names, connector->begin_arrow);
+                if (connector->end_arrow != model::GraphicalSchemaArrowStyle::filled)
+                    member("EndArrow", model::graphical_schema_arrow_names, connector->end_arrow);
+                writer_.open("Points");
+                for (const auto& point : connector->points)
+                    writer_.empty("Point", {{"x", std::to_string(point.x)}, {"y", std::to_string(point.y)}});
+                writer_.close("Points");
+                write_line("Line", connector->line, owner);
+            }
+            writer_.close(name);
+        }
+        writer_.close("Items");
+    }
+
     void write_page(const model::Page& page) {
         const std::string id = object_id_text(page.id);
         writer_.open("Page", {{"name", page.name}});
@@ -7649,6 +7808,7 @@ private:
                         std::to_string(mode), "Unsupported GraphicalSchema DrawGridMode");
                 if (schema.draw_grid_mode != defaults.draw_grid_mode)
                     writer_.text("DrawGridMode", model::graphical_schema_grid_draw_mode_names[mode]);
+                write_graphical_schema_items(schema, id);
                 writer_.close("GraphicalSchema");
             }
         }

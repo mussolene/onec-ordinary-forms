@@ -708,7 +708,7 @@ enum class StandardMenuCommand : std::uint8_t {
     set_item_presentation, toggle_named_item_representation, edit_current_settings_item,
     edit_current_report_settings, execute_task_interactive, start_business_process,
     start_business_process_in_list, activate_business_process_interactive,
-    set_business_process_time, set_task_time, open_concerned_tasks,
+    set_business_process_time, set_task_time, open_concerned_tasks, stop_download,
 };
 enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control, missing_control, unavailable_control };
 enum class StandardMenuActionContext : std::uint8_t {
@@ -1646,12 +1646,78 @@ enum class GraphicalSchemaGridDrawMode : std::uint8_t { none, dots, chess, lines
 inline constexpr std::array<std::string_view, 4> graphical_schema_grid_draw_mode_names{
     "None", "Dots", "Chess", "Lines"};
 
+enum class GraphicalSchemaPictureLocation { left, top, right, bottom, center };
+enum class GraphicalSchemaPictureSize { real_size, stretch, proportionally, tile, auto_size };
+enum class GraphicalSchemaArrowStyle { none, filled, blank };
+enum class GraphicalSchemaSide { left, top, right, bottom, center };
+enum class GraphicalSchemaShape {
+    none, file, folder, right_arrow, left_arrow, up_arrow, down_arrow, left_right_arrow,
+    up_down_arrow, vertical_brackets, document, block, horizontal_brackets, ellipse
+};
+
+inline constexpr std::array<std::string_view, 5> graphical_schema_side_names{
+    "Left", "Top", "Right", "Bottom", "Center"};
+inline constexpr std::array<std::string_view, 5> graphical_schema_picture_size_names{
+    "RealSize", "Stretch", "Proportionally", "Tile", "AutoSize"};
+inline constexpr std::array<std::string_view, 3> graphical_schema_arrow_names{"None", "Filled", "Blank"};
+inline constexpr std::array<std::string_view, 14> graphical_schema_shape_names{
+    "None", "File", "Folder", "RightArrow", "LeftArrow", "UpArrow", "DownArrow", "LeftRightArrow",
+    "UpDownArrow", "VerticalBrackets", "Document", "Block", "HorizontalBrackets", "Ellipse"};
+
+struct GraphicalSchemaPoint {
+    std::int32_t x{};
+    std::int32_t y{};
+    friend bool operator==(const GraphicalSchemaPoint&, const GraphicalSchemaPoint&) = default;
+};
+
+struct GraphicalSchemaDecoration {
+    GraphicalSchemaPoint top_left;
+    GraphicalSchemaPoint bottom_right;
+    GraphicalSchemaShape shape = GraphicalSchemaShape::block;
+    GraphicalSchemaPictureSize picture_size = GraphicalSchemaPictureSize::auto_size;
+    std::optional<PictureRef> picture;
+    friend bool operator==(const GraphicalSchemaDecoration&, const GraphicalSchemaDecoration&) = default;
+};
+
+struct GraphicalSchemaConnector {
+    bool decorative = false;
+    std::int32_t begin_item_id{};
+    std::int32_t end_item_id{};
+    std::optional<GraphicalSchemaSide> begin_side;
+    std::optional<GraphicalSchemaSide> end_side;
+    GraphicalSchemaArrowStyle begin_arrow = GraphicalSchemaArrowStyle::none;
+    GraphicalSchemaArrowStyle end_arrow = GraphicalSchemaArrowStyle::filled;
+    std::vector<GraphicalSchemaPoint> points;
+    LineValue line{{"ConnectorLineType", "Solid"}, 1, false};
+    friend bool operator==(const GraphicalSchemaConnector&, const GraphicalSchemaConnector&) = default;
+};
+
+struct GraphicalSchemaItem {
+    std::int32_t id{};
+    LocalizedStringValue title;
+    std::string code;
+    std::int32_t tab_order = -1;
+    std::int32_t z_order{};
+    ColorValue back_color;
+    ColorValue text_color{ColorKind::style_reference, 0, 0, 0, 255, QualifiedName{"StyleColors.FormTextColor"}};
+    ColorValue line_color{ColorKind::style_reference, 0, 0, 0, 255, QualifiedName{"StyleColors.BorderColor"}};
+    FontValue font;
+    LocalizedStringValue tool_tip;
+    GraphicalSchemaPictureLocation picture_location = GraphicalSchemaPictureLocation::left;
+    bool transparent = false;
+    std::int32_t group_num{};
+    std::variant<GraphicalSchemaDecoration, GraphicalSchemaConnector> geometry;
+    friend bool operator==(const GraphicalSchemaItem&, const GraphicalSchemaItem&) = default;
+};
+
 struct GraphicalSchema {
     ColorValue back_color{ColorKind::style_reference, 0, 0, 0, 255, QualifiedName{"StyleColors.FieldBackColor"}};
     bool grid_enabled = true;
     std::int32_t grid_horizontal_step = 20;
     std::int32_t grid_vertical_step = 20;
     GraphicalSchemaGridDrawMode draw_grid_mode = GraphicalSchemaGridDrawMode::lines;
+    std::vector<GraphicalSchemaItem> items;
+    std::int64_t last_assigned_id{};
 
     friend bool operator==(const GraphicalSchema&, const GraphicalSchema&) = default;
 };

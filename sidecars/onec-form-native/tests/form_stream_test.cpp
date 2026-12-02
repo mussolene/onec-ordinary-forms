@@ -5411,6 +5411,33 @@ void test_shared_action_metadata_policies_and_rejections() {
         "the combined form, button and menu stream must round-trip without drift");
 }
 
+void test_html_stop_download_standard_action() {
+    constexpr std::string_view xml = R"XML(
+      <Form id="1" name="StopDownload" ordinaryFormVersion="2.1"><ChildItems>
+        <CommandBar id="2" name="WebTools"><Position/><Buttons><CommandBarButton name="Stop" type="Action">
+          <StandardAction command="StopDownload" context="Unassigned" source="Form"/>
+        </CommandBarButton></Buttons></CommandBar>
+      </ChildItems></Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto* bar = find_control_record(encoded.value(), 2);
+    expect(bar != nullptr, "StopDownload requires a CommandBar owner");
+    const auto& action = bar->items.at(2).items.at(1).items.at(7).items.at(5).items.at(4);
+    expect(action.items.at(2).atom == model::metamodel::html_standard_command_namespace &&
+        action.items.at(3).atom == "12", "StopDownload must use the HTML command namespace");
+    const auto list_command = model::metamodel::find_standard_menu_command(12, model::metamodel::list_standard_command_namespace);
+    expect(list_command && list_command->kind == model::StandardMenuCommand::subordinate_catalogs,
+        "the list namespace also uses key 12 and must keep its own command");
+    const auto decoded = form_stream::decode_document(encoded.value(), "StopDownload");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(), "registered HTML action must round-trip completely");
+    const auto restored = source::serialize_form_xml(decoded.value());
+    expect(restored.ok() &&
+        restored.value().find("<StandardAction command=\"StopDownload\" context=\"Unassigned\" source=\"Form\"") != std::string::npos,
+        "StopDownload must round-trip with the named source and context");
+}
+
 void test_button_standard_close_event_round_trip() {
     model::Form form;
     form.id = model::ObjectId{1};
@@ -27044,7 +27071,7 @@ void test_chart_plot_area_formats_round_trip() {
             lines.push_back(line);
         }
     }
-    expect(lines.size() == 25, "all 25 native line members must be represented");
+    expect(lines.size() == 31, "all 31 native line members must be represented");
     for (const auto* malformed : {
         "{4,0,{0},1,1,4294967296,e5cabe59-d992-4d31-8086-3116931aff81,0}",
         "{4,0,{0},99,1,7,e5cabe59-d992-4d31-8086-3116931aff81,0}",
@@ -28812,6 +28839,90 @@ void test_empty_graphical_schema_settings() {
             return issue.code == "OOF1140" && issue.property == "GraphicalSchema.Items";
         }), "populated GraphicalSchema must report its unsupported item collection");
 
+}
+
+void test_graphical_schema_items_named_roundtrip() {
+    constexpr auto xml = R"XML(
+      <Form id="1" name="GraphicalSchemaItemsCase" ordinaryFormVersion="2.1">
+        <PictureAssets><PictureAsset id="20" relativePath="Items/Schema/GraphicalSchema/2/Picture.gif" format="gif"/></PictureAssets>
+        <ChildItems><GraphicalSchemaField id="8" name="Schema">
+          <Position/>
+          <GraphicalSchema>
+            <LastAssignedId>40</LastAssignedId>
+            <Items>
+              <Decoration id="2">
+                <Title><Item language="ru">Alpha</Item></Title>
+                <Code>Alpha</Code><TabOrder>4</TabOrder><ZOrder>0</ZOrder>
+                <TextColor kind="absolute" red="56" green="78" blue="90"/>
+                <LineColor kind="absolute" red="123" green="45" blue="67"/>
+                <PictureLocation>Center</PictureLocation><Transparent>true</Transparent><GroupNum>14</GroupNum>
+                <Bounds left="20" top="30" right="125" bottom="75"/>
+                <Shape>None</Shape><PictureSize>RealSize</PictureSize><Picture>20</Picture>
+              </Decoration>
+              <DecorativeLine id="15">
+                <Code>Line</Code><TabOrder>9</TabOrder><ZOrder>1</ZOrder>
+                <BeginItem>2</BeginItem><EndItem>9</EndItem>
+                <BeginSide>Right</BeginSide><EndSide>Left</EndSide><EndArrow>None</EndArrow>
+                <Points><Point x="125" y="52"/><Point x="180" y="52"/><Point x="210" y="112"/></Points>
+                <Line type="ConnectorLineType" member="Solid" width="3" gap="false"/>
+              </DecorativeLine>
+              <Decoration id="9">
+                <Code>Beta</Code><TabOrder>1</TabOrder><ZOrder>2</ZOrder>
+                <Bounds left="210" top="90" right="360" bottom="138"/>
+              </Decoration>
+            </Items>
+          </GraphicalSchema>
+        </GraphicalSchemaField></ChildItems>
+      </Form>)XML";
+    auto named = source::parse_form_xml(xml);
+    expect(named.ok(), "named graphical schema with a forward endpoint and a picture asset must parse");
+    named.value().set_asset_bytes(model::ObjectId{20}, {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0});
+    const auto encoded = form_stream::encode_document(named.value());
+    expect(encoded.ok(), "named graphical schema items must encode");
+    auto native = encoded.value();
+    auto* field = find_record_with_guid(native,
+        model::metamodel::descriptor_for(model::ControlKind::graphical_schema_field).guid);
+    expect(field != nullptr, "graphical schema field record must exist");
+    auto& owner = field->items[2].items[2].items[0].items;
+    auto& appearance = owner[4].items[2].items[0].items[0].items;
+    expect(owner[2].atom == "3" && owner.back().atom == "40" && appearance[12].atom == "14" &&
+        appearance[2].items[2].items[0].atom == "4402555" &&
+        appearance[3].items[2].items[0].atom == "5918264",
+        "allocator, XDTO GroupNum and distinct line/text colors must occupy their native members");
+    appearance[0] = list_stream::ListValue::raw_atom("6");
+    appearance.pop_back();
+    auto restored = form_stream::decode_document(native);
+    expect(restored.ok() && restored.value().reconstruction_complete(), "v6 graphical item appearance must decode");
+    const auto& graph = std::get<model::GraphicalSchemaFieldPayload>(
+        restored.value().find_control(model::ObjectId{8})->payload).graphical_schema;
+    expect(graph.items.size() == 3 && graph.items[0].id == 2 && graph.items[1].id == 15 &&
+        graph.items[2].id == 9 && graph.items[1].tab_order == 9, "sparse IDs and item order must be independent of TabOrder");
+    const auto& decoration = std::get<model::GraphicalSchemaDecoration>(graph.items[0].geometry);
+    const auto* asset = decoration.picture ? restored.value().find_asset(decoration.picture->asset.id()) : nullptr;
+    expect(asset && asset->relative_path == "Items/Schema/GraphicalSchema/2/Picture.gif" && asset->bytes.size() == 10,
+        "decoration picture bytes must be projected via the shared asset table");
+    const auto written = source::serialize_form_xml(restored.value());
+    expect(written.ok() && written.value().find("<DecorativeLine id=\"15\">") != std::string::npos &&
+        written.value().find("<EndArrow>None</EndArrow>") != std::string::npos &&
+        written.value().find("<PictureLocation>Center</PictureLocation>") != std::string::npos,
+        "named collections must retain both line type and independently named picture or arrow settings");
+    auto detached = source::parse_form_xml(written.value());
+    expect(detached.ok(), "named graphical item projection must parse without metadata");
+    detached.value().set_asset_bytes(asset->id, asset->bytes);
+    const auto rebuilt = form_stream::encode_document(detached.value());
+    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "autonomous graph rebuild must recover full owner, geometry, appearance and resources");
+
+    appearance[10] = list_stream::ListValue::raw_atom("1");
+    auto unsupported = form_stream::decode_document(native);
+    expect(unsupported.ok() && !unsupported.value().reconstruction_complete() &&
+        std::ranges::any_of(unsupported.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1140" && issue.property == "GraphicalSchema.Items";
+        }), "unrepresented nondefault item state must leave the named collection incomplete");
+    const auto& available = std::get<model::GraphicalSchemaFieldPayload>(
+        unsupported.value().find_control(model::ObjectId{8})->payload).graphical_schema;
+    expect(available.items.empty() && unsupported.value().assets().empty(),
+        "incomplete graph projection must not expose partial links or orphaned decoration pictures");
 }
 
 void test_complex_control_named_events() {
@@ -33686,6 +33797,8 @@ void test_standard_members_of_main_form_objects() {
         Sample{"ChartOfAccountsItemFormExtension", "ExtDimensionTypes", -12},
         Sample{"CharacteristicTypeItemFormExtension", "Description", -9},
         Sample{"TaskFormExtension", "Number", -2},
+        Sample{"TaskFormExtension", "DeletionMark", -4, "boolean"},
+        Sample{"TaskFormExtension", "Ref", -5},
         Sample{"TaskFormExtension", "BusinessProcess", -7},
         Sample{"TaskFormExtension", "Description", -9},
         Sample{"InformationRegisterRecordFormExtension", "Period", -2},
@@ -35426,6 +35539,31 @@ void test_table_column_scalar_settings() {
         "both editors must survive independent malformed settings");
 }
 
+void test_chart_of_accounts_list_order_column() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="AccountsOrder" ordinaryFormVersion="2.1">
+        <ChildItems><Table id="3" name="Accounts"><ValueType><Entry term="object"
+          typeUuid="11111111-2222-4333-8444-555555555555"/></ValueType><Position/><Columns>
+          <Column name="Order" id="11"><Source><MetadataField name="Order"/></Source><Header/></Column>
+        </Columns><ChartOfAccountsListTableExtension/></Table></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto* table = find_control_record(encoded.value(), 3);
+    expect(table != nullptr, "encoded ChartOfAccountsList Table must exist");
+    const auto& field = table->items[2].items[2].items[1].items[23].items[1].items[1].items[1].items[2];
+    expect(list_stream::dump_compact(field) == "{-17}", "Order must encode as the account list field -17");
+
+    const auto decoded = form_stream::decode_document(encoded.value(), "AccountsOrder");
+    expect(decoded && decoded.value().reconstruction_complete(), "Order column must decode without a metadata index");
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml && xml.value().find(R"(<MetadataField name="Order"/>)") != std::string::npos,
+        "decoded Order column must expose the same named metadata field");
+    expect(xml.value() == source::serialize_form_xml(parsed.value()).value(),
+        "the full named Table must survive the round trip");
+}
+
 void test_draft_table_column_source_fields() {
     const auto parsed = source::parse_form_xml(R"XML(
       <Form id="1" name="DraftColumnSource" ordinaryFormVersion="2.1">
@@ -35613,6 +35751,79 @@ void test_unavailable_optional_table_member_round_trip() {
                 "an absent or incompatible owner clears both links and the nondefault item");
         }
     }
+}
+
+void test_task_object_route_point_binding_round_trip() {
+    const std::string source_xml = R"XML(
+      <Form id="1" name="TaskRoutePoint" ordinaryFormVersion="2.1">
+        <MainAttribute attributeId="0"/><TaskFormExtension/>
+        <Attributes><Attribute id="0" name="Task"><TypeDomain>
+          <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems>
+          <InputField id="3" name="RoutePoint"><DataPath attributeId="0"><Member name="RoutePoint"><TypeDomain>
+            <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+            <Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/>
+          </TypeDomain></Member></DataPath><BusinessProcessRoutePointInputFieldExtension/><Position/></InputField>
+          <InputField id="4" name="Process"><DataPath attributeId="0"><Member name="BusinessProcess"><TypeDomain>
+            <Entry term="object" typeUuid="44444444-4444-4444-8444-444444444444"/>
+            <Entry term="object" typeUuid="55555555-5555-4555-8555-555555555555"/>
+          </TypeDomain></Member></DataPath><BusinessProcessInputFieldExtension/><Position/></InputField>
+        </ChildItems>
+      </Form>)XML";
+    const auto metadata = oof::MetadataContext::create(
+        {{{"11111111-1111-4111-8111-111111111111"}, {"66666666-6666-4666-8666-666666666666"},
+            "TaskObject.Probe", "Object"},
+         {{"22222222-2222-4222-8222-222222222222"}, {"77777777-7777-4777-8777-777777777777"},
+            "BusinessProcessRoutePointRef.First", "RoutePointRef"},
+         {{"33333333-3333-4333-8333-333333333333"}, {"88888888-8888-4888-8888-888888888888"},
+            "BusinessProcessRoutePointRef.Second", "RoutePointRef"},
+         {{"44444444-4444-4444-8444-444444444444"}, {"77777777-7777-4777-8777-777777777777"},
+            "BusinessProcessRef.First", "Ref"},
+         {{"55555555-5555-4555-8555-555555555555"}, {"88888888-8888-4888-8888-888888888888"},
+            "BusinessProcessRef.Second", "Ref"}}, {});
+    expect(metadata.ok(), "TaskObject metadata must be valid");
+    const auto context = std::make_shared<const oof::MetadataContext>(metadata.value());
+    const auto detached = source::parse_form_xml(source_xml);
+    const auto indexed = source::parse_form_xml(source_xml, context);
+    expect(detached && indexed, "TaskObject members must accept the explicit editor domains");
+    const auto binary = oof::save_form_bin(detached.value());
+    const auto indexed_binary = oof::save_form_bin(indexed.value());
+    expect(binary && indexed_binary && binary.value() == indexed_binary.value(),
+        "both authoring paths must encode the exact same TaskObject fields");
+    const auto stream = form_stream::encode_document(detached.value());
+    expect(stream.ok(), "the task form stream must encode");
+    const auto attributes = form_stream::decode_attributes(stream.value().items[2]);
+    expect(attributes && attributes.value().links.size() == 2, "both TaskObject members must persist");
+    for (const auto& link : attributes.value().links) {
+        expect(link.member_keys == std::vector<oof::MetadataMemberKey>{std::int64_t{link.control_id == 3 ? -8 : -7}},
+            "RoutePoint and BusinessProcess must use different standard object keys");
+    }
+    for (const auto& owner : {std::shared_ptr<const oof::MetadataContext>{}, context}) {
+        const auto restored = oof::load_form_bin(binary.value(), "TaskRoutePoint", owner);
+        expect(restored && restored.value().reconstruction_complete(), restored ?
+            "the TaskObject bindings must be complete" : restored.diagnostics().front().message);
+        const auto& authored = owner ? indexed.value() : detached.value();
+        const auto annotations = owner ? source::FormXmlMetadataAnnotations::include
+            : source::FormXmlMetadataAnnotations::omit;
+        expect(source::verify_form_xml_readback(authored, restored.value(), annotations).ok(),
+            "both exact typed editor domains must survive strict binary readback");
+        for (const auto id : {model::ObjectId{3}, model::ObjectId{4}}) {
+            const auto* control = restored.value().find_control(id);
+            expect(control != nullptr, "the typed input field must remain present");
+            const auto type = restored.value().input_field_editor_type(*control);
+            expect(type && type->entries.size() == 2, "the saved editor domain must keep both nominal types");
+        }
+    }
+
+    auto unrelated = source_xml;
+    unrelated.replace(unrelated.find("<TaskFormExtension/>"), std::string_view{"<TaskFormExtension/>"}.size(),
+        "<CatalogItemFormExtension/>");
+    const auto wrong = source::parse_form_xml(unrelated);
+    expect(!wrong || !oof::save_form_bin(wrong.value()), "a detached catalog form must not resolve TaskObject RoutePoint");
+    expect(std::ranges::none_of(model::metamodel::task_list_fields, [](const auto& member) {
+        return member.name == "RoutePoint";
+    }), "RoutePoint must stay scoped to the task object");
 }
 
 void test_catalog_list_parent_filter_binding_round_trip() {
@@ -36334,6 +36545,7 @@ int main() {
         test_form_named_events();
         test_shared_action_metadata_policies_and_rejections();
         test_button_standard_close_event_round_trip();
+        test_html_stop_download_standard_action();
         test_button_click_action_metadata_warning_round_trip();
         test_menu_action_values_and_optional_overrides_round_trip();
         test_unnamed_secondary_command_bars();
@@ -36383,10 +36595,12 @@ int main() {
         test_composition_user_field_column_nominal_domain();
         test_table_source_grid_authoring_flags();
         test_table_check_data_index();
+        test_chart_of_accounts_list_order_column();
         test_draft_table_column_source_fields();
         test_standard_metadata_bindings_round_trip();
         test_metadata_member_binding_shared_round_trip();
         test_constants_form_content_and_events();
+        test_task_object_route_point_binding_round_trip();
         test_catalog_list_parent_filter_binding_round_trip();
         test_table_current_data_binding_round_trip();
         test_unavailable_optional_table_member_round_trip();
@@ -36520,6 +36734,7 @@ int main() {
         test_schema_field_output();
         test_graphical_schema_field_read_only_and_appearance();
         test_empty_graphical_schema_settings();
+        test_graphical_schema_items_named_roundtrip();
         test_form_context_menu_roundtrip();
         test_context_menu_named_reference_roundtrip();
         test_common_extension_metadata_for_all_control_types();

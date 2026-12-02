@@ -723,6 +723,7 @@ void append_value_types(std::string& output) {
   <xs:simpleType name="LineFamilyType"><xs:restriction base="xs:string">
     <xs:enumeration value="ChartLineType"/><xs:enumeration value="SpreadsheetDocumentDrawingLineType"/>
     <xs:enumeration value="SpreadsheetDocumentCellLineType"/><xs:enumeration value="GeographicalSchemaLineType"/>
+    <xs:enumeration value="ConnectorLineType"/>
   </xs:restriction></xs:simpleType>
   <xs:simpleType name="LineMemberType"><xs:restriction base="xs:string">
     <xs:enumeration value="None"/><xs:enumeration value="Solid"/><xs:enumeration value="Dotted"/>
@@ -2136,13 +2137,69 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     }
     output += "</xs:sequence></xs:complexType>\n";
 
-    output += R"XSD(  <xs:simpleType name="GraphicalSchemaGridDrawModeType">
-    <xs:restriction base="xs:string">
-)XSD";
-    for (const auto name : model::graphical_schema_grid_draw_mode_names)
-        output += "      <xs:enumeration value=\"" + std::string(name) + "\"/>\n";
-    output += R"XSD(    </xs:restriction>
-  </xs:simpleType>
+    const auto graphical_schema_enum = [&output](std::string_view type, const auto& names) {
+        output += "  <xs:simpleType";
+        append_attribute(output, "name", type);
+        output += "><xs:restriction base=\"xs:string\">\n";
+        for (const auto name : names) {
+            output += "    <xs:enumeration";
+            append_attribute(output, "value", name);
+            output += "/>\n";
+        }
+        output += "  </xs:restriction></xs:simpleType>\n";
+    };
+    graphical_schema_enum("GraphicalSchemaGridDrawModeType", model::graphical_schema_grid_draw_mode_names);
+    graphical_schema_enum("GraphicalSchemaSideType", model::graphical_schema_side_names);
+    graphical_schema_enum("GraphicalSchemaPictureSizeType", model::graphical_schema_picture_size_names);
+    graphical_schema_enum("GraphicalSchemaShapeType", model::graphical_schema_shape_names);
+    graphical_schema_enum("GraphicalSchemaArrowType", model::graphical_schema_arrow_names);
+    output += R"XSD(  <xs:complexType name="GraphicalSchemaItemType">
+    <xs:sequence>
+      <xs:element name="Title" type="LocalizedStringValueType" minOccurs="0"/>
+      <xs:element name="Code" type="xs:string" minOccurs="0"/>
+      <xs:element name="TabOrder" type="xs:int" minOccurs="0"/>
+      <xs:element name="ZOrder" type="xs:int" minOccurs="0"/>
+      <xs:element name="BackColor" type="ColorValueType" minOccurs="0"/>
+      <xs:element name="TextColor" type="ColorValueType" minOccurs="0"/>
+      <xs:element name="LineColor" type="ColorValueType" minOccurs="0"/>
+      <xs:element name="Font" type="FontValueType" minOccurs="0"/>
+      <xs:element name="ToolTip" type="LocalizedStringValueType" minOccurs="0"/>
+      <xs:element name="PictureLocation" type="GraphicalSchemaSideType" minOccurs="0"/>
+      <xs:element name="Transparent" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="GroupNum" type="xs:int" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:int" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="GraphicalSchemaDecorationType"><xs:complexContent>
+    <xs:extension base="GraphicalSchemaItemType"><xs:sequence>
+      <xs:element name="Bounds"><xs:complexType>
+        <xs:attribute name="left" type="xs:int" use="required"/>
+        <xs:attribute name="top" type="xs:int" use="required"/>
+        <xs:attribute name="right" type="xs:int" use="required"/>
+        <xs:attribute name="bottom" type="xs:int" use="required"/>
+      </xs:complexType></xs:element>
+      <xs:element name="Shape" type="GraphicalSchemaShapeType" minOccurs="0"/>
+      <xs:element name="PictureSize" type="GraphicalSchemaPictureSizeType" minOccurs="0"/>
+      <xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0"/>
+    </xs:sequence></xs:extension>
+  </xs:complexContent></xs:complexType>
+  <xs:complexType name="GraphicalSchemaConnectorType"><xs:complexContent>
+    <xs:extension base="GraphicalSchemaItemType"><xs:sequence>
+      <xs:element name="BeginItem" type="xs:int"/>
+      <xs:element name="EndItem" type="xs:int"/>
+      <xs:element name="BeginSide" type="GraphicalSchemaSideType" minOccurs="0"/>
+      <xs:element name="EndSide" type="GraphicalSchemaSideType" minOccurs="0"/>
+      <xs:element name="BeginArrow" type="GraphicalSchemaArrowType" minOccurs="0"/>
+      <xs:element name="EndArrow" type="GraphicalSchemaArrowType" minOccurs="0"/>
+      <xs:element name="Points"><xs:complexType><xs:sequence>
+        <xs:element name="Point" minOccurs="2" maxOccurs="unbounded"><xs:complexType>
+          <xs:attribute name="x" type="xs:int" use="required"/>
+          <xs:attribute name="y" type="xs:int" use="required"/>
+        </xs:complexType></xs:element>
+      </xs:sequence></xs:complexType></xs:element>
+      <xs:element name="Line" type="LineValueType" minOccurs="0"/>
+    </xs:sequence></xs:extension>
+  </xs:complexContent></xs:complexType>
   <xs:complexType name="GraphicalSchemaType">
     <xs:sequence>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0"/>
@@ -2150,6 +2207,12 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
       <xs:element name="GridHorizontalStep" type="xs:int" minOccurs="0"/>
       <xs:element name="GridVerticalStep" type="xs:int" minOccurs="0"/>
       <xs:element name="DrawGridMode" type="GraphicalSchemaGridDrawModeType" minOccurs="0"/>
+      <xs:element name="LastAssignedId" type="xs:long" minOccurs="0"/>
+      <xs:element name="Items" minOccurs="0"><xs:complexType><xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element name="Decoration" type="GraphicalSchemaDecorationType"/>
+        <xs:element name="DecorativeLine" type="GraphicalSchemaConnectorType"/>
+        <xs:element name="ConnectionLine" type="GraphicalSchemaConnectorType"/>
+      </xs:choice></xs:complexType></xs:element>
     </xs:sequence>
   </xs:complexType>
 )XSD";
@@ -2485,6 +2548,24 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
           <Property name="GridHorizontalStep" apiName="GridHorizontalStep" russianName="ГоризонтальныйШагСетки" russianType="Число" valueCodec="integer32"/>
           <Property name="GridVerticalStep" apiName="GridVerticalStep" russianName="ВертикальныйШагСетки" russianType="Число" valueCodec="integer32"/>
           <Property name="DrawGridMode" apiName="DrawGridMode" russianName="РежимОтрисовкиСетки" russianType="РежимОтрисовкиСеткиГрафическойСхемы" valueCodec="enumeration"/>
+          <Property name="Items" apiName="Items" russianName="Элементы" russianType="" valueCodec="collection"/>
+        </Properties></NamedConcept>
+        <NamedConcept name="Decoration" apiName="GraphicalSchemaItemDecoration" russianName="ЭлементГрафическойСхемыДекорация" russianType="ЭлементГрафическойСхемыДекорация"><Properties>
+          <Property name="PictureLocation" apiName="PictureLocation" russianName="ПоложениеКартинки" russianType="ПоложениеКартинкиЭлементаГрафическойСхемы" valueCodec="enumeration"/>
+          <Property name="PictureSize" apiName="PictureSize" russianName="РазмерКартинки" russianType="РазмерКартинки" valueCodec="enumeration"/>
+          <Property name="Transparent" apiName="Transparent" russianName="ПрозрачныйФон" russianType="Булево" valueCodec="boolean"/>
+          <Property name="Shape" apiName="Shape" russianName="Фигура" russianType="ФигурыГрафическойСхемы" valueCodec="enumeration"/>
+          <Property name="GroupNum" apiName="groupNum" russianName="" russianType="Число" valueCodec="integer32"/>
+        </Properties></NamedConcept>
+        <NamedConcept name="ConnectionLine" apiName="GraphicalSchemaItemConnectionLine" russianName="ЭлементГрафическойСхемыСоединительнаяЛиния" russianType="ЭлементГрафическойСхемыСоединительнаяЛиния"/>
+        <NamedConcept name="DecorativeLine" apiName="GraphicalSchemaItemDecorativeLine" russianName="ЭлементГрафическойСхемыДекоративнаяЛиния" russianType="ЭлементГрафическойСхемыДекоративнаяЛиния"><Properties>
+          <Property name="BeginItem" apiName="BeginItem" russianName="НачалоЭлемент" russianType="" valueCodec="integer32"/>
+          <Property name="EndItem" apiName="EndItem" russianName="КонецЭлемент" russianType="" valueCodec="integer32"/>
+          <Property name="BeginSide" apiName="BeginSide" russianName="НачалоСторона" russianType="ТипСтороныЭлементаГрафическойСхемы" valueCodec="enumeration"/>
+          <Property name="EndSide" apiName="EndSide" russianName="КонецСторона" russianType="ТипСтороныЭлементаГрафическойСхемы" valueCodec="enumeration"/>
+          <Property name="BeginArrow" apiName="BeginArrow" russianName="СтрелкаНачала" russianType="СтильСтрелки" valueCodec="enumeration"/>
+          <Property name="EndArrow" apiName="EndArrow" russianName="СтрелкаКонца" russianType="СтильСтрелки" valueCodec="enumeration"/>
+          <Property name="Line" apiName="Line" russianName="Линия" russianType="Линия" valueCodec="line"/>
         </Properties></NamedConcept>
 )XSD";
     output += "        <Controls>\n";

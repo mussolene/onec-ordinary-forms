@@ -9915,7 +9915,7 @@ struct DecodedControl {
     std::vector<DecodedTableColumnEvent> column_events{};
     std::string menu_root_key{};
     std::vector<PendingTableSourceBinding> table_source_bindings{};
-    std::vector<model::PictureAsset> format_assets{};
+    std::vector<model::PictureAsset> owned_picture_assets{};
     std::vector<DecodedTableColumnPicture> column_pictures{};
     std::optional<model::TypeDomainPatternValue> unbound_value_type{};
     std::vector<std::uint32_t> panel_default_controls{};
@@ -10100,8 +10100,198 @@ LV canonical_graphical_schema_field_info() {
     return parse_constant(R"OOF({{19,1,{4,3,{-10},3},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},{3,1,{-18},0,0,0},{1,0},0,0,100,2,2,1,2,{4,4,{0},4}},5,{{5,{{1,{4,3,{-10},3},1,20,20,3,6,6,{"N",10},7,{"N",10},8,{"N",10},9,{"N",10},13,{"N",0},16,{"N",0}}},0,0}},{0},0,0})OOF");
 }
 
+template <typename Enum>
+Enum decode_graphical_schema_enum(const LV& atom, const std::string& path, std::size_t count, std::uint32_t first = 0) {
+    const auto value = integer_atom<std::uint32_t>(atom, path);
+    if (value < first || value - first >= count)
+        fail("OOF1114", path, "enumeration value", std::to_string(value), "Unsupported graphical schema enumeration");
+    return static_cast<Enum>(value - first);
+}
+
+template <typename Enum>
+LV encode_graphical_schema_enum(Enum value, std::string_view path, std::size_t count, std::uint32_t first = 0) {
+    const auto index = static_cast<std::uint32_t>(value);
+    if (index >= count)
+        fail("OOF1122", std::string(path), "enumeration member", {}, "Invalid graphical schema enumeration");
+    return raw(std::to_string(index + first));
+}
+
+model::GraphicalSchemaItem decode_graphical_schema_item(const LV& record, std::uint32_t selector,
+    const std::string& path, std::vector<model::PictureAsset>& staged_assets) {
+    if (selector > 1)
+        fail("OOF1114", path, "Decoration or Connector", std::to_string(selector),
+            "Unsupported graphical schema item class");
+    const bool decoration = selector == 0;
+    require_arity(record, decoration ? 3 : 7, path);
+    require_raw_constant(record.items[1], decoration ? "2" : "3", child_path(path, 1));
+    const auto header_path = child_path(path, 0);
+    const auto& header = record.items[0];
+    require_arity(header, 5, header_path);
+    require_raw_constant(header.items[0], "4", child_path(header_path, 0));
+    const auto visual_slot = record.items.size() - 1;
+    const auto visual_path = child_path(child_path(path, visual_slot), 0);
+    require_arity(record.items[visual_slot], 1, child_path(path, visual_slot));
+    const auto& visual = record.items[visual_slot].items[0];
+    require_raw_constant(at(visual, 1, visual_path), "6", child_path(visual_path, 1));
+    const auto appearance_path = child_path(visual_path, 0);
+    const auto& appearance = at(visual, 0, visual_path);
+    const auto version = integer_atom<std::uint32_t>(at(appearance, 0, appearance_path), child_path(appearance_path, 0));
+    if (version != 6 && version != 7)
+        fail("OOF1114", appearance_path, "graphical item appearance 6 or 7", {}, "Unsupported graphical schema appearance");
+    require_arity(appearance, version == 6 ? 13 : 14, appearance_path);
+
+    model::GraphicalSchemaItem item;
+    item.id = integer_atom<std::int32_t>(header.items[1], child_path(header_path, 1));
+    const auto local_text = [](const LV& text) {
+        auto result = value_codec::decode_localized_string(list_stream::dump_compact(text));
+        for (auto& entry : result.items) entry.text = normalize_model_line_endings(entry.text);
+        return result;
+    };
+    item.title = local_text(header.items[2]);
+    item.code = string_atom(header.items[3], child_path(header_path, 3));
+    item.tab_order = integer_atom<std::int32_t>(header.items[4], child_path(header_path, 4));
+    item.back_color = decode_control_color(appearance.items[1], child_path(appearance_path, 1));
+    item.line_color = decode_control_color(appearance.items[2], child_path(appearance_path, 2));
+    item.text_color = decode_control_color(appearance.items[3], child_path(appearance_path, 3));
+    item.font = decode_control_font(appearance.items[4], child_path(appearance_path, 4));
+    item.tool_tip = local_text(appearance.items[5]);
+    // Text alignment and hyperlink are still limited to their constructor defaults.
+    require_raw_constant(appearance.items[6], "1", child_path(appearance_path, 6));
+    require_raw_constant(appearance.items[7], "1", child_path(appearance_path, 7));
+    item.picture_location = decode_graphical_schema_enum<model::GraphicalSchemaPictureLocation>(appearance.items[8],
+        child_path(appearance_path, 8), model::graphical_schema_side_names.size(), 1);
+    item.z_order = integer_atom<std::int32_t>(appearance.items[9], child_path(appearance_path, 9));
+    require_raw_constant(appearance.items[10], "0", child_path(appearance_path, 10));
+    item.transparent = bool_atom(appearance.items[11], child_path(appearance_path, 11));
+    item.group_num = integer_atom<std::int32_t>(appearance.items[12], child_path(appearance_path, 12));
+    // The v7 reader consumes the final Boolean without keeping it on the item.
+    if (version == 7) static_cast<void>(bool_atom(appearance.items[13], child_path(appearance_path, 13)));
+
+    const auto point = [&](std::size_t offset) {
+        return model::GraphicalSchemaPoint{
+            integer_atom<std::int32_t>(visual.items[offset], child_path(visual_path, offset)),
+            integer_atom<std::int32_t>(visual.items[offset + 1], child_path(visual_path, offset + 1))};
+    };
+    if (decoration) {
+        require_arity(visual, 12, visual_path);
+        model::GraphicalSchemaDecoration shape;
+        shape.top_left = point(2);
+        shape.bottom_right = point(4);
+        shape.picture_size = decode_graphical_schema_enum<model::GraphicalSchemaPictureSize>(visual.items[6],
+            child_path(visual_path, 6), model::graphical_schema_picture_size_names.size());
+        if (auto picture = decode_button_picture(visual.items[7], child_path(visual_path, 7))) {
+            if (picture->reference) {
+                shape.picture = std::move(picture->reference);
+            } else {
+                const auto id = model::ObjectId{static_cast<std::uint64_t>(item.id)};
+                auto resource_path = "GraphicalSchema/" + std::to_string(item.id) + "/Picture." +
+                    std::string(picture_format_extension(picture->format));
+                staged_assets.push_back({id, std::move(resource_path), picture->format, std::move(picture->bytes),
+                    picture->transparent, picture->transparent_x, picture->transparent_y, std::move(picture->uuid)});
+                shape.picture = model::PictureRef{model::PictureAssetRef{id}};
+            }
+        }
+        // The derived reader overwrites the same Transparent member read above.
+        item.transparent = bool_atom(visual.items[8], child_path(visual_path, 8));
+        shape.shape = decode_graphical_schema_enum<model::GraphicalSchemaShape>(visual.items[9],
+            child_path(visual_path, 9), model::graphical_schema_shape_names.size());
+        require_raw_constant(visual.items[10], "0", child_path(visual_path, 10));
+        if (value_codec::canonical_decimal(raw_atom(visual.items[11], child_path(visual_path, 11))) != "0")
+            fail("OOF1114", child_path(visual_path, 11), "default angle zero", {}, "Unsupported Decoration angle");
+        item.geometry = std::move(shape);
+        return item;
+    }
+
+    model::GraphicalSchemaConnector connector;
+    connector.begin_item_id = integer_atom<std::int32_t>(record.items[2], child_path(path, 2));
+    require_raw_constant(record.items[3], "0", child_path(path, 3));
+    connector.end_item_id = integer_atom<std::int32_t>(record.items[4], child_path(path, 4));
+    connector.decorative = bool_atom(record.items[5], child_path(path, 5));
+    const auto point_count = integer_atom<std::uint32_t>(at(visual, 2, visual_path), child_path(visual_path, 2));
+    const auto line_slot = 3 + 2ULL * point_count;
+    require_arity(visual, line_slot + 7, visual_path);
+    for (std::size_t offset = 3; offset < line_slot; offset += 2)
+        connector.points.push_back(point(offset));
+    connector.line = value_codec::decode_line(list_stream::dump_compact(visual.items[line_slot]));
+    if (connector.line.type.type_name != "ConnectorLineType")
+        fail("OOF1114", child_path(visual_path, line_slot), "ConnectorLineType", {},
+            "Unsupported line family on a graphical schema connector");
+    require_raw_constant(visual.items[line_slot + 1], "0", child_path(visual_path, line_slot + 1));
+    const auto side = [&](std::size_t offset) -> std::optional<model::GraphicalSchemaSide> {
+        if (same_list_value(visual.items[offset], raw("0"))) return std::nullopt;
+        return decode_graphical_schema_enum<model::GraphicalSchemaSide>(visual.items[offset],
+            child_path(visual_path, offset), model::graphical_schema_side_names.size(), 1);
+    };
+    connector.begin_side = side(line_slot + 2);
+    connector.end_side = side(line_slot + 3);
+    require_raw_constant(visual.items[line_slot + 4], "0", child_path(visual_path, line_slot + 4));
+    connector.begin_arrow = decode_graphical_schema_enum<model::GraphicalSchemaArrowStyle>(visual.items[line_slot + 5],
+        child_path(visual_path, line_slot + 5), model::graphical_schema_arrow_names.size());
+    connector.end_arrow = decode_graphical_schema_enum<model::GraphicalSchemaArrowStyle>(visual.items[line_slot + 6],
+        child_path(visual_path, line_slot + 6), model::graphical_schema_arrow_names.size());
+    item.geometry = std::move(connector);
+    return item;
+}
+
+void encode_graphical_schema_items(LV& stored, const model::GraphicalSchema& schema,
+    std::span<const model::PictureAsset> assets, const std::string& path) {
+    const auto scalar = [](auto value) { return raw(std::to_string(value)); };
+    stored.items[2] = scalar(schema.items.size());
+    stored.items.pop_back();
+    for (const auto& item : schema.items) {
+        auto header = list({raw("4"), scalar(item.id), encoded_localized_text(item.title, path),
+            string_value(item.code), scalar(item.tab_order)});
+        auto appearance = list({raw("7"),
+            encode_control_color(item.back_color, path + "/BackColor"),
+            encode_control_color(item.line_color, path + "/LineColor"),
+            encode_control_color(item.text_color, path + "/TextColor"),
+            encode_control_font(item.font, path + "/Font"), encoded_localized_text(item.tool_tip, path),
+            raw("1"), raw("1"), encode_graphical_schema_enum(item.picture_location, path + "/PictureLocation",
+                model::graphical_schema_side_names.size(), 1),
+            scalar(item.z_order), raw("0"), scalar(item.transparent), scalar(item.group_num), raw("0")});
+        std::vector<LV> visual{std::move(appearance), raw("6")};
+        if (const auto* shape = std::get_if<model::GraphicalSchemaDecoration>(&item.geometry)) {
+            visual.push_back(scalar(shape->top_left.x));
+            visual.push_back(scalar(shape->top_left.y));
+            visual.push_back(scalar(shape->bottom_right.x));
+            visual.push_back(scalar(shape->bottom_right.y));
+            visual.push_back(encode_graphical_schema_enum(shape->picture_size, path + "/PictureSize",
+                model::graphical_schema_picture_size_names.size()));
+            visual.push_back(shape->picture ? encode_picture_value(*shape->picture, assets, path + "/Picture")
+                : canonical_button_picture());
+            visual.push_back(scalar(item.transparent));
+            visual.push_back(encode_graphical_schema_enum(shape->shape, path + "/Shape",
+                model::graphical_schema_shape_names.size()));
+            visual.push_back(raw("0"));
+            visual.push_back(raw("0"));
+            stored.items.push_back(raw("0"));
+            stored.items.push_back(list({std::move(header), raw("2"), list({list(std::move(visual))})}));
+        } else {
+            const auto& connector = std::get<model::GraphicalSchemaConnector>(item.geometry);
+            visual.push_back(scalar(connector.points.size()));
+            for (const auto& point : connector.points) {
+                visual.push_back(scalar(point.x));
+                visual.push_back(scalar(point.y));
+            }
+            visual.push_back(list_stream::parse(value_codec::encode_line(connector.line)));
+            visual.push_back(raw("0"));
+            for (const auto side : {connector.begin_side, connector.end_side}) {
+                visual.push_back(side ? encode_graphical_schema_enum(*side, path + "/Side",
+                    model::graphical_schema_side_names.size(), 1) : raw("0"));
+            }
+            visual.push_back(raw("0"));
+            for (const auto arrow : {connector.begin_arrow, connector.end_arrow})
+                visual.push_back(encode_graphical_schema_enum(arrow, path + "/Arrow", model::graphical_schema_arrow_names.size()));
+            stored.items.push_back(raw("1"));
+            stored.items.push_back(list({std::move(header), raw("3"), scalar(connector.begin_item_id), raw("0"),
+                scalar(connector.end_item_id), scalar(connector.decorative), list({list(std::move(visual))})}));
+        }
+    }
+    stored.items.push_back(scalar(schema.last_assigned_id));
+}
+
 std::optional<model::GraphicalSchema> decode_graphical_schema(LV& envelope, const LV& canonical, std::string_view path,
-    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete) {
+    std::uint64_t id, Diagnostics& warnings, bool& reconstruction_complete, std::vector<model::PictureAsset>& assets) {
     model::GraphicalSchema schema;
     if (!envelope.is_list || envelope.items.size() != 1) return std::nullopt;
     auto& stored = envelope.items[0];
@@ -10112,11 +10302,43 @@ std::optional<model::GraphicalSchema> decode_graphical_schema(LV& envelope, cons
     const auto owned_path = child_path(path, 0);
     const auto count_path = child_path(owned_path, 2);
     const auto count = integer_atom<std::uint32_t>(stored.items[2], count_path);
-    if (count != 0 && stored.items.size() - expected.items.size() == 2ULL * count) {
+    if (stored.items.size() - expected.items.size() != 2ULL * count) return std::nullopt;
+    try {
+        std::vector<model::GraphicalSchemaItem> items;
+        std::vector<model::PictureAsset> pending_assets;
+        std::unordered_set<std::int32_t> ids;
+        std::unordered_set<std::int32_t> decorations;
+        for (std::size_t slot = 3; slot < stored.items.size() - 1; slot += 2) {
+            const auto selector = integer_atom<std::uint32_t>(stored.items[slot], child_path(owned_path, slot));
+            auto item = decode_graphical_schema_item(stored.items[slot + 1], selector,
+                child_path(owned_path, slot + 1), pending_assets);
+            if (item.id <= 0 || !ids.insert(item.id).second)
+                fail("OOF1114", child_path(owned_path, slot + 1), "unique positive local item ID", {},
+                    "Invalid graphical schema item ID");
+            if (std::holds_alternative<model::GraphicalSchemaDecoration>(item.geometry)) decorations.insert(item.id);
+            items.push_back(std::move(item));
+        }
+        for (const auto& item : items) {
+            if (const auto* connector = std::get_if<model::GraphicalSchemaConnector>(&item.geometry);
+                connector && (connector->points.size() < 2 || !decorations.contains(connector->begin_item_id) ||
+                    !decorations.contains(connector->end_item_id)))
+                fail("OOF1114", owned_path, "connector between local decorations with at least two points", {},
+                    "Unsupported graphical schema connector geometry");
+        }
+        const auto allocator = integer_atom<std::int64_t>(stored.items.back(), child_path(owned_path, stored.items.size() - 1));
+        if (allocator < 0)
+            fail("OOF1114", owned_path, "nonnegative graphical schema ID allocation state", {}, "Invalid graphical schema allocator");
+        schema.items = std::move(items);
+        schema.last_assigned_id = allocator;
+        assets = std::move(pending_assets);
+    } catch (const DecodeFailure& error) {
+        warn_incomplete_profile(warnings, reconstruction_complete, id, error.diagnostic().path, "GraphicalSchema.Items");
+    } catch (const std::runtime_error&) {
         warn_incomplete_profile(warnings, reconstruction_complete, id, count_path, "GraphicalSchema.Items");
-        stored.items.erase(stored.items.begin() + 3, stored.items.end() - 1);
-        stored.items[2] = expected.items[2];
     }
+    stored.items.erase(stored.items.begin() + 3, stored.items.end() - 1);
+    stored.items[2] = expected.items[2];
+    stored.items.back() = expected.items.back();
 
     auto& settings = stored.items[1];
     if (!settings.is_list || settings.items.size() != 1 || !settings.items[0].is_list) return std::nullopt;
@@ -10239,6 +10461,7 @@ DecodedControl decode_default_complex_control(
     auto back_color = chart_back_color_default();
     std::int32_t pivot_chart_type = 1;
     model::GraphicalSchema graphical_schema;
+    std::vector<model::PictureAsset> graphical_schema_assets;
     model::GeographicalSchema geographical_schema;
     std::optional<model::ChartPayload> pivot_renderer;
     if (kind == model::ControlKind::graphical_schema_field) {
@@ -10252,7 +10475,7 @@ DecodedControl decode_default_complex_control(
         const auto base_path = child_path(child_path(path, 2), 0);
         if (same_list_value(normalized_info.items[1], canonical.items[1])) {
             if (auto schema = decode_graphical_schema(normalized_info.items[2], canonical.items[2],
-                    child_path(info_path, 2), id, warnings, reconstruction_complete)) {
+                    child_path(info_path, 2), id, warnings, reconstruction_complete, graphical_schema_assets)) {
                 graphical_schema = std::move(*schema);
                 const auto color_path = child_path(base_path, 2);
                 auto& window_color = normalized_info.items[0].items[2];
@@ -10365,7 +10588,10 @@ DecodedControl decode_default_complex_control(
         control.properties().set_explicit(model::PropertyId::from_name("PivotChartType"),
             model::EnumerationValue{"PivotChartType", "Column"});
     control.position = std::move(geometry);
-    return {std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
+    DecodedControl decoded{std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
+    for (auto& asset : graphical_schema_assets) asset.relative_path = "Items/" + name + "/" + asset.relative_path;
+    decoded.owned_picture_assets = std::move(graphical_schema_assets);
+    return decoded;
 }
 
 LV canonical_empty_gantt_info() {
@@ -17312,7 +17538,7 @@ DecodedControl decode_spreadsheet_document_field(
     control.properties() = std::move(sheet_properties);
     control.position = std::move(geometry);
     DecodedControl decoded{std::move(control), std::nullopt, std::nullopt, {}, std::move(named_events)};
-    decoded.format_assets = std::move(document.assets);
+    decoded.owned_picture_assets = std::move(document.assets);
     return decoded;
 }
 
@@ -19439,7 +19665,9 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
         encode_named_control_border(fields.back().items[0], control.kind(), control.properties(), path);
         fields.back().items[3] = encode_control_event_collection(document, control, path + "/Events");
         const auto& schema = std::get<model::GraphicalSchemaFieldPayload>(control.payload).graphical_schema;
-        auto& settings = fields.back().items[2].items[0].items[1].items[0].items;
+        auto& stored = fields.back().items[2].items[0];
+        encode_graphical_schema_items(stored, schema, document.assets(), path + "/GraphicalSchema/Items");
+        auto& settings = stored.items[1].items[0].items;
         const auto mode = static_cast<std::size_t>(schema.draw_grid_mode);
         if (mode >= model::graphical_schema_grid_draw_mode_names.size())
             fail("OOF1122", path + "/GraphicalSchema/DrawGridMode", "GraphicalSchemaGridDrawMode member",
@@ -22447,30 +22675,37 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 else
                     column.*std::get<model::metamodel::TableColumnPictureMember>(picture.member) = reference;
             }
-            if (!decoded_control.format_assets.empty()) {
+            if (!decoded_control.owned_picture_assets.empty()) {
                 std::unordered_map<std::uint64_t, model::ObjectId> asset_ids;
-                for (auto& asset : decoded_control.format_assets) {
+                for (auto& asset : decoded_control.owned_picture_assets) {
                     const auto previous = asset.id.value();
                     asset_ids.emplace(previous, add_picture(std::move(asset)).id());
                 }
-                auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(decoded_control.control.payload);
                 const auto remap_picture = [&](model::PictureRef& picture) {
                     if (picture.asset.id()) picture.asset = model::PictureAssetRef{asset_ids.at(picture.asset.id().value())};
                 };
-                visit_spreadsheet_formats(sheet.document, [&](auto& format) {
-                    if (auto* entry = format.properties.find(model::PropertyId::from_name("Picture")))
-                        remap_picture(std::get<model::PictureRef>(entry->value));
-                });
-                for (auto& cell : sheet.document.cells) {
-                    if (!cell.control) continue;
-                    for (const auto& [name, slot] : editor_picture_slots) {
-                        if (auto* entry = cell.control->properties.find(model::PropertyId::from_name(name)))
-                            remap_picture(std::get<model::PictureRef>(entry->value));
+                if (auto* field = std::get_if<model::GraphicalSchemaFieldPayload>(&decoded_control.control.payload)) {
+                    for (auto& item : field->graphical_schema.items) {
+                        auto* shape = std::get_if<model::GraphicalSchemaDecoration>(&item.geometry);
+                        if (shape && shape->picture) remap_picture(*shape->picture);
                     }
+                } else {
+                    auto& sheet = std::get<model::SpreadsheetDocumentFieldPayload>(decoded_control.control.payload);
+                    visit_spreadsheet_formats(sheet.document, [&](auto& format) {
+                        if (auto* entry = format.properties.find(model::PropertyId::from_name("Picture")))
+                            remap_picture(std::get<model::PictureRef>(entry->value));
+                    });
+                    for (auto& cell : sheet.document.cells) {
+                        if (!cell.control) continue;
+                        for (const auto& [name, slot] : editor_picture_slots) {
+                            if (auto* entry = cell.control->properties.find(model::PropertyId::from_name(name)))
+                                remap_picture(std::get<model::PictureRef>(entry->value));
+                        }
+                    }
+                    model::visit_spreadsheet_document_drawings(sheet.document, [&](auto& drawing) {
+                        if (drawing.picture) remap_picture(*drawing.picture);
+                    });
                 }
-                model::visit_spreadsheet_document_drawings(sheet.document, [&](auto& drawing) {
-                    if (drawing.picture) remap_picture(*drawing.picture);
-                });
             }
             if (!decoded_control.menu_assets.empty()) {
                 std::unordered_map<std::uint64_t, model::ObjectId> asset_ids;
@@ -22694,6 +22929,13 @@ Result<list_stream::ListValue> encode_document(
             }
         }
         for (const auto& control : document.collections().controls) {
+            if (const auto* field = std::get_if<model::GraphicalSchemaFieldPayload>(&control.payload)) {
+                for (const auto& item : field->graphical_schema.items) {
+                    const auto* shape = std::get_if<model::GraphicalSchemaDecoration>(&item.geometry);
+                    if (shape && shape->picture && shape->picture->asset.id())
+                        referenced_picture_ids.insert(shape->picture->asset.id().value());
+                }
+            }
             if (const auto* sheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload)) {
                 for (const auto& cell : sheet->document.cells)
                     if (cell.control) collect_editor_pictures(cell.control->properties);

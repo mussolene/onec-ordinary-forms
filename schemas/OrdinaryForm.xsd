@@ -329,6 +329,7 @@
   <xs:simpleType name="LineFamilyType"><xs:restriction base="xs:string">
     <xs:enumeration value="ChartLineType"/><xs:enumeration value="SpreadsheetDocumentDrawingLineType"/>
     <xs:enumeration value="SpreadsheetDocumentCellLineType"/><xs:enumeration value="GeographicalSchemaLineType"/>
+    <xs:enumeration value="ConnectorLineType"/>
   </xs:restriction></xs:simpleType>
   <xs:simpleType name="LineMemberType"><xs:restriction base="xs:string">
     <xs:enumeration value="None"/><xs:enumeration value="Solid"/><xs:enumeration value="Dotted"/>
@@ -1740,7 +1741,7 @@
     </xs:sequence>
   </xs:complexType>
 
-  <xs:simpleType name="StandardMenuCommandType"><xs:restriction base="xs:string"><xs:enumeration value="Close"/><xs:enumeration value="SaveValues"/><xs:enumeration value="RestoreValues"/><xs:enumeration value="FinishEditing"/><xs:enumeration value="SortDescending"/><xs:enumeration value="SortAscending"/><xs:enumeration value="MoveDown"/><xs:enumeration value="MoveUp"/><xs:enumeration value="Change"/><xs:enumeration value="Delete"/><xs:enumeration value="Add"/><xs:enumeration value="Help"/><xs:enumeration value="Copy"/><xs:enumeration value="Select"/><xs:enumeration value="FindInList"/><xs:enumeration value="WriteAndClose"/><xs:enumeration value="Back"/><xs:enumeration value="Write"/><xs:enumeration value="MarkForDeletion"/><xs:enumeration value="CreateBasedOn"/><xs:enumeration value="RelatedFilterCriteria"/><xs:enumeration value="RegisterRecords"/><xs:enumeration value="SetListFilterAndSort"/><xs:enumeration value="SortFields"/><xs:enumeration value="FilterHistory"/><xs:enumeration value="FilterList"/><xs:enumeration value="CreateInitialImage"/><xs:enumeration value="SaveExchangeChanges"/><xs:enumeration value="ReadExchangeChanges"/><xs:enumeration value="NewGroup"/><xs:enumeration value="LocateInTree"/><xs:enumeration value="MoveToGroup"/><xs:enumeration value="HierarchicalView"/><xs:enumeration value="ViewByOwner"/><xs:enumeration value="SubordinateCatalogs"/><xs:enumeration value="SetDateRange"/><xs:enumeration value="SearchByNumber"/><xs:enumeration value="LinkedInformationRegisters"/><xs:enumeration value="Post"/><xs:enumeration value="ToggleActivity"/><xs:enumeration value="FilterByDocumentKind"/><xs:enumeration value="ClearPosting"/><xs:enumeration value="SetDocumentTime"/><xs:enumeration value="AllDocuments"/><xs:enumeration value="EditInDialog"/><xs:enumeration value="AddReportField"/><xs:enumeration value="AddReportOrder"/><xs:enumeration value="GenerateReport"/><xs:enumeration value="ReportSettings"/><xs:enumeration value="Refresh"/><xs:enumeration value="FilterByCurrentValue"/><xs:enumeration value="DisableFilter"/><xs:enumeration value="ListSettings"/><xs:enumeration value="OutputList"/><xs:enumeration value="LevelDown"/><xs:enumeration value="LevelUp"/><xs:enumeration value="CheckAll"/><xs:enumeration value="UncheckAll"/><xs:enumeration value="CopyObject"/><xs:enumeration value="RereadObject"/><xs:enumeration value="Forward"/><xs:enumeration value="AddGrouping"/><xs:enumeration value="AddReportTable"/><xs:enumeration value="AddReportChart"/><xs:enumeration value="AddNestedReport"/><xs:enumeration value="GroupSettingsItems"/><xs:enumeration value="UngroupSettingsItems"/><xs:enumeration value="AddSelectedField"/><xs:enumeration value="AddSelectedFieldsGroup"/><xs:enumeration value="SetSelectedFieldTitle"/><xs:enumeration value="AddFilterItem"/><xs:enumeration value="AddFilterGroup"/><xs:enumeration value="AddUserFieldCase"/><xs:enumeration value="AddUserFieldExpression"/><xs:enumeration value="SelectAvailableField"/><xs:enumeration value="AddAutomaticSelectedField"/><xs:enumeration value="AddOrderItem"/><xs:enumeration value="AddAutomaticOrderItem"/><xs:enumeration value="OpenCompositionSettingsWizard"/><xs:enumeration value="AddGroupingField"/><xs:enumeration value="AddAutomaticGroupingField"/><xs:enumeration value="SelectAllAvailableFields"/><xs:enumeration value="SetItemPresentation"/><xs:enumeration value="ToggleNamedItemRepresentation"/><xs:enumeration value="EditCurrentSettingsItem"/><xs:enumeration value="EditCurrentReportSettings"/><xs:enumeration value="ExecuteTaskInteractive"/><xs:enumeration value="StartBusinessProcess"/><xs:enumeration value="StartBusinessProcessInList"/><xs:enumeration value="ActivateBusinessProcessInteractive"/><xs:enumeration value="SetBusinessProcessTime"/><xs:enumeration value="SetTaskTime"/><xs:enumeration value="OpenConcernedTasks"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="StandardMenuCommandType"><xs:restriction base="xs:string"><xs:enumeration value="Close"/><xs:enumeration value="SaveValues"/><xs:enumeration value="RestoreValues"/><xs:enumeration value="FinishEditing"/><xs:enumeration value="SortDescending"/><xs:enumeration value="SortAscending"/><xs:enumeration value="MoveDown"/><xs:enumeration value="MoveUp"/><xs:enumeration value="Change"/><xs:enumeration value="Delete"/><xs:enumeration value="Add"/><xs:enumeration value="Help"/><xs:enumeration value="Copy"/><xs:enumeration value="Select"/><xs:enumeration value="FindInList"/><xs:enumeration value="WriteAndClose"/><xs:enumeration value="Back"/><xs:enumeration value="Write"/><xs:enumeration value="MarkForDeletion"/><xs:enumeration value="CreateBasedOn"/><xs:enumeration value="RelatedFilterCriteria"/><xs:enumeration value="RegisterRecords"/><xs:enumeration value="SetListFilterAndSort"/><xs:enumeration value="SortFields"/><xs:enumeration value="FilterHistory"/><xs:enumeration value="FilterList"/><xs:enumeration value="CreateInitialImage"/><xs:enumeration value="SaveExchangeChanges"/><xs:enumeration value="ReadExchangeChanges"/><xs:enumeration value="NewGroup"/><xs:enumeration value="LocateInTree"/><xs:enumeration value="MoveToGroup"/><xs:enumeration value="HierarchicalView"/><xs:enumeration value="ViewByOwner"/><xs:enumeration value="SubordinateCatalogs"/><xs:enumeration value="SetDateRange"/><xs:enumeration value="SearchByNumber"/><xs:enumeration value="LinkedInformationRegisters"/><xs:enumeration value="Post"/><xs:enumeration value="ToggleActivity"/><xs:enumeration value="FilterByDocumentKind"/><xs:enumeration value="ClearPosting"/><xs:enumeration value="SetDocumentTime"/><xs:enumeration value="AllDocuments"/><xs:enumeration value="EditInDialog"/><xs:enumeration value="AddReportField"/><xs:enumeration value="AddReportOrder"/><xs:enumeration value="GenerateReport"/><xs:enumeration value="ReportSettings"/><xs:enumeration value="Refresh"/><xs:enumeration value="FilterByCurrentValue"/><xs:enumeration value="DisableFilter"/><xs:enumeration value="ListSettings"/><xs:enumeration value="OutputList"/><xs:enumeration value="LevelDown"/><xs:enumeration value="LevelUp"/><xs:enumeration value="CheckAll"/><xs:enumeration value="UncheckAll"/><xs:enumeration value="CopyObject"/><xs:enumeration value="RereadObject"/><xs:enumeration value="Forward"/><xs:enumeration value="AddGrouping"/><xs:enumeration value="AddReportTable"/><xs:enumeration value="AddReportChart"/><xs:enumeration value="AddNestedReport"/><xs:enumeration value="GroupSettingsItems"/><xs:enumeration value="UngroupSettingsItems"/><xs:enumeration value="AddSelectedField"/><xs:enumeration value="AddSelectedFieldsGroup"/><xs:enumeration value="SetSelectedFieldTitle"/><xs:enumeration value="AddFilterItem"/><xs:enumeration value="AddFilterGroup"/><xs:enumeration value="AddUserFieldCase"/><xs:enumeration value="AddUserFieldExpression"/><xs:enumeration value="SelectAvailableField"/><xs:enumeration value="AddAutomaticSelectedField"/><xs:enumeration value="AddOrderItem"/><xs:enumeration value="AddAutomaticOrderItem"/><xs:enumeration value="OpenCompositionSettingsWizard"/><xs:enumeration value="AddGroupingField"/><xs:enumeration value="AddAutomaticGroupingField"/><xs:enumeration value="SelectAllAvailableFields"/><xs:enumeration value="SetItemPresentation"/><xs:enumeration value="ToggleNamedItemRepresentation"/><xs:enumeration value="EditCurrentSettingsItem"/><xs:enumeration value="EditCurrentReportSettings"/><xs:enumeration value="ExecuteTaskInteractive"/><xs:enumeration value="StartBusinessProcess"/><xs:enumeration value="StartBusinessProcessInList"/><xs:enumeration value="ActivateBusinessProcessInteractive"/><xs:enumeration value="SetBusinessProcessTime"/><xs:enumeration value="SetTaskTime"/><xs:enumeration value="OpenConcernedTasks"/><xs:enumeration value="StopDownload"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="StandardCommandGroupType"><xs:restriction base="xs:string"><xs:enumeration value="Actions"/><xs:enumeration value="CreateBasedOn"/><xs:enumeration value="GoTo"/><xs:enumeration value="Sorting"/><xs:enumeration value="FilterHistory"/><xs:enumeration value="FilterByKind"/><xs:enumeration value="DocumentTime"/><xs:enumeration value="BusinessProcessTime"/><xs:enumeration value="TaskTime"/><xs:enumeration value="Add"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="CommandBarButtonKindType"><xs:restriction base="xs:string"><xs:enumeration value="Action"/><xs:enumeration value="Submenu"/><xs:enumeration value="Separator"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="ButtonRepresentationType"><xs:restriction base="xs:string"><xs:enumeration value="Auto"/><xs:enumeration value="Picture"/><xs:enumeration value="Text"/><xs:enumeration value="PictureText"/></xs:restriction></xs:simpleType>
@@ -3082,6 +3083,7 @@
     <xs:element name="EditType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChangeEditingMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="NewRowShowCheck" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="TaskViewMode" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="EnablePeriodSetting" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Autonumeration" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Events" type="TaskListTableExtensionEventsType" minOccurs="0"/></xs:sequence></xs:complexType>
@@ -3250,14 +3252,94 @@
   <xs:complexType name="GeographicalSchemaLegendType"><xs:sequence><xs:element name="Show" type="xs:boolean" minOccurs="0"/><xs:element name="Left" type="xs:long" minOccurs="0"/><xs:element name="Top" type="xs:long" minOccurs="0"/></xs:sequence></xs:complexType>
   <xs:complexType name="GeographicalSchemaDrawingAreaType"><xs:sequence><xs:element name="Right" type="xs:long" minOccurs="0"/><xs:element name="Top" type="xs:long" minOccurs="0"/></xs:sequence></xs:complexType>
   <xs:complexType name="GeographicalSchemaType"><xs:sequence><xs:element name="Title" type="GeographicalSchemaTitleType" minOccurs="0"/><xs:element name="Legend" type="GeographicalSchemaLegendType" minOccurs="0"/><xs:element name="DrawingArea" type="GeographicalSchemaDrawingAreaType" minOccurs="0"/></xs:sequence></xs:complexType>
-  <xs:simpleType name="GraphicalSchemaGridDrawModeType">
-    <xs:restriction base="xs:string">
-      <xs:enumeration value="None"/>
-      <xs:enumeration value="Dots"/>
-      <xs:enumeration value="Chess"/>
-      <xs:enumeration value="Lines"/>
-    </xs:restriction>
-  </xs:simpleType>
+  <xs:simpleType name="GraphicalSchemaGridDrawModeType"><xs:restriction base="xs:string">
+    <xs:enumeration value="None"/>
+    <xs:enumeration value="Dots"/>
+    <xs:enumeration value="Chess"/>
+    <xs:enumeration value="Lines"/>
+  </xs:restriction></xs:simpleType>
+  <xs:simpleType name="GraphicalSchemaSideType"><xs:restriction base="xs:string">
+    <xs:enumeration value="Left"/>
+    <xs:enumeration value="Top"/>
+    <xs:enumeration value="Right"/>
+    <xs:enumeration value="Bottom"/>
+    <xs:enumeration value="Center"/>
+  </xs:restriction></xs:simpleType>
+  <xs:simpleType name="GraphicalSchemaPictureSizeType"><xs:restriction base="xs:string">
+    <xs:enumeration value="RealSize"/>
+    <xs:enumeration value="Stretch"/>
+    <xs:enumeration value="Proportionally"/>
+    <xs:enumeration value="Tile"/>
+    <xs:enumeration value="AutoSize"/>
+  </xs:restriction></xs:simpleType>
+  <xs:simpleType name="GraphicalSchemaShapeType"><xs:restriction base="xs:string">
+    <xs:enumeration value="None"/>
+    <xs:enumeration value="File"/>
+    <xs:enumeration value="Folder"/>
+    <xs:enumeration value="RightArrow"/>
+    <xs:enumeration value="LeftArrow"/>
+    <xs:enumeration value="UpArrow"/>
+    <xs:enumeration value="DownArrow"/>
+    <xs:enumeration value="LeftRightArrow"/>
+    <xs:enumeration value="UpDownArrow"/>
+    <xs:enumeration value="VerticalBrackets"/>
+    <xs:enumeration value="Document"/>
+    <xs:enumeration value="Block"/>
+    <xs:enumeration value="HorizontalBrackets"/>
+    <xs:enumeration value="Ellipse"/>
+  </xs:restriction></xs:simpleType>
+  <xs:simpleType name="GraphicalSchemaArrowType"><xs:restriction base="xs:string">
+    <xs:enumeration value="None"/>
+    <xs:enumeration value="Filled"/>
+    <xs:enumeration value="Blank"/>
+  </xs:restriction></xs:simpleType>
+  <xs:complexType name="GraphicalSchemaItemType">
+    <xs:sequence>
+      <xs:element name="Title" type="LocalizedStringValueType" minOccurs="0"/>
+      <xs:element name="Code" type="xs:string" minOccurs="0"/>
+      <xs:element name="TabOrder" type="xs:int" minOccurs="0"/>
+      <xs:element name="ZOrder" type="xs:int" minOccurs="0"/>
+      <xs:element name="BackColor" type="ColorValueType" minOccurs="0"/>
+      <xs:element name="TextColor" type="ColorValueType" minOccurs="0"/>
+      <xs:element name="LineColor" type="ColorValueType" minOccurs="0"/>
+      <xs:element name="Font" type="FontValueType" minOccurs="0"/>
+      <xs:element name="ToolTip" type="LocalizedStringValueType" minOccurs="0"/>
+      <xs:element name="PictureLocation" type="GraphicalSchemaSideType" minOccurs="0"/>
+      <xs:element name="Transparent" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="GroupNum" type="xs:int" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:int" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="GraphicalSchemaDecorationType"><xs:complexContent>
+    <xs:extension base="GraphicalSchemaItemType"><xs:sequence>
+      <xs:element name="Bounds"><xs:complexType>
+        <xs:attribute name="left" type="xs:int" use="required"/>
+        <xs:attribute name="top" type="xs:int" use="required"/>
+        <xs:attribute name="right" type="xs:int" use="required"/>
+        <xs:attribute name="bottom" type="xs:int" use="required"/>
+      </xs:complexType></xs:element>
+      <xs:element name="Shape" type="GraphicalSchemaShapeType" minOccurs="0"/>
+      <xs:element name="PictureSize" type="GraphicalSchemaPictureSizeType" minOccurs="0"/>
+      <xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0"/>
+    </xs:sequence></xs:extension>
+  </xs:complexContent></xs:complexType>
+  <xs:complexType name="GraphicalSchemaConnectorType"><xs:complexContent>
+    <xs:extension base="GraphicalSchemaItemType"><xs:sequence>
+      <xs:element name="BeginItem" type="xs:int"/>
+      <xs:element name="EndItem" type="xs:int"/>
+      <xs:element name="BeginSide" type="GraphicalSchemaSideType" minOccurs="0"/>
+      <xs:element name="EndSide" type="GraphicalSchemaSideType" minOccurs="0"/>
+      <xs:element name="BeginArrow" type="GraphicalSchemaArrowType" minOccurs="0"/>
+      <xs:element name="EndArrow" type="GraphicalSchemaArrowType" minOccurs="0"/>
+      <xs:element name="Points"><xs:complexType><xs:sequence>
+        <xs:element name="Point" minOccurs="2" maxOccurs="unbounded"><xs:complexType>
+          <xs:attribute name="x" type="xs:int" use="required"/>
+          <xs:attribute name="y" type="xs:int" use="required"/>
+        </xs:complexType></xs:element>
+      </xs:sequence></xs:complexType></xs:element>
+      <xs:element name="Line" type="LineValueType" minOccurs="0"/>
+    </xs:sequence></xs:extension>
+  </xs:complexContent></xs:complexType>
   <xs:complexType name="GraphicalSchemaType">
     <xs:sequence>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0"/>
@@ -3265,6 +3347,12 @@
       <xs:element name="GridHorizontalStep" type="xs:int" minOccurs="0"/>
       <xs:element name="GridVerticalStep" type="xs:int" minOccurs="0"/>
       <xs:element name="DrawGridMode" type="GraphicalSchemaGridDrawModeType" minOccurs="0"/>
+      <xs:element name="LastAssignedId" type="xs:long" minOccurs="0"/>
+      <xs:element name="Items" minOccurs="0"><xs:complexType><xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element name="Decoration" type="GraphicalSchemaDecorationType"/>
+        <xs:element name="DecorativeLine" type="GraphicalSchemaConnectorType"/>
+        <xs:element name="ConnectionLine" type="GraphicalSchemaConnectorType"/>
+      </xs:choice></xs:complexType></xs:element>
     </xs:sequence>
   </xs:complexType>
   <xs:complexType name="PanelType">

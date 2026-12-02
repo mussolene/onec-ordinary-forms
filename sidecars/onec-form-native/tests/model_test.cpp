@@ -2452,7 +2452,12 @@ void test_command_bar_action_source_model() {
 void test_standard_menu_command_registry_and_runtime_contracts() {
     using namespace oof::model;
     using namespace oof::model::metamodel;
-    expect(standard_menu_commands.size() == 93 &&
+    expect(std::ranges::all_of(standard_menu_commands, [](const auto& descriptor) {
+        return find_standard_menu_command(descriptor.kind) == &descriptor &&
+            find_standard_menu_command(descriptor.public_name) == &descriptor &&
+            find_standard_menu_command(descriptor.storage_id, descriptor.storage_namespace) == &descriptor;
+    }), "each standard command must resolve to one descriptor by enum, name and native identity");
+    expect(
         find_standard_menu_command(StandardMenuCommand::close) == &standard_menu_commands[0] &&
         find_standard_menu_command("SaveValues") == &standard_menu_commands[1] &&
         find_standard_menu_command(144) == &standard_menu_commands[2] &&

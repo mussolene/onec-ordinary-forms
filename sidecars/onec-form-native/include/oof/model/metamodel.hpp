@@ -614,6 +614,7 @@ inline constexpr std::array chart_of_accounts_fields{
     TableSourceFieldDescriptor{"Description", -8, u8"Наименование"},
     TableSourceFieldDescriptor{"Type", -10, u8"Вид"},
     TableSourceFieldDescriptor{"OffBalance", -11, u8"Забалансовый"},
+    TableSourceFieldDescriptor{"Order", -17, u8"Порядок"},
 };
 inline constexpr std::array characteristic_type_list_fields{
     TableSourceFieldDescriptor{"Code", -8, u8"Код"}, TableSourceFieldDescriptor{"Description", -9, u8"Наименование"},
@@ -789,6 +790,7 @@ inline constexpr std::string_view report_builder_standard_command_namespace = "2
 inline constexpr std::string_view report_standard_command_namespace = "c29f8840-2b63-11d6-a3c7-0050bae0a776";
 inline constexpr std::string_view composition_standard_command_namespace = "206a2abe-8e83-45dc-95d3-0d325b6339f5";
 inline constexpr std::string_view business_process_standard_command_namespace = "b42b6639-26cd-4f96-81cd-dc4f3e115ad1";
+inline constexpr std::string_view html_standard_command_namespace = "c7933344-73af-4704-b9ad-632b8858da3c";
 inline constexpr std::string_view default_standard_command_namespace = "00000000-0000-0000-0000-000000000000";
 
 struct StandardMenuCommandDescriptor {
@@ -944,6 +946,7 @@ inline constexpr std::array standard_menu_commands{
     StandardMenuCommandDescriptor{StandardMenuCommand::set_business_process_time, "SetBusinessProcessTime", u8"Установить время бизнес-процесса", 115, business_process_standard_command_namespace},
     StandardMenuCommandDescriptor{StandardMenuCommand::set_task_time, "SetTaskTime", u8"Установить время задачи", 116, business_process_standard_command_namespace},
     StandardMenuCommandDescriptor{StandardMenuCommand::open_concerned_tasks, "OpenConcernedTasks", u8"Задачи", 117, business_process_standard_command_namespace},
+    StandardMenuCommandDescriptor{StandardMenuCommand::stop_download, "StopDownload", u8"Остановить загрузку", 12, html_standard_command_namespace},
 };
 inline constexpr StandardMenuCommandDescriptor standard_menu_close = standard_menu_commands[0];
 

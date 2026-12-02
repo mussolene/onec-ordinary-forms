@@ -21,6 +21,13 @@ namespace {
 
 constexpr TableSourceFieldDescriptor catalog_ref_field{"Ref", -8, u8"Ссылка"};
 constexpr TableSourceFieldDescriptor characteristic_ref_field{"Ref", -2, u8"Ссылка"};
+constexpr std::array task_object_fields{
+    task_list_fields[0], task_list_fields[1], task_list_fields[2], task_list_fields[3], task_list_fields[4],
+    // The configuration determines both the BusinessProcess and RoutePoint domains.
+    TableSourceFieldDescriptor{"RoutePoint", -8, u8"ТочкаМаршрута"},
+    TableSourceFieldDescriptor{"DeletionMark", -4, u8"ПометкаУдаления", {}, TypeDomainTerm::boolean},
+    TableSourceFieldDescriptor{"Ref", -5, u8"Ссылка"},
+};
 
 }  // namespace
 
@@ -48,7 +55,7 @@ std::span<const TableSourceFieldDescriptor> standard_binding_members(
     };
     static constexpr TableSourceFieldDescriptor chart_of_accounts[]{
         chart_of_accounts_fields[0], chart_of_accounts_fields[1], chart_of_accounts_fields[2], chart_of_accounts_fields[3],
-        {"Parent", -6, u8"Родитель"}, {"ExtDimensionTypes", -12, u8"ВидыСубконто"}, {"Order", -17, u8"Порядок"},
+        {"Parent", -6, u8"Родитель"}, {"ExtDimensionTypes", -12, u8"ВидыСубконто"}, chart_of_accounts_fields[4],
     };
     switch (*extension) {
         case FormExtensionKind::catalog_item: return catalog;
@@ -56,7 +63,7 @@ std::span<const TableSourceFieldDescriptor> standard_binding_members(
         case FormExtensionKind::business_process: return business_process_fields;
         case FormExtensionKind::exchange_plan_node: return exchange_plan;
         case FormExtensionKind::characteristic_item: return characteristic_type;
-        case FormExtensionKind::task: return task_list_fields;
+        case FormExtensionKind::task: return task_object_fields;
         case FormExtensionKind::information_register_record: return std::span(register_list_fields).first<1>();
         case FormExtensionKind::calculation_type_item: return calculation_type;
         case FormExtensionKind::chart_of_accounts_item: return chart_of_accounts;
@@ -82,7 +89,7 @@ std::span<const TableSourceFieldDescriptor> standard_object_fields(
         Profile{"CatalogObject.", "Object", catalog},
         Profile{"ChartOfCharacteristicTypesObject.", "Object", std::span{&characteristic_ref_field, 1}},
         Profile{"InformationRegisterRecordManager.", "RecordManager", std::span(register_list_fields).first<1>()},
-        Profile{"TaskObject.", "Object", task_list_fields},
+        Profile{"TaskObject.", "Object", task_object_fields},
     };
     const auto profile = std::ranges::find_if(profiles, [&](const auto& candidate) {
         return (!category || candidate.category == *category) && type_name.size() > candidate.prefix.size() &&
@@ -3612,6 +3619,7 @@ std::span<const LineFamilyDescriptor> line_family_descriptors() noexcept {
         {"SpreadsheetDocumentDrawingLineType", "b7438842-27cc-42a3-846f-2250cd9c1bc3", drawing},
         {"SpreadsheetDocumentCellLineType", "f527dc88-1d39-40b3-bcbb-d98b690ead68", cell},
         {"GeographicalSchemaLineType", "e7bbf659-5435-44b8-b759-461ee479e513", chart},
+        {"ConnectorLineType", "e45c0cd8-a878-4bcb-8e1a-af934481e1cc", drawing},
     };
     return families;
 }
@@ -4247,7 +4255,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
         TableListField{period_settings},
     };
     static constexpr std::array task_list_layout{edit_mode_fields[0], edit_mode_fields[1], edit_mode_fields[2],
-        TableListField{constant, "0"}, TableListField{period_settings}, TableListField{property, "Autonumeration"},
+        TableListField{property, "TaskViewMode"}, TableListField{period_settings}, TableListField{property, "Autonumeration"},
     };
     static constexpr std::array criterion_list_layout{register_list_fields_layout[0]};
     static constexpr std::array criterion_binding_roles{TableSourceBindingRole::filter_criterion};
@@ -4612,9 +4620,13 @@ std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourc
         return result;
     }();
     static const auto task_properties = [] {
+        static constexpr std::array<std::string_view, 2> task_view_modes{"AllTasks", "ByPerformer"};
         std::array result{process_properties[0], process_properties[1], process_properties[2],
+            source_setting(3, "TaskViewMode", u8"ОтображениеЗадач", "TaskListMode.AllTasks",
+                "TaskListMode", task_view_modes, u8"РежимСпискаЗадач"),
             process_properties[3], catalog_properties[8]};
         result[4].order = 4;
+        result[5].order = 5;
         return result;
     }();
     static constexpr std::array enum_properties{

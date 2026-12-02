@@ -132,6 +132,14 @@ UTF-8 с BOM и CRLF. `load_form_bin` и `save_form_bin` применяют эт
 `FieldBackColor` хранится отдельно.
 Цвет окна `GraphicalSchemaField` вычисляется из `GraphicalSchema/BackColor`
 при сборке, как при подключении схемы в Designer.
+В `GraphicalSchema/Items` хранятся `Decoration`, `DecorativeLine` и
+`ConnectionLine` с локальными идентификаторами. `BeginItem` и `EndItem`
+ссылаются на элементы этой схемы. Порядок записей, `TabOrder` и `ZOrder`
+сохраняются независимо. `LastAssignedId` сохраняет значение счётчика для
+выделения следующего идентификатора. Файлы картинок элементов лежат в
+`Items/<ИмяЭлементаФормы>/GraphicalSchema/<ItemId>/Picture.<format>`.
+Неизвестные классы и неподдержанные значения элементов отмечаются
+`OOF1140` на коллекции схемы.
 У `GeographicalSchemaField` рамка окна хранится в `Border`, а настройки
 отображения входят во вложенный объект `GeographicalSchema`. `Title/Show`
 и `Legend/Show` независимы. `Legend/Left`, `Legend/Top`,
