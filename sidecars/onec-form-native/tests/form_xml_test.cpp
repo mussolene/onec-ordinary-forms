@@ -3289,6 +3289,60 @@ void test_tabular_section_table_xml_only_roundtrip() {
     expect(!source::parse_form_xml(without_field_key), "a configuration field needs a stable identifier");
 }
 
+void test_unavailable_tabular_section_column_field() {
+    constexpr std::string_view xml = R"XML(
+<Form id="1" name="SectionField" ordinaryFormVersion="2.1">
+  <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+    <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+  </TypeDomain></Attribute></Attributes>
+  <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+    <Column name="Unavailable"><Source><MetadataField uuid="22222222-2222-4222-8222-222222222222"/></Source><Header/></Column>
+    <Column name="Known"><Source><MetadataField uuid="33333333-3333-4333-8333-333333333333"/></Source><Header/></Column>
+  </Columns><TabularSectionTableExtension/></Table></ChildItems>
+</Form>)XML";
+    const oof::model::UuidValue section{"44444444-4444-4444-8444-444444444444"};
+    const oof::model::UuidValue other{"55555555-5555-4555-8555-555555555555"};
+    const std::vector<oof::MetadataTypeDescriptor> types{
+        {{"11111111-1111-4111-8111-111111111111"}, section, "DocumentTabularSection.Order.Rows", "TabularSection"},
+        {{"66666666-6666-4666-8666-666666666666"}, other, "DocumentTabularSection.Invoice.Rows", "TabularSection"},
+    };
+    std::vector<oof::MetadataMemberDescriptor> members{
+        {section, "Quantity", oof::model::UuidValue{"33333333-3333-4333-8333-333333333333"}, {}, {}},
+    };
+    auto metadata = oof::MetadataContext::create(types, members);
+    expect(metadata.ok(), "both tabular section owners must register");
+    const auto context = std::make_shared<const oof::MetadataContext>(metadata.take_value());
+    const auto parsed = source::parse_form_xml(xml, context);
+    expect(parsed.ok(), parsed ? "an unavailable field keeps its UUID" : parsed.diagnostics().front().message);
+    namespace storage = oof::storage::form_stream;
+    const auto native = storage::encode_document(parsed.value());
+    expect(native.ok(), "the UUID-only field must build with the owner index");
+    for (const auto mode : {oof::FormReadMode::strict, oof::FormReadMode::draft}) {
+        const auto loaded = storage::decode_document(native.value(), "SectionField", context, mode);
+        expect(loaded && loaded.value().reconstruction_complete(), "both readers keep the complete column");
+        expect(std::ranges::count_if(loaded.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1143" && issue.property == "TableColumn/Source/MetadataField";
+        }) == 1, "the missing declaration must have one diagnostic");
+        const auto named = source::serialize_form_xml(loaded.value());
+        expect(named && named.value().find(R"(<MetadataField uuid="22222222-2222-4222-8222-222222222222"/>)") != std::string::npos &&
+            named.value().find(R"(<MetadataField name="Quantity" uuid="33333333-3333-4333-8333-333333333333"/>)") != std::string::npos,
+            "the unavailable field keeps its UUID and the known neighbor gets its name");
+        const auto detached = source::parse_form_xml(named.value());
+        expect(detached.ok(), "the named source must stay usable without metadata");
+        const auto rebuilt = storage::encode_document(detached.value());
+        expect(rebuilt && oof::storage::list_stream::dump_compact(native.value()) ==
+            oof::storage::list_stream::dump_compact(rebuilt.value()), "the autonomous build must preserve the original link");
+    }
+    members.push_back({other, "Foreign", oof::model::UuidValue{"22222222-2222-4222-8222-222222222222"}, {}, {}});
+    metadata = oof::MetadataContext::create(types, members);
+    expect(metadata.ok(), "the foreign declaration must register independently");
+    const auto foreign = std::make_shared<const oof::MetadataContext>(metadata.take_value());
+    expect(!source::parse_form_xml(xml, foreign), "a field known to another owner cannot be treated as unavailable");
+    expect(!storage::decode_document(native.value(), "SectionField", foreign), "strict read must reject a foreign field");
+    const auto draft = storage::decode_document(native.value(), "SectionField", foreign, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete(), "a foreign field must still leave a diagnostic draft");
+}
+
 void test_register_list_table_xml_only_roundtrip() {
     for (const bool information : {false, true}) {
         const std::string extension = information ? "InformationRegisterListTableExtension" : "AccumulationRegisterListTableExtension";
@@ -6804,6 +6858,7 @@ int main() {
         test_register_table_column_owner();
         test_information_register_filter_item_binding();
         test_tabular_section_table_xml_only_roundtrip();
+        test_unavailable_tabular_section_column_field();
         test_register_list_table_xml_only_roundtrip();
         test_metadata_list_source_authoring();
         test_characteristic_type_list_table_xml_only_roundtrip();

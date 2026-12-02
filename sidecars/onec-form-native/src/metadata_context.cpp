@@ -507,6 +507,15 @@ const MetadataMemberDescriptor* MetadataContext::lookup_member(
     return found == member_key_indices_.end() ? nullptr : &members_[found->second];
 }
 
+bool MetadataContext::is_unavailable_tabular_section_field(
+    const MetadataTypeDescriptor& owner, const model::UuidValue& field_id) const {
+    return owner.category == "TabularSection" &&
+        std::ranges::none_of(members_, [&](const auto& member) {
+            const auto* id = std::get_if<model::UuidValue>(&member.key);
+            return id && *id == field_id;
+        });
+}
+
 Result<MetadataPath> MetadataContext::resolve_names(
     const model::TypeDomainPatternValue& root,
     std::span<const std::string> names) const {

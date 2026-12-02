@@ -105,6 +105,8 @@ public:
     [[nodiscard]] const MetadataMemberDescriptor* lookup_member(
         const model::UuidValue& owner_id,
         const MetadataMemberKey& key, MetadataMemberScope scope = MetadataMemberScope::object) const;
+    [[nodiscard]] bool is_unavailable_tabular_section_field(
+        const MetadataTypeDescriptor& owner, const model::UuidValue& field_id) const;
 
     [[nodiscard]] Result<MetadataPath> resolve_names(
         const model::TypeDomainPatternValue& root,

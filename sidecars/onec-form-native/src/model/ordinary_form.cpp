@@ -6046,7 +6046,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (value_list_column && std::holds_alternative<TableStandardPictureColumn>(*column.source))
                         invalid_table("ValueList column uses PictureData to bind a picture field");
                     std::visit([&](const TableMetadataColumnField& source) {
-                        const auto valid_field = [&](const TableColumnSourceMember& member) {
+                        const auto valid_field = [&](const TableColumnSourceMember& member, bool is_data_field = false) {
                             if (member.type) invalid_table("Table metadata field type belongs to the column or editor ValueType");
                             if (member.accounting_side || member.dimension_number) {
                                 if (!metamodel::is_accounting_table_source(table->source_extension) ||
@@ -6071,8 +6071,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 if (column_owner) {
                                     const auto* field = metadata_context_->lookup_member(column_owner->owner_id,
                                         MetadataMemberKey{*member.uuid});
+                                    const bool keeps_unavailable_field = !field && member.name.empty() && is_data_field &&
+                                        table->source_extension == TableSourceExtensionKind::tabular_section &&
+                                        metadata_context_->is_unavailable_tabular_section_field(*column_owner, *member.uuid);
                                     if (field ? !member.name.empty() && field->name != member.name :
-                                            requires_column_owner || !member.name.empty())
+                                            !member.name.empty() || (requires_column_owner && !keeps_unavailable_field))
                                         invalid_table("Table column field must match the metadata owner and name");
                                 }
                             } else if (std::ranges::find(standard_fields, member.name,
@@ -6080,7 +6083,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                 invalid_table("Table metadata field without GUID must match its source family");
                             }
                         };
-                        if (source.field != TableColumnSourceMember{}) valid_field(source.field);
+                        if (source.field != TableColumnSourceMember{}) valid_field(source.field, true);
                         if (source.check_data) valid_field(*source.check_data);
                         if (source.picture_data) {
                             if (!value_list_column) invalid_table("PictureData requires a ValueList column");

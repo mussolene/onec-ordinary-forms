@@ -18632,10 +18632,17 @@ DecodedControl decode_table(
         auto column = read.take_value();
         if (source_type && column.source) {
             std::visit([&](model::TableMetadataColumnField& bindings) {
-                const auto resolve = [&](model::DataPathMember& member, std::string_view property) {
+                const auto resolve = [&](model::DataPathMember& member, std::string_view property, bool is_data_field = false) {
                     if (!member.uuid) return true;
                     if (const auto* named = metadata_context->lookup_member(source_type->owner_id, MetadataMemberKey{*member.uuid})) {
                         member.name = named->name;
+                        return true;
+                    }
+                    if (is_data_field && source_extension == model::TableSourceExtensionKind::tabular_section &&
+                        metadata_context->is_unavailable_tabular_section_field(*source_type, *member.uuid)) {
+                        warnings.push_back({"OOF1143", DiagnosticSeverity::warning, std::to_string(raw_id),
+                            column_path, std::string(property), "declared tabular section field", "unavailable field",
+                            "Tabular section field is unavailable in the metadata context. Its UUID is preserved."});
                         return true;
                     }
                     if (!requires_column_owner || mode != FormReadMode::draft) return true;
@@ -18645,7 +18652,7 @@ DecodedControl decode_table(
                         "Column source field omitted from draft because it does not resolve in the owner"});
                     return false;
                 };
-                if (!resolve(bindings.field, "TableColumn/Source/MetadataField")) bindings.field = {};
+                if (!resolve(bindings.field, "TableColumn/Source/MetadataField", true)) bindings.field = {};
                 if (bindings.check_data && !resolve(*bindings.check_data, "TableColumn/Source/CheckData"))
                     bindings.check_data.reset();
             }, *column.source);
