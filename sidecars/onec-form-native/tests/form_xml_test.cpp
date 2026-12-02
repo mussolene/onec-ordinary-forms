@@ -3343,6 +3343,72 @@ void test_unavailable_tabular_section_column_field() {
     expect(draft && !draft.value().reconstruction_complete(), "a foreign field must still leave a diagnostic draft");
 }
 
+void test_label_retains_foreign_document_current_data() {
+    constexpr std::string_view xml = R"XML(
+<Form id="1" name="DocumentListFields" ordinaryFormVersion="2.1">
+  <MainAttribute attributeId="2"/><DocumentListFormExtension/>
+  <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+    <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+  </TypeDomain></Attribute></Attributes>
+  <ChildItems>
+    <Table id="3" name="Rows"><DataPath attributeId="2"/><Position/><Columns/><DocumentListTableExtension/></Table>
+    <LabelDecoration id="4" name="Local"><DataPath tableId="3"><Member uuid="22222222-2222-4222-8222-222222222222"/></DataPath><Position/></LabelDecoration>
+    <LabelDecoration id="5" name="Foreign"><DataPath tableId="3"><Member uuid="33333333-3333-4333-8333-333333333333"/></DataPath><Position/></LabelDecoration>
+  </ChildItems>
+</Form>)XML";
+    const model::UuidValue list_owner{"44444444-4444-4444-8444-444444444444"};
+    const model::UuidValue other_owner{"55555555-5555-4555-8555-555555555555"};
+    std::vector<oof::MetadataTypeDescriptor> types{
+        {{"11111111-1111-4111-8111-111111111111"}, list_owner, "DocumentList.Order", "List"},
+        {{"66666666-6666-4666-8666-666666666666"}, other_owner, "DocumentObject.Invoice", "Object"},
+    };
+    const std::vector<oof::MetadataMemberDescriptor> members{
+        {list_owner, "LocalValue", model::UuidValue{"22222222-2222-4222-8222-222222222222"}, {}, {}},
+        {other_owner, "ForeignValue", model::UuidValue{"33333333-3333-4333-8333-333333333333"}, {}, {}},
+    };
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "the two bindings are expressed by UUID" : parsed.diagnostics().front().message);
+    namespace storage = oof::storage::form_stream;
+    const auto native = storage::encode_document(parsed.value());
+    expect(native.ok(), "both UUID paths must encode autonomously");
+    auto metadata = oof::MetadataContext::create(types, members);
+    expect(metadata.ok(), "both documents must register");
+    const auto indexed = std::make_shared<const oof::MetadataContext>(metadata.take_value());
+    for (const auto mode : {oof::FormReadMode::strict, oof::FormReadMode::draft}) {
+        const auto loaded = storage::decode_document(native.value(), "DocumentListFields", indexed, mode);
+        expect(loaded && loaded.value().reconstruction_complete(), "the foreign path must survive in both read modes");
+        expect(std::ranges::count_if(loaded.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1143" && issue.property == "LabelDecoration/DataPath";
+        }) == 1, "diagnose the single foreign field");
+        const auto& local = loaded.value().find_control(model::ObjectId{4})->data_path->members.front();
+        const auto& foreign = loaded.value().find_control(model::ObjectId{5})->data_path->members.front();
+        expect(local.name == "LocalValue" && foreign.name.empty() && foreign.uuid ==
+            model::UuidValue{"33333333-3333-4333-8333-333333333333"} && !foreign.type,
+            "keep the foreign field identity without ascribing its name or type to the list");
+        const auto named = source::serialize_form_xml(loaded.value());
+        expect(named.ok(), "the retained label path must serialize as named XML");
+        const auto attached = source::parse_form_xml(named.value(), indexed);
+        expect(attached.ok(), "the named source must stay usable with metadata");
+        const auto indexed_binary = storage::encode_document(attached.value());
+        expect(indexed_binary && oof::storage::list_stream::dump_compact(native.value()) ==
+            oof::storage::list_stream::dump_compact(indexed_binary.value()), "the indexed build must retain both link identities");
+        const auto detached = source::parse_form_xml(named.value());
+        expect(detached.ok(), "the named source must stay usable without metadata");
+        const auto rebuilt = storage::encode_document(detached.value());
+        expect(rebuilt && oof::storage::list_stream::dump_compact(native.value()) ==
+            oof::storage::list_stream::dump_compact(rebuilt.value()), "the autonomous build must retain both link identities");
+    }
+    types[1].name = "CatalogObject.Invoice";
+    metadata = oof::MetadataContext::create(types, members);
+    expect(metadata.ok(), "the unrelated owner type must register independently");
+    const auto unrelated = std::make_shared<const oof::MetadataContext>(metadata.take_value());
+    expect(!storage::decode_document(native.value(), "DocumentListFields", unrelated),
+        "strict read must reject a field declared by an unrelated owner kind");
+    const auto unrelated_source = source::parse_form_xml(xml, unrelated);
+    expect(!unrelated_source || !storage::encode_document(unrelated_source.value()),
+        "the indexed build must reject a field declared by an unrelated owner kind");
+}
+
 void test_register_list_table_xml_only_roundtrip() {
     for (const bool information : {false, true}) {
         const std::string extension = information ? "InformationRegisterListTableExtension" : "AccumulationRegisterListTableExtension";
@@ -6859,6 +6925,7 @@ int main() {
         test_information_register_filter_item_binding();
         test_tabular_section_table_xml_only_roundtrip();
         test_unavailable_tabular_section_column_field();
+        test_label_retains_foreign_document_current_data();
         test_register_list_table_xml_only_roundtrip();
         test_metadata_list_source_authoring();
         test_characteristic_type_list_table_xml_only_roundtrip();

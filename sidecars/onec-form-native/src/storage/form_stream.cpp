@@ -362,9 +362,31 @@ Result<MetadataPath> resolve_table_data_members(const MetadataContext& context,
     return context.resolve_keys(type, keys);
 }
 
+bool is_foreign_document_label_binding(const MetadataContext& metadata, const model::ControlNode& table,
+    const model::TypeDomainPatternValue& type, const model::DataPath& path) {
+    if (std::get<model::TablePayload>(table.payload).source_extension != model::TableSourceExtensionKind::document_list ||
+        type.entries.size() != 1 || !type.entries.front().type_uuid || path.column || path.members.size() != 1)
+        return false;
+    const auto& member = path.members.front();
+    if (!member.uuid || !member.name.empty() || member.type || member.has_accounting_qualifiers()) return false;
+    const auto* owner = metadata.lookup_type(*type.entries.front().type_uuid);
+    if (!owner || owner->category != "List" || !owner->name.starts_with("DocumentList.")) return false;
+    const MetadataMemberKey key{*member.uuid};
+    const auto members = metadata.members();
+    const auto field = std::ranges::find(members, key, &MetadataMemberDescriptor::key);
+    if (field == members.end() || field->owner_id == owner->owner_id || field->scope != MetadataMemberScope::object ||
+        std::ranges::find(field + 1, members.end(), key, &MetadataMemberDescriptor::key) != members.end())
+        return false;
+    return std::ranges::any_of(metadata.types(), [&](const auto& candidate) {
+        return candidate.owner_id == field->owner_id && candidate.category == "Object" &&
+            candidate.name.starts_with("DocumentObject.");
+    });
+}
+
 std::optional<ResolvedBinding> resolve_binding(
     const model::OrdinaryFormDocument& document,
-    const model::DataPath& path) {
+    const model::DataPath& path,
+    std::optional<model::ControlKind> owner = std::nullopt) {
     if (const auto table_ref = path.table()) {
         const auto* table = document.find_control(table_ref.id());
         if (!table || table->kind() != model::ControlKind::table) return std::nullopt;
@@ -374,7 +396,12 @@ std::optional<ResolvedBinding> resolve_binding(
             if (!type) fail("OOF1123", "$/DataPath", "Table with a concrete row source type", table->name,
                 "Cannot resolve the Table row source for DataPath");
             const auto resolved = resolve_table_data_members(*context, *type, path);
-            if (!resolved) throw DecodeFailure(resolved.diagnostics().front());
+            if (!resolved) {
+                if (owner == model::ControlKind::label_decoration &&
+                    is_foreign_document_label_binding(*context, *table, *type, path))
+                    return ResolvedBinding{table->name, std::nullopt, path};
+                throw DecodeFailure(resolved.diagnostics().front());
+            }
             for (std::size_t index = 0; index < path.members.size(); ++index) {
                 if (!path.members[index].name.empty() && path.members[index].name != resolved.value().members[index])
                     fail("OOF1123", "$/DataPath/Member", "name matching the Table field UUID",
@@ -19144,7 +19171,7 @@ LV encode_label(const model::OrdinaryFormDocument& document, const model::Contro
         control.id.value() == 0 || control.id.value() > std::numeric_limits<std::int64_t>::max()) {
         fail("OOF1122", "$/Form/ChildItems", "LabelDecoration with positive int64 ID", control.name, "LabelDecoration is outside the supported profile");
     }
-    if (control.data_path && !resolve_binding(document, *control.data_path)) {
+    if (control.data_path && !resolve_binding(document, *control.data_path, control.kind())) {
         fail("OOF1123", "$/LabelDecoration/DataPath", "existing linked Attribute",
             std::to_string(control.data_path->attribute().id().value()), "LabelDecoration DataPath does not resolve");
     }
@@ -20311,7 +20338,7 @@ void validate_form_extension_context(const model::OrdinaryFormDocument& document
         fail("OOF1122", std::string(path), "one concrete object Attribute selected by MainAttribute",
             "missing or incompatible object type", "Form extension requires its concrete object context");
     for (const auto& control : document.collections().controls)
-        if (control.data_path && !resolve_binding(document, *control.data_path))
+        if (control.data_path && !resolve_binding(document, *control.data_path, control.kind()))
             fail("OOF1123", std::string(path), "resolved DataPath", control.name,
                 "Form extension DataPath does not resolve in its metadata context");
 }
@@ -22184,6 +22211,15 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 return owner && owner->category == "TabularSection" &&
                     !metadata_context->lookup_member(owner->owner_id, MetadataMemberKey{*path.members.front().uuid});
             };
+            const auto preserve_foreign_document_label = [&](const model::ControlNode& label) {
+                const auto& path = label.data_path;
+                if (!metadata_context || label.kind() != model::ControlKind::label_decoration || !path || !path->table())
+                    return false;
+                const auto table = tables.find(path->table().id().value());
+                if (table == tables.end()) return false;
+                const auto type = document.table_source_type(*table->second);
+                return type && is_foreign_document_label_binding(*metadata_context, *table->second, *type, *path);
+            };
             const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links, bool column_editor) {
                 const auto resolve = [&](std::string_view name, model::DataPath* link) {
                     const bool absent_attribute = column_editor && link && link->attribute() &&
@@ -22238,6 +22274,12 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
             for (auto& item : pending_controls) {
                 const bool input_type = item.control.kind() == model::ControlKind::input_field && item.unbound_value_type.has_value();
                 if (!resolve_table_link(item.control.data_path ? &*item.control.data_path : nullptr, input_type)) {
+                    if (preserve_foreign_document_label(item.control)) {
+                        warnings.push_back({"OOF1143", DiagnosticSeverity::warning, std::to_string(item.control.id.value()),
+                            "$/2/3", "LabelDecoration/DataPath", "field of the list document", "field of another document",
+                            "The label's CurrentData field belongs to another document. Its UUID is preserved."});
+                        continue;
+                    }
                     report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
