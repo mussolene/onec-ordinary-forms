@@ -1646,12 +1646,11 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
     if (std::ranges::any_of(path.members, [](const auto& member) { return member.uuid.has_value(); }) &&
         !has_concrete_member_root(*source_type)) return std::nullopt;
     if (attribute) {
-        auto filter = MetadataContext::resolve_list_filter(*source_type, path.members,
-            form_.extension == FormExtensionKind::catalog_list && form_.main_attribute == attribute_ref,
-            metadata_context_.get());
-        if (filter) {
-            if (!*filter) return std::nullopt;
-            return filter->value().leaf_type ? filter->value().leaf_type : path.members.back().type;
+        const auto main_extension = form_.main_attribute == attribute_ref ? std::optional{form_.extension} : std::nullopt;
+        auto composite = MetadataContext::resolve_composite_path(*source_type, path.members, main_extension, metadata_context_.get());
+        if (composite) {
+            if (!*composite) return std::nullopt;
+            return composite->value().leaf_type ? composite->value().leaf_type : path.members.back().type;
         }
     }
     if (path.members.back().type) return path.members.back().type;
@@ -1669,10 +1668,10 @@ bool OrdinaryFormDocument::supports_table_source_binding_path(const DataPath& pa
     const auto reference = path.attribute();
     const auto* attribute = reference ? find_attribute(reference.id()) : nullptr;
     if (!attribute) return false;
-    const auto filter = MetadataContext::resolve_list_filter(attribute->type, path.members,
-        form_.extension == FormExtensionKind::catalog_list && form_.main_attribute == reference,
+    const auto main_extension = form_.main_attribute == reference ? std::optional{form_.extension} : std::nullopt;
+    const auto composite = MetadataContext::resolve_composite_path(attribute->type, path.members, main_extension,
         metadata_context_.get());
-    return filter && *filter;
+    return composite && *composite;
 }
 
 std::optional<TypeDomainPatternValue> OrdinaryFormDocument::input_field_editor_type(const ControlNode& control) const {

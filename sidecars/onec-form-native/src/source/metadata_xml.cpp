@@ -522,6 +522,8 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
         std::vector<PendingMember> filter_criteria;
         std::unordered_map<std::string, std::vector<std::size_t>> criteria_by_document;
         std::vector<std::pair<model::UuidValue, std::vector<std::string>>> journal_documents;
+        std::vector<std::pair<model::UuidValue, std::vector<std::string>>> document_registers;
+        std::unordered_map<std::string, MetadataMemberDescriptor> register_record_sets;
         std::unordered_map<std::string, MetadataTypeDescriptor> generated;
         std::unordered_map<std::string, TypeSet> type_sets;
         // ConstsFormController exposes the configuration's constants on one shared owner.
@@ -574,16 +576,17 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             return PendingMember{owner_id, name, model::UuidValue{canonical_uuid(uuid, path + "/@uuid")},
                 type_node, path + "/" + name + "/Properties/Type", std::move(known_type)};
         };
-        const auto document_refs = [](xmlNodePtr references) {
+        const auto reference_names = [](xmlNodePtr references, bool document_roots) {
             std::vector<std::string> result;
             for (const auto item : children(references)) {
                 if (!element(item, "Item", xr_uri)) continue;
                 auto name = content(item);
-                if (name.starts_with("Document.")) {
+                if (document_roots) {
+                    if (!name.starts_with("Document.")) continue;
                     if (const auto member = name.find('.', std::string_view{"Document."}.size()); member != std::string::npos)
                         name.resize(member);
-                    result.push_back(std::move(name));
                 }
+                result.push_back(std::move(name));
             }
             std::ranges::sort(result);
             result.erase(std::ranges::unique(result).begin(), result.end());
@@ -632,7 +635,7 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             }
             const auto object_kind = local_name(metadata_object);
             if (object_kind == "FilterCriterion") {
-                const auto documents = document_refs(direct_child(object_properties, "Content", md_uri));
+                const auto documents = reference_names(direct_child(object_properties, "Content", md_uri), true);
                 if (!documents.empty()) {
                     const auto index = filter_criteria.size();
                     filter_criteria.push_back(describe_member(metadata_object, object_uuid));
@@ -641,12 +644,28 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             } else if (object_kind == "DocumentJournal" &&
                 std::ranges::find(object_types, "List", &MetadataTypeDescriptor::category) != object_types.end()) {
                 journal_documents.emplace_back(object_uuid,
-                    document_refs(direct_child(object_properties, "RegisteredDocuments", md_uri)));
+                    reference_names(direct_child(object_properties, "RegisteredDocuments", md_uri), true));
             }
             const auto ext_dimension_type = std::ranges::find(object_types, "ExtDimensionTypes",
                 &MetadataTypeDescriptor::category);
             const bool register_owner = object_kind == "InformationRegister" || object_kind == "AccumulationRegister" ||
                 object_kind == "AccountingRegister" || object_kind == "CalculationRegister";
+            if (register_owner) {
+                const auto record_set = std::ranges::find(object_types, "RecordSet", &MetadataTypeDescriptor::category);
+                if (record_set != object_types.end()) {
+                    model::TypeDomainEntry type;
+                    type.term = model::TypeDomainTerm::object;
+                    type.type_uuid = record_set->type_id;
+                    type.type_name = model::QualifiedName{record_set->name};
+                    register_record_sets.emplace(object_kind + "." + metadata_name,
+                        MetadataMemberDescriptor{object_uuid, metadata_name, object_uuid,
+                            model::TypeDomainPatternValue{{std::move(type)}}, {}, MetadataMemberScope::register_records});
+                }
+            } else if (object_kind == "Document" &&
+                std::ranges::find(object_types, "Object", &MetadataTypeDescriptor::category) != object_types.end()) {
+                auto registers = reference_names(direct_child(object_properties, "RegisterRecords", md_uri), false);
+                if (!registers.empty()) document_registers.emplace_back(object_uuid, std::move(registers));
+            }
             for (const auto member : children(direct_child(metadata_object, "ChildObjects", md_uri))) {
                 if (namespace_uri(member) != md_uri) continue;
                 const auto kind = local_name(member);
@@ -701,6 +720,17 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 ? std::pair{pending.known_type, std::optional<model::QualifiedName>{}}
                 : type_parser.parse_type_node(pending.type_node, pending.path);
             members.push_back({pending.owner_id, pending.name, pending.key, std::move(parsed.first), std::move(parsed.second)});
+        }
+        for (const auto& [document, registers] : document_registers) {
+            for (const auto& name : registers) {
+                const auto record_set = register_record_sets.find(name);
+                if (record_set == register_record_sets.end()) continue;
+                if (members.size() >= MetadataContext::max_members)
+                    fail("$/Members", "bounded metadata member count", {}, "Too many document register record sets");
+                auto member = record_set->second;
+                member.owner_id = document;
+                members.push_back(std::move(member));
+            }
         }
         std::vector<std::optional<MetadataMemberDescriptor>> criterion_descriptors(filter_criteria.size());
         for (const auto& [journal, documents] : journal_documents) {

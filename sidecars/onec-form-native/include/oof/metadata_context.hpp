@@ -31,7 +31,7 @@ struct MetadataTypeDescriptor {
 
 using MetadataMemberKey = std::variant<model::UuidValue, std::int64_t>;
 
-enum class MetadataMemberScope { object, list_filter };
+enum class MetadataMemberScope : char { object = 'o', list_filter = 'f', register_records = 'r' };
 
 struct MetadataMemberDescriptor {
     model::UuidValue owner_id;
@@ -68,15 +68,15 @@ public:
 
     [[nodiscard]] static const MetadataContext& platform_bindings();
 
-    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_list_filter(
+    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_composite_path(
         const model::TypeDomainPatternValue& root,
         std::span<const model::DataPathMember> members,
-        bool catalog_list,
+        std::optional<model::FormExtensionKind> main_extension,
         const MetadataContext* context = nullptr);
-    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_list_filter(
+    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_composite_path(
         const model::TypeDomainPatternValue& root,
         std::span<const MetadataMemberKey> keys,
-        bool catalog_list);
+        std::optional<model::FormExtensionKind> main_extension);
 
     [[nodiscard]] const MetadataTypeDescriptor* lookup_type(const model::UuidValue& type_id) const;
     [[nodiscard]] const MetadataMemberDescriptor* lookup_member(

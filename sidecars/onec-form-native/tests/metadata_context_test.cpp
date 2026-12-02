@@ -128,23 +128,23 @@ bool test_list_filter_paths() {
             "native catalog Description filter key must resolve")) return false;
     const std::array<oof::model::DataPathMember, 3> saved_members{
         oof::model::DataPathMember{"Filter"}, {"", custom_field}, {"Use"}};
-    const auto portable = MetadataContext::resolve_list_filter(root, saved_members, false);
+    const auto portable = MetadataContext::resolve_composite_path(root, saved_members, std::nullopt);
     if (!expect(portable && *portable && portable->value().leaf_type &&
             portable->value().leaf_type->entries.front().term == TypeDomainTerm::boolean,
             "configured filter UUID and Use type must be available without metadata")) return false;
-    const auto reopened = MetadataContext::resolve_list_filter(root, portable->value().keys, false);
+    const auto reopened = MetadataContext::resolve_composite_path(root, portable->value().keys, std::nullopt);
     if (!expect(reopened && *reopened && reopened->value() == portable->value(),
             "portable list filter names and keys must roundtrip")) return false;
-    const auto indexed = MetadataContext::resolve_list_filter(root, saved_members, false, &context.value());
+    const auto indexed = MetadataContext::resolve_composite_path(root, saved_members, std::nullopt, &context.value());
     if (!expect(indexed && *indexed && indexed->value().members[1] == "Custom" &&
             indexed->value().keys == portable->value().keys,
             "indexed list filter must resolve an explicit field UUID in its owner")) return false;
     auto other_owner = saved_members;
     other_owner[1].uuid = journal_field;
-    const auto foreign = MetadataContext::resolve_list_filter(root, other_owner, false, &context.value());
+    const auto foreign = MetadataContext::resolve_composite_path(root, other_owner, std::nullopt, &context.value());
     if (!expect(foreign && !*foreign, "indexed list filter must reject another owner's explicit field UUID")) return false;
-    const auto unscoped_standard = MetadataContext::resolve_list_filter(root, standard, false);
-    const auto scoped_standard = MetadataContext::resolve_list_filter(root, standard, true);
+    const auto unscoped_standard = MetadataContext::resolve_composite_path(root, standard, std::nullopt);
+    const auto scoped_standard = MetadataContext::resolve_composite_path(root, standard, oof::model::FormExtensionKind::catalog_list);
     if (!expect(unscoped_standard && !*unscoped_standard && scoped_standard && *scoped_standard &&
             scoped_standard->value() == description.value(),
             "numeric filter fields require their confirmed catalog-list owner")) return false;
@@ -152,12 +152,12 @@ bool test_list_filter_paths() {
     display_name_root.entries.front().type_name = oof::model::QualifiedName{"CatalogList.Root"};
     const std::array<oof::model::DataPathMember, 3> standard_members{
         oof::model::DataPathMember{"Filter"}, {"Description"}, {"Use"}};
-    const auto unscoped_name = MetadataContext::resolve_list_filter(display_name_root, standard_members, false);
+    const auto unscoped_name = MetadataContext::resolve_composite_path(display_name_root, standard_members, std::nullopt);
     if (!expect(unscoped_name && !*unscoped_name,
             "a display name alone cannot identify a standard field after binary readback")) return false;
     auto incompatible_use = saved_members;
     incompatible_use.back().type = TypeDomainPatternValue{{TypeDomainEntry{.term = TypeDomainTerm::string}}};
-    const auto wrong_use = MetadataContext::resolve_list_filter(root, incompatible_use, false);
+    const auto wrong_use = MetadataContext::resolve_composite_path(root, incompatible_use, std::nullopt);
     if (!expect(wrong_use && !*wrong_use, "Use requires the platform Boolean type")) return false;
     const std::array<MetadataMemberKey, 3> journal{std::int64_t{-60001}, journal_field, std::int64_t{-3}};
     const auto column = context.value().resolve_keys(object_type(std::string(journal_id)), journal);
@@ -200,7 +200,7 @@ bool test_journal_filter_criteria() {
             "a criterion shared by one registered document must resolve by name and UUID")) return false;
     const std::array<oof::model::DataPathMember, 3> saved_members{
         oof::model::DataPathMember{"Filter"}, {"Customer", criterion_id}, {"Use"}};
-    const auto portable = MetadataContext::resolve_list_filter(orders, saved_members, false);
+    const auto portable = MetadataContext::resolve_composite_path(orders, saved_members, std::nullopt);
     const std::array<std::string, 1> direct_member{"Customer"};
     return expect(portable && *portable && portable->value().keys == by_key.value().keys,
                "the named journal criterion must assemble without metadata") &&
@@ -208,6 +208,51 @@ bool test_journal_filter_criteria() {
                "another journal cannot use a criterion outside its registered documents") &&
         expect(!context.value().resolve_names(orders, direct_member),
                "the criterion must be visible only under the journal filter");
+}
+
+bool test_document_register_records() {
+    using oof::model::DataPathMember;
+    using oof::model::FormExtensionKind;
+    const UuidValue ledger{"11111111-1111-4111-8111-111111111111"};
+    const auto record_set = object_type("22222222-2222-4222-8222-222222222222");
+    const auto document = object_type("33333333-3333-4333-8333-333333333333");
+    const auto other_document = object_type("44444444-4444-4444-8444-444444444444");
+    auto order = metadata_document("Document", "Order", "55555555-5555-4555-8555-555555555555",
+        "DocumentObject.Order", document.entries.front().type_uuid->canonical, {});
+    order.insert(order.find("</Properties>"), "<RegisterRecords>"
+        "<xr:Item>AccountingRegister.Ledger</xr:Item><xr:Item>AccountingRegister.Ledger</xr:Item></RegisterRecords>");
+    const std::array xml{
+        order,
+        metadata_document("Document", "Invoice", "66666666-6666-4666-8666-666666666666",
+            "DocumentObject.Invoice", other_document.entries.front().type_uuid->canonical, {}),
+        metadata_document("AccountingRegister", "Ledger", ledger.canonical,
+            "AccountingRegisterRecordSet.Ledger", record_set.entries.front().type_uuid->canonical, {}, "RecordSet"),
+    };
+    const auto context = oof::source::parse_metadata_context(xml);
+    if (!expect(context.ok(), "document and register metadata must load")) return false;
+    const std::array<std::string, 2> names{"RegisterRecords", "Ledger"};
+    const std::array<MetadataMemberKey, 2> keys{std::int64_t{-8}, ledger};
+    const auto by_name = context.value().resolve_names(document, names);
+    const auto by_key = context.value().resolve_keys(document, keys);
+    if (!expect(by_name && by_key && by_name.value() == by_key.value() && by_key.value().leaf_type == record_set,
+            "document movements must resolve their owner, key and record set type")) return false;
+    const std::array path{DataPathMember{"RegisterRecords"}, DataPathMember{"Ledger", ledger, record_set}};
+    const auto portable = MetadataContext::resolve_composite_path(document, path, FormExtensionKind::document);
+    const auto reopened = MetadataContext::resolve_composite_path(document, keys, FormExtensionKind::document);
+    const auto foreign = MetadataContext::resolve_composite_path(other_document, path, FormExtensionKind::document,
+        &context.value());
+    auto wrong_type = path;
+    wrong_type.back().type = document;
+    const auto mismatched = MetadataContext::resolve_composite_path(document, wrong_type, FormExtensionKind::document,
+        &context.value());
+    return expect(portable && *portable && reopened && *reopened &&
+            portable->value().keys == reopened->value().keys && reopened->value().keys == by_key.value().keys,
+            "the register UUID must assemble and reopen without a metadata context") &&
+        expect(foreign && !*foreign && !context.value().resolve_keys(other_document, keys),
+            "a register outside the declared document must be rejected") &&
+        expect(mismatched && !*mismatched, "an edited record set type must agree with the selected register") &&
+        expect(!MetadataContext::resolve_composite_path(document, keys, FormExtensionKind::catalog_item),
+            "the numeric movement selector belongs to a document object");
 }
 
 bool test_register_list_filter_fields() {
@@ -734,7 +779,7 @@ bool test_configuration_type_schema_rejections() {
 int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
         test_context_lookup_and_path() && test_list_filter_paths() && test_journal_filter_criteria() &&
-        test_register_list_filter_fields() &&
+        test_document_register_records() && test_register_list_filter_fields() &&
         test_platform_binding_owners() &&
         test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&
         test_tabular_section_path_and_field_owner() && test_role_specific_exported_metadata_fields() &&

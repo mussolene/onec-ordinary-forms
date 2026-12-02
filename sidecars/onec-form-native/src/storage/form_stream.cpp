@@ -196,8 +196,10 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
     if (keys.empty()) return std::nullopt;
     const auto* platform = platform_binding_context(root_type);
     const auto* context = platform;
-    auto standard_members = document.form().main_attribute && path.attribute() == document.form().main_attribute
-        ? standard_binding_members(document.form().extension) : std::span<const StandardMemberDescriptor>{};
+    const auto main_extension = document.form().main_attribute == path.attribute()
+        ? std::optional{document.form().extension} : std::nullopt;
+    auto standard_members = main_extension ? standard_binding_members(*main_extension)
+                                           : std::span<const StandardMemberDescriptor>{};
     const auto first_key = std::get_if<std::int64_t>(&keys.front());
     if (!context && (!first_key ||
         std::ranges::find(standard_members, *first_key, &StandardMemberDescriptor::storage_identity) ==
@@ -210,11 +212,9 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
         if (result) resolved = result.take_value();
         else if (strict_configuration || platform)
             throw DecodeFailure(result.diagnostics().front());
-    } else if (auto filter = MetadataContext::resolve_list_filter(root_type, keys,
-        document.form().extension == model::FormExtensionKind::catalog_list &&
-            document.form().main_attribute == path.attribute())) {
-        if (!*filter) throw DecodeFailure(filter->diagnostics().front());
-        resolved = filter->take_value();
+    } else if (auto composite = MetadataContext::resolve_composite_path(root_type, keys, main_extension)) {
+        if (!*composite) throw DecodeFailure(composite->diagnostics().front());
+        resolved = composite->take_value();
     } else if (stored_leaf && !first_key) {
         const auto first_numeric = std::ranges::find_if(keys, [](const auto& key) {
             return std::holds_alternative<std::int64_t>(key);
@@ -282,19 +282,19 @@ std::vector<MetadataMemberKey> encode_binding_members(
     const model::OrdinaryFormDocument& document, const model::DataPath& path) {
     if (path.members.empty()) return {};
     const auto* attribute = document.find_attribute(path.attribute().id());
+    const auto main_extension = document.form().main_attribute == path.attribute()
+        ? std::optional{document.form().extension} : std::nullopt;
     if (attribute) {
-        auto filter = MetadataContext::resolve_list_filter(attribute->type, path.members,
-            document.form().extension == model::FormExtensionKind::catalog_list &&
-                document.form().main_attribute == path.attribute(),
+        auto composite = MetadataContext::resolve_composite_path(attribute->type, path.members, main_extension,
             document.metadata_context().get());
-        if (filter) {
-            if (!*filter) throw DecodeFailure(filter->diagnostics().front());
-            return std::move(filter->value().keys);
+        if (composite) {
+            if (!*composite) throw DecodeFailure(composite->diagnostics().front());
+            return std::move(composite->value().keys);
         }
     }
     const auto* context = attribute ? platform_binding_context(attribute->type) : nullptr;
-    auto standard_members = document.form().main_attribute && path.attribute() == document.form().main_attribute
-        ? standard_binding_members(document.form().extension) : std::span<const StandardMemberDescriptor>{};
+    auto standard_members = main_extension ? standard_binding_members(*main_extension)
+                                           : std::span<const StandardMemberDescriptor>{};
     const bool needs_named_keys = std::ranges::any_of(path.members, [](const auto& member) { return !member.uuid; });
     if (!context && attribute && needs_named_keys &&
         std::ranges::find(standard_members, path.members.front().name, &StandardMemberDescriptor::name) == standard_members.end())
