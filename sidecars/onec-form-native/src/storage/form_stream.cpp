@@ -2725,14 +2725,14 @@ LV canonical_choice_field_info(
     return list({raw("2"), std::move(properties), list({raw("0")})});
 }
 
-LV canonical_html_document_field_data(std::int32_t output) {
+LV canonical_html_document_field_data(std::int32_t output, std::int32_t mode = 1) {
     return list({
         raw("5"),
         raw("0"),
         list({raw("0")}),
         list({raw("4"), raw("4"), list({raw("0")}), raw("4")}),
         list({raw("3"), raw("1"), list({raw("-18")}), raw("0"), raw("0"), raw("0")}),
-        raw("1"),
+        raw(std::to_string(mode)),
         raw(std::to_string(output)),
     });
 }
@@ -3110,18 +3110,19 @@ StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
     return encoded;
 }
 
-struct DraftInputFieldLinks {
+struct InputFieldLinkReadContext {
     FormReadMode mode;
     Diagnostics& warnings;
     bool& reconstruction_complete;
     std::uint64_t owner;
     std::string_view owner_kind;
     bool omitted = false;
+    const std::unordered_set<std::uint64_t>* declared_tables = nullptr;
 };
 
 std::optional<model::DataPath> decode_input_field_link(const LV& record,
     const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers,
-    DraftInputFieldLinks& draft, std::string_view property) {
+    InputFieldLinkReadContext& draft, std::string_view property) {
     require_arity(record, 3, path);
     require_raw_constant(record.items[0], "0", child_path(path, 0));
     require_raw_constant(record.items[1], input_type_link_data_source_guid, child_path(path, 1));
@@ -3158,6 +3159,24 @@ std::optional<model::DataPath> decode_input_field_link(const LV& record,
             else if (key.object_id == 0 && key.uuid.canonical != null_uuid) keys.emplace_back(key.uuid);
             else fail("OOF1123", child_path(path, index), "known member or metadata UUID", {},
                 "InputField link member is unsupported");
+        }
+        if (draft.declared_tables) {
+            bool missing_target = false;
+            if (root.object_id == form_controls_path_root) {
+                const auto* id = keys.empty() ? nullptr : std::get_if<std::int64_t>(&keys.front());
+                missing_target = id && *id > 0 && keys.size() > 2 &&
+                    keys[1] == MetadataMemberKey{table_current_data_member} &&
+                    !draft.declared_tables->contains(static_cast<std::uint64_t>(*id));
+            } else {
+                missing_target = !document.find_attribute(model::ObjectId{static_cast<std::uint64_t>(root.object_id)});
+            }
+            if (missing_target) {
+                draft.warnings.push_back({"OOF1146", DiagnosticSeverity::info, std::to_string(draft.owner),
+                    std::string(path), std::string(draft.owner_kind) + "/" + std::string(property),
+                    "available Attribute or Table.CurrentData owner", {},
+                    "Designer clears this InputField link when its target is absent or incompatible."});
+                return std::nullopt;
+            }
         }
         if (root.object_id == form_controls_path_root)
             return decode_table_data_path(keys, path, providers, document.metadata_context().get());
@@ -3199,7 +3218,7 @@ LV encode_input_field_link(const model::DataPath& link, const model::OrdinaryFor
 
 std::optional<model::DataPath> decode_input_field_link_collection(LV& collection,
     const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers,
-    DraftInputFieldLinks& draft, std::string_view property) {
+    InputFieldLinkReadContext& draft, std::string_view property) {
     require_raw_constant(at(collection, 0, path), "1", path);
     const bool has_link = bool_atom(at(collection, 1, path), path);
     require_arity(collection, has_link ? 3 : 2, path);
@@ -3211,7 +3230,7 @@ std::optional<model::DataPath> decode_input_field_link_collection(LV& collection
 
 std::int64_t read_input_field_type_link(LV& info, model::InputFieldLinks& links,
     const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers,
-    DraftInputFieldLinks& draft) {
+    InputFieldLinkReadContext& draft) {
     const auto index_path = child_path(path, 7);
     const auto index = integer_atom<std::int32_t>(at(info, 7, path), index_path);
     if (index < 0 || index == std::numeric_limits<std::int32_t>::max())
@@ -3527,7 +3546,7 @@ LV input_field_reference_pair(const model::InputFieldExtension& extension,
 void read_input_field_reference_context(LV& pair, std::string_view guid, std::string_view path,
     bool table_column, const model::OrdinaryFormDocument& document, model::InputFieldLinks& links,
     model::InputFieldExtensions& extensions, std::optional<LV>& catalog_owner_link, const TableRowProviders& providers,
-    DraftInputFieldLinks& draft, std::string_view enum_guid) {
+    InputFieldLinkReadContext& draft, std::string_view enum_guid) {
     const bool composed_enum = guid == composed_system_enum_context_guid && guid == enum_guid;
     const auto descriptor = std::ranges::find(model::metamodel::input_field_extensions,
         composed_enum ? input_field_system_enum_context_guid : guid,
@@ -11628,6 +11647,7 @@ DecodedControl decode_html_document_field(
         data.items[0] = raw("5");
         data.items.push_back(raw("0"));
     }
+    const auto html_mode = integer_atom<std::int32_t>(data.items[5], child_path(data_path, 5));
     const auto output = integer_atom<std::int32_t>(data.items[6], child_path(data_path, 6));
     if (output < 0 || output > 2) {
         fail("OOF1114", child_path(data_path, 6), "UseOutput storage value 0, 1, or 2",
@@ -11635,14 +11655,16 @@ DecodedControl decode_html_document_field(
     }
     const auto border_color = decode_control_color(data.items[3], child_path(data_path, 3));
     const auto border = decode_control_border(data.items[4], child_path(data_path, 4), model::ControlKind::html_document_field);
+    const auto defaults = canonical_html_document_field_data(0);
     auto normalized_data = data;
-    normalized_data.items[4] = canonical_html_document_field_data(0).items[4];
-    normalized_data.items[3] = canonical_html_document_field_data(0).items[3];
+    normalized_data.items[4] = defaults.items[4];
+    normalized_data.items[3] = defaults.items[3];
+    if (html_mode == 2) normalized_data.items[5] = defaults.items[5];
     normalized_data.items[6] = raw("0");
     auto named_events = decode_control_event_collection(data.items[2], child_path(data_path, 2),
         model::ControlKind::html_document_field);
     normalized_data.items[2] = list({raw("0")});
-    report_unrepresented_fields(normalized_data, canonical_html_document_field_data(0),
+    report_unrepresented_fields(normalized_data, defaults,
         data_path, "HTMLDocumentField", raw_id, warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
@@ -11663,6 +11685,9 @@ DecodedControl decode_html_document_field(
     if (border_color != model::ColorValue{}) control.properties().set_explicit(model::PropertyId::from_name("BorderColor"), border_color);
     if (border != control_border_default(model::ControlKind::html_document_field))
         control.properties().set_explicit(model::PropertyId::from_name("Border"), border);
+    if (html_mode == 2)
+        control.properties().set_explicit(model::PropertyId::from_name("Mode"),
+            model::EnumerationValue{"HTMLDocumentFieldMode", "Design"});
     static constexpr std::array<std::string_view, 3> members{"Auto", "Enable", "Disable"};
     if (output != 0) {
         control.properties().set_explicit(
@@ -16876,6 +16901,7 @@ DecodedControl decode_input_field(
     const GeometryContext& context,
     const model::OrdinaryFormDocument& document,
     const TableRowProviders& providers,
+    const std::unordered_set<std::uint64_t>& declared_tables,
     FormReadMode mode, Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(record, 6, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::input_field);
@@ -16897,7 +16923,7 @@ DecodedControl decode_input_field(
     model::InputFieldExtensions input_extensions;
     std::optional<LV> catalog_owner_link;
     model::InputFieldLinks links;
-    DraftInputFieldLinks link_draft{mode, warnings, reconstruction_complete, raw_id, "InputField"};
+    InputFieldLinkReadContext link_context{mode, warnings, reconstruction_complete, raw_id, "InputField", false, &declared_tables};
     auto& pairs = info.items[3];
     std::optional<model::ScalarControllerPlacement> scalar_controller;
     bool list_pair_present = false;
@@ -16938,7 +16964,7 @@ DecodedControl decode_input_field(
                     "InputField TypeDescription context has independent settings");
             } else {
                 read_input_field_reference_context(pair, guid, pair_path, false, document, links, input_extensions,
-                    catalog_owner_link, providers, link_draft, enum_guid);
+                    catalog_owner_link, providers, link_context, enum_guid);
             }
     });
     const bool scalar_pair_present = scalar_controller.has_value();
@@ -16991,7 +17017,7 @@ DecodedControl decode_input_field(
     const auto layout_values = decode_input_field_layout(payload, payload_path);
     model::PropertySet named_properties;
     read_input_field_scroll_bars(payload, named_properties, payload_path);
-    const auto type_link_item = read_input_field_type_link(info, links, document, info_path, providers, link_draft);
+    const auto type_link_item = read_input_field_type_link(info, links, document, info_path, providers, link_context);
     const bool inactive_reference_pair = !input_extensions.empty() && list_choice_mode;
     const bool composite_reference = input_field_has_composite_reference(control_type, input_extensions,
         scalar_controller.has_value());
@@ -17329,7 +17355,7 @@ model::TableColumn decode_table_column(
             }
         }
         column.control->kind = editor_kind;
-        DraftInputFieldLinks link_draft{mode, warnings, reconstruction_complete, table_id, "TableColumn"};
+        InputFieldLinkReadContext link_context{mode, warnings, reconstruction_complete, table_id, "TableColumn"};
         std::vector<LV> original_links;
         bool input_field_scalar_pair = false;
         bool only_generated_scalar_context = false;
@@ -17342,7 +17368,7 @@ model::TableColumn decode_table_column(
             if (mode == FormReadMode::draft && packet.items.size() > 2)
                 original_links = table_column_editor_link_records(editor_info, editor_kind, editor_path);
             const auto type_link_item = read_input_field_type_link(editor_info, column.control->links, document, editor_path,
-                providers, link_draft);
+                providers, link_context);
             if (type_link_item != 1)
                 column.control->properties.set_explicit(model::PropertyId::from_name("TypeLinkItem"), type_link_item);
             if (!column.control->links.type_link) editor_info.items[7] = raw("0");
@@ -17433,7 +17459,7 @@ model::TableColumn decode_table_column(
                         return;
                     }
                     read_input_field_reference_context(pair, guid, pair_path, true, document, column.control->links,
-                        column.control->extensions, catalog_owner_link, providers, link_draft, enum_guid);
+                        column.control->extensions, catalog_owner_link, providers, link_context, enum_guid);
                 });
             const auto scalar_after = input_field_scalar_pair ? column.control->scalar_controller->after : std::nullopt;
             const bool direct_scalar = model::input_field_type_has_scalar(editor_type);
@@ -17539,7 +17565,7 @@ model::TableColumn decode_table_column(
         if (default_system_enum && column.control->extensions.empty())
             normalize_input_field_system_enum_contexts(editor_info.items[3], canonical_editor.items[3]);
         if (packet.items.size() > 2) {
-            const auto links = link_draft.omitted ? std::move(original_links)
+            const auto links = link_context.omitted ? std::move(original_links)
                 : table_column_editor_link_records(canonical_editor, editor_kind, editor_path);
             if (packet.items.size() != 2 + links.size())
                 fail("OOF1122", child_path(editor_path, 1), "matching editor link count", {},
@@ -18792,12 +18818,14 @@ LV encode_html_document_field(const model::OrdinaryFormDocument& document, const
         fail("OOF1122", "$/HTMLDocumentField", "named HTMLDocumentField with plain Position and no DataPath, Events, extensions, or children",
             control.name, "HTMLDocumentField uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Output", "BorderColor", "Border"}, "$/HTMLDocumentField");
+    require_allowed_properties(control.properties(), {"Output", "Mode", "BorderColor", "Border"}, "$/HTMLDocumentField");
     const auto output = explicit_enum_storage_value(
         control.properties(), "HTMLDocumentField", "Output", "Output", 0,
         {{"Auto", 0}, {"Enable", 1}, {"Disable", 2}});
+    const auto mode = explicit_enum_storage_value(control.properties(), "HTMLDocumentField", "Mode",
+        "HTMLDocumentFieldMode", 1, {{"Browse", 1}, {"Design", 2}});
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::html_document_field);
-    auto data = canonical_html_document_field_data(output);
+    auto data = canonical_html_document_field_data(output, mode);
     data.items[4] = encode_control_border(explicit_control_border(control.properties(),
         model::ControlKind::html_document_field, "$/HTMLDocumentField/Border"),
         "$/HTMLDocumentField/Border", model::ControlKind::html_document_field);
@@ -20554,6 +20582,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
 
         std::uint64_t declared_id_bound = 1;
         std::unordered_set<std::uint64_t> declared_control_ids;
+        std::unordered_set<std::uint64_t> declared_table_ids;
         TableRowProviders row_providers;
         std::unordered_map<std::int64_t, const AttributeLink*> links_by_control;
         for (const auto& link : attributes.links) {
@@ -20584,6 +20613,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                     declared_id_bound = std::max(declared_id_bound, id);
                     declared_control_ids.insert(id);
                     if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
+                        declared_table_ids.insert(id);
                         try {
                             std::string_view main_member;
                             if (id <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
@@ -21098,7 +21128,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                         child = decode_radio_button(record, record_path, context, warnings, reconstruction_complete);
                     } else if (guid == input_descriptor.guid) {
                         child = decode_input_field(record, record_path, linked_attribute, context, document, row_providers,
-                            mode, warnings, reconstruction_complete);
+                            declared_table_ids, mode, warnings, reconstruction_complete);
                     } else if (guid == checkbox_descriptor.guid) {
                         child = decode_check_box(record, record_path, context, warnings, reconstruction_complete);
                     } else if (guid == list_box_descriptor.guid) {
@@ -21440,6 +21470,17 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
             if (target && missing_reserved_control(target->id().value()))
                 properties.set_explicit(action_source_property, model::MissingActionSource{});
         }
+        if (form.extension == model::FormExtensionKind::report) {
+            if (const auto* entry = form.extension_properties.find(model::PropertyId::from_name("ReportResult"))) {
+                if (const auto* ref = std::get_if<model::ControlRef>(&entry->value)) {
+                    const auto target = controls.find(ref->id().value());
+                    if (target == controls.end() || target->second->control.kind() != model::ControlKind::spreadsheet_document_field)
+                        warnings.push_back({"OOF1143", DiagnosticSeverity::warning, std::to_string(form.id.value()),
+                            "$/References", "ReportResult", "available SpreadsheetDocumentField",
+                            std::to_string(ref->id().value()), "The stored ReportResult reference is unavailable but preserved."});
+                }
+            }
+        }
         if (mode == FormReadMode::draft) {
             const auto retain_properties = [&](model::ObjectId owner, model::PropertySet& properties,
                                                const auto& find_descriptor) {
@@ -21455,10 +21496,9 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                     }
                     const auto* ref = std::get_if<model::ControlRef>(&property.value);
                     if (!ref) return;
-                    const auto target = controls.find(ref->id().value());
                     const auto name = descriptor->xml_name;
-                    if (target != controls.end() && (name != "ReportResult" ||
-                        target->second->control.kind() == model::ControlKind::spreadsheet_document_field)) return;
+                    if ((descriptor->extension_kind == model::FormExtensionKind::report && name == "ReportResult") ||
+                        controls.contains(ref->id().value())) return;
                     report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
                         "$/References", std::string(name), "available control of the required kind",
                         std::to_string(ref->id().value()), "Control reference omitted from draft"});

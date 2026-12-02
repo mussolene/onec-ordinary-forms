@@ -1079,6 +1079,7 @@
               <Property name="Document" apiName="Document" russianName="Документ" russianType="ВнешнийОбъект" valueCodec="unclassified"/>
               <Property name="Border" apiName="Border" russianName="Рамка" russianType="Рамка" valueCodec="border"/>
               <Property name="BorderColor" apiName="BorderColor" russianName="ЦветРамки" russianType="Цвет" valueCodec="color"/>
+              <Property name="Mode" apiName="Mode" russianName="Режим" russianType="РежимПоляHTMLДокумента" valueCodec="enumeration"/>
             </Properties>
             <Events>
               <Event name="DocumentComplete" apiName="DocumentComplete" russianName="ДокументСформирован"/>

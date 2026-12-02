@@ -3706,6 +3706,7 @@
       <xs:element name="Output" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Mode" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="HTMLDocumentFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

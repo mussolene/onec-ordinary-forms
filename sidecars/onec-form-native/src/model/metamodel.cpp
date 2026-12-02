@@ -1622,6 +1622,17 @@ void apply_proven_storage_overrides(
         StorageCodec::control_info,
         DefaultKind::enumeration,
         "Auto");
+    static constexpr std::string_view html_modes[]{"Browse", "Design"};
+    html_document_field.push_back(PropertyDescriptor{
+        .id = PropertyId::from_name("Mode"), .owner = DescriptorOwner::control,
+        .surface = PropertySurface::control_payload, .control_kind = ControlKind::html_document_field,
+        .order = std::ranges::max_element(html_document_field, {}, &PropertyDescriptor::order)->order + 1,
+        .xml_name = "Mode", .api_name = "Mode", .russian_name = u8"Режим", .platform_type = u8"РежимПоляHTMLДокумента",
+        .value_kind = ValueKind::enumeration, .value_codec = ValueCodec::enumeration,
+        .api_access = ApiAccess::read_write, .version_mask = VersionMask::all_supported,
+        .persistence = PersistenceClass::persisted_editable, .storage_codec = StorageCodec::control_info,
+        .default_value = {DefaultKind::enumeration, "HTMLDocumentFieldMode.Browse"},
+        .enumeration_type = "HTMLDocumentFieldMode", .enumeration_members = html_modes});
     auto sheet_output = *std::ranges::find(html_document_field, "Output", &PropertyDescriptor::api_name);
     static constexpr std::string_view output_modes[]{"Auto", "Enable", "Disable"};
     sheet_output.control_kind = ControlKind::spreadsheet_document_field;

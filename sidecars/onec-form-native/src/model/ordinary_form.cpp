@@ -4188,16 +4188,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
             add_violation(report, InvariantCode::dangling_reference, form_.id, saved.attribute.id(),
                 "saved value binding must reference an existing Attribute");
     }
-    if (form_.extension == FormExtensionKind::report) {
-        if (const auto* entry = form_.extension_properties.find(PropertyId::from_name("ReportResult"))) {
-            if (const auto* target = std::get_if<ControlRef>(&entry->value)) {
-                const auto* control = find_control(target->id());
-                if (!control || control->kind() != ControlKind::spreadsheet_document_field)
-                    add_violation(report, InvariantCode::invalid_property, form_.id, target->id(),
-                        "ReportResult must reference a SpreadsheetDocumentField");
-            }
-        }
-    }
     for (const auto& control : collections_.controls) {
         record_id(control.id, ObjectCategory::control);
     }
@@ -4512,6 +4502,16 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (control != nullptr && control->kind() != ControlKind::command_bar)
                         add_violation(report, InvariantCode::invalid_property, source,
                             target->id(), "ContextMenu control reference must resolve to a CommandBar");
+                }
+            }
+            if (descriptor && descriptor->surface == metamodel::PropertySurface::form_extension &&
+                descriptor->extension_kind == FormExtensionKind::report && descriptor->api_name == "ReportResult") {
+                if (const auto* target = std::get_if<ControlRef>(&property.value)) {
+                    // Designer preserves the stored ReportResult identity even after its target is removed.
+                    if (!target->id() || target->id().value() >= std::numeric_limits<std::uint32_t>::max())
+                        add_violation(report, InvariantCode::invalid_property, source, target->id(),
+                            "ReportResult requires a positive uint32 control identity distinct from Undefined");
+                    return;
                 }
             }
             validate_property_value(source, property.value);

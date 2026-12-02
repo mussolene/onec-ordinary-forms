@@ -13154,6 +13154,32 @@ void test_html_document_field_output_platform_record_and_guards() {
             "HTMLDocumentField Output must round-trip without changing other storage slots");
     }
 
+    auto design_stream = auto_stream.value();
+    auto& design_record = design_stream.items[1].items[2].items[2].items[1].items[2];
+    design_record.items[5].atom = "2";
+    design_record.items[6].atom = "2";
+    const auto design = form_stream::decode_document(design_stream, "HtmlOutput");
+    expect(design && design.value().reconstruction_complete(), "HTML editing mode must decode without changing Output");
+    const auto design_xml = source::serialize_form_xml(design.value());
+    expect(design_xml && design_xml.value().find("<Mode type=\"HTMLDocumentFieldMode\" member=\"Design\"/>") != std::string::npos,
+        "HTML editing mode must be an editable named enumeration");
+    const auto design_model = source::parse_form_xml(design_xml.value());
+    expect(design_model.ok(), "named HTML Mode and Output must parse");
+    const auto design_rebuilt = form_stream::encode_document(design_model.value());
+    expect(design_rebuilt && list_stream::dump_compact(design_rebuilt.value()) == list_stream::dump_compact(design_stream),
+        "HTML editing mode and Output must rebuild independently");
+    design_record.items[0].atom = "4";
+    design_record.items.pop_back();
+    const auto legacy_design = form_stream::decode_document(design_stream, "HtmlOutput");
+    expect(legacy_design && legacy_design.value().reconstruction_complete() &&
+        legacy_design.value().find_control(model::ObjectId{2})->properties().find(model::PropertyId::from_name("Mode")) &&
+        !legacy_design.value().find_control(model::ObjectId{2})->properties().find(model::PropertyId::from_name("Output")),
+        "generation four must retain Mode and supply its missing Output default");
+    design_record.items[5].atom = "0";
+    const auto unnamed_mode = form_stream::decode_document(design_stream, "HtmlOutput", {}, oof::FormReadMode::draft);
+    expect(unnamed_mode && !unnamed_mode.value().reconstruction_complete(),
+        "unnamed mode zero must remain an explicit diagnostic");
+
     auto invalid_output = auto_stream.value();
     invalid_output.items[1].items[2].items[2].items[1].items[2].items[6] = list_stream::ListValue::raw_atom("3");
     expect_failure(form_stream::decode_document(invalid_output, "HtmlOutput"), "OOF1114",
@@ -31273,17 +31299,27 @@ void test_saved_values_and_report_form_extension_round_trip_and_guards() {
                    model::PropertyMutationStatus::invalid_reference, "ReportResult must reject wrong control kinds and dangling references");
         auto bad = result_encoded.value();
         bad.items[3].items[2].items[5] = LV::raw_atom(std::to_string(target));
-        expect(!form_stream::decode_document(bad, "SavedSettings"), "invalid native ReportResult references must reject");
+        const auto stored = form_stream::decode_document(bad, "SavedSettings");
+        expect(stored && stored.value().reconstruction_complete(), "Designer retains the stored ReportResult identity");
+        expect(stored.value().get_prop_val(form_owner, result_id).value ==
+            model::PropertyValue{model::ControlRef{model::ObjectId{target}}}, "unavailable ReportResult must retain its identity");
+        const auto named = source::serialize_form_xml(stored.value());
+        expect(named.ok(), "unavailable ReportResult must be named XML");
+        const auto parsed = source::parse_form_xml(named.value());
+        expect(parsed.ok(), "the named ReportResult must parse with its stored identity");
+        const auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(bad),
+            "named XML must reproduce the unavailable ReportResult and preserve other fields");
     }
     expect(report.set_prop_val(form_owner, result_id, true) == model::PropertyMutationStatus::invalid_value,
         "ReportResult must reject values of a different type");
-    for (const auto& invalid : {model::PropertyValue{model::ControlRef{model::ObjectId{6}}},
-             model::PropertyValue{model::ControlRef{model::ObjectId{999}}}, model::PropertyValue{true}}) {
+    for (const auto& invalid : {model::PropertyValue{model::ControlRef{model::ObjectId{0}}},
+            model::PropertyValue{model::ControlRef{model::ObjectId{UINT32_MAX}}}, model::PropertyValue{true}}) {
         auto bad = report;
         auto form = bad.form();
         form.extension_properties.set_explicit(result_id, invalid);
         bad.set_form(std::move(form));
-        expect(!form_stream::encode_document(bad), "the writer must reject invalid ReportResult types and references");
+        expect(!form_stream::encode_document(bad), "the writer must reject invalid ReportResult types and sentinel identities");
     }
     for (const auto& invalid : {LV::raw_atom("-1"), LV::string_atom("5")}) {
         auto bad = result_encoded.value();
@@ -34489,18 +34525,32 @@ void test_unavailable_optional_table_member_round_trip() {
         }
     }
 
-    auto damaged_stream = form_stream::encode_document(form.value());
-    expect(damaged_stream.ok(), "fixture must have a form stream");
-    auto* selector = find_record_with_guid(damaged_stream.value(),
-        model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
-    auto& type_link_target = selector->items.at(2).items.at(8).items.at(2).items.at(2).items.at(3);
-    type_link_target.items.at(0).atom = "99";
-    const auto draft = form_stream::decode_document(damaged_stream.value(), "UnavailableMember", indexed, oof::FormReadMode::draft);
-    expect(draft && !draft.value().reconstruction_complete(), "unavailable table owner must still make reconstruction incomplete");
-    const auto* retained = draft.value().find_control(model::ObjectId{4});
-    expect(retained != nullptr && !std::get<model::InputFieldPayload>(retained->payload).links.type_link &&
-        !retained->properties().contains(model::PropertyId::from_name("TypeLinkItem")),
-        "an absent owner must still remove both the invalid link and its nondefault item");
+    const auto stream = form_stream::encode_document(form.value());
+    expect(stream.ok(), "fixture must have a form stream");
+    for (const auto owner : {"4", "99", "attribute"}) {
+        auto stale = stream.value();
+        auto* selector = find_record_with_guid(stale,
+            model::metamodel::descriptor_for(model::ControlKind::input_field).guid);
+        auto& info = selector->items.at(2).items;
+        auto& type_link = info.at(8).items.at(2).items.at(2);
+        for (auto& pair : info.at(3).items) {
+            if (!pair.is_list || pair.items.at(1).items.size() != 5) continue;
+            auto& target = pair.items.at(1).items.at(4).items.at(2).items.at(2);
+            if (owner == std::string_view{"attribute"}) target = list_stream::parse("{2,1,{99}}");
+            else target.items.at(3).items.at(0).atom = owner;
+        }
+        if (owner == std::string_view{"attribute"}) type_link = list_stream::parse("{2,1,{99}}");
+        else type_link.items.at(3).items.at(0).atom = owner;
+        for (const auto mode : {oof::FormReadMode::strict, oof::FormReadMode::draft}) {
+            const auto reopened = form_stream::decode_document(stale, "UnavailableMember", indexed, mode);
+            expect(reopened && reopened.value().reconstruction_complete(), "Designer clears stale standalone InputField links");
+            const auto* retained = reopened.value().find_control(model::ObjectId{4});
+            const auto& links = std::get<model::InputFieldPayload>(retained->payload).links;
+            expect(!links.type_link && !links.choice_by_owner &&
+                !retained->properties().contains(model::PropertyId::from_name("TypeLinkItem")),
+                "an absent or incompatible owner clears both links and the nondefault item");
+        }
+    }
 }
 
 void test_table_current_data_binding_round_trip() {
