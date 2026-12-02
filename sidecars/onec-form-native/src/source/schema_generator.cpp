@@ -2220,11 +2220,24 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         output += "        </Properties>";
         if (!extension.standard_fields.empty()) {
             output += "<Fields>\n";
-            for (const auto& field : extension.standard_fields) {
-                output += "          <Field";
-                append_attribute(output, "name", field.name);
-                append_attribute(output, "russianName", as_utf8(field.russian_name));
-                output += "/>\n";
+            const auto write_fields = [&](std::span<const model::metamodel::TableSourceFieldDescriptor> fields,
+                std::string_view collections = {}) {
+                for (const auto& field : fields) {
+                    output += "          <Field";
+                    append_attribute(output, "name", field.name);
+                    append_attribute(output, "russianName", as_utf8(field.russian_name));
+                    if (!collections.empty()) append_attribute(output, "collectionTypes", collections);
+                    output += "/>\n";
+                }
+            };
+            write_fields(extension.standard_fields);
+            if (extension.kind == model::TableSourceExtensionKind::tabular_section) {
+                using model::metamodel::TableRowKind;
+                const auto inherited = extension.standard_fields.size();
+                write_fields(model::metamodel::table_source_fields(extension.kind, TableRowKind::calculation_type)
+                        .subspan(inherited), "BaseCalculationTypes DisplacingCalculationTypes LeadingCalculationTypes");
+                write_fields(model::metamodel::table_source_fields(extension.kind, TableRowKind::ext_dimension)
+                        .subspan(inherited), "ChartOfAccountsExtDimensionTypes");
             }
             output += "        </Fields>";
         }

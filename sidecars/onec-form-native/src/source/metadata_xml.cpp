@@ -526,14 +526,27 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
         const auto register_types = [&](xmlNodePtr owner, const model::UuidValue& owner_id) {
             std::vector<MetadataTypeDescriptor> registered;
             const auto info = direct_child(owner, "InternalInfo", md_uri);
-            for (const auto node : descendants(info, "GeneratedType", xr_uri)) {
+            const auto nodes = descendants(info, "GeneratedType", xr_uri);
+            std::optional<model::UuidValue> ext_dimension_owner;
+            if (element(owner, "ChartOfAccounts", md_uri)) {
+                for (const auto node : nodes) {
+                    if (attribute(node, "category") != "ExtDimensionTypes") continue;
+                    const auto ids = descendants(node, "TypeId", xr_uri);
+                    if (!ids.empty())
+                        ext_dimension_owner = model::UuidValue{canonical_uuid(content(ids.front()), "$/GeneratedType/TypeId")};
+                    break;
+                }
+            }
+            for (const auto node : nodes) {
                 const auto name = required_attribute(node, "name", "$/GeneratedType");
                 const auto category = attribute(node, "category").value_or("");
                 const auto ids = descendants(node, "TypeId", xr_uri);
                 if (ids.empty())
                     fail("$/GeneratedType/TypeId", "GeneratedType.TypeId", "missing", "Generated type UUID is absent");
                 const model::UuidValue type_id{canonical_uuid(content(ids.front()), "$/GeneratedType/TypeId")};
-                MetadataTypeDescriptor entry{type_id, owner_id, name, category};
+                const bool ext_dimension = ext_dimension_owner &&
+                    (category == "ExtDimensionTypes" || category == "ExtDimensionTypesRow");
+                MetadataTypeDescriptor entry{type_id, ext_dimension ? *ext_dimension_owner : owner_id, name, category};
                 const auto [known, inserted] = generated.emplace(name, entry);
                 if (!inserted && known->second != entry)
                     fail("$/GeneratedType", "consistent shared generated type identity", name,
@@ -599,6 +612,8 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 }
             }
             const auto object_kind = local_name(metadata_object);
+            const auto ext_dimension_type = std::ranges::find(object_types, "ExtDimensionTypes",
+                &MetadataTypeDescriptor::category);
             const bool register_owner = object_kind == "InformationRegister" || object_kind == "AccumulationRegister" ||
                 object_kind == "AccountingRegister" || object_kind == "CalculationRegister";
             for (const auto member : children(direct_child(metadata_object, "ChildObjects", md_uri))) {
@@ -609,14 +624,17 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 const bool journal_column = object_kind == "DocumentJournal" && kind == "Column";
                 const bool addressing_field = object_kind == "Task" && kind == "AddressingAttribute";
                 const bool accounting_flag = object_kind == "ChartOfAccounts" && kind == "AccountingFlag";
+                const bool ext_dimension_flag = object_kind == "ChartOfAccounts" && kind == "ExtDimensionAccountingFlag" &&
+                    ext_dimension_type != object_types.end();
                 if (kind != "Attribute" && kind != "TabularSection" &&
-                    !register_field && !enum_value && !journal_column && !addressing_field && !accounting_flag) continue;
+                    !register_field && !enum_value && !journal_column && !addressing_field &&
+                    !accounting_flag && !ext_dimension_flag) continue;
                 if (object_types.empty())
                     fail("$/ChildObjects", "GeneratedType for object owner", local_name(metadata_object),
                         "Metadata members have no generated object owner");
                 if (kind != "TabularSection") {
-                    if (accounting_flag)
-                        register_member(member, object_uuid,
+                    if (accounting_flag || ext_dimension_flag)
+                        register_member(member, ext_dimension_flag ? ext_dimension_type->owner_id : object_uuid,
                             model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}});
                     else
                         register_member(member, object_uuid);

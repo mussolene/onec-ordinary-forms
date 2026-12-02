@@ -414,7 +414,9 @@ struct TableSourceFieldDescriptor {
     std::int64_t storage_identity;
     std::u8string_view russian_name{};
     std::optional<std::uint32_t> check_data_index{};
+    std::optional<TypeDomainTerm> leaf_term{};
 };
+enum class TableRowKind : std::uint8_t { standard, calculation_type, ext_dimension };
 inline constexpr std::array<std::string_view, 3> table_column_data_role_names{"DataPath", "CheckData", "PictureData"};
 inline constexpr std::array<std::string_view, 2> accounting_field_side_names{"Debit", "Credit"};
 
@@ -1371,6 +1373,12 @@ inline constexpr std::array<std::string_view, 22> table_column_choice_field_prop
 [[nodiscard]] std::span<const TableColumnEnumerationDescriptor> table_column_enumeration_descriptors() noexcept;
 [[nodiscard]] std::span<const TableSourceExtensionDescriptor> table_source_extension_descriptors() noexcept;
 [[nodiscard]] const TableSourceExtensionDescriptor* find_table_source_extension(TableSourceExtensionKind kind) noexcept;
+[[nodiscard]] TableRowKind table_row_kind(std::optional<TableSourceExtensionKind> source,
+    const TypeDomainPatternValue* type, const ::oof::MetadataContext* metadata,
+    std::optional<FormExtensionKind> main_extension, std::string_view main_member);
+[[nodiscard]] TableRowKind table_row_kind(const OrdinaryFormDocument& document, const ControlNode& table);
+[[nodiscard]] std::span<const TableSourceFieldDescriptor> table_source_fields(
+    std::optional<TableSourceExtensionKind> source, TableRowKind rows) noexcept;
 [[nodiscard]] std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourceExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const PropertyDescriptor> input_field_extension_property_descriptors(InputFieldExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const EventDescriptor> table_source_event_descriptors(TableSourceExtensionKind kind) noexcept;

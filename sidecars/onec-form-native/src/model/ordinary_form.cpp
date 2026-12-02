@@ -1603,6 +1603,14 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
         }
         if (!table || table->kind() != ControlKind::table || path.members.empty()) return std::nullopt;
         if (path.members.back().type) return path.members.back().type;
+        if (path.members.size() == 1 && !path.members.front().uuid) {
+            const auto source = std::get<TablePayload>(table->payload).source_extension;
+            const auto fields = metamodel::table_source_fields(source, metamodel::table_row_kind(*this, *table));
+            const auto field = std::ranges::find(fields, path.members.front().name,
+                &metamodel::TableSourceFieldDescriptor::name);
+            if (field != fields.end() && field->leaf_term)
+                return TypeDomainPatternValue{{TypeDomainEntry{.term = *field->leaf_term}}};
+        }
         table_source = table_source_type(*table);
     }
     const auto* source_type = attribute ? &attribute->type : table_source ? &*table_source : nullptr;
@@ -4294,9 +4302,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
         if (link.table() && std::ranges::any_of(link.members, [](const auto& member) { return !member.uuid; })) {
             const auto* owner = find_control(link.table().id());
             const auto* payload = owner ? std::get_if<TablePayload>(&owner->payload) : nullptr;
-            const auto* descriptor = payload && payload->source_extension
-                ? metamodel::find_table_source_extension(*payload->source_extension) : nullptr;
-            if (link.members.size() != 1 || !descriptor || std::ranges::none_of(descriptor->standard_fields,
+            const auto fields = payload ? metamodel::table_source_fields(payload->source_extension,
+                metamodel::table_row_kind(*this, *owner)) : std::span<const metamodel::TableSourceFieldDescriptor>{};
+            if (link.members.size() != 1 || std::ranges::none_of(fields,
                     [&](const auto& field) { return field.name == link.members.front().name; }))
                 add_violation(report, InvariantCode::invalid_property, source, link.table().id(),
                     "Table link requires a named standard field of its source");
@@ -5634,6 +5642,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
             }
             const bool row_fields = source_descriptor && source_descriptor->column_layout == metamodel::TableSourceColumnLayout::row_fields;
+            const auto standard_fields = metamodel::table_source_fields(table->source_extension,
+                metamodel::table_row_kind(*this, control));
             std::set<std::string> column_names;
             for (const auto& column : table->columns) {
                 if (column.show_totals_in_footer && has_source_extension && !row_fields)
@@ -5702,9 +5712,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                                             requires_column_owner || !member.name.empty())
                                         invalid_table("Table column field must match the metadata owner and name");
                                 }
-                            } else if (!source_descriptor || std::ranges::find(
-                                source_descriptor->standard_fields, member.name, &metamodel::TableSourceFieldDescriptor::name) ==
-                                source_descriptor->standard_fields.end()) {
+                            } else if (std::ranges::find(standard_fields, member.name,
+                                &metamodel::TableSourceFieldDescriptor::name) == standard_fields.end()) {
                                 invalid_table("Table metadata field without GUID must match its source family");
                             }
                         };

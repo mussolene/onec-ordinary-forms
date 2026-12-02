@@ -136,8 +136,8 @@ struct ResolvedBinding {
 using StandardMemberDescriptor = model::metamodel::TableSourceFieldDescriptor;
 
 std::span<const StandardMemberDescriptor> standard_binding_members(
-    const model::Form& form, const model::DataPath& path) {
-    if (!form.extension || !form.main_attribute || path.attribute() != form.main_attribute) return {};
+    std::optional<model::FormExtensionKind> extension) {
+    if (!extension) return {};
     using namespace model::metamodel;
     static constexpr StandardMemberDescriptor catalog[]{
         catalog_list_fields[0], catalog_list_fields[1], catalog_list_fields[2], catalog_list_fields[3],
@@ -168,7 +168,7 @@ std::span<const StandardMemberDescriptor> standard_binding_members(
         chart_of_accounts_fields[0], chart_of_accounts_fields[1], chart_of_accounts_fields[2], chart_of_accounts_fields[3],
         {"Parent", -6, u8"Родитель"}, {"ExtDimensionTypes", -12, u8"ВидыСубконто"}, {"Order", -17, u8"Порядок"},
     };
-    switch (*form.extension) {
+    switch (*extension) {
         case model::FormExtensionKind::catalog_item: return catalog;
         case model::FormExtensionKind::document: return std::span(document_list_fields).first<2>();
         case model::FormExtensionKind::business_process: return business_process_fields;
@@ -196,7 +196,8 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
     if (keys.empty()) return std::nullopt;
     const auto* platform = platform_binding_context(root_type);
     const auto* context = platform;
-    auto standard_members = standard_binding_members(document.form(), path);
+    auto standard_members = document.form().main_attribute && path.attribute() == document.form().main_attribute
+        ? standard_binding_members(document.form().extension) : std::span<const StandardMemberDescriptor>{};
     const auto first_key = std::get_if<std::int64_t>(&keys.front());
     if (!context && (!first_key ||
         std::ranges::find(standard_members, *first_key, &StandardMemberDescriptor::storage_identity) ==
@@ -292,7 +293,8 @@ std::vector<MetadataMemberKey> encode_binding_members(
         }
     }
     const auto* context = attribute ? platform_binding_context(attribute->type) : nullptr;
-    auto standard_members = standard_binding_members(document.form(), path);
+    auto standard_members = document.form().main_attribute && path.attribute() == document.form().main_attribute
+        ? standard_binding_members(document.form().extension) : std::span<const StandardMemberDescriptor>{};
     const bool needs_named_keys = std::ranges::any_of(path.members, [](const auto& member) { return !member.uuid; });
     if (!context && attribute && needs_named_keys &&
         std::ranges::find(standard_members, path.members.front().name, &StandardMemberDescriptor::name) == standard_members.end())
@@ -359,25 +361,17 @@ std::vector<MetadataMemberKey> encode_binding_members(
     return keys;
 }
 
-std::span<const model::metamodel::TableSourceFieldDescriptor> table_source_fields(
-    std::optional<model::TableSourceExtensionKind> source) {
-    const auto* descriptor = source ? model::metamodel::find_table_source_extension(*source) : nullptr;
-    return descriptor ? descriptor->standard_fields : std::span<const model::metamodel::TableSourceFieldDescriptor>{};
-}
-
 std::optional<MetadataMemberKey> table_field_key(const model::DataPathMember& member,
-    std::optional<model::TableSourceExtensionKind> source) {
+    std::span<const model::metamodel::TableSourceFieldDescriptor> fields) {
     if (member.uuid) return *member.uuid;
-    const auto fields = table_source_fields(source);
     const auto known = std::ranges::find(fields, member.name, &model::metamodel::TableSourceFieldDescriptor::name);
     if (known == fields.end()) return std::nullopt;
     return known->storage_identity;
 }
 
 std::optional<model::DataPathMember> table_field_member(const MetadataMemberKey& key,
-    std::optional<model::TableSourceExtensionKind> source) {
+    std::span<const model::metamodel::TableSourceFieldDescriptor> fields) {
     if (const auto* uuid = std::get_if<model::UuidValue>(&key)) return model::DataPathMember{"", *uuid};
-    const auto fields = table_source_fields(source);
     const auto known = std::ranges::find(fields, std::get<std::int64_t>(key),
         &model::metamodel::TableSourceFieldDescriptor::storage_identity);
     if (known == fields.end()) return std::nullopt;
@@ -2851,18 +2845,30 @@ struct TableRowProvider {
     };
 
     std::optional<model::TableSourceExtensionKind> source;
+    model::metamodel::TableRowKind rows = model::metamodel::TableRowKind::standard;
     std::vector<ColumnKey> columns;
 };
 
 using TableRowProviders = std::unordered_map<std::uint64_t, TableRowProvider>;
 
-std::optional<TableRowProvider> read_table_row_provider(const LV& record, std::string_view path) {
+std::optional<TableRowProvider> read_table_row_provider(const LV& record, std::string_view path,
+    const MetadataContext* metadata, std::optional<model::FormExtensionKind> main_extension,
+    std::string_view main_member) {
     const auto& info = at(record, 2, path);
     const auto& source = at(info, 3, path);
     const auto& guid = raw_atom(at(source, 0, path), path);
     const auto descriptors = model::metamodel::table_source_extension_descriptors();
     const auto descriptor = std::ranges::find(descriptors, guid, &model::metamodel::TableSourceExtensionDescriptor::guid);
-    if (descriptor != descriptors.end()) return TableRowProvider{descriptor->kind, {}};
+    if (descriptor != descriptors.end()) {
+        TableRowProvider provider;
+        provider.source = descriptor->kind;
+        if (provider.source == model::TableSourceExtensionKind::tabular_section) {
+            const auto type = type_domain(at(info, 1, path), path);
+            provider.rows = model::metamodel::table_row_kind(provider.source, &type, metadata,
+                main_extension, main_member);
+        }
+        return provider;
+    }
     if (guid != value_table_source_guid && guid != value_tree_source_guid) return std::nullopt;
     TableRowProvider provider;
     const auto& columns = at(at(at(info, 2, path), 1, path), 23, path);
@@ -2893,7 +2899,8 @@ model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, 
             if (owner != providers.end()) {
                 const auto& provider = owner->second;
                 if (provider.source) {
-                    if (auto member = table_field_member(*key, provider.source)) {
+                    if (auto member = table_field_member(*key,
+                        model::metamodel::table_source_fields(provider.source, provider.rows))) {
                         result.members.push_back(std::move(*member));
                         return result;
                     }
@@ -2957,8 +2964,11 @@ StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
         return encoded;
     }
     const auto source = provider ? provider->source : table_payload ? table_payload->source_extension : std::nullopt;
+    const auto rows = provider ? provider->rows : control ? model::metamodel::table_row_kind(document, *control)
+        : model::metamodel::TableRowKind::standard;
+    const auto fields = model::metamodel::table_source_fields(source, rows);
     for (const auto& member : value.members) {
-        auto key = table_field_key(member, source);
+        auto key = table_field_key(member, fields);
         if (!key)
             fail("OOF1122", std::string(path), "metadata field UUID or standard field of Table source",
                 member.name, "Table data path member is unsupported");
@@ -6545,7 +6555,8 @@ constexpr std::array<std::string_view, 2> accounting_dimension_ids{
 };
 
 LV encode_table_column_field(const model::TableColumnSourceMember& member, std::string_view path,
-    std::optional<model::TableSourceExtensionKind> source) {
+    std::optional<model::TableSourceExtensionKind> source,
+    std::span<const model::metamodel::TableSourceFieldDescriptor> fields) {
     if (member == model::TableColumnSourceMember{}) return list({raw("-1")});
     if (member.accounting_side) {
         const auto side = static_cast<std::size_t>(*member.accounting_side);
@@ -6560,7 +6571,7 @@ LV encode_table_column_field(const model::TableColumnSourceMember& member, std::
         fail("OOF1122", std::string(path), "accounting field or numbered dimension with Debit or Credit", {},
             "Accounting field identity is invalid");
     }
-    const auto key = table_field_key(member, source);
+    const auto key = table_field_key(member, fields);
     if (!key)
         fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
             member.name, "Metadata Table column has no supported named field identity");
@@ -6570,11 +6581,12 @@ LV encode_table_column_field(const model::TableColumnSourceMember& member, std::
 }
 
 model::TableColumnSourceMember decode_table_column_field(const LV& value, std::string_view path,
-    std::optional<model::TableSourceExtensionKind> source) {
+    std::optional<model::TableSourceExtensionKind> source,
+    std::span<const model::metamodel::TableSourceFieldDescriptor> fields) {
     const auto field = composite_id(value, path);
     if (value.items.size() == 1) {
         if (field.object_id == -1) return {};
-        if (const auto member = table_field_member(field.object_id, source)) return *member;
+        if (const auto member = table_field_member(field.object_id, fields)) return *member;
     } else if (value.items.size() == 2 && !field.is_null && field.uuid.canonical != null_uuid) {
         if (model::metamodel::is_accounting_table_source(source)) {
             const auto dimension = std::ranges::find(accounting_dimension_ids, field.uuid.canonical);
@@ -6591,7 +6603,7 @@ model::TableColumnSourceMember decode_table_column_field(const LV& value, std::s
                 return member;
             }
         }
-        if (field.object_id == 0) return *table_field_member(field.uuid, source);
+        if (field.object_id == 0) return *table_field_member(field.uuid, fields);
     }
     fail("OOF1122", std::string(path), "metadata GUID or known builtin column field",
         describe(value), "Metadata Table column field identity is unsupported");
@@ -6600,7 +6612,8 @@ model::TableColumnSourceMember decode_table_column_field(const LV& value, std::s
 LV canonical_table_column_record(const model::TableColumn& column, std::string_view path, bool tree_source = false, std::size_t ordinal = 0,
     const model::OrdinaryFormDocument* document = nullptr, model::ObjectId table_id = {},
     std::optional<model::TableSourceExtensionKind> source_extension = std::nullopt,
-    const TableRowProviders* providers = nullptr) {
+    const TableRowProviders* providers = nullptr,
+    model::metamodel::TableRowKind rows = model::metamodel::TableRowKind::standard) {
     const bool has_editor = column.control.has_value();
     auto properties = canonical_table_column_properties(has_editor);
     properties.items[1] = encoded_localized(column.header);
@@ -6687,15 +6700,15 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
     if (column.source) {
         const auto& source = std::visit([](const model::TableMetadataColumnField& bindings)
             -> const model::TableMetadataColumnField& { return bindings; }, *column.source);
-        auto field = encode_table_column_field(source.field, std::string(path) + "/Source/MetadataField", source_extension);
+        const auto source_fields = model::metamodel::table_source_fields(source_extension, rows);
+        auto field = encode_table_column_field(source.field, std::string(path) + "/Source/MetadataField", source_extension, source_fields);
         LV check_data = list({raw("-1")});
         const bool picture = std::holds_alternative<model::TableStandardPictureColumn>(*column.source);
         if (source.check_data) {
-            check_data = encode_table_column_field(*source.check_data, std::string(path) + "/Source/CheckData", source_extension);
-            const auto fields = table_source_fields(source_extension);
-            const auto check = std::ranges::find(fields, source.check_data->name,
+            check_data = encode_table_column_field(*source.check_data, std::string(path) + "/Source/CheckData", source_extension, source_fields);
+            const auto check = std::ranges::find(source_fields, source.check_data->name,
                 &model::metamodel::TableSourceFieldDescriptor::name);
-            if (!source.check_data->uuid && check != fields.end() && check->check_data_index)
+            if (!source.check_data->uuid && check != source_fields.end() && check->check_data_index)
                 properties.items[7] = raw(std::to_string(*check->check_data_index));
         }
         const auto* descriptor = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
@@ -6705,7 +6718,7 @@ LV canonical_table_column_record(const model::TableColumn& column, std::string_v
             if (source.field != model::TableColumnSourceMember{}) properties.items[6] = raw("0");
             if (source.picture_data) {
                 properties.items[8] = raw("0");
-                picture_data = encode_table_column_field(*source.picture_data, std::string(path) + "/Source/PictureData", source_extension);
+                picture_data = encode_table_column_field(*source.picture_data, std::string(path) + "/Source/PictureData", source_extension, source_fields);
             }
         }
         auto fields = list({raw("8"), std::move(properties), std::move(field), std::move(check_data), std::move(picture_data)});
@@ -7277,9 +7290,14 @@ LV canonical_table_control_info(
     std::vector<LV> column_records;
     column_records.reserve(columns.size() + 1);
     column_records.push_back(raw(std::to_string(columns.size())));
+    const auto* control = document && source_extension == model::TableSourceExtensionKind::tabular_section
+        ? document->find_control(table_id) : nullptr;
+    const auto rows = control ? model::metamodel::table_row_kind(*document, *control)
+        : model::metamodel::TableRowKind::standard;
     for (std::size_t index = 0; index < columns.size(); ++index) {
         column_records.push_back(canonical_table_column_record(
-            columns[index], std::string(path) + "/Columns/Column[" + std::to_string(index) + "]", tree_source, index, document, table_id, source_extension));
+            columns[index], std::string(path) + "/Columns/Column[" + std::to_string(index) + "]",
+            tree_source, index, document, table_id, source_extension, nullptr, rows));
     }
     properties.items[23] = list(std::move(column_records));
     const auto change_row_order = raw(!source_properties ||
@@ -16195,7 +16213,8 @@ model::TableColumn decode_table_column(
     FormReadMode mode, Diagnostics& warnings, bool& reconstruction_complete, bool tree_source, std::size_t ordinal,
     std::vector<DecodedTableColumnEvent>& column_events, std::vector<DecodedTableColumnPicture>& column_pictures,
     const model::OrdinaryFormDocument& document,
-    const TableRowProviders& providers, std::optional<model::TableSourceExtensionKind> source_extension) {
+    const TableRowProviders& providers, std::optional<model::TableSourceExtensionKind> source_extension,
+    model::metamodel::TableRowKind rows) {
     require_arity(value, 2, path);
     const auto* source_descriptor = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
     const bool row_fields_column = source_descriptor && source_descriptor->column_layout == model::metamodel::TableSourceColumnLayout::row_fields;
@@ -16250,7 +16269,7 @@ model::TableColumn decode_table_column(
         }
     }
     column.name = string_atom(properties.items[30], child_path(properties_path, 30));
-    const auto source_fields = table_source_fields(source_extension);
+    const auto source_fields = model::metamodel::table_source_fields(source_extension, rows);
     const bool legacy_empty_check_data = metadata_column &&
         same_list_value(info.items[3], list({raw("0")})) &&
         std::ranges::find(source_fields, 0, &model::metamodel::TableSourceFieldDescriptor::storage_identity) ==
@@ -16262,7 +16281,7 @@ model::TableColumn decode_table_column(
         const auto read_source_field = [&](std::size_t slot, std::string_view property) -> model::TableColumnSourceMember {
             const auto field_path = child_path(info_path, slot);
             try {
-                return decode_table_column_field(info.items[slot], field_path, source_extension);
+                return decode_table_column_field(info.items[slot], field_path, source_extension, source_fields);
             } catch (const DecodeFailure& error) {
                 if (mode != FormReadMode::draft) throw;
                 auto diagnostic = error.diagnostic();
@@ -16285,7 +16304,12 @@ model::TableColumn decode_table_column(
             auto picture_data = read_source_field(4, "TableColumn/Source/PictureData");
             if (picture_data != model::TableColumnSourceMember{}) source.picture_data = std::move(picture_data);
         }
-        source_resolves_check_data = source.check_data && (value_list_column || (row_fields_column && source.check_data->uuid));
+        if (source.check_data) {
+            const auto field = std::ranges::find(source_fields, source.check_data->name,
+                &model::metamodel::TableSourceFieldDescriptor::name);
+            source_resolves_check_data = value_list_column || (row_fields_column &&
+                (source.check_data->uuid || (field != source_fields.end() && field->leaf_term == model::TypeDomainTerm::boolean)));
+        }
         if (picture) column.source = model::TableStandardPictureColumn{std::move(source)};
         else column.source = std::move(source);
     } else {
@@ -16585,7 +16609,7 @@ model::TableColumn decode_table_column(
     }
     LV normalized = value;
     const LV canonical = canonical_table_column_record(column, path, tree_source, ordinal, &document,
-        model::ObjectId{table_id}, source_extension, &providers);
+        model::ObjectId{table_id}, source_extension, &providers, rows);
     auto& normalized_info = value_list_column ? normalized.items[1] : normalized.items[1].items[1];
     const auto& canonical_info = value_list_column ? canonical.items[1] : canonical.items[1].items[1];
     normalized_info.items[1] = properties;
@@ -16805,6 +16829,9 @@ DecodedControl decode_table(
     const bool requires_column_owner = source_descriptor && !source_descriptor->column_owner_categories.empty();
     const auto* source_type = (requires_column_owner || list_source) && metadata_context
         ? metadata_context->lookup_type(*stored_type.entries.front().type_uuid) : nullptr;
+    const auto row_provider = providers.find(raw_id);
+    const auto rows = row_provider == providers.end() ? model::metamodel::TableRowKind::standard
+        : row_provider->second.rows;
     for (std::size_t index = 1; index < stored_columns.items.size(); ++index) {
         const auto column_path = child_path(columns_path, index);
         const auto event_count = column_events.size();
@@ -16812,7 +16839,7 @@ DecodedControl decode_table(
         auto read = capture_decode_failure<model::TableColumn>([&] {
             auto column = decode_table_column(stored_columns.items[index], column_path, raw_id,
                 mode, warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
-                document, providers, source_extension);
+                document, providers, source_extension, rows);
             if (column.name.empty() || !column_names.insert(column.name).second)
                 fail("OOF1122", column_path, "non-empty unique Table Column name", column.name,
                     "Table Column name is blank or duplicated");
@@ -19578,6 +19605,13 @@ Result<model::OrdinaryFormDocument> decode_document(
         std::uint64_t declared_id_bound = 1;
         std::unordered_set<std::uint64_t> declared_control_ids;
         TableRowProviders row_providers;
+        std::unordered_map<std::int64_t, const AttributeLink*> links_by_control;
+        for (const auto& link : attributes.links) {
+            if (!links_by_control.emplace(link.control_id, &link).second) {
+                fail("OOF1122", "$/2/3", "one DataPath link per control ID", std::to_string(link.control_id), "Attribute links contain an ambiguous control ID");
+            }
+        }
+        const auto main_fields = standard_binding_members(form_extension);
         for (const auto& attribute : attributes.attributes)
             if (attribute.id.object_id >= 0)
                 declared_id_bound = std::max(declared_id_bound, static_cast<std::uint64_t>(attribute.id.object_id));
@@ -19601,7 +19635,20 @@ Result<model::OrdinaryFormDocument> decode_document(
                     declared_control_ids.insert(id);
                     if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
                         try {
-                            if (auto provider = read_table_row_provider(record, record_path))
+                            std::string_view main_member;
+                            if (id <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+                                const auto link = links_by_control.find(static_cast<std::int64_t>(id));
+                                if (link != links_by_control.end() && attributes.main_attribute &&
+                                    link->second->attribute_id == *attributes.main_attribute &&
+                                    link->second->member_keys.size() == 1) {
+                                    if (const auto* key = std::get_if<std::int64_t>(&link->second->member_keys.front())) {
+                                        const auto field = std::ranges::find(main_fields, *key, &StandardMemberDescriptor::storage_identity);
+                                        if (field != main_fields.end()) main_member = field->name;
+                                    }
+                                }
+                            }
+                            if (auto provider = read_table_row_provider(record, record_path,
+                                metadata_context.get(), form_extension, main_member))
                                 row_providers.try_emplace(id, std::move(*provider));
                         } catch (const DecodeFailure&) {
                             // The control reader owns diagnostics for the malformed table.
@@ -19770,12 +19817,6 @@ Result<model::OrdinaryFormDocument> decode_document(
         for (const auto& attribute : attributes.attributes) {
             if (!attributes_by_id.emplace(attribute.id.object_id, &attribute).second) {
                 fail("OOF1122", "$/2/2", "unique Attribute IDs", std::to_string(attribute.id.object_id), "Attribute table contains a duplicate ID");
-            }
-        }
-        std::unordered_map<std::int64_t, const AttributeLink*> links_by_control;
-        for (const auto& link : attributes.links) {
-            if (!links_by_control.emplace(link.control_id, &link).second) {
-                fail("OOF1122", "$/2/3", "one DataPath link per control ID", std::to_string(link.control_id), "Attribute links contain an ambiguous control ID");
             }
         }
         const auto can_read_without_data_path = [](model::ControlKind kind) {
@@ -20213,7 +20254,9 @@ Result<model::OrdinaryFormDocument> decode_document(
                 if (link->members.size() == 1 && !link->members.front().uuid) {
                     if (table == tables.end()) return false;
                     const auto source = std::get<model::TablePayload>(table->second->payload).source_extension;
-                    return table_field_key(link->members.front(), source).has_value();
+                    const auto fields = model::metamodel::table_source_fields(source,
+                        model::metamodel::table_row_kind(document, *table->second));
+                    return table_field_key(link->members.front(), fields).has_value();
                 }
                 if (link->members.empty() || !metadata_context)
                     return mode == FormReadMode::strict || table != tables.end();

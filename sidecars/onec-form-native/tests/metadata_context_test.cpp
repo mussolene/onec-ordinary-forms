@@ -368,18 +368,26 @@ bool test_tabular_section_path_and_field_owner() {
 bool test_role_specific_exported_metadata_fields() {
     const std::string flag_id = "33333333-3333-4333-8333-333333333333";
     const std::string address_id = "44444444-4444-4444-8444-444444444444";
-    const std::array xml{
+    const std::string row_flag_id = "77777777-7777-4777-8777-777777777777";
+    std::array xml{
         metadata_document("ChartOfAccounts", "Accounts", "99999999-9999-4999-8999-999999999999",
             "ChartOfAccountsObject.Accounts", "11111111-1111-4111-8111-111111111111",
             "<ChildObjects><AccountingFlag uuid=\"" + flag_id +
                 "\"><Properties><Name>Currency</Name></Properties></AccountingFlag>"
-                "<ExtDimensionAccountingFlag uuid=\"77777777-7777-4777-8777-777777777777\"><Properties>"
+                "<ExtDimensionAccountingFlag uuid=\"" + row_flag_id + "\"><Properties>"
                 "<Name>Currency</Name></Properties></ExtDimensionAccountingFlag></ChildObjects>"),
         metadata_document("Task", "Jobs", "88888888-8888-4888-8888-888888888888",
             "TaskObject.Jobs", "22222222-2222-4222-8222-222222222222",
             "<ChildObjects><AddressingAttribute uuid=\"" + address_id +
                 "\"><Properties><Name>Participant</Name><Type><v8:Type>xs:string</v8:Type></Type>"
                 "</Properties></AddressingAttribute></ChildObjects>")};
+    xml.front().insert(xml.front().find("</InternalInfo>"), R"XML(
+      <xr:GeneratedType name="ChartOfAccountsExtDimensionTypes.Accounts" category="ExtDimensionTypes">
+        <xr:TypeId>55555555-5555-4555-8555-555555555555</xr:TypeId>
+      </xr:GeneratedType>
+      <xr:GeneratedType name="ChartOfAccountsExtDimensionTypesRow.Accounts" category="ExtDimensionTypesRow">
+        <xr:TypeId>66666666-6666-4666-8666-666666666666</xr:TypeId>
+      </xr:GeneratedType>)XML");
     const auto context = oof::source::parse_metadata_context(xml);
     if (!expect(context.ok(), "account flags and addressing attributes must index without owner-name collisions"))
         return false;
@@ -387,6 +395,13 @@ bool test_role_specific_exported_metadata_fields() {
         std::array{MetadataMemberKey{UuidValue{flag_id}}});
     const auto address = context.value().resolve_names(object_type("22222222-2222-4222-8222-222222222222"),
         std::array{std::string{"Participant"}});
+    for (const auto* row_type : {"55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"}) {
+        const auto row = context.value().resolve_names(object_type(row_type), std::array{std::string{"Currency"}});
+        if (!expect(row && row.value().keys == std::vector<MetadataMemberKey>{UuidValue{row_flag_id}} &&
+            row.value().leaf_type && row.value().leaf_type->entries.front().term == TypeDomainTerm::boolean &&
+            !context.value().resolve_keys(object_type(row_type), std::array{MetadataMemberKey{UuidValue{flag_id}}}),
+            "collection and row must resolve their own Currency flag")) return false;
+    }
     return expect(flag && flag.value().members == std::vector<std::string>{"Currency"} &&
         flag.value().leaf_type && flag.value().leaf_type->entries.front().term == TypeDomainTerm::boolean &&
         address && address.value().keys == std::vector<MetadataMemberKey>{UuidValue{address_id}} &&

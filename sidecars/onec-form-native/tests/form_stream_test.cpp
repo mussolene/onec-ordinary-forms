@@ -2103,6 +2103,62 @@ void test_tabular_section_column_resolves_check_data_by_uuid() {
     }
 }
 
+void test_generated_collection_row_fields_share_one_identity() {
+    struct Sample {
+        std::string_view extension, collection, field;
+        std::string_view key;
+        bool accounting = false;
+    };
+    constexpr std::array samples{
+        Sample{"CalculationTypeItemFormExtension", "BaseCalculationTypes", "CalculationType", "-101"},
+        Sample{"CalculationTypeItemFormExtension", "DisplacingCalculationTypes", "CalculationType", "-101"},
+        Sample{"CalculationTypeItemFormExtension", "LeadingCalculationTypes", "CalculationType", "-101"},
+        Sample{"ChartOfAccountsItemFormExtension", "ExtDimensionTypes", "ExtDimensionType", "-13", true},
+    };
+    for (const auto& sample : samples) {
+        std::string xml = R"XML(<Form id="1" name="Rows" ordinaryFormVersion="2.1">
+            <MainAttribute attributeId="10"/>)XML";
+        xml += "<" + std::string(sample.extension) + R"XML(/>
+            <Attributes><Attribute id="10" name="Main"><TypeDomain>
+              <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+            </TypeDomain></Attribute></Attributes><ChildItems>)XML";
+        if (sample.accounting) xml += R"XML(
+            <CheckBox id="2" name="Flag"><DataPath tableId="3"><Member>TurnoversOnly</Member></DataPath><Position/></CheckBox>)XML";
+        xml += R"XML(<InputField id="4" name="Linked"><TypeLink tableId="3"><Member>)XML" +
+            std::string(sample.field) + R"XML(</Member></TypeLink>
+            <ValueType><Entry term="string"/></ValueType><Position/></InputField>
+            <Table id="3" name="Grid"><DataPath attributeId="10"><Member name=")XML" +
+            std::string(sample.collection) + R"XML("><TypeDomain>
+              <Entry term="object" typeUuid="22222222-2222-4222-8222-222222222222"/>
+            </TypeDomain></Member></DataPath><Position/><Columns>
+            <Column name="Member" id="47"><Source><MetadataField name=")XML" +
+            std::string(sample.field) + "\"/>";
+        if (sample.accounting) xml += R"XML(<CheckData name="TurnoversOnly"/>)XML";
+        xml += "</Source><Header/></Column></Columns><TabularSectionTableExtension/></Table></ChildItems></Form>";
+        auto parsed = source::parse_form_xml(xml);
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        auto stored = form_stream::encode_document(parsed.value());
+        expect(stored.ok(), stored ? "" : stored.diagnostics().front().message);
+        auto* table = find_record_with_guid(stored.value(), model::metamodel::descriptor_for(model::ControlKind::table).guid);
+        expect(table != nullptr, "typed Table must be encoded");
+        auto& info = table->items[2].items[2].items[1].items[23].items[1].items[1].items[1];
+        expect(info.items[2].items.front().atom == sample.key, "row member must retain the platform identity of its collection");
+        if (sample.accounting) {
+            expect(info.items[3].items.front().atom == "-15", "standard CheckData must use the named boolean field");
+            info.items[1].items[7] = list_stream::ListValue::raw_atom("2");
+        }
+        auto loaded = form_stream::decode_document(stored.value(), "Rows");
+        expect(loaded.ok(), loaded ? "" : loaded.diagnostics().front().message);
+        const auto named = source::serialize_form_xml(loaded.value());
+        expect(named.ok() && named.value().find("<Member>" + std::string(sample.field) + "</Member>") != std::string::npos &&
+            named.value().find("MetadataField name=\"" + std::string(sample.field) + "\"") != std::string::npos,
+            "CurrentData and column bindings must agree on the editable field name");
+        const auto rebuilt = source::parse_form_xml(named.value());
+        expect(rebuilt.ok() && form_stream::encode_document(rebuilt.value()).ok(),
+            "named generated collection must build without a metadata index or baseline");
+    }
+}
+
 void test_table_column_choice_and_check_box_profiles() {
     const auto make_document = [](model::ControlKind invalid_kind = model::ControlKind::input_field,
                                   bool mismatched_property = false) {
@@ -33810,6 +33866,7 @@ int main() {
         test_table_first_in_group_fresh_model_xml_bin();
         test_table_column_name_and_data_path_runtime_slots();
         test_tabular_section_column_resolves_check_data_by_uuid();
+        test_generated_collection_row_fields_share_one_identity();
         test_table_column_choice_and_check_box_profiles();
         test_table_input_field_value_type_round_trip();
         test_captured_table_packet_rejections_and_alternate_deflate();

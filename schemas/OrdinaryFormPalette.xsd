@@ -221,6 +221,10 @@
           <Property name="NewRowShowCheck" apiName="NewRowShowCheck" russianName="ПроверкаОтображенияНовойСтроки" russianType="ВариантПроверкиОтображенияНовойСтроки" valueCodec="enumeration"/>
         </Properties><Fields>
           <Field name="LineNumber" russianName="НомерСтроки"/>
+          <Field name="CalculationType" russianName="ВидРасчета" collectionTypes="BaseCalculationTypes DisplacingCalculationTypes LeadingCalculationTypes"/>
+          <Field name="ExtDimensionType" russianName="ВидСубконто" collectionTypes="ChartOfAccountsExtDimensionTypes"/>
+          <Field name="Predefined" russianName="Предопределенный" collectionTypes="ChartOfAccountsExtDimensionTypes"/>
+          <Field name="TurnoversOnly" russianName="ТолькоОбороты" collectionTypes="ChartOfAccountsExtDimensionTypes"/>
         </Fields><Events>
         </Events></NamedConcept>
         <NamedConcept name="InformationRegisterListTableExtension" russianName="Расширение табличного поля списка записей регистра сведений"><Properties>

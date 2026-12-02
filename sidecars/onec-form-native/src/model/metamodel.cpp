@@ -1,4 +1,5 @@
 #include "oof/model/metamodel.hpp"
+#include "oof/metadata_context.hpp"
 #include "chart_type.hpp"
 #include "table_properties.hpp"
 
@@ -15,6 +16,67 @@
 #include <vector>
 
 namespace oof::model::metamodel {
+
+TableRowKind table_row_kind(std::optional<TableSourceExtensionKind> source,
+    const TypeDomainPatternValue* type, const ::oof::MetadataContext* metadata,
+    std::optional<FormExtensionKind> main_extension, std::string_view main_member) {
+    if (source != TableSourceExtensionKind::tabular_section) return TableRowKind::standard;
+    constexpr std::array<std::string_view, 3> calculation_collections{
+        "BaseCalculationTypes", "DisplacingCalculationTypes", "LeadingCalculationTypes"};
+    std::string_view category;
+    if (type && type->entries.size() == 1) {
+        const auto& entry = type->entries.front();
+        const auto* indexed = metadata && entry.type_uuid ? metadata->lookup_type(*entry.type_uuid) : nullptr;
+        if (indexed) category = indexed->category;
+        else if (entry.type_name) {
+            std::string_view name = entry.type_name->value;
+            category = name.substr(0, name.find('.'));
+        }
+    }
+    if (!category.empty()) {
+        if (std::ranges::find(calculation_collections, category) != calculation_collections.end())
+            return TableRowKind::calculation_type;
+        if (category == "ExtDimensionTypes" || category == "ChartOfAccountsExtDimensionTypes")
+            return TableRowKind::ext_dimension;
+        return TableRowKind::standard;
+    }
+    if (main_extension == FormExtensionKind::calculation_type_item &&
+        std::ranges::find(calculation_collections, main_member) != calculation_collections.end())
+        return TableRowKind::calculation_type;
+    if (main_extension == FormExtensionKind::chart_of_accounts_item && main_member == "ExtDimensionTypes")
+        return TableRowKind::ext_dimension;
+    return TableRowKind::standard;
+}
+
+TableRowKind table_row_kind(const OrdinaryFormDocument& document, const ControlNode& control) {
+    const auto* table = std::get_if<TablePayload>(&control.payload);
+    if (!table || table->source_extension != TableSourceExtensionKind::tabular_section)
+        return TableRowKind::standard;
+    const auto& form = document.form();
+    const auto& path = control.data_path;
+    const bool main_member = path && form.main_attribute && path->attribute() == form.main_attribute &&
+        path->members.size() == 1 && !path->members.front().uuid;
+    const auto type = document.table_source_type(control);
+    return table_row_kind(table->source_extension, type ? &*type : nullptr, document.metadata_context().get(),
+        form.extension, main_member ? std::string_view{path->members.front().name} : std::string_view{});
+}
+
+std::span<const TableSourceFieldDescriptor> table_source_fields(
+    std::optional<TableSourceExtensionKind> source, TableRowKind rows) noexcept {
+    static constexpr std::array calculation_fields{
+        tabular_section_fields.front(), TableSourceFieldDescriptor{"CalculationType", -101, u8"ВидРасчета"}};
+    static constexpr std::array ext_dimension_fields{
+        tabular_section_fields.front(), TableSourceFieldDescriptor{"ExtDimensionType", -13, u8"ВидСубконто"},
+        TableSourceFieldDescriptor{"Predefined", -14, u8"Предопределенный", {}, TypeDomainTerm::boolean},
+        TableSourceFieldDescriptor{"TurnoversOnly", -15, u8"ТолькоОбороты", {}, TypeDomainTerm::boolean}};
+    if (source == TableSourceExtensionKind::tabular_section) {
+        if (rows == TableRowKind::calculation_type) return calculation_fields;
+        if (rows == TableRowKind::ext_dimension) return ext_dimension_fields;
+    }
+    const auto* descriptor = source ? find_table_source_extension(*source) : nullptr;
+    return descriptor ? descriptor->standard_fields : std::span<const TableSourceFieldDescriptor>{};
+}
+
 namespace {
 
 struct ControlIdentity {
