@@ -15833,6 +15833,27 @@ LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     output.insert(output.end(), factory.begin() + static_cast<std::ptrdiff_t>(tail + 12),
         factory.begin() + static_cast<std::ptrdiff_t>(tail + 25));
     output[print_settings_start + 1] = encode_spreadsheet_print_settings(payload.print_settings);
+    const auto& print = payload.print_layout;
+    if (print.area) {
+        auto area = encode_spreadsheet_range(print.area->range);
+        area.insert(area.begin(), raw(std::to_string(static_cast<unsigned>(print.area->kind))));
+        const auto& columns = print.area->range.column_set;
+        area.push_back(raw(columns ? columns->canonical : std::string(null_uuid)));
+        output[print_settings_start + 2] = list(std::move(area));
+    }
+    const auto write_repeat = [&](std::size_t offset, const std::optional<model::SpreadsheetPrintSpan>& repeat) {
+        if (!repeat) return;
+        output[print_settings_start + offset] = raw(std::to_string(repeat->first - 1));
+        output[print_settings_start + offset + 1] = raw(std::to_string(std::uint64_t(repeat->first) + repeat->count - 1));
+    };
+    write_repeat(3, print.repeat_rows);
+    write_repeat(5, print.repeat_columns);
+    if (print.repeat_column_set) {
+        output[print_settings_start + 7] = raw("1");
+        const auto& uuid = print.repeat_column_set->uuid;
+        output.insert(output.begin() + static_cast<std::ptrdiff_t>(print_settings_start + 8),
+            raw(uuid ? uuid->canonical : std::string(null_uuid)));
+    }
     const auto formats_start = output.size();
     output.push_back(raw(std::to_string(formats.size())));
     output.insert(output.end(), formats.begin(), formats.end());
@@ -16110,7 +16131,6 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         if (set_index >= 0) uuid = additional_sets[static_cast<std::size_t>(set_index)].uuid;
         payload.horizontal_page_breaks.push_back({position, std::move(uuid)});
     }
-    const auto range_collection_start = cursor;
     const std::array ranges_by_marker{&payload.merges, &payload.horizontal_unmerges, &payload.vertical_unmerges};
     for (unsigned store = 0; store < 3; ++store) {
         const auto path = child_path(document_path, cursor);
@@ -16159,16 +16179,46 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         }
     }
     const auto print_settings_start = cursor;
-    payload.print_settings = decode_spreadsheet_print_settings(at(document_info, print_settings_start + 1, document_path),
-        child_path(document_path, print_settings_start + 1));
-    cursor = range_collection_start;
-    if (bool_atom(at(document_info, cursor + 11, document_path), document_path))
-        fail("OOF1114", child_path(document_path, cursor + 11), "named print column-set binding", {},
-            "Spreadsheet print column-set binding is unsupported");
-    if (integer_atom<std::uint32_t>(at(document_info, cursor + 12, document_path), document_path) != 0)
-        fail("OOF1114", child_path(document_path, cursor + 12), "named drawing data sources", {},
+    const auto take = [&]() -> const LV& { return at(document_info, cursor++, document_path); };
+    ++cursor; // PrintSettingsName stays in the comparison below.
+    const auto settings_path = child_path(document_path, cursor);
+    payload.print_settings = decode_spreadsheet_print_settings(take(), settings_path);
+    const auto area_path = child_path(document_path, cursor);
+    const auto& area = take();
+    static const auto default_area = parse_constant("{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000}");
+    if (!same_list_value(area, default_area)) {
+        require_arity(area, 6, area_path);
+        const auto kind = integer_atom<unsigned>(area.items[0], child_path(area_path, 0));
+        if (kind >= model::metamodel::spreadsheet_area_kinds.size())
+            fail("OOF1114", area_path, "named print area kind", {}, "Spreadsheet print area kind is unsupported");
+        auto range = decode_spreadsheet_range(list({area.items[1], area.items[2], area.items[3], area.items[4]}), area_path);
+        const auto uuid = uuid_atom(area.items[5], child_path(area_path, 5));
+        if (uuid.canonical != null_uuid) range.column_set = uuid;
+        payload.print_layout.area = {static_cast<model::SpreadsheetAreaKind>(kind), std::move(range)};
+    }
+    const auto read_repeat = [&]() -> std::optional<model::SpreadsheetPrintSpan> {
+        const auto path = child_path(document_path, cursor);
+        const auto begin = integer_atom<std::uint32_t>(take(), path);
+        const auto end = integer_atom<std::uint32_t>(take(), path);
+        if (begin == 0 && end == 0) return {};
+        if (begin > end || begin == UINT32_MAX)
+            fail("OOF1114", path, "bounded repeat range", {}, "Spreadsheet print repeat range is invalid");
+        return model::SpreadsheetPrintSpan{begin + 1, end - begin};
+    };
+    payload.print_layout.repeat_rows = read_repeat();
+    payload.print_layout.repeat_columns = read_repeat();
+    const auto owner_flag_path = child_path(document_path, cursor);
+    if (bool_atom(take(), owner_flag_path)) {
+        const auto owner_path = child_path(document_path, cursor);
+        auto uuid = uuid_atom(take(), owner_path);
+        auto& ref = payload.print_layout.repeat_column_set.emplace();
+        if (uuid.canonical != null_uuid) ref.uuid = std::move(uuid);
+    }
+    const auto drawing_sources_path = child_path(document_path, cursor);
+    if (integer_atom<std::uint32_t>(take(), drawing_sources_path) != 0)
+        fail("OOF1114", drawing_sources_path, "named drawing data sources", {},
             "Spreadsheet drawing data sources are unsupported");
-    cursor += 17;
+    cursor += 4; // Group and header colors.
     const auto formats_start = cursor;
     const auto format_count = integer_atom<std::uint32_t>(at(document_info, cursor++, document_path), document_path);
     if (format_count > document_info.items.size() - cursor)
@@ -16201,7 +16251,6 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
         return model::PictureRef{model::PictureAssetRef{asset_id}};
     }, "Picture");
     const auto pictures_end = cursor;
-    const auto take = [&]() { return at(document_info, cursor++, document_path); };
     const bool save_view = bool_atom(take(), document_path);
     if (save_view) fail("OOF1114", document_path, "named saved spreadsheet view", {},
         "Spreadsheet saved view is unsupported");

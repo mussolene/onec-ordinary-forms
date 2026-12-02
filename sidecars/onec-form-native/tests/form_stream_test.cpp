@@ -21564,6 +21564,34 @@ void test_spreadsheet_document_field_named_properties_and_events() {
     expect(partial.ok() && !partial.value().reconstruction_complete(), "unknown neighbor must remain incomplete");
 }
 
+void test_spreadsheet_print_layout() {
+    const auto source_xml = R"XML(<Form id="1" name="PrintLayout" ordinaryFormVersion="2.1"><ChildItems>
+      <SpreadsheetDocumentField id="2" name="MainColumns"><Position/><Document width="6" height="6">
+        <PrintArea firstRow="1" firstColumn="2" lastRow="3" lastColumn="4" type="Rectangle"/>
+        <RepeatOnRowPrint firstRow="1" rowCount="1"/>
+        <RepeatOnColumnPrint defaultColumnSet="true"/>
+      </Document></SpreadsheetDocumentField>
+      <SpreadsheetDocumentField id="3" name="ExtraColumns"><Position/><Document width="6" height="6">
+        <ColumnSet uuid="4c2b1f44-a1c3-4f91-b4be-0ddc49ed5109" width="6"><DefaultColumnFormat/></ColumnSet>
+        <RepeatOnRowPrint firstRow="2" rowCount="0"/>
+        <RepeatOnColumnPrint firstColumn="3" columnCount="2" columnSetUuid="4c2b1f44-a1c3-4f91-b4be-0ddc49ed5109"/>
+      </Document></SpreadsheetDocumentField>
+      <SpreadsheetDocumentField id="4" name="DefaultPrint"><Position/><Document width="6" height="6">
+        <PrintArea type="Table"/>
+        <RepeatOnRowPrint firstRow="1" rowCount="0"/>
+        <RepeatOnColumnPrint firstColumn="1" columnCount="0"/>
+      </Document></SpreadsheetDocumentField>
+    </ChildItems></Form>)XML";
+    const auto parsed = source::parse_form_xml(source_xml);
+    expect(parsed.ok(), "named spreadsheet print layout must parse");
+    const auto encoded = oof::save_form_bin(parsed.value());
+    expect(encoded.ok(), "spreadsheet print layout must rebuild independently");
+    const auto decoded = oof::load_form_bin(encoded.value(), "PrintLayout");
+    expect(decoded && decoded.value().reconstruction_complete(), "spreadsheet print layout must read completely");
+    expect(source::verify_form_xml_readback(parsed.value(), decoded.value(), source::FormXmlMetadataAnnotations::omit).ok(),
+        "spreadsheet print layout must keep its area, singleton row, empty span and distinct column sets");
+}
+
 void test_spreadsheet_format_owners_and_assets() {
     model::Form form; form.id = model::ObjectId{1}; form.name = "FormatOwners";
     for (unsigned i = 0; i < 12; ++i) form.children.push_back(model::ControlRef{model::ObjectId{i + 2}});
@@ -21760,9 +21788,14 @@ void test_spreadsheet_format_owners_and_assets() {
         cursor += 2;
         d.items[cursor + offset] = list_stream::ListValue::raw_atom("1");
         const auto rejected = form_stream::decode_document(invalid.value(), "UnsupportedCollection");
-        expect(!rejected && rejected.diagnostics().front().code == "OOF1114" &&
-            rejected.diagnostics().front().message.starts_with("Spreadsheet "),
-            "unsupported variable collections must reject before interpreting their contents as Font resources");
+        expect(!rejected, "malformed variable sections must reject before interpreting their contents as Font resources");
+        const auto& diagnostic = rejected.diagnostics().front();
+        if (offset == 19)
+            expect(diagnostic.code == "OOF1105" && diagnostic.expected == "canonical UUID atom",
+                "an explicit print column set requires its UUID");
+        else
+            expect(diagnostic.code == "OOF1114" && diagnostic.message.starts_with("Spreadsheet "),
+                "unsupported variable collections must be diagnosed at their boundary");
     }
     auto parsed = source::parse_form_xml(xml.value());
     expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
@@ -34950,6 +34983,7 @@ int main() {
         test_spreadsheet_document_field_named_properties_and_events();
         test_controls_inside_spreadsheet_document_field();
         test_spreadsheet_document_field_round_trip();
+        test_spreadsheet_print_layout();
         test_spreadsheet_format_owners_and_assets();
         test_two_input_fields_round_trip();
         test_canonical_unbound_input_fields_round_trip();

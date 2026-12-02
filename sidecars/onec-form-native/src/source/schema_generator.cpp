@@ -1580,6 +1580,13 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     }
     output += R"XSD(  </xs:restriction></xs:simpleType>
   <xs:complexType name="SpreadsheetSelectionType"><xs:complexContent><xs:extension base="SpreadsheetRangeType"><xs:attribute name="type" type="SpreadsheetAreaKindType" use="required"/></xs:extension></xs:complexContent></xs:complexType>
+  <xs:complexType name="SpreadsheetPrintRepeatRowsType">
+    <xs:attribute name="firstRow" type="SpreadsheetCoordinateType" use="required"/><xs:attribute name="rowCount" type="xs:unsignedInt" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="SpreadsheetPrintRepeatColumnsType">
+    <xs:attribute name="firstColumn" type="SpreadsheetCoordinateType"/><xs:attribute name="columnCount" type="xs:unsignedInt"/>
+    <xs:attribute name="defaultColumnSet" type="xs:boolean" fixed="true"/><xs:attribute name="columnSetUuid" type="UuidValueType"/>
+  </xs:complexType>
 )XSD";
     for (const bool document_owner : {false, true}) {
         output += std::string("  <xs:complexType name=\"") +
@@ -1630,7 +1637,11 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     for (const auto& part : model::metamodel::spreadsheet_header_footer_parts)
         output += "<xs:element name=\"" + std::string(part.name) +
             "\" type=\"SpreadsheetHeaderFooterPartType\" minOccurs=\"0\"/>";
-    output += R"XSD(<xs:element name="PrintSettings" type="SpreadsheetPrintSettingsType" minOccurs="0"/><xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
+    output += R"XSD(<xs:element name="PrintSettings" type="SpreadsheetPrintSettingsType" minOccurs="0"/>
+    <xs:element name="PrintArea" type="SpreadsheetSelectionType" minOccurs="0"/>
+    <xs:element name="RepeatOnRowPrint" type="SpreadsheetPrintRepeatRowsType" minOccurs="0"/>
+    <xs:element name="RepeatOnColumnPrint" type="SpreadsheetPrintRepeatColumnsType" minOccurs="0"/>
+    <xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
 )XSD";
 
@@ -2563,6 +2574,11 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"SpreadsheetDocumentCell\" russianName=\"ОбластьЯчеекТабличногоДокумента\"><Properties>\n"
         "          <Property name=\"Text\" russianName=\"Текст\"/><Property name=\"DetailParameter\" russianName=\"ПараметрРасшифровки\"/>\n"
+        "        </Properties></NamedConcept>\n"
+        "        <NamedConcept name=\"SpreadsheetDocument\" russianName=\"ТабличныйДокумент\"><Properties>\n"
+        "          <Property name=\"PrintArea\" russianName=\"ОбластьПечати\" russianType=\"ОбластьЯчеекТабличногоДокумента\"/>\n"
+        "          <Property name=\"RepeatOnRowPrint\" russianName=\"ПовторятьПриПечатиСтроки\" russianType=\"ОбластьЯчеекТабличногоДокумента\"/>\n"
+        "          <Property name=\"RepeatOnColumnPrint\" russianName=\"ПовторятьПриПечатиКолонки\" russianType=\"ОбластьЯчеекТабличногоДокумента\"/>\n"
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"SpreadsheetDrawing\" russianName=\"РисунокТабличногоДокумента\"><Properties>\n"
         "          <Property name=\"Drawing\" russianName=\"ВложенныйРисунок\"/><Property name=\"kind\" russianName=\"ТипРисунка\"/>\n"

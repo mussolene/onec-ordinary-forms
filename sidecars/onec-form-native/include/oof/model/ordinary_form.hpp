@@ -1573,10 +1573,26 @@ struct SpreadsheetRange final {
     friend bool operator==(const SpreadsheetRange&, const SpreadsheetRange&) = default;
 };
 enum class SpreadsheetAreaKind { table, rows, columns, rectangle };
-struct SpreadsheetViewSelection final {
+struct SpreadsheetArea final {
     SpreadsheetAreaKind kind = SpreadsheetAreaKind::rectangle;
     SpreadsheetRange range;
-    friend bool operator==(const SpreadsheetViewSelection&, const SpreadsheetViewSelection&) = default;
+    friend bool operator==(const SpreadsheetArea&, const SpreadsheetArea&) = default;
+};
+using SpreadsheetViewSelection = SpreadsheetArea;
+
+struct SpreadsheetPrintSpan final {
+    std::uint32_t first{};
+    std::uint32_t count{};
+};
+struct SpreadsheetPrintColumnSetRef final {
+    // An explicit reference without a UUID selects the main set.
+    std::optional<UuidValue> uuid;
+};
+struct SpreadsheetPrintLayout final {
+    std::optional<SpreadsheetArea> area;
+    std::optional<SpreadsheetPrintSpan> repeat_rows;
+    std::optional<SpreadsheetPrintSpan> repeat_columns;
+    std::optional<SpreadsheetPrintColumnSetRef> repeat_column_set;
 };
 struct SpreadsheetViewSettings final {
     SpreadsheetViewSettings() = default;
@@ -1888,6 +1904,7 @@ struct SpreadsheetHeaderFooterPart final {
 struct SpreadsheetDocument final {
     SpreadsheetViewSettings default_view;
     PropertySet print_settings;
+    SpreadsheetPrintLayout print_layout;
     std::vector<SpreadsheetDocumentCell> cells;
     std::vector<SpreadsheetDocumentRow> rows;
     std::vector<SpreadsheetDocumentColumn> columns;

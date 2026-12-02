@@ -3044,6 +3044,15 @@ private:
         return range;
     }
 
+    model::SpreadsheetArea parse_spreadsheet_area(xmlNodePtr node, const std::string& id) {
+        const auto type = required_attribute(node, "type", id);
+        const auto kind = std::ranges::find_if(mm::spreadsheet_area_kinds,
+            [&](const auto& value) { return type == value.first; });
+        if (kind == mm::spreadsheet_area_kinds.end())
+            fail("OOF2003", node, id, node_name(node), "known area type", type, "Unknown spreadsheet area type");
+        return {kind->second, parse_spreadsheet_range(node, id)};
+    }
+
     model::SpreadsheetViewSettings parse_spreadsheet_view(xmlNodePtr node, const std::string& id, bool document_owner) {
         require_typed_container(node, id);
         model::SpreadsheetViewSettings view(document_owner ? "" : "ru");
@@ -3060,12 +3069,7 @@ private:
             } else if (name == "CurrentLanguage") {
                 view.current_language = node_text(item);
             } else if (name == "Selection") {
-                const auto type = required_attribute(item, "type", id);
-                const auto kind = std::ranges::find_if(mm::spreadsheet_area_kinds,
-                    [&](const auto& value) { return type == value.first; });
-                if (kind == mm::spreadsheet_area_kinds.end())
-                    fail("OOF2003", item, id, name, "known selection type", type, "Unknown spreadsheet selection type");
-                view.selection.push_back({kind->second, parse_spreadsheet_range(item, id)});
+                view.selection.push_back(parse_spreadsheet_area(item, id));
             } else if (name == "SelectedDrawing") {
                 view.selected_drawings.push_back(parse_integer<std::uint64_t>(node_text(item), item, name, id));
             } else {
@@ -3217,12 +3221,57 @@ private:
                 item_name == "Cell" ? 9 : item_name == "Drawings" ? 10 : item_name == "Merge" ? 11 :
                 item_name == "VerticalUnmerge" ? 12 : item_name == "HorizontalUnmerge" ? 13 :
                 item_name == "NamedArea" || item_name == "NamedDrawing" ? 14 : part_name != part_names.end() ? 15 :
-                item_name == "PrintSettings" ? 16 : item_name == "DefaultView" ? 17 : 18;
-            if (item_stage == 18 || item_stage < document_stage)
+                item_name == "PrintSettings" ? 16 : item_name == "PrintArea" ? 17 :
+                item_name == "RepeatOnRowPrint" ? 18 : item_name == "RepeatOnColumnPrint" ? 19 :
+                item_name == "DefaultView" ? 20 : 21;
+            const bool print_area = item_stage >= 17 && item_stage <= 19;
+            if (item_stage == 21 || item_stage < document_stage || (print_area && item_stage == document_stage))
                 fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
             document_stage = item_stage;
             if (item_name == "PrintSettings") {
                 spreadsheet.print_settings = parse_spreadsheet_print(cell_node, id_text);
+                continue;
+            }
+            if (print_area) {
+                const bool rows = item_name == "RepeatOnRowPrint";
+                const bool area = item_name == "PrintArea";
+                const std::string_view attributes = area ? "|type|firstRow|lastRow|firstColumn|lastColumn|columnSetUuid|" :
+                    rows ? "|firstRow|rowCount|" : "|firstColumn|columnCount|columnSetUuid|defaultColumnSet|";
+                for (auto* attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                    const std::string name(reinterpret_cast<const char*>(attribute->name));
+                    if (attribute->ns != nullptr || attributes.find("|" + name + "|") == std::string_view::npos)
+                        fail("OOF2003", cell_node, id_text, item_name, "named print area attribute", name,
+                            "Unknown spreadsheet print area attribute");
+                }
+                if (!element_children(cell_node).empty() || !trim_ascii(node_text(cell_node)).empty())
+                    fail("OOF2003", cell_node, id_text, item_name, "empty area element", "content",
+                        "Spreadsheet print area must contain only attributes");
+                auto& print = spreadsheet.print_layout;
+                if (area) {
+                    print.area = parse_spreadsheet_area(cell_node, id_text);
+                    continue;
+                }
+                const auto first_name = rows ? "firstRow" : "firstColumn";
+                const auto count_name = rows ? "rowCount" : "columnCount";
+                const auto first = optional_attribute(cell_node, first_name);
+                const auto count = optional_attribute(cell_node, count_name);
+                const auto uuid = optional_attribute(cell_node, "columnSetUuid");
+                const auto main_set = optional_attribute(cell_node, "defaultColumnSet");
+                if (first.has_value() != count.has_value() || (!first && !uuid && !main_set))
+                    fail("OOF2003", cell_node, id_text, item_name, "complete repeat span or column set", "incomplete",
+                        "Spreadsheet print repeat must name a start and a count when a span is present");
+                auto& repeat = rows ? print.repeat_rows : print.repeat_columns;
+                if (first)
+                    repeat = model::SpreadsheetPrintSpan{
+                        parse_integer<std::uint32_t>(*first, cell_node, first_name, id_text),
+                        parse_integer<std::uint32_t>(*count, cell_node, count_name, id_text)};
+                if (main_set && (uuid || !parse_boolean(*main_set, cell_node, "defaultColumnSet", id_text)))
+                    fail("OOF2003", cell_node, id_text, item_name, "one column-set reference", "inconsistent",
+                        "Spreadsheet print repeat must reference either the default or an additional column set");
+                if (uuid || main_set) {
+                    auto& ref = print.repeat_column_set.emplace();
+                    if (uuid) ref.uuid = model::UuidValue{canonical_uuid(*uuid)};
+                }
                 continue;
             }
             if (item_name == "DefaultView") {
@@ -6750,6 +6799,16 @@ private:
         return attributes;
     }
 
+    void write_spreadsheet_area(std::string_view name, const model::SpreadsheetArea& area, const std::string& id) {
+        const auto kind = std::ranges::find_if(mm::spreadsheet_area_kinds,
+            [&](const auto& item) { return item.second == area.kind; });
+        if (kind == mm::spreadsheet_area_kinds.end())
+            serialization_fail(id, std::string(name), "known area type", "invalid", "Unknown spreadsheet area type");
+        auto attributes = spreadsheet_range_attributes(area.range);
+        attributes.emplace_back("type", kind->first);
+        writer_.empty(name, attributes);
+    }
+
     void write_spreadsheet_view(std::string_view name, const model::SpreadsheetViewSettings& view,
         const std::string& id, bool document_owner) {
         const model::SpreadsheetViewSettings defaults(document_owner ? "" : "ru");
@@ -6762,15 +6821,7 @@ private:
             if ((document_owner || !property.document_only) && view.*property.member != defaults.*property.member)
                 writer_.text(property.name, view.*property.member ? "true" : "false");
         if (view.current_language != defaults.current_language) writer_.text("CurrentLanguage", view.current_language);
-        for (const auto& selection : view.selection) {
-            const auto kind = std::ranges::find_if(mm::spreadsheet_area_kinds,
-                [&](const auto& value) { return selection.kind == value.second; });
-            if (kind == mm::spreadsheet_area_kinds.end())
-                serialization_fail(id, "ViewSettings/Selection", "known selection type", "invalid", "Unknown spreadsheet selection type");
-            auto attributes = spreadsheet_range_attributes(selection.range);
-            attributes.emplace_back("type", kind->first);
-            writer_.empty("Selection", attributes);
-        }
+        for (const auto& selection : view.selection) write_spreadsheet_area("Selection", selection, id);
         for (const auto drawing : view.selected_drawings)
             writer_.text("SelectedDrawing", std::to_string(drawing));
         writer_.close(name);
@@ -7022,6 +7073,27 @@ private:
             writer_.close(name);
         }
         write_spreadsheet_print(spreadsheet.print_settings);
+        const auto& print = spreadsheet.print_layout;
+        if (print.area && *print.area != model::SpreadsheetArea{model::SpreadsheetAreaKind::table, {}})
+            write_spreadsheet_area("PrintArea", *print.area, id);
+        const auto nondefault_span = [](const std::optional<model::SpreadsheetPrintSpan>& span) {
+            return span && (span->first != 1 || span->count != 0);
+        };
+        if (nondefault_span(print.repeat_rows))
+            writer_.empty("RepeatOnRowPrint", {{"firstRow", std::to_string(print.repeat_rows->first)},
+                {"rowCount", std::to_string(print.repeat_rows->count)}});
+        XmlAttributes repeat_columns;
+        if (nondefault_span(print.repeat_columns)) {
+            repeat_columns.emplace_back("firstColumn", std::to_string(print.repeat_columns->first));
+            repeat_columns.emplace_back("columnCount", std::to_string(print.repeat_columns->count));
+        }
+        if (print.repeat_column_set) {
+            if (print.repeat_column_set->uuid)
+                repeat_columns.emplace_back("columnSetUuid", canonical_uuid(print.repeat_column_set->uuid->canonical));
+            else
+                repeat_columns.emplace_back("defaultColumnSet", "true");
+        }
+        if (!repeat_columns.empty()) writer_.empty("RepeatOnColumnPrint", repeat_columns);
         write_spreadsheet_view("DefaultView", spreadsheet.default_view, id, true);
         writer_.close("Document");
     }

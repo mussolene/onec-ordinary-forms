@@ -5272,6 +5272,19 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     (range.column_set && !set_ids.contains(range.column_set->canonical)))
                     invalid_spreadsheet("Spreadsheet range requires valid endpoints and an existing ColumnSet");
             };
+            const auto& print = spreadsheet->print_layout;
+            if (print.area) {
+                validate_range(print.area->range, false);
+                if (std::ranges::none_of(metamodel::spreadsheet_area_kinds,
+                    [&](const auto& item) { return item.second == print.area->kind; }))
+                    invalid_spreadsheet("Spreadsheet print area has an invalid area kind");
+            }
+            for (const auto* repeat : {&print.repeat_rows, &print.repeat_columns})
+                if (*repeat && (!(*repeat)->first || std::uint64_t((*repeat)->first) + (*repeat)->count - 1 > UINT32_MAX))
+                    invalid_spreadsheet("Spreadsheet print repeat coordinates are out of range");
+            if (print.repeat_column_set && print.repeat_column_set->uuid &&
+                !set_ids.contains(print.repeat_column_set->uuid->canonical))
+                invalid_spreadsheet("Spreadsheet print repeat must reference an existing column set");
             for (const auto* collection : {&spreadsheet->merges, &spreadsheet->vertical_unmerges, &spreadsheet->horizontal_unmerges})
                 for (const auto& range : *collection) {
                     validate_range(range, true);

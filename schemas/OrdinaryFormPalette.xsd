@@ -2238,6 +2238,11 @@
         <NamedConcept name="SpreadsheetDocumentCell" russianName="ОбластьЯчеекТабличногоДокумента"><Properties>
           <Property name="Text" russianName="Текст"/><Property name="DetailParameter" russianName="ПараметрРасшифровки"/>
         </Properties></NamedConcept>
+        <NamedConcept name="SpreadsheetDocument" russianName="ТабличныйДокумент"><Properties>
+          <Property name="PrintArea" russianName="ОбластьПечати" russianType="ОбластьЯчеекТабличногоДокумента"/>
+          <Property name="RepeatOnRowPrint" russianName="ПовторятьПриПечатиСтроки" russianType="ОбластьЯчеекТабличногоДокумента"/>
+          <Property name="RepeatOnColumnPrint" russianName="ПовторятьПриПечатиКолонки" russianType="ОбластьЯчеекТабличногоДокумента"/>
+        </Properties></NamedConcept>
         <NamedConcept name="SpreadsheetDrawing" russianName="РисунокТабличногоДокумента"><Properties>
           <Property name="Drawing" russianName="ВложенныйРисунок"/><Property name="kind" russianName="ТипРисунка"/>
           <Property name="Text" russianName="Текст"/><Property name="Picture" russianName="Картинка"/>
