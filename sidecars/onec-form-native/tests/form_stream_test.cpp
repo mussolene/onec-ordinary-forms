@@ -3811,6 +3811,56 @@ void test_input_type_link_item_storage() {
     const auto& editor = std::get<model::TablePayload>(owner->payload).columns.at(0).control;
     expect(editor && !editor->links.type_link && !editor->properties.contains(property),
         "removal of an unreachable whole-row TypeLink must also clear the item");
+
+    const auto column_target = [](std::string_view target) {
+        return std::string(R"XML(
+<Form id="1" name="StoredColumnTarget" ordinaryFormVersion="2.1">
+  <Attributes><Attribute id="10" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+  <ChildItems><Table id="20" name="Grid"><DataPath attributeId="10"/><Position/><Columns>
+    <Column name="Editor" id="0"><DataPath>Value</DataPath><Header/><Control type="InputField">
+      <ValueType><Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/></ValueType>
+      <TypeLink )XML") + std::string(target) + R"XML(</TypeLink>
+      <CatalogInputFieldExtension><ChoiceByOwner )XML" + std::string(target) + R"XML(</ChoiceByOwner></CatalogInputFieldExtension>
+      <TypeLinkItem>2</TypeLinkItem>
+    </Control></Column>
+  </Columns></Table></ChildItems>
+</Form>)XML";
+    };
+    for (const auto target : {
+            R"XML(attributeId="99">)XML",
+            R"XML(attributeId="99"><Member uuid="22222222-2222-4222-8222-222222222222"/>)XML",
+            R"XML(tableId="99"><Member uuid="22222222-2222-4222-8222-222222222222"/>)XML"}) {
+        const auto form = source::parse_form_xml(column_target(target));
+        expect(form.ok(), form ? "" : form.diagnostics().front().message);
+        const auto& expected_links = std::get<model::TablePayload>(
+            form.value().find_control(model::ObjectId{20})->payload).columns.front().control->links;
+        const auto binary = oof::save_form_bin(form.value());
+        expect(binary.ok(), binary ? "" : binary.diagnostics().front().message);
+        for (const auto mode : {oof::FormReadMode::strict, oof::FormReadMode::draft}) {
+            const auto read = oof::load_form_bin(binary.value(), "StoredColumnTarget", {}, mode);
+            expect(read && read.value().reconstruction_complete(), "Column editor keeps its typed target in either read mode");
+            const auto xml = source::serialize_form_xml(read.value());
+            expect(xml && xml.value().find("<TypeLinkItem>2</TypeLinkItem>") != std::string::npos,
+                "The nondefault TypeLinkItem must survive in named XML");
+            const auto from_xml = source::parse_form_xml(xml.value());
+            expect(from_xml.ok(), from_xml ? "" : from_xml.diagnostics().front().message);
+            const auto& links = std::get<model::TablePayload>(
+                from_xml.value().find_control(model::ObjectId{20})->payload).columns.front().control->links;
+            expect(links.type_link == expected_links.type_link && links.choice_by_owner == expected_links.choice_by_owner,
+                "Both link roles must survive in named XML");
+            const auto rebuilt = oof::save_form_bin(from_xml.value());
+            expect(rebuilt && rebuilt.value() == binary.value(), "All native link records must rebuild identically");
+            if (mode == oof::FormReadMode::draft)
+                expect(std::ranges::count_if(read.diagnostics(), [](const auto& issue) {
+                    return issue.code == "OOF1143" &&
+                        (issue.property == "ChoiceByOwner" || issue.property == "TypeLink");
+                }) == 2, "Both unavailable targets must be reported without marking the form incomplete");
+        }
+    }
+    expect(!source::parse_form_xml(column_target(R"XML(tableId="99"><Member>LineNumber</Member>)XML")),
+        "A named numeric field still requires its owning Table");
+    expect(!source::parse_form_xml(column_target(R"XML(attributeId="9223372036854775808">)XML")),
+        "A dangling Attribute ID must fit its signed storage identity");
 }
 
 void test_table_current_data_column_roles() {

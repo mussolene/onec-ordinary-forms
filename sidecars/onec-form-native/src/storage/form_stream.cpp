@@ -21327,13 +21327,21 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 return owner && owner->category == "TabularSection" &&
                     !metadata_context->lookup_member(owner->owner_id, MetadataMemberKey{*path.members.front().uuid});
             };
-            const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links) {
+            const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links, bool column_editor) {
                 const auto resolve = [&](std::string_view name, std::optional<model::DataPath>& link) {
-                    if (resolve_table_link(link)) return false;
+                    const bool absent_attribute = column_editor && link && link->attribute() &&
+                        !document.find_attribute(link->attribute().id());
+                    if (!absent_attribute && resolve_table_link(link)) return false;
                     if (preserve_unavailable_table_member(*link)) {
                         warnings.push_back({"OOF1143", DiagnosticSeverity::warning, std::to_string(owner.value()),
                             "$/References", std::string(name), "member declared by Table row source",
                             "unavailable member", "Table row member is unavailable in the metadata context. Its UUID is preserved."});
+                        return false;
+                    }
+                    if (column_editor && model::InputFieldLinks::has_independent_column_target(*link)) {
+                        warnings.push_back({"OOF1143", DiagnosticSeverity::warning, std::to_string(owner.value()),
+                            "$/References", std::string(name), "available Attribute or Table row field",
+                            "unavailable target", "Column editor link keeps its persisted target identity."});
                         return false;
                     }
                     if (mode == FormReadMode::strict) return false;
@@ -21396,12 +21404,12 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
             for (auto& item : pending_controls) {
                 if (omitted_controls.contains(item.control.id.value())) continue;
                 if (auto* input = std::get_if<model::InputFieldPayload>(&item.control.payload)) {
-                    if (resolve_links(item.control.id, input->links))
+                    if (resolve_links(item.control.id, input->links, false))
                         item.control.properties().unset(model::PropertyId::from_name("TypeLinkItem"));
                 }
                 else if (auto* table = std::get_if<model::TablePayload>(&item.control.payload)) {
                     for (auto& column : table->columns) {
-                        if (column.control && resolve_links(item.control.id, column.control->links))
+                        if (column.control && resolve_links(item.control.id, column.control->links, true))
                             column.control->properties.unset(model::PropertyId::from_name("TypeLinkItem"));
                     }
                 }

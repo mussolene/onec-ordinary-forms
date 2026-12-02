@@ -1650,6 +1650,16 @@ std::optional<TableColumnDataTarget> OrdinaryFormDocument::find_current_data_col
     return TableColumnDataTarget{&*column, key};
 }
 
+bool InputFieldLinks::has_independent_column_target(const DataPath& path) noexcept {
+    if (path.column || !std::ranges::all_of(path.members, [](const DataPathMember& member) {
+            return member.uuid && canonical_nonzero_uuid(member.uuid->canonical) &&
+                !member.type && !member.has_accounting_qualifiers();
+        })) return false;
+    constexpr auto max_id = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+    if (const auto table = path.table()) return table.id().value() <= max_id && !path.members.empty();
+    return path.attribute() && path.attribute().id().value() <= max_id;
+}
+
 std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_type(const DataPath& path) const {
     const auto attribute_ref = path.attribute();
     const auto* attribute = attribute_ref ? find_attribute(attribute_ref.id()) : nullptr;
@@ -4384,8 +4394,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
         return false;
     };
-    const auto validate_input_field_link = [&](ObjectId source, const DataPath& link, bool type_link) {
-        const bool current_data = validate_data_path_target(source, link, !type_link);
+    const auto validate_input_field_link = [&](ObjectId source, const DataPath& link, bool type_link,
+            bool column_editor = false) {
+        const auto* table = link.table() ? find_control(link.table().id()) : nullptr;
+        const bool target_unavailable = link.table() ? !table || table->kind() != ControlKind::table
+            : !link.attribute() || !find_attribute(link.attribute().id());
+        const bool independent_target = column_editor && target_unavailable &&
+            InputFieldLinks::has_independent_column_target(link);
+        const bool current_data = !independent_target && validate_data_path_target(source, link, !type_link);
         if (!current_data && link.table() && std::ranges::any_of(link.members, [](const auto& member) { return !member.uuid; })) {
             const auto* owner = find_control(link.table().id());
             const auto* payload = owner ? std::get_if<TablePayload>(&owner->payload) : nullptr;
@@ -4413,9 +4429,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
             }
         }
     };
-    const auto validate_type_link = [&](ObjectId owner, const InputFieldLinks& links, const PropertySet& properties) {
+    const auto validate_type_link = [&](ObjectId owner, const InputFieldLinks& links, const PropertySet& properties,
+            bool column_editor = false) {
         if (links.type_link) {
-            validate_input_field_link(owner, *links.type_link, true);
+            validate_input_field_link(owner, *links.type_link, true, column_editor);
         } else if (const auto* item = properties.find(PropertyId::from_name("TypeLinkItem"));
                    item && std::holds_alternative<std::int64_t>(item->value) && std::get<std::int64_t>(item->value) != 1) {
             add_violation(report, InvariantCode::invalid_property, owner, {},
@@ -5902,9 +5919,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (column.control->kind != ControlKind::input_field ||
                         (links.choice_by_owner && !has_input_field_extension(column.control->extensions, InputFieldExtensionKind::catalog)))
                         invalid_table("Table Column link is incompatible with its editor");
-                    if (links.choice_by_owner) validate_input_field_link(control.id, *links.choice_by_owner, false);
+                    if (links.choice_by_owner) validate_input_field_link(control.id, *links.choice_by_owner, false, true);
                 }
-                validate_type_link(control.id, links, column.control->properties);
+                validate_type_link(control.id, links, column.control->properties, true);
                 validate_scalar_controller(control.id, column.control->scalar_controller,
                     column.control->extensions, column.control->value_type, column.control->properties);
                 if (!column.control->extensions.empty()) {

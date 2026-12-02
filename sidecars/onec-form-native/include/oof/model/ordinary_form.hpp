@@ -592,6 +592,8 @@ struct DataPath {
 struct InputFieldLinks {
     std::optional<DataPath> type_link;
     std::optional<DataPath> choice_by_owner;
+
+    [[nodiscard]] static bool has_independent_column_target(const DataPath& path) noexcept;
 };
 
 enum class PictureFormat : std::uint8_t {
