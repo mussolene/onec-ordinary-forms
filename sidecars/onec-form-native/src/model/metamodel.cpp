@@ -1625,6 +1625,24 @@ void apply_proven_storage_overrides(
     auto& pivot_chart = properties[static_cast<std::size_t>(ControlKind::pivot_chart)];
     classify_property(pivot_chart, "PivotChartType", StorageCodec::control_info,
         DefaultKind::enumeration, "PivotChartType.Column3D");
+    pivot_chart.push_back(PropertyDescriptor{
+        PropertyId::from_name("HorizontalScaleKeeping"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::pivot_chart, pivot_chart.size(),
+        "HorizontalScaleKeeping", "HorizontalScaleKeeping", u8"ГоризонтальнаяПоддержкаМасштаба",
+        u8"ПоддержкаМасштабаСводнойДиаграммы", ValueKind::enumeration, ValueCodec::enumeration,
+        ApiAccess::read_write, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+        StorageCodec::control_info, {DefaultKind::enumeration, "PivotChartScaleKeeping.ValueCount"},
+        "PivotChartScaleKeeping", pivot_chart_scale_keeping});
+    for (const auto& [name, russian, codec, default_value] : std::array{
+             std::tuple{"HorizontalScaleValueCount", u8"КоличествоЗначенийГоризонтальнойШкалы",
+                 ValueCodec::unsigned32, DefaultValue{DefaultKind::integer, "6"}},
+             std::tuple{"HorizontalScaleValueMinWidth", u8"МинимальнаяШиринаЗначенияГоризонтальнойШкалы",
+                 ValueCodec::decimal, DefaultValue{DefaultKind::decimal, "12"}}}) {
+        pivot_chart.push_back(PropertyDescriptor{PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::pivot_chart, pivot_chart.size(), name, name,
+            russian, u8"Число", ValueKind::number, codec, ApiAccess::read_write, VersionMask::platform_8_5,
+            PersistenceClass::persisted_editable, StorageCodec::control_info, default_value});
+    }
 
     auto& html_document_field = properties[static_cast<std::size_t>(ControlKind::html_document_field)];
     classify_property(

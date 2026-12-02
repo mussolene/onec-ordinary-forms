@@ -34557,12 +34557,19 @@ void test_pivot_chart_default_factory_round_trip_and_rejections() {
     const auto rebuilt_defaults = form_stream::encode_document(normalized_defaults.value());
     expect(rebuilt_defaults.ok() && list_stream::dump_compact(rebuilt_defaults.value()) ==
         list_stream::dump_compact(encoded.value()), "Equivalent PivotChart defaults must rebuild the canonical model");
-    old_info.items[2].items[1].items[1].items[4].items[1].items[10] =
-        list_stream::ListValue::raw_atom("4294901777");
-    const auto associated = form_stream::decode_document(legacy_defaults, "DefaultPivot");
-    expect(associated.ok() && !associated.value().reconstruction_complete(),
-        "The source-association flag must keep an unresolved provider visible in diagnostics");
-    for (const auto slot : {3u, 4u, 5u, 7u, 8u, 9u, 12u}) {
+    for (const auto axis : {1U, 2U}) {
+        auto& root_base = old_info.items[2].items[axis].items[1].items[4].items[1];
+        root_base.items[0] = list_stream::ListValue::raw_atom("5");
+        root_base.items[10] = list_stream::ListValue::raw_atom(std::to_string(0xffff0431U));
+    }
+    const auto legacy_roots = form_stream::decode_document(legacy_defaults, "DefaultPivot");
+    expect(legacy_roots.ok() && legacy_roots.value().reconstruction_complete(),
+        "Legacy association flags must normalize when both axes contain only technical roots");
+    old_info.items[2].items[3].items[1] = list_stream::ListValue::raw_atom("1");
+    const auto unresolved_source = form_stream::decode_document(legacy_defaults, "DefaultPivot");
+    expect(unresolved_source.ok() && !unresolved_source.value().reconstruction_complete(),
+        "An unresolved source graph must keep its diagnostic");
+    for (const auto slot : {3u, 7u, 8u, 9u, 12u}) {
         auto changed = encoded.value();
         changed.items[1].items[2].items[2].items[1].items[2].items[slot] = list_stream::ListValue::raw_atom("99");
         const auto partial = form_stream::decode_document(changed, "DefaultPivot");
@@ -34653,6 +34660,25 @@ void test_pivot_chart_default_factory_round_trip_and_rejections() {
     expect(migrated_stream.ok() &&
         list_stream::dump_compact(migrated_stream.value()) == list_stream::dump_compact(current.value()),
         "generation 73 must rebuild as generation 75 with independently reconstructed color companions");
+}
+
+void test_pivot_chart_horizontal_scale_round_trip() {
+    const auto parsed = source::parse_form_xml(R"XML(<Form id="1" name="Scale" ordinaryFormVersion="2.1"><ChildItems>
+      <PivotChart id="2" name="Pivot"><Position/>
+        <HorizontalScaleKeeping type="PivotChartScaleKeeping" member="AllValues"/>
+        <HorizontalScaleValueCount>11</HorizontalScaleValueCount>
+        <HorizontalScaleValueMinWidth>16.75</HorizontalScaleValueMinWidth>
+      </PivotChart>
+    </ChildItems></Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    const auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto decoded = form_stream::decode_document(encoded.value(), "Scale");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(), "Named horizontal scale must decode completely");
+    const auto* pivot = decoded.value().find_control(model::ObjectId{2});
+    expect(pivot != nullptr && pivot->properties() == parsed.value().find_control(model::ObjectId{2})->properties(),
+        "Mode, count and fractional width must survive BIN even if the mode uses neither parameter");
+    expect(source::serialize_form_xml(decoded.value()).ok(), "Horizontal scale XML must validate after readback");
 }
 
 
@@ -36771,6 +36797,7 @@ int main() {
         test_pivot_chart_types();
         test_complex_chart_back_color_pairs();
         test_pivot_chart_default_factory_round_trip_and_rejections();
+        test_pivot_chart_horizontal_scale_round_trip();
         test_early_chart_sections_read_and_rebuild();
         test_default_schema_fields_fresh_xml_geometry_and_rejections();
         test_partial_complex_and_spreadsheet_profiles_reject_build_from_xml();

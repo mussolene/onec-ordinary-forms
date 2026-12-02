@@ -1560,6 +1560,7 @@
   <xs:simpleType name="PictureReferenceContentType"><xs:union memberTypes="ObjectIdType"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value=""/></xs:restriction></xs:simpleType></xs:union></xs:simpleType>
   <xs:complexType name="PictureReferenceValueType"><xs:simpleContent><xs:extension base="PictureReferenceContentType"><xs:attribute name="standardName" type="StandardPictureNameType" use="optional"/><xs:attribute name="commonPicture" type="UuidValueType" use="optional"/><xs:attribute name="resourceUri" type="xs:anyURI"/><xs:attribute name="fragmentX" type="xs:long"/><xs:attribute name="fragmentY" type="xs:long"/><xs:attribute name="transparentX" type="xs:long"/><xs:attribute name="transparentY" type="xs:long"/><xs:attribute name="transparent" type="xs:boolean"/></xs:extension></xs:simpleContent></xs:complexType>
   <xs:complexType name="ClientOSInfoValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="ClientOSInfo"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="Windows"/><xs:enumeration value="Linux"/><xs:enumeration value="MacOS"/><xs:enumeration value="iOS"/><xs:enumeration value="Android"/><xs:enumeration value="WindowsRuntime"/><xs:enumeration value="Aurora"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
+  <xs:complexType name="PivotChartScaleKeepingValueType"><xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="PivotChartScaleKeeping"/><xs:attribute name="member" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="AllValues"/><xs:enumeration value="ValueCount"/><xs:enumeration value="MinimumWidth"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
 
   <xs:simpleType name="AccountingFieldSideType"><xs:restriction base="xs:string">
     <xs:enumeration value="Debit"/><xs:enumeration value="Credit"/>
@@ -3826,6 +3827,9 @@
       <xs:element name="Position" type="PositionType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="PivotChartType" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="HorizontalScaleKeeping" type="PivotChartScaleKeepingValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="HorizontalScaleValueCount" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="HorizontalScaleValueMinWidth" type="xs:decimal" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Chart" type="OwnedChartType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="PivotChartEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>

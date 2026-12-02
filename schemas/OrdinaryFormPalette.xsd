@@ -1070,6 +1070,9 @@
               <Property name="Fields" apiName="Fields" russianName="Поля" russianType="КоллекцияПолейСводнойДиаграммы" valueCodec="unclassified"/>
               <Property name="PivotChartType" apiName="PivotChartType" russianName="ТипСводнойДиаграммы" russianType="ТипСводнойДиаграммы" valueCodec="enumeration"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
+              <Property name="HorizontalScaleKeeping" apiName="HorizontalScaleKeeping" russianName="ГоризонтальнаяПоддержкаМасштаба" russianType="ПоддержкаМасштабаСводнойДиаграммы" valueCodec="enumeration"/>
+              <Property name="HorizontalScaleValueCount" apiName="HorizontalScaleValueCount" russianName="КоличествоЗначенийГоризонтальнойШкалы" russianType="Число" valueCodec="unsigned32"/>
+              <Property name="HorizontalScaleValueMinWidth" apiName="HorizontalScaleValueMinWidth" russianName="МинимальнаяШиринаЗначенияГоризонтальнойШкалы" russianType="Число" valueCodec="decimal"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор" available="false"/>

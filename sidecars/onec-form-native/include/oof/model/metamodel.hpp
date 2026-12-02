@@ -203,6 +203,7 @@ inline constexpr std::array<std::string_view, 8> gantt_time_units{
     "Second", "Minute", "Hour", "Day", "Week", "Month", "Quarter", "Year"};
 inline constexpr std::array gantt_time_unit_codes{5, 10, 20, 30, 40, 50, 60, 70};
 inline constexpr std::array<std::string_view, 4> gantt_scale_keeping{"Fixed", "Period", "AllData", "Auto"};
+inline constexpr std::array<std::string_view, 3> pivot_chart_scale_keeping{"AllValues", "ValueCount", "MinimumWidth"};
 inline constexpr std::array<std::string_view, 4> gantt_interval_representation{
     "Flat", "ThreeDimensional", "Rhomb", "Gradient"};
 inline constexpr std::array<std::string_view, 3> gantt_vertical_stretch{"None", "StretchRows", "StretchRowsAndData"};

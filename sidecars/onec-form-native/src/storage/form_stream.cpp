@@ -10625,21 +10625,62 @@ void normalize_pivot_chart_defaults(LV& info, const LV& defaults, std::string_vi
             normalize_color(details.items[2].items[slot], default_colors.items[slot], child_path(color_path, slot));
     }
 
-    // The native constructor leaves the provider key uninitialized. This is safe
-    // to normalize only in the empty translator with two unassociated roots.
+    // The constructor leaves the provider key uninitialized. Source resolution
+    // reads associations on child nodes. The empty translator has only roots.
     auto candidate = translator;
     for (const auto axis : {1U, 2U}) {
         auto& dimension_value = candidate.items[axis].items[1].items[4];
         if (dimension_value.items.size() != 3) return;
+        const auto& expected = default_translator.items[axis].items[1].items[4];
         auto& key = dimension_value.items[2];
         if (key.is_list || key.atom_kind != LV::AtomKind::raw) return;
         std::uint32_t key_value;
         const auto end = key.atom.data() + key.atom.size();
         const auto result = std::from_chars(key.atom.data(), end, key_value);
         if (result.ec != std::errc{} || result.ptr != end) return;
-        key = default_translator.items[axis].items[1].items[4].items[2];
+        key = expected.items[2];
+        auto& base = dimension_value.items[1].items;
+        if (base.size() != expected.items[1].items.size()) return;
+        if (same_list_value(base[0], raw("5"))) base[0] = expected.items[1].items[0];
+        // Designer retains these legacy root flags when upgrading the item to v8.
+        if (same_list_value(base[10], raw(std::to_string(0xffff0011U))) ||
+            same_list_value(base[10], raw(std::to_string(0xffff0431U))))
+            base[10] = expected.items[1].items[10];
     }
     if (same_list_value(candidate, default_translator)) translator = std::move(candidate);
+}
+
+constexpr std::array<std::string_view, 3> pivot_chart_scale_properties{
+    "HorizontalScaleKeeping", "HorizontalScaleValueCount", "HorizontalScaleValueMinWidth"};
+
+void decode_pivot_chart_scale(LV& info, const LV& defaults, model::PropertySet& properties, std::string_view path) {
+    const auto& modes = model::metamodel::pivot_chart_scale_keeping;
+    for (std::size_t index = 0; index < pivot_chart_scale_properties.size(); ++index) {
+        const auto slot = index + 3;
+        auto& stored = info.items[slot];
+        if (same_list_value(stored, defaults.items[slot])) continue;
+        const auto field_path = child_path(path, slot);
+        const auto property = model::PropertyId::from_name(pivot_chart_scale_properties[index]);
+        try {
+            if (index == 0) {
+                const auto mode = integer_atom<std::uint32_t>(stored, field_path);
+                if (mode >= modes.size()) continue;
+                if (mode != 1)
+                    properties.set_explicit(property, model::EnumerationValue{"PivotChartScaleKeeping", std::string(modes[mode])});
+            } else if (index == 1) {
+                const auto count = integer_atom<std::uint32_t>(stored, field_path);
+                if (count != 6) properties.set_explicit(property, static_cast<std::int64_t>(count));
+            } else {
+                auto width = value_codec::canonical_platform_decimal(raw_atom(stored, field_path));
+                if (width != "12") properties.set_explicit(property, model::DecimalValue{std::move(width)});
+            }
+            stored = defaults.items[slot];
+        } catch (const DecodeFailure&) {
+            // Report the field together with the other unsupported PivotChart state.
+        } catch (const std::invalid_argument&) {
+            // The stored width is not a valid decimal.
+        }
+    }
 }
 
 DecodedControl decode_default_complex_control(
@@ -10663,6 +10704,7 @@ DecodedControl decode_default_complex_control(
     std::vector<model::PictureAsset> graphical_schema_assets;
     model::GeographicalSchema geographical_schema;
     std::optional<model::ChartPayload> pivot_renderer;
+    model::PropertySet pivot_scale;
     if (kind == model::ControlKind::graphical_schema_field) {
         const auto info_path = child_path(path, 2);
         require_arity(record.items[2], 6, info_path);
@@ -10723,6 +10765,7 @@ DecodedControl decode_default_complex_control(
         auto default_info = canonical_default_pivot_chart_info();
         normalized_info.items[1] = default_info.items[1];
         default_info.items[6] = normalized_info.items[6];
+        decode_pivot_chart_scale(normalized_info, default_info, pivot_scale, info_path);
         normalize_pivot_chart_defaults(normalized_info, default_info, info_path);
         report_unrepresented_fields(normalized_info, default_info, info_path, "PivotChart", id, warnings, reconstruction_complete);
     } else {
@@ -10773,7 +10816,12 @@ DecodedControl decode_default_complex_control(
         field->graphical_schema = std::move(graphical_schema);
     if (auto* field = std::get_if<model::GeographicalSchemaFieldPayload>(&control.payload))
         field->geographical_schema = geographical_schema;
-    if (pivot_renderer) std::get<model::PivotChartPayload>(control.payload).chart = std::move(pivot_renderer);
+    if (pivot_renderer) {
+        std::get<model::PivotChartPayload>(control.payload).chart = std::move(pivot_renderer);
+        pivot_scale.for_each_explicit([&](const auto& entry) {
+            control.properties().set_explicit(entry.id, entry.value);
+        });
+    }
     decode_control_metadata(metadata, metadata_path, control);
     apply_common_control_base(control.properties(), common);
     if (read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), true);
@@ -19899,7 +19947,8 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
         fail("OOF1122", path, "named default complex control without DataPath, unsupported events, or children", control.name,
             "Default complex control uses an unsupported storage concept");
     if (control.kind() == model::ControlKind::pivot_chart) {
-        require_allowed_properties(control.properties(), {"BackColor", "PivotChartType"}, path);
+        require_allowed_properties(control.properties(), {"BackColor", "PivotChartType", "HorizontalScaleKeeping",
+            "HorizontalScaleValueCount", "HorizontalScaleValueMinWidth"}, path);
     } else if (control.kind() == model::ControlKind::graphical_schema_field) {
         require_allowed_properties(control.properties(), {"BorderColor", "Output", "ReadOnly", "Border"},
             path, control.kind());
@@ -19935,6 +19984,22 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
         const auto type = explicit_enum_storage_value(control.properties(), "PivotChart", "PivotChartType", "PivotChartType", 1,
             {{"Column", 0}, {"Column3D", 1}});
         fields.back().items[6] = raw(std::to_string(type));
+        const auto& modes = model::metamodel::pivot_chart_scale_keeping;
+        for (std::size_t index = 0; index < pivot_chart_scale_properties.size(); ++index) {
+            const auto* entry = control.properties().find(model::PropertyId::from_name(pivot_chart_scale_properties[index]));
+            if (!entry) continue;
+            auto& field = fields.back().items[index + 3];
+            if (index == 0) {
+                const auto& mode = std::get<model::EnumerationValue>(entry->value);
+                const auto member = std::ranges::find(modes, mode.member);
+                field = raw(std::to_string(member - modes.begin()));
+            } else if (const auto* integer = std::get_if<std::int64_t>(&entry->value)) {
+                field = raw(std::to_string(*integer));
+            } else {
+                const auto& width = std::get<model::DecimalValue>(entry->value);
+                field = raw(value_codec::compact_platform_decimal(width.canonical));
+            }
+        }
         const auto& chart = std::get<model::PivotChartPayload>(control.payload).chart;
         static const std::optional<model::ChartPayload> constructor_chart = [] {
             model::ChartPayload sample;

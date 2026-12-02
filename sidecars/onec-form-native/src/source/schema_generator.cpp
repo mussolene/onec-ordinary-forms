@@ -176,6 +176,8 @@ std::string_view xsd_type(ValueCodec codec) {
 std::string_view xsd_type(const PropertyDescriptor& property) {
     if (property.api_name == "ClientOSInfo" && property.enumeration_type == "ClientOSInfo")
         return "ClientOSInfoValueType";
+    if (property.control_kind == model::ControlKind::pivot_chart && property.api_name == "HorizontalScaleKeeping")
+        return "PivotChartScaleKeepingValueType";
     if (property.control_kind == model::ControlKind::input_field && property.api_name == "TypeLinkItem")
         return "TypeLinkItemValueType";
     if (property.control_kind == model::ControlKind::chart && property.api_name == "SummarySeries") return "ChartSummarySeriesType";
@@ -1457,6 +1459,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     if (!client_os) throw std::logic_error("missing ClientOSInfo descriptor");
     std::set<std::string_view> emitted_enumerations;
     append_chart_enum_type(output, client_os->enumeration_type, client_os->enumeration_members, emitted_enumerations);
+    append_chart_enum_type(output, "PivotChartScaleKeeping", model::metamodel::pivot_chart_scale_keeping, emitted_enumerations);
     append_document_types(output);
     append_position_type(output, metamodel.panel_placement_properties());
 

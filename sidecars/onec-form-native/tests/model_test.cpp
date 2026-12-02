@@ -3390,11 +3390,11 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 563,
+        coverage.control_property_occurrences == 566,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(
-        coverage.unique_control_property_names == 253,
+        coverage.unique_control_property_names == 256,
         "concrete properties include the verified Designer property names");
     const auto* search_by_value = find_property(ControlKind::list_box, "SearchByValue");
     expect(search_by_value && search_by_value->designer_only && search_by_value->value_codec == ValueCodec::boolean &&
