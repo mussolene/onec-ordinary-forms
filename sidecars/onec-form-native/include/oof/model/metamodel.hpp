@@ -501,6 +501,7 @@ struct TableSourceExtensionDescriptor {
     std::optional<TableListSourceLayout> list_layout{};
     std::uint32_t grid_initial_flags_to_set = 0;
     std::uint32_t grid_initial_flags_to_clear = 0;
+    std::uint32_t grid_flags_outside_authoring_model = 0;
 
     [[nodiscard]] bool accepts_type(const TypeDomainPatternValue& type) const noexcept;
     [[nodiscard]] std::span<const TableSourceBindingRole> binding_roles() const noexcept {
@@ -586,12 +587,14 @@ inline constexpr std::array<std::string_view, 5> tabular_section_column_owners{
     "TabularSection", "ExtDimensionTypes", "BaseCalculationTypes", "LeadingCalculationTypes", "DisplacingCalculationTypes",
 };
 inline constexpr TableSourceExtensionDescriptor tabular_section_table_extension{
-    TableSourceExtensionKind::tabular_section,
-    "51d1e122-c0f3-496f-901e-806df8206ba9",
-    "TabularSectionTableExtension",
-    u8"Расширение табличного поля табличной части",
-    tabular_section_fields, {}, {}, {}, TypeDomainTerm::object, TableSourceColumnLayout::row_fields,
-    tabular_section_column_owners,
+    .kind = TableSourceExtensionKind::tabular_section,
+    .guid = "51d1e122-c0f3-496f-901e-806df8206ba9",
+    .xml_name = "TabularSectionTableExtension",
+    .russian_name = u8"Расширение табличного поля табличной части",
+    .standard_fields = tabular_section_fields,
+    .column_layout = TableSourceColumnLayout::row_fields,
+    .column_owner_categories = tabular_section_column_owners,
+    .grid_flags_outside_authoring_model = 0x80U,
 };
 inline constexpr TableSourceExtensionDescriptor information_register_list_table_extension{
     TableSourceExtensionKind::information_register_list,

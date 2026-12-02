@@ -457,7 +457,7 @@ void test_captured_table_column_record() {
 void test_legacy_table_property_layouts() {
     struct Layout { std::string_view version; std::size_t arity; bool legacy; };
     constexpr std::array layouts{
-        Layout{"10", 24, true}, Layout{"11", 24, true}, Layout{"12", 25, true},
+        Layout{"8", 24, true}, Layout{"10", 24, true}, Layout{"11", 24, true}, Layout{"12", 25, true},
         Layout{"14", 28, true}, Layout{"15", 28, true}, Layout{"19", 34, true},
         Layout{"23", 39, false},
     };
@@ -33541,6 +33541,47 @@ void test_composition_user_field_column_nominal_domain() {
         "the named graph keeps both nominal types and no additional controllers");
 }
 
+void test_table_source_grid_authoring_flags() {
+    using Kind = model::TableSourceExtensionKind;
+    constexpr std::array cases{
+        std::pair{Kind::report_available_fields, 0x100000U},
+        std::pair{Kind::report_order, 0x100000U},
+        std::pair{Kind::report_selected_fields, 0x100000U},
+        std::pair{Kind::report_dimensions, 0x100000U},
+        std::pair{Kind::composition_parameters, 0x80000U},
+        std::pair{Kind::composition_order, 0x80000U},
+    };
+    for (const auto& [kind, mask] : cases) {
+        const auto* descriptor = model::metamodel::find_table_source_extension(kind);
+        const auto parsed = source::parse_form_xml(std::string(R"XML(
+          <Form id="1" name="GridAuthoringFlags" ordinaryFormVersion="2.1">
+            <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+              <Entry term="object" typeUuid=")XML") + std::string(descriptor->property_layout->type_ids.front()) + R"XML("/>
+            </TypeDomain></Attribute></Attributes>
+            <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns/><)XML" +
+            std::string(descriptor->xml_name) + R"XML(/></Table></ChildItems>
+          </Form>)XML");
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto named = source::serialize_form_xml(parsed.value());
+        auto encoded = form_stream::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+        auto* record = find_record_with_guid(encoded.value(),
+            model::metamodel::descriptor_for(model::ControlKind::table).guid);
+        auto& flags = record->items[2].items[2].items[1].items[1].atom;
+        const auto original = static_cast<std::uint32_t>(std::stoul(flags));
+        flags = std::to_string(original ^ mask);
+        const auto loaded = form_stream::decode_document(encoded.value(), "GridAuthoringFlags");
+        expect(loaded && loaded.value().reconstruction_complete() &&
+            source::serialize_form_xml(loaded.value()).value() == named.value(),
+            "a confirmed source-dependent Grid flag must leave all named properties intact");
+
+        flags = std::to_string(original ^ mask ^ 0x20000U);
+        const auto unknown = form_stream::decode_document(encoded.value(), "GridAuthoringFlags");
+        expect(unknown && !unknown.value().reconstruction_complete(),
+            "an unconfirmed flag must still be reported");
+    }
+}
+
 void test_table_check_data_index() {
     struct Source {
         std::string_view type_id;
@@ -34393,6 +34434,7 @@ int main() {
         test_table_column_scalar_settings();
         test_composition_current_data_paths();
         test_composition_user_field_column_nominal_domain();
+        test_table_source_grid_authoring_flags();
         test_table_check_data_index();
         test_draft_table_column_source_fields();
         test_metadata_member_binding_shared_round_trip();

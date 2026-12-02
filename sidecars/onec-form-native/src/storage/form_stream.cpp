@@ -17449,10 +17449,9 @@ DecodedControl decode_table(
         normalized_flags &= ~spec.legacy_flag;
         normalized_table_properties.items.at(spec.slot) = raw(std::to_string(spec.default_value ? spec.true_code : spec.false_code));
     }
-    // Designer exposes the same authoring properties and edits with either state of this
-    // bit on collection grids and tabular sections. Other source controllers still need proof.
-    if (!source_extension || *source_extension == model::TableSourceExtensionKind::tabular_section)
-        normalized_flags = (normalized_flags & ~0x80U) | (default_flags & 0x80U);
+    // Both flag values expose the same editable properties for these sources in Designer.
+    const auto source_flags = source_descriptor ? source_descriptor->grid_flags_outside_authoring_model : 0x80U;
+    normalized_flags = (normalized_flags & ~source_flags) | (default_flags & source_flags);
     normalized_table_properties.items.at(1) = raw(std::to_string(normalized_flags));
     for (const auto& spec : model::detail::table_enum_specs) {
         read_control_enumeration(properties, spec, control.properties(), table_properties_path, "Table");

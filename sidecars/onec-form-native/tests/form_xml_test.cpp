@@ -2949,9 +2949,14 @@ void test_builtin_table_source_matrix() {
                 auto different_grid = native.value();
                 auto& saved_flags = different_grid.items[1].items[2].items[2].items[1].items[2].items[2].items[1].items[1];
                 saved_flags.atom = std::to_string(flags & ~source_flags);
-                const auto draft = storage::decode_document(different_grid, "BuiltInSource");
-                expect(draft && !draft.value().reconstruction_complete() && draft.value().find_control(model::ObjectId{3}),
-                    "A differing Grid state must leave the named table and report incomplete reconstruction");
+                const auto restored = storage::decode_document(different_grid, "BuiltInSource");
+                const bool authoring_equivalent = (source_flags & ~extension.grid_flags_outside_authoring_model) == 0;
+                expect(restored && restored.value().find_control(model::ObjectId{3}) &&
+                    restored.value().reconstruction_complete() == authoring_equivalent,
+                    "A differing Grid state is complete only for a proven authoring-equivalent source");
+                if (authoring_equivalent)
+                    expect(source::serialize_form_xml(restored.value()).value() == projected.value(),
+                        "A proven equivalent Grid state must preserve all named columns and the table source");
             }
             const auto loaded = storage::decode_document(native.value(), "BuiltInSource");
             expect(loaded && loaded.value().reconstruction_complete(),
