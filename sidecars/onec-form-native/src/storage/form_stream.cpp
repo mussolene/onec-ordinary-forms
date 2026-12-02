@@ -10420,6 +10420,19 @@ std::vector<std::tuple<model::ObjectId, std::string, std::string>> decode_gantt_
 
 void normalize_legacy_chart_values(LV& actual, const LV& expected, const std::string& path);
 
+bool valid_gantt_ticks(const LV& value) {
+    if (value.is_list || value.atom_kind != LV::AtomKind::raw) return false;
+    std::int64_t ticks{};
+    const auto end = value.atom.data() + value.atom.size();
+    const auto parsed = std::from_chars(value.atom.data(), end, ticks);
+    return parsed.ec == std::errc{} && parsed.ptr == end && ticks >= 0;
+}
+
+bool empty_gantt_date_collection(const LV& value) {
+    return value.is_list && value.items.size() == 3 && same_list_value(value.items[0], raw("1")) &&
+        same_list_value(value.items[1], raw("0")) && valid_gantt_ticks(value.items[2]);
+}
+
 void compare_gantt_dimension_table(const LV& actual, const LV& expected, bool legacy,
                                          std::string_view path, std::uint64_t control_id,
                                          Diagnostics& warnings, bool& reconstruction_complete) {
@@ -10647,8 +10660,24 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     for (const auto& field : model::metamodel::gantt_shell_properties)
         normalized.items[field.slot + shift] = expected.items[field.slot + shift];
     normalized.items[7 + shift] = expected.items[7 + shift];
-    for (std::size_t i = 3; i + 4 < stored_scale.items.size(); ++i)
-        normalized.items[7 + shift].items[i].items[8] = stored_scale.items[i].items[8];
+    // Both date collections store a maximum adjacent-date gap. Background
+    // intervals also cache the maximum duration. Their empty bounds are zero.
+    for (std::size_t i = 3; i + 4 < stored_scale.items.size(); ++i) {
+        const auto& labels = stored_scale.items[i].items[8];
+        if (!(labels.is_list && labels.items.size() == 2 && same_list_value(labels.items[0], raw("0")) &&
+            empty_gantt_date_collection(labels.items[1])))
+            normalized.items[7 + shift].items[i].items[8] = labels;
+    }
+    auto& background = normalized.items[23 + shift];
+    const auto& canonical_background = expected.items[23 + shift];
+    if (background.is_list && background.items.size() == 3 &&
+        same_list_value(background.items[0], canonical_background.items[0]) &&
+        same_list_value(background.items[2], canonical_background.items[2])) {
+        const auto& collection = background.items[1];
+        if (collection.is_list && collection.items.size() == 3 && same_list_value(collection.items[0], raw("0")) &&
+            empty_gantt_date_collection(collection.items[1]) && valid_gantt_ticks(collection.items[2]))
+            background = canonical_background;
+    }
     report_unrepresented_fields(normalized, expected, info_path, "GanttChart", id, warnings, reconstruction_complete);
 
     const LV& metadata = record.items[4];

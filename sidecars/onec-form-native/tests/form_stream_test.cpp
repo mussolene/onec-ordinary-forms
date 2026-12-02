@@ -4545,6 +4545,35 @@ void test_gantt_chart_named_storage_round_trip() {
         "Gantt Series palette footer must retain the proven absolute-black default");
     auto* gantt_record = find_gantt_record(find_gantt_record, reordered);
     expect(gantt_record != nullptr, "encoded document must contain its Gantt record");
+    auto stored_bounds = encoded.value();
+    auto& gantt_fields = find_gantt_record(find_gantt_record, stored_bounds)->items[2].items;
+    const auto gantt_shift = gantt_fields.size() - 33;
+    auto& scale_labels = gantt_fields[7 + gantt_shift].items[3].items[8];
+    auto& background = gantt_fields[23 + gantt_shift];
+    scale_labels.items[1].items[2] = list_stream::ListValue::raw_atom("234567890");
+    background.items[1].items[1].items[2] = list_stream::ListValue::raw_atom("7123456789");
+    background.items[1].items[2] = list_stream::ListValue::raw_atom("23456789012");
+    const auto decoded_bounds = form_stream::decode_document(stored_bounds, "GanttEmptyCollections");
+    expect(decoded_bounds.ok() && decoded_bounds.value().reconstruction_complete(),
+        "Derived bounds of empty collections must not mark the Gantt model incomplete");
+    if (decoded_bounds.ok()) {
+        const auto rebuilt_bounds = form_stream::encode_document(decoded_bounds.value());
+        expect(rebuilt_bounds.ok() &&
+            list_stream::dump_compact(rebuilt_bounds.value()) == list_stream::dump_compact(encoded.value()),
+            "Empty Gantt collections must rebuild with zero bounds");
+    }
+
+    scale_labels = list_stream::parse(R"({0,{1,1,20270202000000,{5,{0},{1,0},{"U"},{4,4,{0},4},{4,4,{0},4},{1,{1,0},0}},0}})");
+    background = list_stream::parse("{3,{0,{1,1,20270202000000,{1,{0,20270203000000},0},0},864000000},{0,1,{0,{4,0,{15134970},0}}}}");
+    const auto decoded_nonempty = form_stream::decode_document(stored_bounds, "GanttNonemptyCollections");
+    expect(decoded_nonempty.ok() && !decoded_nonempty.value().reconstruction_complete(),
+        "Populated Gantt date collections must still require representation");
+    scale_labels = list_stream::parse("{0,{1,0,0}}");
+    background = list_stream::parse("{3,{0,{1,0,-1},0},{0,0}}");
+    const auto decoded_invalid_bounds = form_stream::decode_document(stored_bounds, "GanttInvalidCollectionBounds");
+    expect(decoded_invalid_bounds.ok() && !decoded_invalid_bounds.value().reconstruction_complete(),
+        "A malformed empty Gantt collection must remain diagnostic");
+
     for (const std::size_t table_slot : {2u, 3u}) {
         auto& rows = gantt_record->items[2].items[table_slot].items[1].items;
         const auto dimensions = static_cast<std::size_t>(std::stoul(rows[2].atom)) - 1;
