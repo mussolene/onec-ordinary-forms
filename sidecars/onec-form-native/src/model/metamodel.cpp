@@ -1902,19 +1902,21 @@ void apply_proven_storage_overrides(
         property.value_codec = ValueCodec::enumeration;
         property.allows_undefined = spec.allows_undefined;
     }
-    for (const auto kind : {ControlKind::table, ControlKind::button}) {
+    for (const auto kind : {ControlKind::table, ControlKind::button, ControlKind::input_field, ControlKind::list_box}) {
         auto& owner_properties = properties[static_cast<std::size_t>(kind)];
         auto order = std::ranges::max_element(owner_properties, {}, &PropertyDescriptor::order)->order + 1;
         for (const auto& [name, russian_name, members, default_value] : interface_properties) {
-            if (std::string_view(name) == "ClientInterfaceVariant") continue;
+            const bool variant = std::string_view(name) == detail::control_base_interface_variant.property;
+            if (variant && kind != ControlKind::input_field) continue;
             PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
                 PropertySurface::control_payload, kind, order++,
                 name, name, russian_name, russian_name, ValueKind::enumeration, ValueCodec::enumeration,
                 ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
-                StorageCodec::control_base, {DefaultKind::enumeration, default_value}};
+                StorageCodec::control_base, {DefaultKind::enumeration,
+                    variant ? detail::control_base_interface_variant.default_qualified : default_value}};
             property.designer_only = true;
-            property.enumeration_type = name;
-            property.enumeration_members = members;
+            property.enumeration_type = variant ? detail::control_base_interface_variant.type_name : name;
+            property.enumeration_members = variant ? detail::control_base_interface_variant.members : members;
             owner_properties.push_back(property);
         }
         {

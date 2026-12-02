@@ -3385,7 +3385,7 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 511,
+        coverage.control_property_occurrences == 518,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(
@@ -3432,7 +3432,7 @@ void test_help_metamodel() {
         "release coverage is blocked by 14 unclassified live value codecs");
 
     expect(
-        property_descriptors(ControlKind::input_field).size() == 51,
+        property_descriptors(ControlKind::input_field).size() == 55,
         "InputField must include its documented surface and persisted editor settings");
     for (const auto& spec : detail::input_field_scroll_bar_specs) {
         const auto* property = find_property(ControlKind::input_field, spec.property);

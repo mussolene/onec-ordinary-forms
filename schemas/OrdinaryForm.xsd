@@ -3469,6 +3469,10 @@
       <xs:element name="TypeLinkItem" type="TypeLinkItemValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceVariant" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InheritClientOSInfo" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HorizontalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="VerticalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
@@ -3667,6 +3671,9 @@
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceTheme" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ClientInterfaceScale" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InheritClientOSInfo" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HeaderBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HeaderTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FooterBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>

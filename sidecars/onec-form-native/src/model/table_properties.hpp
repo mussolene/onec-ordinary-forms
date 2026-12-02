@@ -47,6 +47,8 @@ inline constexpr std::array<std::string_view, 3> table_initial_tree_view{"NoExpa
 inline constexpr std::array<std::string_view, 3> table_output{"Auto", "Enable", "Disable"};
 inline constexpr std::array<std::string_view, 3> client_interface_variants{
     "Version8_0", "Version8_2", "Version8_2_OrdinaryApp"};
+inline constexpr std::array<std::string_view, 3> control_client_interface_variants{
+    "Inherited", "Version8_2", "Version8_2_OrdinaryApp"};
 inline constexpr std::array<std::string_view, 3> client_interface_themes{
     "Unspecified", "Light", "Dark"};
 inline constexpr std::array<std::string_view, 3> client_interface_scales{
@@ -90,5 +92,9 @@ inline constexpr std::array<ControlEnumSpec, 2> control_base_window_enum_specs{{
     {"ClientInterfaceScale", "ClientInterfaceScale", client_interface_scales, 19, 2,
         "ClientInterfaceScale.Normal"},
 }};
+
+inline constexpr ControlEnumSpec control_base_interface_variant{
+    "ClientInterfaceVariant", "ControlClientInterfaceVariant", control_client_interface_variants, 16, 2,
+    "ControlClientInterfaceVariant.Version8_2_OrdinaryApp"};
 
 }  // namespace oof::model::detail

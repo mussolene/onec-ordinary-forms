@@ -879,6 +879,10 @@
               <Property name="TypeLinkItem" apiName="TypeLinkItem" russianName="ЭлементСвязиПоТипу" russianType="" valueCodec="integer32"/>
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="TextColor" apiName="TextColor" russianName="ЦветТекста" russianType="Цвет" valueCodec="color"/>
+              <Property name="ClientInterfaceVariant" apiName="ClientInterfaceVariant" russianName="ВариантИнтерфейсаКлиентскогоПриложения" russianType="ВариантИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientInterfaceScale" apiName="ClientInterfaceScale" russianName="МасштабИнтерфейсаКлиентскогоПриложения" russianType="МасштабИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="InheritClientOSInfo" apiName="InheritClientOSInfo" russianName="Наследовать сведения об ОС клиента" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="HorizontalScrollBar" apiName="HorizontalScrollBar" russianName="ГоризонтальнаяПолосаПрокрутки" russianType="ИспользованиеПолосыПрокрутки" valueCodec="enumeration"/>
               <Property name="VerticalScrollBar" apiName="VerticalScrollBar" russianName="ВертикальнаяПолосаПрокрутки" russianType="ИспользованиеПолосыПрокрутки" valueCodec="enumeration"/>
               <Property name="ValueListItemType" apiName="ValueListItemType" russianName="Тип элементов списка значений" russianType="ОписаниеТипов" designerOnly="true" valueCodec="type-domain"/>
@@ -1138,6 +1142,9 @@
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="ЦветТекстаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="ЦветФонаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" valueCodec="boolean"/>
+              <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientInterfaceScale" apiName="ClientInterfaceScale" russianName="МасштабИнтерфейсаКлиентскогоПриложения" russianType="МасштабИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="InheritClientOSInfo" apiName="InheritClientOSInfo" russianName="Наследовать сведения об ОС клиента" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="HeaderBackColor" apiName="HeaderBackColor" russianName="ЦветФонаШапки" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="HeaderTextColor" apiName="HeaderTextColor" russianName="ЦветТекстаШапки" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="FooterBackColor" apiName="FooterBackColor" russianName="ЦветФонаПодвала" russianType="Цвет" designerOnly="true" valueCodec="color"/>

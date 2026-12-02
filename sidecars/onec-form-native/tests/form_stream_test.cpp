@@ -15329,7 +15329,9 @@ void test_legacy_common_control_base10_batch() {
             expect(!form_stream::decode_document(invalid, "LegacyCommonBase").ok(),
                 name + " common base must reject unsupported version/arity combinations");
         }
-        const bool supports_zero_state = kind != model::ControlKind::panel && kind != model::ControlKind::table;
+        const bool named_window = kind == model::ControlKind::input_field || kind == model::ControlKind::list_box;
+        const bool supports_zero_state = kind != model::ControlKind::panel && kind != model::ControlKind::table &&
+            !named_window;
         for (const bool old_base16 : {false, true}) {
             auto intermediate = current.value();
             auto& base = base_for(intermediate, kind);
@@ -15355,7 +15357,7 @@ void test_legacy_common_control_base10_batch() {
             expect(intermediate_parsed.ok(), name + " intermediate named XML must parse");
             const auto intermediate_rebuilt = form_stream::encode_document(intermediate_parsed.value());
             auto expected_intermediate = current.value();
-            if (old_base16 && kind == model::ControlKind::table)
+            if (old_base16 && (kind == model::ControlKind::table || named_window))
                 for (const auto slot : {18U, 19U})
                     base_for(expected_intermediate, kind).items[slot] = list_stream::ListValue::raw_atom("0");
             expect(intermediate_rebuilt.ok() && list_stream::dump_compact(intermediate_rebuilt.value()) == list_stream::dump_compact(expected_intermediate),
@@ -15513,23 +15515,6 @@ void test_legacy_common_control_base10_batch() {
                 return diagnostic.code == "OOF1146";
             }), name + " unproven suffix must not report normalization");
 
-            if (kind == model::ControlKind::list_box) {
-                auto strict_constructor_first = zero_state;
-                base_for(strict_constructor_first, kind).items[16] = base_for(current.value(), kind).items[16];
-                check_normalized_state(strict_constructor_first, "native strict state with constructor first field");
-                for (const auto& replacement : {list_stream::ListValue::raw_atom("1"),
-                         list_stream::ListValue::raw_atom("3"), list_stream::ListValue::string_atom("2"),
-                         list_stream::parse("{2}")}) {
-                    auto invalid = strict_constructor_first;
-                    base_for(invalid, kind).items[16] = replacement;
-                    const auto invalid_result = form_stream::decode_document(invalid, "LegacyCommonBase");
-                    expect(!invalid_result.ok() || !invalid_result.value().reconstruction_complete(),
-                        name + " must not normalize an unconfirmed first state field");
-                    expect(std::ranges::none_of(invalid_result.diagnostics(), [](const auto& diagnostic) {
-                        return diagnostic.code == "OOF1146";
-                    }), name + " unconfirmed first state field must not report normalization");
-                }
-            }
             for (const auto& replacement : {list_stream::ListValue::raw_atom("00"),
                      list_stream::ListValue::string_atom("0"), list_stream::parse("{0}")}) {
                 auto invalid = zero_state;
@@ -15546,6 +15531,23 @@ void test_legacy_common_control_base10_batch() {
             const auto neighboring_result = form_stream::decode_document(neighboring_unknown, "LegacyCommonBase");
             expect(!neighboring_result.ok() || !neighboring_result.value().reconstruction_complete(),
                 name + " normalized state must not mask unknown neighboring data");
+        } else if (named_window) {
+            const auto decoded_state = form_stream::decode_document(zero_state, "LegacyCommonBase");
+            expect(decoded_state && decoded_state.value().reconstruction_complete(), name + " must decode inherited window settings");
+            const auto state_xml = source::serialize_form_xml(decoded_state.value());
+            expect(state_xml && state_xml.value().find("<InheritClientOSInfo>true</InheritClientOSInfo>") != std::string::npos,
+                name + " must expose OS inheritance in named XML");
+            const auto parsed_state = source::parse_form_xml(state_xml.value());
+            expect(parsed_state.ok(), name + " window context XML must parse");
+            const auto rebuilt_state = form_stream::encode_document(parsed_state.value());
+            if (kind == model::ControlKind::list_box)
+                base_for(zero_state, kind).items[16].atom = "2";
+            expect(rebuilt_state && list_stream::dump_compact(rebuilt_state.value()) == list_stream::dump_compact(zero_state),
+                name + " must rebuild the window settings through the named document");
+            base_for(zero_state, kind).items[17].atom = "1";
+            const auto unsupported_os = form_stream::decode_document(zero_state, "LegacyCommonBase");
+            expect(unsupported_os && !unsupported_os.value().reconstruction_complete(),
+                name + " must report the OS variant whose name is unconfirmed");
         } else {
             const auto zero_decoded = form_stream::decode_document(zero_state, "LegacyCommonBase");
             expect(!zero_decoded.ok() || !zero_decoded.value().reconstruction_complete(),
@@ -20156,7 +20158,7 @@ void test_input_field_tooltip_and_format_round_trip() {
     }
 }
 
-void test_input_field_activation_rebuilds_interface_state() {
+void test_input_field_persists_client_window() {
     const auto parsed = source::parse_form_xml(R"XML(
       <Form id="1" name="InputActivation" ordinaryFormVersion="2.1">
         <Attributes><Attribute id="2" name="Value"><TypeDomain>
@@ -20169,35 +20171,31 @@ void test_input_field_activation_rebuilds_interface_state() {
     expect(parsed.ok(), "the linked InputField fixture must parse");
     const auto encoded = form_stream::encode_document(parsed.value());
     expect(encoded.ok(), "the linked InputField fixture must encode");
-    const auto expected = source::serialize_form_xml(parsed.value());
-    expect(expected.ok(), "the linked InputField fixture must serialize");
     for (const bool legacy : {false, true}) {
         auto stream = encoded.value();
         auto& payload = stream.items[1].items[2].items[2].items[1].items[2].items[2].items[0];
         auto& base = payload.items[0];
-        base.items[16].atom = "1";
+        base.items[16].atom = legacy ? "0" : "1";
         base.items[17].atom = "0";
-        payload.items[43].atom = "1";
+        payload.items[43].atom = "17"; // FldEdit loads this as a temporary number and saves the window variant.
         if (legacy) {
             base.items[0].atom = "16";
             base.items.resize(18);
             payload.items[1].atom = "30";
             payload.items.resize(44);
         }
-        const auto activated = form_stream::decode_document(stream, "InputActivation");
-        expect(activated && activated.value().reconstruction_complete(),
-            "the interface state rebuilt by FldEdit activation must not affect completeness");
-        expect(source::serialize_form_xml(activated.value()).value() == expected.value(),
-            "the named data path and properties must survive activation");
-        const auto rebuilt = form_stream::encode_document(activated.value());
-        expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
-            "rebuilding the object must initialize the same editor interface state");
+        const auto decoded = form_stream::decode_document(stream, "InputActivation");
+        expect(decoded && decoded.value().reconstruction_complete(), "the stored WinControl context must decode");
+        const auto named = source::serialize_form_xml(decoded.value());
+        expect(named && named.value().find(legacy ? "member=\"Inherited\"" : "member=\"Version8_2\"") != std::string::npos &&
+                named.value().find("<InheritClientOSInfo>true</InheritClientOSInfo>") != std::string::npos,
+            "the stored window variant and OS inheritance must appear in named XML");
 
-        payload.items[43].atom = "2";
-        const auto conflicting = form_stream::decode_document(stream, "InputActivation");
-        expect(conflicting && !conflicting.value().reconstruction_complete(),
-            "an inconsistent editor state must remain diagnosed");
-        payload.items[43].atom = "1";
+        payload.items[43] = list_stream::ListValue::string_atom("1");
+        const auto malformed = form_stream::decode_document(stream, "InputActivation");
+        expect(malformed && !malformed.value().reconstruction_complete(),
+            "a malformed editor mirror must remain diagnosed");
+        payload.items[43] = list_stream::ListValue::raw_atom("1");
         payload.items[2].atom = "1";
         payload.items[3].atom = "2";
         const auto bars = form_stream::decode_document(stream, "InputActivation");
@@ -20211,6 +20209,12 @@ void test_input_field_activation_rebuilds_interface_state() {
         const auto& stored = storage.value().items[1].items[2].items[2].items[1].items[2].items[2].items[0];
         expect(stored.items[2].atom == "1" && stored.items[3].atom == "2",
             "horizontal and vertical modes must remain independent across XML and storage");
+        expect(stored.items[0].items[16].atom == (legacy ? "0" : "1") &&
+                stored.items[0].items[17].atom == "0" &&
+                stored.items[0].items[18].atom == (legacy ? "0" : "1") &&
+                stored.items[0].items[19].atom == (legacy ? "0" : "2") &&
+                stored.items[43].atom == (legacy ? "2" : "1"),
+            "named XML must rebuild the full window context and compute its editor mirror");
 
         payload.items[3].atom = "4";
         const auto preserved = form_stream::decode_document(stream, "InputActivation");
@@ -34933,7 +34937,7 @@ int main() {
         test_input_field_shortcut_round_trip();
         test_input_field_text_edit_round_trip();
         test_input_field_tooltip_and_format_round_trip();
-        test_input_field_activation_rebuilds_interface_state();
+        test_input_field_persists_client_window();
         test_input_field_alignment_and_choice_list_height_round_trip();
         test_input_incomplete_choice_mode_round_trip();
         test_input_list_choice_mode_round_trip();

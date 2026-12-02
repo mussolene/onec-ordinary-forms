@@ -2026,7 +2026,7 @@ enum class CommonControlBaseStatePolicy {
     preserve,
     legacy_panel_defaults,
     strict_default_layouts,
-    strict_default_layouts_with_constructor_first,
+    named_client_window,
     choice_editor_window,
     button_inherited_window,
 };
@@ -2037,7 +2037,6 @@ struct StateLayout {
 
 constexpr std::array common_base_state_layouts{
     StateLayout{0},
-    StateLayout{1},
     StateLayout{2},
 };
 constexpr std::array common_base_state_slots{16U, 17U, 18U, 19U};
@@ -2077,6 +2076,7 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
         normalize_common_base_value_encodings(base, path);
         if (read_context.state_policy == CommonControlBaseStatePolicy::preserve ||
             read_context.state_policy == CommonControlBaseStatePolicy::legacy_panel_defaults ||
+            read_context.state_policy == CommonControlBaseStatePolicy::named_client_window ||
             !std::all_of(state_slots.begin() + 2, state_slots.end(), [&](const auto slot) {
                 const auto& value = base.items[slot];
                 return !value.is_list && value.atom_kind == LV::AtomKind::raw && value.atom == "0";
@@ -2087,8 +2087,6 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
     require_raw_constant(current.items[0], "19", child_path(path, 0));
     if (current_version) {
         const bool supported_state = std::ranges::any_of(common_base_state_layouts, [&](const auto& state_layout) {
-            if (state_layout.constructor_prefix_length == 1 && read_context.state_policy !=
-                CommonControlBaseStatePolicy::strict_default_layouts_with_constructor_first) return false;
             for (std::size_t index = 0; index < state_slots.size(); ++index) {
                 const auto& value = base.items[state_slots[index]];
                 if (value.is_list || value.atom_kind != LV::AtomKind::raw) return false;
@@ -2112,6 +2110,7 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
     const bool legacy_interface_state = version == "15" || version == "16";
     const bool legacy_zero_state = legacy_interface_state &&
         read_context.state_policy != CommonControlBaseStatePolicy::preserve &&
+        read_context.state_policy != CommonControlBaseStatePolicy::named_client_window &&
         std::all_of(base.items.begin() + 16, base.items.end(), [](const auto& value) {
             return !value.is_list && value.atom_kind == LV::AtomKind::raw && value.atom == "0";
         });
@@ -2121,7 +2120,9 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
         version == "16" && same_list_value(base.items[state_slots[0]], raw("2")) &&
         same_list_value(base.items[state_slots[1]], raw("0"));
     if ((legacy_interface_state && !legacy_zero_state &&
-            read_context.state_policy == CommonControlBaseStatePolicy::choice_editor_window) || inherited_button_window) {
+            (read_context.state_policy == CommonControlBaseStatePolicy::choice_editor_window ||
+                read_context.state_policy == CommonControlBaseStatePolicy::named_client_window)) ||
+        inherited_button_window) {
         // WinControl::Load zeroes window state that the historical base did not store.
         for (const auto slot : state_slots)
             if (slot >= base.items.size()) current.items[slot] = raw("0");
@@ -3870,6 +3871,40 @@ LV write_control_enumeration(const model::PropertySet& properties, const model::
     return raw(std::to_string(std::distance(spec.members.begin(), member)));
 }
 
+bool explicit_bool(const model::PropertySet& properties, std::string_view name, bool default_value);
+
+void write_client_window(LV& base, const model::PropertySet& properties, std::string_view owner,
+    bool editable_variant) {
+    using namespace model::detail;
+    if (editable_variant)
+        base.items[control_base_interface_variant.slot] = write_control_enumeration(properties, control_base_interface_variant, owner);
+    if (explicit_bool(properties, inherit_client_os_info, false))
+        base.items[common_base_state_slots[1]] = raw("0");
+    for (const auto& spec : control_base_window_enum_specs)
+        base.items[spec.slot] = write_control_enumeration(properties, spec, owner);
+}
+
+void read_client_window(LV& base, LV& expected, model::PropertySet& properties, std::string_view path,
+    std::string_view owner, bool editable_variant) {
+    using namespace model::detail;
+    const auto variant = control_base_interface_variant.slot;
+    const auto os = common_base_state_slots[1];
+    const auto read_enum = [&](const ControlEnumSpec& spec) {
+        for (std::size_t ordinal = 0; ordinal < spec.members.size(); ++ordinal) {
+            if (!same_list_value(base.items[spec.slot], raw(std::to_string(ordinal)))) continue;
+            read_control_enumeration(base, spec, properties, path, owner);
+            break;
+        }
+    };
+    if (editable_variant) read_enum(control_base_interface_variant);
+    else if (same_list_value(base.items[variant], raw("0")) || same_list_value(base.items[variant], raw("1")))
+        base.items[variant] = expected.items[variant]; // Grid loads the ordinary application variant.
+    if (same_list_value(base.items[os], raw("0")))
+        properties.set_explicit(model::PropertyId::from_name(inherit_client_os_info), true);
+    for (const auto& spec : control_base_window_enum_specs) read_enum(spec);
+    write_client_window(expected, properties, owner, editable_variant);
+}
+
 void read_input_field_scroll_bars(const LV& payload, model::PropertySet& properties, std::string_view path) {
     for (const auto& spec : model::detail::input_field_scroll_bar_specs)
         read_control_enumeration(payload, spec, properties, path, "InputField", true);
@@ -3887,6 +3922,12 @@ constexpr std::size_t input_field_sign_slot = 16;
 constexpr std::size_t input_field_mode_slot = 22;
 constexpr std::size_t input_field_date_parts_slot = 30;
 constexpr std::size_t editor_interface_variant_slot = 43;
+
+void write_input_field_window_mirror(LV& payload) {
+    const auto variant = model::detail::control_base_interface_variant.slot;
+    payload.items[editor_interface_variant_slot] = same_list_value(payload.items[0].items[variant], raw("1"))
+        ? raw("1") : raw("2");
+}
 
 // A text editor can persist its input length independently of the declared type.
 std::optional<std::uint32_t> read_default_string_length(LV& expected, const LV& stored,
@@ -3982,9 +4023,8 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
     const auto payload_path = child_path(child_path(path, 2), 0);
     static_cast<void>(bool_atom(payload.items[12], child_path(payload_path, 12)));
     payload.items[12] = canonical.items[12];
-    if (owner != InputFieldOwner::spreadsheet_cell)
-        normalize_editor_window_context(payload, canonical, model::ControlKind::input_field,
-            owner == InputFieldOwner::table_column);
+    if (owner == InputFieldOwner::table_column)
+        normalize_editor_window_context(payload, canonical, model::ControlKind::input_field, true);
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         const auto term = entry.term;
@@ -4833,8 +4873,6 @@ void insert_incoming_anchor_lists(LV& value, const IncomingAnchorLists& incoming
         value.items.begin() + static_cast<std::ptrdiff_t>(prefix_count + incoming.size()));
     value.items.insert(value.items.begin() + static_cast<std::ptrdiff_t>(prefix_count), records.begin(), records.end());
 }
-
-bool explicit_bool(const model::PropertySet& properties, std::string_view name, bool default_value);
 
 void write_common_control_base_scalars(
     LV& base, model::ControlKind kind, const model::PropertySet& properties = {}) {
@@ -14282,7 +14320,7 @@ DecodedControl decode_list_box(
     auto base = properties.items[0];
     read_common_control_base(base, base_path, [&] {
         return canonical_list_box_properties(true, std::string{}, {});
-    }, {warnings, raw_id, "ListBox", CommonControlBaseStatePolicy::strict_default_layouts_with_constructor_first});
+    }, {warnings, raw_id, "ListBox", CommonControlBaseStatePolicy::named_client_window});
     const auto common = decode_common_control_base(
         base, base_path, CommonControlBaseCapabilities{false, true, model::ControlKind::list_box,
             model::ControlKind::list_box, model::ControlKind::list_box});
@@ -14292,7 +14330,7 @@ DecodedControl decode_list_box(
     auto flags = integer_atom<std::uint32_t>(stored_grid.items[1], child_path(flags_path, 1));
     auto normalized_info = info;
     auto& grid = normalized_info.items[1].items[1];
-    const auto canonical_info = canonical_list_box_info(true, false, false, true, "", *common.border_color);
+    auto canonical_info = canonical_list_box_info(true, false, false, true, "", *common.border_color);
     const auto& default_grid = canonical_info.items[1].items[1];
     if (generation != descriptor.property_generations.back().version) {
         grid = default_grid;
@@ -14300,11 +14338,12 @@ DecodedControl decode_list_box(
         // The native Load of generation 10 enables these two grid flags.
         if (generation == "10") flags |= 0x06000000U;
     }
-    model::PropertySet grid_properties;
-    read_grid_appearance(grid, default_grid, grid_properties, flags_path, true);
+    model::PropertySet named_properties;
+    read_client_window(base, canonical_info.items[1].items[0], named_properties, base_path, "ListBox", false);
+    read_grid_appearance(grid, default_grid, named_properties, flags_path, true);
     const auto& initial_list_view = model::detail::grid_initial_list_view;
-    read_control_enumeration(grid, initial_list_view, grid_properties, flags_path, "ListBox", true);
-    if (grid_properties.contains(model::PropertyId::from_name(initial_list_view.property)))
+    read_control_enumeration(grid, initial_list_view, named_properties, flags_path, "ListBox", true);
+    if (named_properties.contains(model::PropertyId::from_name(initial_list_view.property)))
         grid.items[initial_list_view.slot] = default_grid.items[initial_list_view.slot];
     const bool read_only = (flags & list_box_editable_bit) == 0;
     grid.items[1] = raw(std::to_string(flags & ~list_box_editable_bit));
@@ -14338,7 +14377,7 @@ DecodedControl decode_list_box(
 
     model::ControlNode control{model::ObjectId{raw_id}, name, model::ListBoxPayload{}};
     decode_control_metadata(metadata, metadata_path, control);
-    control.properties() = std::move(grid_properties);
+    control.properties() = std::move(named_properties);
     apply_common_control_base(control.properties(), common);
     if (show_picture) control.properties().set_explicit(model::PropertyId::from_name("ShowPicture"), true);
     if (show_check_box) control.properties().set_explicit(model::PropertyId::from_name("ShowCheckBox"), true);
@@ -16689,7 +16728,7 @@ DecodedControl decode_input_field(
     const auto base_info_path = child_path(payload_path, 0);
     read_common_control_base(base_info, base_info_path, [&] {
         return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
-    }, {warnings, raw_id, "InputField", CommonControlBaseStatePolicy::strict_default_layouts});
+    }, {warnings, raw_id, "InputField", CommonControlBaseStatePolicy::named_client_window});
     const bool retain_editor = mode == FormReadMode::draft;
     const auto mask = read_input_field_mask(info, control_type, list_choice_mode,
         !retain_editor && !list_choice_mode && input_extensions.empty() && scalar_pair_present, info_path);
@@ -16704,8 +16743,8 @@ DecodedControl decode_input_field(
     const std::string format = decoded_single_language_text(
         payload.items[34], child_path(payload_path, 34));
     const auto layout_values = decode_input_field_layout(payload, payload_path);
-    model::PropertySet scroll_bars;
-    read_input_field_scroll_bars(payload, scroll_bars, payload_path);
+    model::PropertySet named_properties;
+    read_input_field_scroll_bars(payload, named_properties, payload_path);
     const auto type_link_item = read_input_field_type_link(info, links, document, info_path, providers, link_draft);
     const bool inactive_reference_pair = !input_extensions.empty() && list_choice_mode;
     const bool composite_reference = input_field_has_composite_reference(control_type, input_extensions,
@@ -16786,9 +16825,20 @@ DecodedControl decode_input_field(
         input_extensions, catalog_owner_link, InputFieldOwner::form, value_list_item_type, scalar_controller);
     write_input_field_bounds(expected_info, bounds_properties, list_choice_mode, info_path);
     write_input_field_definition(expected_info, scalar_controller, info_path);
-    write_input_field_scroll_bars(expected_info, scroll_bars);
+    write_input_field_scroll_bars(expected_info, named_properties);
     auto& normalized_payload = normalized_info.items[2].items[0];
-    const auto& expected_payload = expected_info.items[2].items[0];
+    auto& expected_payload = expected_info.items[2].items[0];
+    read_client_window(normalized_payload.items[0], expected_payload.items[0], named_properties,
+        base_info_path, "InputField", true);
+    write_input_field_window_mirror(expected_payload);
+    auto& mirror = normalized_payload.items[editor_interface_variant_slot];
+    if (!mirror.is_list && mirror.atom_kind == LV::AtomKind::raw) {
+        std::int32_t value{};
+        const auto end = mirror.atom.data() + mirror.atom.size();
+        const auto parsed = std::from_chars(mirror.atom.data(), end, value);
+        if (parsed.ec == std::errc{} && parsed.ptr == end)
+            mirror = expected_payload.items[editor_interface_variant_slot]; // FldEdit::Save calls the WinControl getter.
+    }
     // Both localized properties have already been decoded with canonical line endings.
     normalized_payload.items[0].items[control_base_tool_tip.slot] =
         expected_payload.items[0].items[control_base_tool_tip.slot];
@@ -16850,7 +16900,7 @@ DecodedControl decode_input_field(
         control.properties().set_explicit(model::PropertyId::from_name("DefaultStringLength"),
             static_cast<std::int64_t>(*default_string_length));
     apply_input_field_layout(control.properties(), layout_values);
-    scroll_bars.for_each_explicit([&](const model::PropertyEntry& entry) {
+    named_properties.for_each_explicit([&](const model::PropertyEntry& entry) {
         control.properties().set_explicit(entry.id, entry.value);
     });
     for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
@@ -18276,7 +18326,8 @@ LV encode_list_box(
     require_allowed_properties(control.properties(),
         {"ShowPicture", "ShowCheckBox", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border",
             "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
-            "SelectionTextColor", "AlternationRowBackColor", "HeaderFont", "FooterFont", "InitialListView"},
+            "SelectionTextColor", "AlternationRowBackColor", "HeaderFont", "FooterFont", "InitialListView",
+            "InheritClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"},
         "$/ListBox", control.kind());
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
     if (control.data_path && !attribute) {
@@ -18295,6 +18346,7 @@ LV encode_list_box(
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ListBox");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::list_box);
     auto list_info = canonical_list_box_info(true, show_picture, show_check_box, read_only, std::string{}, border_color);
+    write_client_window(list_info.items[1].items[0], control.properties(), "ListBox", false);
     auto& grid = list_info.items[1].items[1];
     write_grid_appearance(grid, control.properties(), "$/ListBox");
     const auto& initial_list_view = model::detail::grid_initial_list_view;
@@ -18786,7 +18838,8 @@ LV encode_input_field(
         "Enabled", "ReadOnly", "ToolTip", "Format", "Wrap", "ChooseType", "MarkNegatives", "ChoiceButton", "OpenButton",
         "ClearButton", "SpinButton", "ChoiceListButton", "ListChoiceMode", "Transparent", "MultiLine",
         "ExtendedEdit", "PasswordMode", "AutoChoiceIncomplete", "AutoMarkIncomplete", "Border", "Picture", "ChoiceButtonPicture",
-        "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "ValueListItemType", "DefaultStringLength"}, "$/InputField");
+        "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "ValueListItemType", "DefaultStringLength",
+        "ClientInterfaceVariant", "InheritClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"}, "$/InputField");
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
     if (control.data_path && !attribute) {
         fail("OOF1123", "$/InputField/DataPath", "existing linked Attribute", std::to_string(control.data_path->attribute().id().value()), "InputField DataPath does not resolve");
@@ -18838,6 +18891,9 @@ LV encode_input_field(
     auto input_info = canonical_input_field_info(*effective_type, enabled, read_only, input_field_flags,
         text_values, layout_values, &font, &border_color, shortcut, input_extensions, catalog_owner_link,
         InputFieldOwner::form, explicit_value_list_item_type(control.properties(), "$/InputField"), input.scalar_controller);
+    auto& payload = input_info.items[2].items[0];
+    write_client_window(payload.items[0], control.properties(), "InputField", true);
+    write_input_field_window_mirror(payload);
     write_input_field_scroll_bars(input_info, control.properties());
     write_input_field_type_link(input_info, links, control.properties(), &document, "$/InputField");
     write_input_field_bounds(input_info, control.properties(), list_choice_mode, "$/InputField");
