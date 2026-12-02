@@ -710,7 +710,7 @@ enum class StandardMenuCommand : std::uint8_t {
     start_business_process_in_list, activate_business_process_interactive,
     set_business_process_time, set_task_time, open_concerned_tasks,
 };
-enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control, missing_control };
+enum class StandardMenuActionSource : std::uint8_t { form, all_sources, control, missing_control, unavailable_control };
 enum class StandardMenuActionContext : std::uint8_t {
     command_bar, default_context, form, submenu, command_source, unassigned, platform_group
 };
@@ -1627,8 +1627,20 @@ struct TrackBarPayload final : TypedControlPayload<ControlKind::track_bar> {};
 struct CalendarFieldPayload final : TypedControlPayload<ControlKind::calendar_field> {};
 struct TextDocumentFieldPayload final
     : TypedControlPayload<ControlKind::text_document_field> {};
-struct GeographicalSchemaFieldPayload final
-    : TypedControlPayload<ControlKind::geographical_schema_field> {};
+struct GeographicalSchema {
+    bool show_title = true;
+    bool show_legend = true;
+    std::int64_t legend_left = 75;
+    std::int64_t legend_top = 5;
+    std::int64_t drawing_right = 25;
+    std::int64_t drawing_top = 5;
+
+    friend bool operator==(const GeographicalSchema&, const GeographicalSchema&) = default;
+};
+
+struct GeographicalSchemaFieldPayload final : TypedControlPayload<ControlKind::geographical_schema_field> {
+    GeographicalSchema geographical_schema;
+};
 enum class GraphicalSchemaGridDrawMode : std::uint8_t { none, dots, chess, lines };
 
 inline constexpr std::array<std::string_view, 4> graphical_schema_grid_draw_mode_names{
@@ -2265,6 +2277,7 @@ public:
         return metadata_context_;
     }
 
+    [[nodiscard]] std::optional<FormExtensionKind> composite_binding_extension(AttributeRef root) const;
     [[nodiscard]] std::optional<TypeDomainPatternValue> resolve_data_path_type(const DataPath& path) const;
     [[nodiscard]] bool supports_table_source_binding_path(const DataPath& path) const;
     [[nodiscard]] std::optional<TypeDomainPatternValue> input_field_editor_type(const ControlNode& control) const;

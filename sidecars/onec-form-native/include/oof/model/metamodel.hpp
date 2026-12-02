@@ -1322,6 +1322,22 @@ struct ChartScaleCompanionDescriptor {
 };
 [[nodiscard]] std::span<const ChartScaleCompanionDescriptor> chart_scale_companion_descriptors() noexcept;
 
+struct GeographicalSchemaAreaPropertyDescriptor {
+    std::string_view name;
+    std::u8string_view russian_name;
+    std::size_t storage_slot;
+    std::variant<bool GeographicalSchema::*, std::int64_t GeographicalSchema::*> member;
+};
+
+struct GeographicalSchemaAreaDescriptor {
+    std::string_view name;
+    std::u8string_view russian_name;
+    std::size_t storage_slot;
+    std::span<const GeographicalSchemaAreaPropertyDescriptor> properties;
+};
+
+[[nodiscard]] std::span<const GeographicalSchemaAreaDescriptor> geographical_schema_areas() noexcept;
+
 struct ChartAreaPropertyDescriptor {
     PropertyId id{};
     std::string_view name;

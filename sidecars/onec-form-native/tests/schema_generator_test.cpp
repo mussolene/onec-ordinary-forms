@@ -1286,6 +1286,8 @@ void test_control_surfaces_and_property_order(
             expect_element_shape(elements[cursor++], "DefaultControl", "OwnerDefaultControlType", "0", "1");
             expect_element_shape(elements[cursor++], "LevelLines", "LevelLinesType", "0", "1");
         }
+        if (control.kind == oof::model::ControlKind::geographical_schema_field)
+            expect_element_shape(elements[cursor++], "GeographicalSchema", "GeographicalSchemaType", "0", "");
         if (control.kind == oof::model::ControlKind::graphical_schema_field)
             expect_element_shape(elements[cursor++], "GraphicalSchema", "GraphicalSchemaType", "0", "");
         expect_element_shape(
@@ -2536,6 +2538,11 @@ int main() {
         Schema compiled_palette =
             compile_schema(schemas.ordinary_form_palette_xsd, "OrdinaryFormPalette.xsd");
         expect(compiled_palette != nullptr, "palette XSD must compile");
+        expect(validate_document(compiled_form.get(),
+                   R"XML(<Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems><GeographicalSchemaField id="2" name="Geo"><Position/><GeographicalSchema><Title><Show>false</Show></Title><Legend><Left>86</Left><Top>0</Top></Legend><DrawingArea><Right>0</Right><Top>0</Top></DrawingArea></GeographicalSchema></GeographicalSchemaField></ChildItems></Form>)XML") == 0 &&
+                   validate_document(compiled_form.get(),
+                   R"XML(<Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems><GeographicalSchemaField id="2" name="Geo"><Position/><GeographicalSchema><Legend><Left>1.5</Left></Legend></GeographicalSchema></GeographicalSchemaField></ChildItems></Form>)XML") != 0,
+            "GeographicalSchema must validate named area settings with integral stored coordinates");
         expect(validate_document(compiled_form.get(),
                    R"XML(<Form id="1" name="Shared" ordinaryFormVersion="2.1"><Panel><SeparateByPage>false</SeparateByPage><AutoLink>false</AutoLink><UseOnlyVisibleArea>false</UseOnlyVisibleArea></Panel></Form>)XML") == 0 &&
                    validate_document(compiled_form.get(),

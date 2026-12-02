@@ -841,6 +841,11 @@ std::optional<PropertyValue> materialize_default(
         }
         case DefaultKind::border:
             if (value.canonical == "WithoutBorder:0") return PropertyValue{BorderValue{}};
+            if (value.canonical == "WithoutBorder:1") {
+                BorderValue border;
+                border.width = 1;
+                return PropertyValue{border};
+            }
             if (value.canonical == "Single:1") {
                 BorderValue border;
                 border.border_type = ControlBorderType::single;
@@ -1726,6 +1731,21 @@ bool InputFieldLinks::has_independent_column_target(const DataPath& path) noexce
     return path.attribute() && path.attribute().id().value() <= max_id;
 }
 
+std::optional<FormExtensionKind> OrdinaryFormDocument::composite_binding_extension(AttributeRef root) const {
+    if (form_.main_attribute == root) return form_.extension;
+    if (form_.extension != FormExtensionKind::catalog_list || !form_.main_attribute) return std::nullopt;
+
+    const auto* main = find_attribute(form_.main_attribute.id());
+    const auto* bound = find_attribute(root.id());
+    if (!main || !bound || !has_concrete_member_root(main->type) || !has_concrete_member_root(bound->type))
+        return std::nullopt;
+    const auto& main_type = main->type.entries.front();
+    const auto& bound_type = bound->type.entries.front();
+    if (main_type.term == TypeDomainTerm::object && bound_type.term == TypeDomainTerm::object &&
+        main_type.type_uuid == bound_type.type_uuid) return form_.extension;
+    return std::nullopt;
+}
+
 std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_type(const DataPath& path) const {
     const auto attribute_ref = path.attribute();
     const auto* attribute = attribute_ref ? find_attribute(attribute_ref.id()) : nullptr;
@@ -1767,8 +1787,8 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
     if (std::ranges::any_of(path.members, [](const auto& member) { return member.uuid.has_value(); }) &&
         !has_concrete_member_root(*source_type)) return std::nullopt;
     if (attribute) {
-        const auto main_extension = form_.main_attribute == attribute_ref ? std::optional{form_.extension} : std::nullopt;
-        auto composite = MetadataContext::resolve_composite_path(*source_type, path.members, main_extension, metadata_context_.get());
+        auto composite = MetadataContext::resolve_composite_path(*source_type, path.members,
+            composite_binding_extension(attribute_ref), metadata_context_.get());
         if (composite) {
             if (!*composite) return std::nullopt;
             return composite->value().leaf_type ? composite->value().leaf_type : path.members.back().type;
@@ -1790,9 +1810,8 @@ bool OrdinaryFormDocument::supports_table_source_binding_path(const DataPath& pa
     const auto reference = path.attribute();
     const auto* attribute = reference ? find_attribute(reference.id()) : nullptr;
     if (!attribute) return false;
-    const auto main_extension = form_.main_attribute == reference ? std::optional{form_.extension} : std::nullopt;
-    const auto composite = MetadataContext::resolve_composite_path(attribute->type, path.members, main_extension,
-        metadata_context_.get());
+    const auto composite = MetadataContext::resolve_composite_path(attribute->type, path.members,
+        composite_binding_extension(reference), metadata_context_.get());
     return composite && *composite;
 }
 
@@ -4851,7 +4870,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
     }
 
-    const auto validate_standard_action = [&](const StandardMenuAction& standard, const ControlNode& control, const auto& invalid) {
+    const auto validate_standard_action = [&](const StandardMenuAction& standard, const ControlNode& control,
+        bool command_bar_root, const auto& invalid) {
         if (metamodel::find_standard_menu_command(standard.command) == nullptr) {
             invalid("unknown StandardAction command");
         }
@@ -4896,6 +4916,12 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (id.value() == 0 || id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
                 find_control(id) == nullptr)
                 invalid("StandardAction sourceControlId must be a positive int32 reference to an existing control");
+        } else if (standard.source == StandardMenuActionSource::unavailable_control) {
+            const auto id = standard.source_control.id().value();
+            if (!command_bar_root || standard.command != StandardMenuCommand::close ||
+                standard.context != StandardMenuActionContext::default_context || id == 0 ||
+                id > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()))
+                invalid("StandardAction UnavailableControl requires a positive int32 source on a CommandBar root Close action with Default context");
         } else {
             if (standard.source == StandardMenuActionSource::missing_control) {
                 if (standard.context != StandardMenuActionContext::default_context)
@@ -4931,7 +4957,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                        action.context == StandardMenuActionContext::command_source) {
                 invalid("Button.Click requires a context resolvable outside its menu collections");
             } else {
-                validate_standard_action(action, *control, invalid);
+                validate_standard_action(action, *control, false, invalid);
             }
         }
         std::visit(
@@ -5138,7 +5164,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (item.action && item.action->handler.empty()) invalid("Action menu item requires a handler");
                     if (item.type != CommandBarButtonKind::action && action_count != 0)
                         invalid("only Action menu items may have an action value");
-                    if (item.standard_action) validate_standard_action(*item.standard_action, control, invalid);
+                    if (item.standard_action)
+                        validate_standard_action(*item.standard_action, control,
+                            command_bar != nullptr && depth == 0 && !current_source, invalid);
                     if (item.order != CommandBarButtonOrder::none && item.order != CommandBarButtonOrder::ascending && item.order != CommandBarButtonOrder::descending) invalid("unknown menu order");
                     if (item.type != CommandBarButtonKind::submenu && item.order != CommandBarButtonOrder::none) invalid("only Submenu menu items may have an order");
                     if (item.type != CommandBarButtonKind::submenu && (!item.buttons.empty() || item.buttons_state != CommandBarButtonsState{})) invalid("only Submenu items may contain buttons or automatic collection state");

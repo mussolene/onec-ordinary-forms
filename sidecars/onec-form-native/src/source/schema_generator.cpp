@@ -1488,7 +1488,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   <xs:complexType name="CommandBarActionType"><xs:sequence>
     <xs:element name="Text" type="LocalizedStringValueType"/><xs:element name="ToolTip" type="LocalizedStringValueType"/><xs:element name="Description" type="LocalizedStringValueType"/>
   </xs:sequence><xs:attribute name="handler" type="CommandBarActionHandlerType" use="required"/><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
-  <xs:simpleType name="StandardMenuActionSourceType"><xs:restriction base="xs:string"><xs:enumeration value="Form"/><xs:enumeration value="AllSources"/><xs:enumeration value="Control"/><xs:enumeration value="MissingControl"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="StandardMenuActionSourceType"><xs:restriction base="xs:string"><xs:enumeration value="Form"/><xs:enumeration value="AllSources"/><xs:enumeration value="Control"/><xs:enumeration value="MissingControl"/><xs:enumeration value="UnavailableControl"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="StandardMenuActionContextType"><xs:restriction base="xs:string"><xs:enumeration value="Default"/><xs:enumeration value="CommandBar"/><xs:enumeration value="Form"/><xs:enumeration value="Submenu"/><xs:enumeration value="CommandSource"/><xs:enumeration value="Unassigned"/><xs:enumeration value="CommandGroup"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="StandardMenuSourceControlIdType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="2147483647"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="TypeLinkItemValueType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="2147483647"/></xs:restriction></xs:simpleType>
@@ -2112,6 +2112,30 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "<xs:group ref=\"ChartData\"/>"
         "</xs:sequence></xs:complexType>\n";
 
+    for (const auto& area : model::metamodel::geographical_schema_areas()) {
+        output += "  <xs:complexType";
+        append_attribute(output, "name", "GeographicalSchema" + std::string(area.name) + "Type");
+        output += "><xs:sequence>";
+        for (const auto& property : area.properties) {
+            output += "<xs:element";
+            append_attribute(output, "name", property.name);
+            append_attribute(output, "type", std::holds_alternative<bool model::GeographicalSchema::*>(property.member)
+                ? "xs:boolean" : "xs:long");
+            append_attribute(output, "minOccurs", "0");
+            output += "/>";
+        }
+        output += "</xs:sequence></xs:complexType>\n";
+    }
+    output += "  <xs:complexType name=\"GeographicalSchemaType\"><xs:sequence>";
+    for (const auto& area : model::metamodel::geographical_schema_areas()) {
+        output += "<xs:element";
+        append_attribute(output, "name", area.name);
+        append_attribute(output, "type", "GeographicalSchema" + std::string(area.name) + "Type");
+        append_attribute(output, "minOccurs", "0");
+        output += "/>";
+    }
+    output += "</xs:sequence></xs:complexType>\n";
+
     output += R"XSD(  <xs:simpleType name="GraphicalSchemaGridDrawModeType">
     <xs:restriction base="xs:string">
 )XSD";
@@ -2196,6 +2220,9 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         if (control.kind == model::ControlKind::gantt_chart || control.kind == model::ControlKind::dendrogram ||
             control.kind == model::ControlKind::pivot_chart)
             output += "      <xs:element name=\"Chart\" type=\"OwnedChartType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+
+        if (control.kind == model::ControlKind::geographical_schema_field)
+            output += "      <xs:element name=\"GeographicalSchema\" type=\"GeographicalSchemaType\" minOccurs=\"0\"/>\n";
 
         if (control.kind == model::ControlKind::graphical_schema_field)
             output += "      <xs:element name=\"GraphicalSchema\" type=\"GraphicalSchemaType\" minOccurs=\"0\"/>\n";
@@ -2431,6 +2458,27 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         append_palette_events(output, model::metamodel::table_source_event_descriptors(extension.kind), "          ");
         output += "        </Events></NamedConcept>\n";
     }
+    output += "        <NamedConcept name=\"GeographicalSchema\" apiName=\"GeographicalSchema\" russianName=\"ГеографическаяСхема\" russianType=\"ГеографическаяСхема\"><Properties>\n";
+    for (const auto& area : model::metamodel::geographical_schema_areas()) {
+        output += "          <NamedConcept";
+        append_attribute(output, "name", area.name);
+        append_attribute(output, "apiName", area.name);
+        append_attribute(output, "russianName", as_utf8(area.russian_name));
+        append_attribute(output, "russianType", as_utf8(area.russian_name));
+        output += "><Properties>\n";
+        for (const auto& property : area.properties) {
+            const bool boolean = std::holds_alternative<bool model::GeographicalSchema::*>(property.member);
+            output += "            <Property";
+            append_attribute(output, "name", property.name);
+            append_attribute(output, "apiName", property.name);
+            append_attribute(output, "russianName", as_utf8(property.russian_name));
+            append_attribute(output, "russianType", boolean ? "Булево" : "Число");
+            append_attribute(output, "valueCodec", boolean ? "boolean" : "integer");
+            output += "/>\n";
+        }
+        output += "          </Properties></NamedConcept>\n";
+    }
+    output += "        </Properties></NamedConcept>\n";
     output += R"XSD(        <NamedConcept name="GraphicalSchema" apiName="GraphicalSchema" russianName="ГрафическаяСхема" russianType="ГрафическаяСхема"><Properties>
           <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
           <Property name="GridEnabled" apiName="GridEnabled" russianName="ИспользоватьСетку" russianType="Булево" valueCodec="boolean"/>

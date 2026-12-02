@@ -2168,6 +2168,48 @@ void test_tabular_section_column_resolves_check_data_by_uuid() {
             collection_xml.value().find("<CheckData name=\"Enabled\" uuid=\"44444444-4444-4444-8444-444444444444\"/>") != std::string::npos,
             "Column references must use the named field of their actual metadata owner");
     }
+
+    auto list_document = parsed.value();
+    auto* list_table = const_cast<model::ControlNode*>(list_document.find_control(model::ObjectId{3}));
+    auto& column = std::get<model::TablePayload>(list_table->payload).columns.front();
+    auto& editor_model = column.control.emplace();
+    editor_model.value_type = model::TypeDomainPatternValue{{model::TypeDomainEntry{
+        .term = model::TypeDomainTerm::object,
+        .type_uuid = model::UuidValue{"55555555-5555-4555-8555-555555555555"}}}};
+    editor_model.properties.set_explicit(model::PropertyId::from_name("ListChoiceMode"), true);
+    auto current_list = form_stream::encode_document(list_document);
+    expect(current_list.ok(), "A tabular list-choice column with a nominal type must encode");
+
+    for (const bool quick_choice : {false, true}) {
+        auto legacy = current_list.value();
+        auto editor = table_column_editor_info(legacy, 0);
+        auto& payload = editor.items[2].items[0].items;
+        payload.resize(39);
+        payload[1].atom = "21";
+        payload[0].items.resize(13);
+        payload[0].items[0].atom = "10";
+        auto& contexts = editor.items[3].items;
+        auto enum_context = list_stream::parse("{30ee7b7c-8dac-4e20-b58e-e7f7742ae8d8,{1,0,00000000-0000-0000-0000-000000000000}}");
+        enum_context.items[1].items[1].atom = quick_choice ? "1" : "0";
+        contexts[0].atom = "2";
+        contexts.insert(contexts.begin() + 1, std::move(enum_context));
+        replace_table_column_editor_info(legacy, 0, editor);
+        auto* record = find_record_with_guid(legacy, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+        auto& properties = record->items[2].items[2].items[1].items[23].items[1].items[1].items[1].items[1].items;
+        properties.resize(40);
+        properties[0].atom = "16";
+        auto loaded = form_stream::decode_document(legacy, "TabularCheck");
+        if (quick_choice) {
+            expect(!loaded, "An active QuickChoice controller must fail the legacy list-choice profile");
+        } else {
+            expect(loaded.ok() && loaded.value().reconstruction_complete(),
+                "The inactive legacy enum controller must not omit the typed column");
+            auto canonical = form_stream::encode_document(loaded.value());
+            expect(canonical.ok() && list_stream::dump_compact(canonical.value()) == list_stream::dump_compact(current_list.value()),
+                "The named list-choice column must rebuild the canonical contexts and preserve its type and bindings");
+        }
+    }
+
 }
 
 void test_generated_collection_row_fields_share_one_identity() {
@@ -4356,6 +4398,56 @@ void test_accounting_dimension_editor_links_round_trip() {
     qualified_source.insert(qualified_source.find("<Member uuid=") + std::string_view{"<Member "}.size(),
         R"(side="Debit" dimensionNumber="2" )");
     expect(!source::parse_form_xml(qualified_source), "a source binding must reject accounting dimension qualifiers");
+}
+
+void test_geographical_schema_areas() {
+    constexpr std::string_view xml = R"XML(
+      <Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems>
+        <GeographicalSchemaField id="2" name="Geo"><Position/>
+          <Border kind="absolute" borderType="Single" width="1"/>
+          <GeographicalSchema>
+            <Title><Show>false</Show></Title>
+            <Legend><Show>false</Show><Left>86</Left><Top>0</Top></Legend>
+            <DrawingArea><Right>0</Right><Top>0</Top></DrawingArea>
+          </GeographicalSchema>
+        </GeographicalSchemaField>
+        <GeographicalSchemaField id="3" name="DefaultGeo"><Position/></GeographicalSchemaField>
+      </ChildItems></Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), "named geographical schema areas must parse");
+    const auto& document = parsed.value();
+    const auto& schema = std::get<model::GeographicalSchemaFieldPayload>(
+        document.find_control(model::ObjectId{2})->payload).geographical_schema;
+    expect(schema == model::GeographicalSchema{false, false, 86, 0, 0, 0},
+        "geographical schema must expose typed values for hidden areas and degenerate geometry");
+    const auto border = document.get_prop_val({model::ObjectCategory::control, model::ObjectId{3}},
+        model::PropertyId::from_name("Border"));
+    model::BorderValue default_border;
+    default_border.width = 1;
+    expect(border.value == model::PropertyValue{default_border}, "geographical field must use the native border default");
+    const auto stream = form_stream::encode_document(document);
+    expect(stream.ok(), "geographical schema areas must encode");
+    const auto reopened = form_stream::decode_document(stream.value(), "Main");
+    expect(reopened.ok() && reopened.value().reconstruction_complete(), "geographical schema areas must reopen completely");
+    const auto named = source::serialize_form_xml(reopened.value());
+    const auto expected = source::serialize_form_xml(document);
+    expect(named && expected && named.value() == expected.value() &&
+        named.value().find("<GeographicalSchema>", named.value().find("DefaultGeo")) == std::string::npos,
+        "geographical schema area settings must survive and constructor defaults must stay implicit");
+
+    auto unknown = list_stream::dump_compact(stream.value());
+    const std::string known_projection = "{{1,0,0,0},{0,0,0,0,0,{}},";
+    const auto projection = unknown.find(known_projection);
+    expect(projection != std::string::npos, "map projection test marker must exist");
+    unknown.replace(projection, known_projection.size(), "{{1,0,0,0},{0,0,1,0,0,{}},");
+    const auto draft = form_stream::decode_document(list_stream::parse(unknown), "Main", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete() &&
+        std::ranges::any_of(draft.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1140" && issue.property == "GeographicalSchemaField";
+        }), "unsupported projection data must remain diagnosed");
+    const auto& draft_schema = std::get<model::GeographicalSchemaFieldPayload>(
+        draft.value().find_control(model::ObjectId{2})->payload).geographical_schema;
+    expect(draft_schema == schema, "known area settings must survive an independent projection diagnostic");
 }
 
 void test_geographical_schema_runtime_scale() {
@@ -9125,9 +9217,34 @@ void test_standard_menu_action_default_context_and_control_source() {
     expect(missing_xml.ok() && missing_xml.value().find("source=\"MissingControl\"") != std::string::npos &&
         missing_xml.value().find("sourceControlId") == std::string::npos,
         "the absent control must have a named state without an ID");
-    find_action(native_missing).items.at(1) = list_stream::ListValue::raw_atom("6");
-    expect(!form_stream::decode_document(native_missing, "StandardDefault"),
-        "a missing source outside the allocator range must be rejected");
+    find_action(native_missing).items.at(1) = list_stream::ListValue::raw_atom("12");
+    const auto unavailable = form_stream::decode_document(native_missing, "StandardDefault");
+    expect(unavailable.ok() && get_action(unavailable.value()).source == model::StandardMenuActionSource::unavailable_control &&
+        get_action(unavailable.value()).source_control.id() == model::ObjectId{12},
+        "Close on a CommandBar root preserves the source identity above the allocator bound");
+    const auto unavailable_xml = source::serialize_form_xml(unavailable.value());
+    expect(unavailable_xml.ok() &&
+        unavailable_xml.value().find("source=\"UnavailableControl\" sourceControlId=\"12\"") != std::string::npos,
+        "an unavailable source must have its exact typed reference in XML");
+    const auto parsed_unavailable = source::parse_form_xml(unavailable_xml.value());
+    expect(parsed_unavailable.ok(), "unavailable source XML must parse");
+    auto unavailable_rebuild = form_stream::encode_document(parsed_unavailable.value());
+    expect(unavailable_rebuild.ok() && find_action(unavailable_rebuild.value()).items.at(1).atom == "12" &&
+        unavailable_rebuild.value().items.at(1).items.at(1).items.at(1).atom == "5",
+        "standalone rebuild must preserve the identity without reserving it");
+    for (const auto& [id, message] : std::array{
+            std::pair{"12", "StandardAction unavailable source collides with an existing control"},
+            std::pair{"13", "StandardAction unavailable source falls inside the allocator bound"}}) {
+        auto conflict = unavailable_xml.value();
+        conflict.insert(conflict.find("</ChildItems>"), "<Button id=\"" + std::string(id) + "\" name=\"Added\"><Position/></Button>");
+        const auto changed = source::parse_form_xml(conflict);
+        expect(changed.ok(), "conflicting fixture XML must parse before allocation");
+        const auto rejected = form_stream::encode_document(changed.value());
+        expect(!rejected.ok() && std::ranges::any_of(rejected.diagnostics(), [&](const auto& issue) {
+            return issue.code == "OOF1123" && issue.object_id == "4" && issue.path == "$/Buttons/StandardAction" &&
+                issue.actual == "12" && issue.message == message;
+        }), "allocator conflicts must fail for the exact menu owner and preserve source identity");
+    }
     auto added_target = make_xml("Default", "MissingControl");
     added_target.insert(added_target.find("</ChildItems>"), "<Button id=\"2\" name=\"Added\"><Position/></Button>");
     const auto added_document = source::parse_form_xml(added_target);
@@ -9171,7 +9288,8 @@ void test_standard_menu_action_default_context_and_control_source() {
                 mutate(find_action(invalid));
                 expect(!form_stream::decode_document(invalid, "InvalidStandardDefault"), "malformed StandardAction state must reject");
             };
-            rejects([](auto& action) { action.items.at(1) = list_stream::ListValue::raw_atom("999"); });
+            if (std::string_view(context) != "Default")
+                rejects([](auto& action) { action.items.at(1) = list_stream::ListValue::raw_atom("999"); });
             rejects([](auto& action) { action.items.at(1) = list_stream::ListValue::raw_atom("2147483648"); });
             rejects([](auto& action) { action.items.at(4).items.at(1) = list_stream::ListValue::raw_atom("invalid"); });
             if (std::string_view(context) == "Form" || std::string_view(context) == "CommandBar") {
@@ -30521,6 +30639,30 @@ void test_legacy_panel_owner_generations() {
     owner.items[owner.items.size() - 6] = list_stream::parse("{4,0,{1},0}");
     const auto partial = form_stream::decode_document(wrong_mirror, "LegacyPanelOwners");
     expect(partial.ok() && !partial.value().reconstruction_complete(), "a different explicit background mirror must remain unrepresented");
+
+    auto style = current.value();
+    auto& style_owner = style.items[1].items[2].items[2].items[1].items[2].items[1];
+    style_owner.items[0].items[2] =
+        list_stream::parse("{4,3,{0,11111111-1111-4111-8111-111111111111},3}");
+    style_owner.items[style_owner.items.size() - 6] = style_owner.items[0].items[2];
+    const auto canonical_style = form_stream::decode_document(style, "LegacyPanelOwners");
+    expect(canonical_style && canonical_style.value().reconstruction_complete(), "a named metadata style reference decodes");
+
+    auto legacy_style = style;
+    auto& legacy_owner = legacy_style.items[1].items[2].items[2].items[1].items[2].items[1];
+    auto& legacy_base = legacy_owner.items[0].items;
+    legacy_base.resize(18);
+    legacy_base[0].atom = "16";
+    legacy_base[2] = list_stream::parse("{3,3,{0,11111111-1111-4111-8111-111111111111}}");
+    legacy_owner.items[legacy_owner.items.size() - 6] =
+        list_stream::parse("{3,3,{0,22222222-2222-4222-8222-222222222222}}");
+    const auto restored_style = form_stream::decode_document(legacy_style, "LegacyPanelOwners");
+    expect(restored_style && restored_style.value().reconstruction_complete() &&
+        std::ranges::any_of(restored_style.diagnostics(), [](const auto& diagnostic) {
+            return diagnostic.code == "OOF1146" && diagnostic.property == "BackColor";
+        }), "legacy Panel style cache normalizes with an informational diagnostic");
+    expect(source::serialize_form_xml(restored_style.value()).value() == source::serialize_form_xml(canonical_style.value()).value(),
+        "the primary named BackColor and all other objects survive cache normalization");
 }
 
 void test_legacy_root_owner21_decoding() {
@@ -35473,6 +35615,64 @@ void test_unavailable_optional_table_member_round_trip() {
     }
 }
 
+void test_catalog_list_parent_filter_binding_round_trip() {
+    const std::string source_xml = R"XML(
+      <Form id="1" name="ParentFilter" ordinaryFormVersion="2.1">
+        <MainAttribute attributeId="0"/><CatalogListFormExtension/>
+        <Attributes>
+          <Attribute id="0" name="Rows"><TypeDomain>
+            <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+          </TypeDomain></Attribute>
+          <Attribute id="2" name="Peer"><TypeDomain>
+            <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+          </TypeDomain></Attribute>
+        </Attributes>
+        <ChildItems><Table id="3" name="Grid"><DataPath attributeId="0"/><Position/><Columns>
+          <Column name="Code" id="0"><Source><MetadataField name="Code"/></Source><Header/></Column>
+        </Columns><CatalogListTableExtension><Bindings><Parent><DataPath attributeId="2">
+          <Member name="Filter"/><Member name="Ref"/><Member name="Value"/>
+        </DataPath></Parent></Bindings></CatalogListTableExtension></Table></ChildItems>
+      </Form>)XML";
+    const auto metadata = oof::MetadataContext::create(
+        {{{"11111111-1111-4111-8111-111111111111"}, {"33333333-3333-4333-8333-333333333333"},
+            "CatalogList.Probe", "List"},
+         {{"22222222-2222-4222-8222-222222222222"}, {"44444444-4444-4444-8444-444444444444"},
+            "DocumentList.Unrelated", "List"}}, {});
+    expect(metadata.ok(), "catalog filter fixture metadata must be valid");
+    const auto context = std::make_shared<const oof::MetadataContext>(metadata.value());
+    const auto detached = source::parse_form_xml(source_xml);
+    const auto indexed = source::parse_form_xml(source_xml, context);
+    expect(detached && indexed, "Parent must accept Filter.Ref.Value of a second attribute of the same list type");
+    const auto binary = oof::save_form_bin(detached.value());
+    const auto indexed_binary = oof::save_form_bin(indexed.value());
+    expect(binary && indexed_binary && binary.value() == indexed_binary.value(),
+        "both authoring paths must produce the same Parent binding");
+    const auto stream = form_stream::encode_document(detached.value());
+    expect(stream.ok(), "fixture must have a form stream");
+    const auto* table = find_record_with_guid(stream.value(), model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    expect(table != nullptr, "fixture must contain a catalog list table");
+    const auto& row = table->items.at(2).items.at(3).items.at(1).items.at(9).items.at(2);
+    expect(row.items.front().atom == "1" &&
+        list_stream::dump_compact(row.items.at(2)) == "{2,4,{2},{-60001},{-8},{-2}}",
+        "Parent must encode the exact peer attribute and standard filter keys");
+    for (const auto& owner : {std::shared_ptr<const oof::MetadataContext>{}, context}) {
+        const auto restored = oof::load_form_bin(binary.value(), "ParentFilter", owner);
+        expect(restored && restored.value().reconstruction_complete(), restored ?
+            "the Parent binding must be complete" : restored.diagnostics().front().message);
+        const auto& authored = owner ? indexed.value() : detached.value();
+        const auto annotations = owner ? source::FormXmlMetadataAnnotations::include
+            : source::FormXmlMetadataAnnotations::omit;
+        expect(source::verify_form_xml_readback(authored, restored.value(), annotations).ok(),
+            "the named Parent DataPath must survive strict binary readback");
+    }
+
+    auto unrelated = source_xml;
+    constexpr std::string_view type_id = "11111111-1111-4111-8111-111111111111";
+    unrelated.replace(unrelated.rfind(type_id), type_id.size(), "22222222-2222-4222-8222-222222222222");
+    expect(!source::parse_form_xml(unrelated) && !source::parse_form_xml(unrelated, context),
+        "a differently typed attribute must not inherit the main catalog list filter");
+}
+
 void test_table_current_data_binding_round_trip() {
     const model::UuidValue list_id{"11111111-1111-4111-8111-111111111111"};
     const model::UuidValue owner_id{"22222222-2222-4222-8222-222222222222"};
@@ -36089,6 +36289,7 @@ int main() {
         test_empty_attributes_allocator_header();
         test_attribute_allocator_is_separate_from_control_ids();
         test_usual_group_named_record_round_trip_and_rejections();
+        test_geographical_schema_areas();
         test_geographical_schema_runtime_scale();
         test_event_type_link_storage();
         test_input_type_link_item_storage();
@@ -36186,6 +36387,7 @@ int main() {
         test_standard_metadata_bindings_round_trip();
         test_metadata_member_binding_shared_round_trip();
         test_constants_form_content_and_events();
+        test_catalog_list_parent_filter_binding_round_trip();
         test_table_current_data_binding_round_trip();
         test_unavailable_optional_table_member_round_trip();
         test_button_then_label_decoration_round_trip();

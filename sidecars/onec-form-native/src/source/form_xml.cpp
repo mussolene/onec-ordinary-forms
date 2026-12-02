@@ -2265,15 +2265,17 @@ private:
         if (source == "Form") action.source = model::StandardMenuActionSource::form;
         else if (source == "AllSources") action.source = model::StandardMenuActionSource::all_sources;
         else if (source == "MissingControl") action.source = model::StandardMenuActionSource::missing_control;
-        else if (source == "Control") {
-            action.source = model::StandardMenuActionSource::control;
+        else if (source == "Control" || source == "UnavailableControl") {
+            action.source = source == "Control" ? model::StandardMenuActionSource::control :
+                model::StandardMenuActionSource::unavailable_control;
             const auto id = parse_object_id(required_attribute(child, "sourceControlId", owner), child, "sourceControlId", owner);
             if (id.value() == 0 || id.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()))
                 fail("OOF2003", child, std::string(owner), "sourceControlId", "positive int32 control reference", std::to_string(id.value()), "Standard action source reference is invalid");
             action.source_control = model::ControlRef{id};
-        } else fail("OOF2003", child, std::string(owner), "source", "Form, AllSources, Control, or MissingControl", source, "Unknown standard menu action source");
-        if (source != "Control" && source_control_id)
-            fail("OOF2003", child, std::string(owner), "sourceControlId", "absent unless source is Control", *source_control_id, "Standard action source attributes are inconsistent");
+        } else fail("OOF2003", child, std::string(owner), "source", "Form, AllSources, Control, MissingControl, or UnavailableControl", source, "Unknown standard menu action source");
+        if (source != "Control" && source != "UnavailableControl" && source_control_id)
+            fail("OOF2003", child, std::string(owner), "sourceControlId", "absent unless source is Control or UnavailableControl",
+                *source_control_id, "Standard action source attributes are inconsistent");
         if (const auto automatic = optional_attribute(child, "automaticContext")) {
             action.automatic_context = parse_boolean(*automatic, child, "automaticContext", owner);
             if (!action.automatic_context && (action.context != model::StandardMenuActionContext::platform_group ||
@@ -3943,6 +3945,7 @@ private:
         bool dendrogram_links_seen = false;
         bool spreadsheet_document_seen = false;
         bool graphical_schema_seen = false;
+        bool geographical_schema_seen = false;
         for (xmlNodePtr child : element_children(node)) {
             const std::string name = node_name(child);
             if (name == "ChoiceList" && choice_field) {
@@ -3967,6 +3970,37 @@ private:
                     (**owned_chart).properties.contains(model::PropertyId::from_name("ChartType")))
                     fail("OOF2003", child, id_text, "ChartType", "type on the owning PivotChart", "duplicate type",
                         "Set PivotChartType on the owner");
+            }
+            else if (name == "GeographicalSchema" && descriptor->kind == model::ControlKind::geographical_schema_field) {
+                if (geographical_schema_seen) fail("OOF2003", child, id_text, name, "one owned GeographicalSchema", "duplicate",
+                    "Duplicate owned GeographicalSchema");
+                geographical_schema_seen = true;
+                auto& schema = std::get<model::GeographicalSchemaFieldPayload>(control.payload).geographical_schema;
+                const auto areas = mm::geographical_schema_areas();
+                std::set<std::string> seen_areas;
+                for (auto* area : element_children(child)) {
+                    const auto area_name = node_name(area);
+                    const auto definition = std::ranges::find(areas, area_name, &mm::GeographicalSchemaAreaDescriptor::name);
+                    if (definition == areas.end() || !seen_areas.insert(area_name).second)
+                        fail("OOF2003", area, id_text, area_name, "unique GeographicalSchema area", area_name,
+                            "Unknown or duplicate area on owned GeographicalSchema");
+                    std::set<std::string> seen_properties;
+                    for (auto* field : element_children(area)) {
+                        const auto field_name = node_name(field);
+                        const auto property = std::ranges::find(definition->properties, field_name,
+                            &mm::GeographicalSchemaAreaPropertyDescriptor::name);
+                        if (property == definition->properties.end() || !seen_properties.insert(field_name).second)
+                            fail("OOF2003", field, id_text, field_name, "unique area property", field_name,
+                                "Unknown or duplicate GeographicalSchema area property");
+                        std::visit([&](auto member) {
+                            using Value = std::remove_reference_t<decltype(schema.*member)>;
+                            if constexpr (std::is_same_v<Value, bool>)
+                                schema.*member = parse_boolean(node_text(field), field, field_name, id_text);
+                            else
+                                schema.*member = parse_integer<Value>(node_text(field), field, field_name, id_text);
+                        }, property->member);
+                    }
+                }
             }
             else if (name == "GraphicalSchema" && descriptor->kind == model::ControlKind::graphical_schema_field) {
                 if (graphical_schema_seen) fail("OOF2003", child, id_text, name, "one owned GraphicalSchema", "duplicate",
@@ -6157,7 +6191,8 @@ private:
         const char* source = action.source == model::StandardMenuActionSource::form ? "Form" :
             action.source == model::StandardMenuActionSource::all_sources ? "AllSources" :
             action.source == model::StandardMenuActionSource::control ? "Control" :
-            action.source == model::StandardMenuActionSource::missing_control ? "MissingControl" : nullptr;
+            action.source == model::StandardMenuActionSource::missing_control ? "MissingControl" :
+            action.source == model::StandardMenuActionSource::unavailable_control ? "UnavailableControl" : nullptr;
         const char* context = action.context == model::StandardMenuActionContext::default_context ? "Default" :
             action.context == model::StandardMenuActionContext::unassigned ? "Unassigned" :
             action.context == model::StandardMenuActionContext::command_bar ? "CommandBar" :
@@ -6177,7 +6212,8 @@ private:
         if (action.context_group)
             attributes.emplace_back("contextGroup", mm::find_platform_command_group(*action.context_group)->public_name);
         attributes.emplace_back("source", source);
-        if (action.source == model::StandardMenuActionSource::control)
+        if (action.source == model::StandardMenuActionSource::control ||
+            action.source == model::StandardMenuActionSource::unavailable_control)
             attributes.emplace_back("sourceControlId", object_id_text(action.source_control.id()));
         if (action.source_placement_priority && action.source_placement_priority->canonical != "99")
             attributes.emplace_back("sourcePlacementPriority", action.source_placement_priority->canonical);
@@ -7568,6 +7604,32 @@ private:
             writer_.open("Chart");
             write_chart_content(**owned_chart, id, true);
             writer_.close("Chart");
+        }
+        if (const auto* field = std::get_if<model::GeographicalSchemaFieldPayload>(&control.payload)) {
+            const auto& schema = field->geographical_schema;
+            const model::GeographicalSchema defaults;
+            if (schema != defaults) {
+                writer_.open("GeographicalSchema");
+                for (const auto& descriptor : mm::geographical_schema_areas()) {
+                    bool area_open = false;
+                    for (const auto& property : descriptor.properties) {
+                        std::visit([&](auto member) {
+                            if (schema.*member == defaults.*member) return;
+                            if (!area_open) {
+                                writer_.open(descriptor.name);
+                                area_open = true;
+                            }
+                            using Value = std::remove_cvref_t<decltype(schema.*member)>;
+                            if constexpr (std::is_same_v<Value, bool>)
+                                writer_.text(property.name, schema.*member ? "true" : "false");
+                            else
+                                writer_.text(property.name, std::to_string(schema.*member));
+                        }, property.member);
+                    }
+                    if (area_open) writer_.close(descriptor.name);
+                }
+                writer_.close("GeographicalSchema");
+            }
         }
         if (const auto* field = std::get_if<model::GraphicalSchemaFieldPayload>(&control.payload)) {
             const auto& schema = field->graphical_schema;

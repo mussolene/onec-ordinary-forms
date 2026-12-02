@@ -167,7 +167,8 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
         if (result) resolved = result.take_value();
         else if (strict_configuration || platform)
             throw DecodeFailure(result.diagnostics().front());
-    } else if (auto composite = MetadataContext::resolve_composite_path(root_type, keys, main_extension)) {
+    } else if (auto composite = MetadataContext::resolve_composite_path(root_type, keys,
+            document.composite_binding_extension(path.attribute()))) {
         if (!*composite) throw DecodeFailure(composite->diagnostics().front());
         resolved = composite->take_value();
     } else if (stored_leaf && !first_key) {
@@ -241,8 +242,8 @@ std::vector<MetadataMemberKey> encode_binding_members(
     const auto main_extension = document.form().main_attribute == path.attribute()
         ? std::optional{document.form().extension} : std::nullopt;
     if (attribute) {
-        auto composite = MetadataContext::resolve_composite_path(attribute->type, path.members, main_extension,
-            document.metadata_context().get());
+        auto composite = MetadataContext::resolve_composite_path(attribute->type, path.members,
+            document.composite_binding_extension(path.attribute()), document.metadata_context().get());
         if (composite) {
             if (!*composite) throw DecodeFailure(composite->diagnostics().front());
             return std::move(composite->value().keys);
@@ -1700,6 +1701,8 @@ model::BorderValue control_border_default(std::optional<model::ControlKind> owne
     model::BorderValue value;
     if (owner == model::ControlKind::usual_group) {
         value.border_type = model::ControlBorderType::rounded;
+        value.width = 1;
+    } else if (owner == model::ControlKind::geographical_schema_field) {
         value.width = 1;
     } else if (owner == model::ControlKind::calendar_field || owner == model::ControlKind::choice_field ||
         owner == model::ControlKind::input_field || owner == model::ControlKind::list_box ||
@@ -5391,8 +5394,18 @@ DecodedOwnerPages decode_owner_pages(
     normalized.items[1] = expected_owner[1];
 
     const auto owner_base_path = child_path(owner_path, 0);
-    const bool repeated_background = version < 22 || same_list_value(
-        normalized.items[normalized.items.size() - 6], at(normalized.items[0], 2, owner_base_path));
+    const auto& stored_base = normalized.items[0];
+    const auto& stored_background = at(stored_base, 2, owner_base_path);
+    const auto& stored_background_mirror = normalized.items[normalized.items.size() - 6];
+    const bool repeated_background = version < 22 || same_list_value(stored_background_mirror, stored_background);
+    // BackColor reads the common-base style and writes the same value to the historical cache.
+    const bool legacy_style_background = panel && version == current_owner_version &&
+        same_list_value(at(stored_base, 0, owner_base_path), raw("16")) &&
+        std::ranges::all_of(std::array{&stored_background, &stored_background_mirror}, [](const auto* color) {
+            return color->is_list && color->items.size() == 3 && same_list_value(color->items[0], raw("3")) &&
+                same_list_value(color->items[1], raw("3")) && color->items[2].is_list &&
+                color->items[2].items.size() == 2 && same_list_value(color->items[2].items[0], raw("0"));
+        });
     read_common_control_base(normalized.items[0], owner_base_path, [&] {
         return expected_owner[0];
     }, {warnings, owner_id, panel ? "Panel" : "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
@@ -5584,7 +5597,7 @@ DecodedOwnerPages decode_owner_pages(
                     if (mirror == model::ColorValue{}) {
                         if (!same_list_value(stored_mirror, parse_constant("{3,4,{0}}")) &&
                             !same_list_value(stored_mirror, parse_constant("{4,4,{0},4}"))) continue;
-                    } else if (mirror != color) {
+                    } else if (mirror != color && !legacy_style_background) {
                         continue;
                     }
                 }
@@ -8499,6 +8512,9 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
         case model::StandardMenuActionSource::form: source = std::numeric_limits<std::uint32_t>::max(); break;
         case model::StandardMenuActionSource::all_sources: source = 0; break;
         case model::StandardMenuActionSource::missing_control: source = missing_control_source_id(document); break;
+        case model::StandardMenuActionSource::unavailable_control:
+            source = static_cast<std::uint32_t>(action.source_control.id().value());
+            break;
         case model::StandardMenuActionSource::control: {
             const auto id = action.source_control.id().value();
             if (id == 0 || id > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
@@ -10130,6 +10146,76 @@ LV canonical_geographical_schema() {
     return parse_constant("{2,2,{{1,0,0,0},{0,0,0,0,0,{}},{1,{1,0},{8,2,0,{-20},1,100},{4,3,{-3},3},1,{3,0,{0},0,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,3,{-22},3},1,{4,3,{-10},3},0,0,0,95},{1,{8,2,0,{-20},1,100},{4,3,{-3},3},{3,0,{0},0,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,3,{-22},3},1,{4,3,{-10},3},0,{},75,0,5,0,1},{{3,0,{0},0,1,0,48312c09-257f-4b29-b280-284dd89efc1e},{4,3,{-22},3},1,{4,3,{-10},3},0,25,5,0},{0,{}},0,1,0,0,0,0},{0},0}");
 }
 
+model::GeographicalSchema decode_geographical_schema(LV& envelope, const LV& canonical, std::string_view path) {
+    model::GeographicalSchema schema;
+    auto& stored = envelope.items[2];
+    const auto& expected = canonical.items[2];
+    if (!same_list_value(envelope.items[0], canonical.items[0]) ||
+        !same_list_value(envelope.items[1], canonical.items[1]) ||
+        !stored.is_list || stored.items.size() != expected.items.size()) return schema;
+
+    const auto stored_path = child_path(path, 2);
+    for (const auto& descriptor : model::metamodel::geographical_schema_areas()) {
+        auto& area = stored.items[descriptor.storage_slot];
+        const auto& defaults = expected.items[descriptor.storage_slot];
+        if (!area.is_list || area.items.size() != defaults.items.size()) continue;
+        const auto area_path = child_path(stored_path, descriptor.storage_slot);
+        for (const auto& property : descriptor.properties) {
+            const auto slot = property.storage_slot;
+            const auto property_path = child_path(area_path, slot);
+            try {
+                std::visit([&](auto member) {
+                    using Value = std::remove_reference_t<decltype(schema.*member)>;
+                    if constexpr (std::is_same_v<Value, bool>)
+                        schema.*member = bool_atom(area.items[slot], property_path);
+                    else
+                        schema.*member = integer_atom<Value>(area.items[slot], property_path);
+                }, property.member);
+                area.items[slot] = defaults.items[slot];
+            } catch (const DecodeFailure&) {
+                // Leave unrecognized field values for the residual comparison.
+            }
+        }
+        // Normalize historical encodings only when the typed appearance equals the constructor value.
+        const auto normalize_default = [&](std::size_t slot, const auto& decode) {
+            const auto property_path = child_path(area_path, slot);
+            try {
+                if (decode(area.items[slot], property_path) == decode(defaults.items[slot], property_path))
+                    area.items[slot] = defaults.items[slot];
+            } catch (const DecodeFailure&) {
+                // Leave unsupported appearance in the residual comparison.
+            }
+        };
+        switch (descriptor.storage_slot) {
+        case 2:
+            normalize_default(2, decode_control_font);
+            for (const auto slot : {3U, 6U, 8U}) normalize_default(slot, decode_control_color);
+            break;
+        case 3:
+            normalize_default(1, decode_control_font);
+            for (const auto slot : {2U, 4U, 6U}) normalize_default(slot, decode_control_color);
+            break;
+        case 4:
+            for (const auto slot : {1U, 3U}) normalize_default(slot, decode_control_color);
+            break;
+        }
+    }
+    return schema;
+}
+
+void encode_geographical_schema(LV& envelope, const model::GeographicalSchema& schema) {
+    for (const auto& descriptor : model::metamodel::geographical_schema_areas()) {
+        auto& area = envelope.items[2].items[descriptor.storage_slot];
+        for (const auto& property : descriptor.properties) {
+            area.items[property.storage_slot] = std::visit([&](auto member) {
+                using Value = std::remove_cvref_t<decltype(schema.*member)>;
+                if constexpr (std::is_same_v<Value, bool>) return raw(schema.*member ? "1" : "0");
+                else return raw(std::to_string(schema.*member));
+            }, property.member);
+        }
+    }
+}
+
 // Стандартное состояние Designer включает демонстрационную диаграмму без источника и ролей.
 LV canonical_default_pivot_chart_info() {
     return parse_constant(R"OOF({3,{},{0,{0,{3,0,1,0,{1,{8,0,0,0,0,0,{"U"},{1,0},{"U"},0,4294901761},0},{0,1,{0,{4,0,{0},0},{4,0,{0},0}}},1,0}},{0,{3,0,1,0,{1,{8,0,0,0,0,0,{"U"},{1,0},{"U"},0,4294901761},0},{0,1,{0,{4,0,{0},0},{4,0,{0},0}}},1,0}},{0,0},1,1},1,6,12,1,2,1,0,{4,3,{-7},3},{4,3,{-3},3},1})OOF");
@@ -10153,6 +10239,7 @@ DecodedControl decode_default_complex_control(
     auto back_color = chart_back_color_default();
     std::int32_t pivot_chart_type = 1;
     model::GraphicalSchema graphical_schema;
+    model::GeographicalSchema geographical_schema;
     std::optional<model::ChartPayload> pivot_renderer;
     if (kind == model::ControlKind::graphical_schema_field) {
         const auto info_path = child_path(path, 2);
@@ -10216,23 +10303,28 @@ DecodedControl decode_default_complex_control(
         default_info.items[6] = normalized_info.items[6];
         report_unrepresented_fields(normalized_info, default_info, info_path, "PivotChart", id, warnings, reconstruction_complete);
     } else {
+        const auto info_path = child_path(path, 2);
+        const auto canonical_info = canonical_geographical_schema_field_info();
         auto normalized_info = record.items[2];
-        read_common_control_base(normalized_info, child_path(path, 2), [] {
-            return canonical_geographical_schema_field_info();
+        read_common_control_base(normalized_info, info_path, [&canonical_info] {
+            return canonical_info;
         }, {warnings, id, "GeographicalSchemaField", CommonControlBaseStatePolicy::strict_default_layouts});
-        common = decode_common_control_base(normalized_info, child_path(path, 2),
-            CommonControlBaseCapabilities{false, false, {}, {}, kind});
+        common = decode_common_control_base(normalized_info, info_path,
+            CommonControlBaseCapabilities{false, false, {}, kind, kind});
         write_common_control_base_scalars(normalized_info, kind);
-        border_color = decode_control_color(normalized_info.items[6], child_path(child_path(path, 2), 6));
-        normalized_info.items[6] = canonical_geographical_schema_field_info().items[6];
-        report_unrepresented_fields(normalized_info, canonical_geographical_schema_field_info(), child_path(path, 2), "GeographicalSchemaField", id, warnings, reconstruction_complete);
+        border_color = decode_control_color(normalized_info.items[6], child_path(info_path, 6));
+        normalized_info.items[6] = canonical_info.items[6];
+        normalized_info.items[11] = canonical_info.items[11];
+        report_unrepresented_fields(normalized_info, canonical_info, info_path, "GeographicalSchemaField", id, warnings, reconstruction_complete);
+        const auto canonical_schema = canonical_geographical_schema();
         auto normalized_schema = record.items[3];
         require_arity(normalized_schema, 5, child_path(path, 3));
         named_events = decode_control_event_collection(normalized_schema.items[3], child_path(child_path(path, 3), 3), kind);
         normalized_schema.items[3] = list({raw("0")});
         output = integer_atom<std::int32_t>(normalized_schema.items[4], child_path(child_path(path, 3), 4));
         normalized_schema.items[4] = raw("0");
-        report_unrepresented_fields(normalized_schema, canonical_geographical_schema(), child_path(path, 3), "GeographicalSchemaField", id, warnings, reconstruction_complete);
+        geographical_schema = decode_geographical_schema(normalized_schema, canonical_schema, child_path(path, 3));
+        report_unrepresented_fields(normalized_schema, canonical_schema, child_path(path, 3), "GeographicalSchemaField", id, warnings, reconstruction_complete);
     }
     if (output < 0 || output > 2)
         fail("OOF1114", kind == model::ControlKind::graphical_schema_field ?
@@ -10256,6 +10348,8 @@ DecodedControl decode_default_complex_control(
     model::ControlNode control{model::ObjectId{id}, name, std::move(payload)};
     if (auto* field = std::get_if<model::GraphicalSchemaFieldPayload>(&control.payload))
         field->graphical_schema = std::move(graphical_schema);
+    if (auto* field = std::get_if<model::GeographicalSchemaFieldPayload>(&control.payload))
+        field->geographical_schema = geographical_schema;
     if (pivot_renderer) std::get<model::PivotChartPayload>(control.payload).chart = std::move(pivot_renderer);
     decode_control_metadata(metadata, metadata_path, control);
     apply_common_control_base(control.properties(), common);
@@ -17788,6 +17882,7 @@ model::TableColumn decode_table_column(
             const auto payload_path = editor_path + "/payload";
             const auto base_path = editor_path + "/base";
             auto& payload = editor_info.items[2].items[0];
+            const auto stored_property_arity = payload.items.size();
             const auto generation = read_editor_properties(payload, model::ControlKind::input_field, payload_path);
             if (generation == "19") {
                 if (auto* scalar = input_field_scalar_settings(editor_info);
@@ -17797,6 +17892,11 @@ model::TableColumn decode_table_column(
             apply_input_field_layout(column.control->properties, decode_input_field_layout(payload, payload_path));
             read_input_field_scroll_bars(payload, column.control->properties, payload_path);
             auto& base = payload.items[0];
+            const bool legacy_tabular_editor = metadata_column && !inline_editor &&
+                source_extension == model::TableSourceExtensionKind::tabular_section &&
+                generation == "21" && stored_property_arity == 39 &&
+                same_list_value(info.items[1].items[0], raw("16")) && base.is_list && base.items.size() == 13 &&
+                same_list_value(base.items[0], raw("10"));
             read_common_control_base(base, base_path, [&] {
                 return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
             }, {warnings, table_id, "TableColumn.InputField", CommonControlBaseStatePolicy::strict_default_layouts, true});
@@ -17815,8 +17915,29 @@ model::TableColumn decode_table_column(
             editor_info.items[1] = encoded_type_domain(editor_type, type_path);
             if (column_type != editor_type) column.value_type = column_type;
             const auto paired_path = child_path(editor_path, 3);
-            require_list(editor_info.items[3], paired_path);
+            auto& contexts = editor_info.items[3];
+            require_list(contexts, paired_path);
             const bool list_choice = bool_atom(editor_info.items[9], child_path(editor_path, 9));
+            static const auto list_choice_context = parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}");
+            if (legacy_tabular_editor && list_choice && column_type == editor_type &&
+                is_column_nominal_type_domain(editor_type) && contexts.items.size() == 3 &&
+                same_list_value(contexts.items[0], raw("2")) &&
+                same_list_value(contexts.items[2], list_choice_context)) {
+                static const model::InputFieldExtensions inactive_enum_extensions = [] {
+                    model::InputFieldExtension extension{model::InputFieldExtensionKind::enumeration};
+                    extension.properties.set_explicit(model::PropertyId::from_name("QuickChoice"), false);
+                    return model::InputFieldExtensions{std::move(extension)};
+                }();
+                static const auto inactive_enum_context = input_field_reference_pair(inactive_enum_extensions.front());
+                if (same_list_value(contexts.items[1], inactive_enum_context) &&
+                    model::input_field_reference_type_compatible(editor_type, inactive_enum_extensions, true,
+                        document.metadata_context().get())) {
+                    contexts = list({raw("1"), list_choice_context});
+                    warnings.push_back({"OOF1146", DiagnosticSeverity::info, std::to_string(table_id), paired_path,
+                        "TableColumn", "active list-choice context", "inactive enumeration controller",
+                        "Designer discards the inactive enumeration controller when a legacy column uses list-choice mode."});
+                }
+            }
             const auto enum_guid = system_enum_storage_guid(editor_type);
             default_system_enum = !list_choice && has_generated_system_enum_contexts(editor_type, editor_info.items[3]);
             bool default_system_enum_present = false;
@@ -17827,8 +17948,8 @@ model::TableColumn decode_table_column(
             read_typed_input_field_contexts(editor_info.items[3], editor_type, list_choice, paired_path,
                 [&](LV& pair, const std::string& guid, const std::string& pair_path) {
                     if (list_choice) {
-                        require_arity(editor_info.items[3], 2, paired_path);
-                        require_exact(pair, parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"),
+                        require_arity(contexts, 2, paired_path);
+                        require_exact(pair, list_choice_context,
                             pair_path, "Table Column list-choice context is unsupported");
                         return;
                     }
@@ -19308,7 +19429,7 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
         require_allowed_properties(control.properties(), {"BorderColor", "Output", "ReadOnly", "Border"},
             path, control.kind());
     } else {
-        require_allowed_properties(control.properties(), {"BorderColor", "Output"}, path, control.kind());
+        require_allowed_properties(control.properties(), {"Border", "BorderColor", "Output"}, path, control.kind());
     }
     std::vector<LV> fields{raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value()))};
     if (control.kind() == model::ControlKind::graphical_schema_field) {
@@ -19382,7 +19503,10 @@ LV encode_default_complex_control(const model::OrdinaryFormDocument& document, c
         fields.push_back(canonical_geographical_schema_field_info());
         write_common_control_base_scalars(fields.back(), control.kind(), control.properties());
         fields.back().items[6] = encode_control_color(explicit_control_color(control.properties(), "BorderColor", "GeographicalSchemaField"), path + "/BorderColor");
+        if (control.properties().contains(model::PropertyId::from_name("Border")))
+            encode_named_control_border(fields.back(), control.kind(), control.properties(), path);
         fields.push_back(canonical_geographical_schema());
+        encode_geographical_schema(fields.back(), std::get<model::GeographicalSchemaFieldPayload>(control.payload).geographical_schema);
         fields.back().items[3] = encode_control_event_collection(document, control, path + "/Events");
         fields.back().items[4] = raw(std::to_string(explicit_enum_storage_value(control.properties(),
             "GeographicalSchemaField", "Output", "Output", 0, {{"Auto", 0}, {"Enable", 1}, {"Disable", 2}})));
@@ -22213,7 +22337,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
         }
 
         const auto resolve_standard_action = [&](std::optional<model::StandardMenuAction>& standard,
-                model::ObjectId owner, std::string_view path, std::string_view property) {
+                model::ObjectId owner, std::string_view path, std::string_view property, bool command_bar_root = false) {
             if (!standard) return;
             if (standard->context == model::StandardMenuActionContext::command_bar) {
                 const auto key = menu_group_key(command_bar_root_marker, standard->command_bar.id().value());
@@ -22243,6 +22367,9 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
             if (standard->context == model::StandardMenuActionContext::default_context && missing_reserved_control(id)) {
                 standard->source = model::StandardMenuActionSource::missing_control;
                 standard->source_control = {};
+            } else if (command_bar_root && standard->command == model::StandardMenuCommand::close &&
+                       standard->context == model::StandardMenuActionContext::default_context && id > reserved_control_id) {
+                standard->source = model::StandardMenuActionSource::unavailable_control;
             } else if (!controls.contains(id)) {
                 report_draft_loss({"OOF1123", DiagnosticSeverity::warning, std::to_string(owner.value()),
                     std::string(path), std::string(property), "available source control", std::to_string(id),
@@ -22365,17 +22492,18 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                     for (auto& source : bar->command_sources) update(source.buttons);
                 }
             }
-            const auto resolve_standard_actions = [&](const auto& self, auto& entries) -> void {
+            const auto resolve_standard_actions = [&](const auto& self, auto& entries, bool command_bar_root) -> void {
                 for (auto& entry : entries) {
-                    resolve_standard_action(entry.standard_action, decoded_control.control.id, "$/Buttons/StandardAction", entry.name);
-                    self(self, entry.buttons);
+                    resolve_standard_action(entry.standard_action, decoded_control.control.id, "$/Buttons/StandardAction",
+                        entry.name, command_bar_root);
+                    self(self, entry.buttons, false);
                 }
             };
             if (auto* button = std::get_if<model::ButtonPayload>(&decoded_control.control.payload))
-                resolve_standard_actions(resolve_standard_actions, button->buttons);
+                resolve_standard_actions(resolve_standard_actions, button->buttons, false);
             else if (auto* bar = std::get_if<model::CommandBarPayload>(&decoded_control.control.payload)) {
-                resolve_standard_actions(resolve_standard_actions, bar->buttons);
-                for (auto& source : bar->command_sources) resolve_standard_actions(resolve_standard_actions, source.buttons);
+                resolve_standard_actions(resolve_standard_actions, bar->buttons, true);
+                for (auto& source : bar->command_sources) resolve_standard_actions(resolve_standard_actions, source.buttons, false);
             }
             document.add_control(std::move(decoded_control.control));
         }
@@ -23017,6 +23145,23 @@ Result<list_stream::ListValue> encode_document(
         root_panel_payload.items[2] = encode_named_control_events(document,
             model::FormPanelRef{model::FormRef{document.form().id}}, document.form().panel_events,
             model::metamodel::event_descriptors(model::ControlKind::panel), "$/Panel/Events");
+        const auto allocator_bound = reserve_missing_source
+            ? std::max<std::uint64_t>(max_id, missing_control_source_id(document)) : max_id;
+        for (const auto& owner : document.collections().controls) {
+            const auto* bar = std::get_if<model::CommandBarPayload>(&owner.payload);
+            if (!bar) continue;
+            for (const auto& item : bar->buttons) {
+                if (!item.standard_action ||
+                    item.standard_action->source != model::StandardMenuActionSource::unavailable_control) continue;
+                const auto id = item.standard_action->source_control.id();
+                if (id.value() > allocator_bound) continue;
+                throw DecodeFailure({"OOF1123", DiagnosticSeverity::error, std::to_string(owner.id.value()),
+                    "$/Buttons/StandardAction", item.name, "unavailable source ID above allocator bound " + std::to_string(allocator_bound),
+                    std::to_string(id.value()), document.find_control(id)
+                        ? "StandardAction unavailable source collides with an existing control"
+                        : "StandardAction unavailable source falls inside the allocator bound"});
+            }
+        }
         const auto root_control_count = child_records.items.size() - 1;
         const auto root_panel = list({
             raw(std::string(root_panel_guid)),
@@ -23029,7 +23174,7 @@ Result<list_stream::ListValue> encode_document(
             raw("18"),
             list({
                 encoded_localized_text(caption, "$/Form/Caption"),
-                raw(std::to_string(reserve_missing_source ? std::max<std::uint64_t>(max_id, missing_control_source_id(document)) : max_id)),
+                raw(std::to_string(allocator_bound)),
                 raw(std::to_string(default_selected_owner_id(document))),
             }),
             root_panel,

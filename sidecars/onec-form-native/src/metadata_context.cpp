@@ -124,6 +124,7 @@ std::span<const model::metamodel::TableSourceFieldDescriptor> standard_list_filt
     static constexpr std::array catalog_fields{
         model::metamodel::catalog_list_fields[0], model::metamodel::catalog_list_fields[1],
         TableSourceFieldDescriptor{"Owner", -5},
+        TableSourceFieldDescriptor{"Ref", -8, u8"Ссылка"},
     };
     static constexpr std::array accounting_fields{
         TableSourceFieldDescriptor{"Account", -10, u8"Счет"}, model::metamodel::register_list_fields[1],

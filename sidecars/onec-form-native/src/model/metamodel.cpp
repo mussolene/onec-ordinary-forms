@@ -1693,6 +1693,13 @@ void apply_proven_storage_overrides(
     }
 
     auto& geographical_schema = properties[static_cast<std::size_t>(ControlKind::geographical_schema_field)];
+    geographical_schema.push_back(PropertyDescriptor{PropertyId::from_name("Border"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::geographical_schema_field,
+        std::ranges::max_element(geographical_schema, {}, &PropertyDescriptor::order)->order + 1,
+        "Border", "Border", u8"Рамка", u8"Рамка", ValueKind::border, ValueCodec::border,
+        ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+        StorageCodec::control_base, {DefaultKind::border, "WithoutBorder:1"}});
+    geographical_schema.back().designer_only = true;
     const auto showed_area = std::ranges::find(geographical_schema, "ShowedArea", &PropertyDescriptor::api_name);
     if (showed_area == geographical_schema.end()) throw std::logic_error("missing geographical ShowedArea descriptor");
     showed_area->persistence = PersistenceClass::runtime_only;
@@ -3889,6 +3896,22 @@ std::span<const ChartScaleCompanionDescriptor> chart_scale_companion_descriptors
         ChartScaleCompanionDescriptor{ChartScaleKind::points, PropertyId::from_name("LabelOrientation"), ChartScaleCompanionBase::cells_end, 1, ChartScaleCompanionValue::ordinal, 0},
         ChartScaleCompanionDescriptor{ChartScaleKind::values, PropertyId::from_name("GridLinesShowMode"), ChartScaleCompanionBase::middle, 35, ChartScaleCompanionValue::differs, 1},
     };
+    return descriptors;
+}
+
+std::span<const GeographicalSchemaAreaDescriptor> geographical_schema_areas() noexcept {
+    static constexpr GeographicalSchemaAreaPropertyDescriptor title[]{
+        {"Show", u8"Отображать", 0, &GeographicalSchema::show_title}};
+    static constexpr GeographicalSchemaAreaPropertyDescriptor legend[]{
+        {"Show", u8"Отображать", 0, &GeographicalSchema::show_legend},
+        {"Left", u8"Лево", 9, &GeographicalSchema::legend_left},
+        {"Top", u8"Верх", 11, &GeographicalSchema::legend_top}};
+    static constexpr GeographicalSchemaAreaPropertyDescriptor drawing[]{
+        {"Right", u8"Право", 5, &GeographicalSchema::drawing_right},
+        {"Top", u8"Верх", 6, &GeographicalSchema::drawing_top}};
+    static constexpr GeographicalSchemaAreaDescriptor descriptors[]{
+        {"Title", u8"Заголовок", 2, title}, {"Legend", u8"Легенда", 3, legend},
+        {"DrawingArea", u8"ОбластьРисования", 4, drawing}};
     return descriptors;
 }
 

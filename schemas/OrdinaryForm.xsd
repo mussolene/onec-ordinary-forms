@@ -1763,7 +1763,7 @@
   <xs:complexType name="CommandBarActionType"><xs:sequence>
     <xs:element name="Text" type="LocalizedStringValueType"/><xs:element name="ToolTip" type="LocalizedStringValueType"/><xs:element name="Description" type="LocalizedStringValueType"/>
   </xs:sequence><xs:attribute name="handler" type="CommandBarActionHandlerType" use="required"/><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
-  <xs:simpleType name="StandardMenuActionSourceType"><xs:restriction base="xs:string"><xs:enumeration value="Form"/><xs:enumeration value="AllSources"/><xs:enumeration value="Control"/><xs:enumeration value="MissingControl"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="StandardMenuActionSourceType"><xs:restriction base="xs:string"><xs:enumeration value="Form"/><xs:enumeration value="AllSources"/><xs:enumeration value="Control"/><xs:enumeration value="MissingControl"/><xs:enumeration value="UnavailableControl"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="StandardMenuActionContextType"><xs:restriction base="xs:string"><xs:enumeration value="Default"/><xs:enumeration value="CommandBar"/><xs:enumeration value="Form"/><xs:enumeration value="Submenu"/><xs:enumeration value="CommandSource"/><xs:enumeration value="Unassigned"/><xs:enumeration value="CommandGroup"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="StandardMenuSourceControlIdType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="2147483647"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="TypeLinkItemValueType"><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="2147483647"/></xs:restriction></xs:simpleType>
@@ -3246,6 +3246,10 @@
   </xs:sequence></xs:group>
   <xs:complexType name="OwnedChartType"><xs:annotation><xs:documentation xml:lang="ru">Сохраняемый агрегат Chart, созданный ChartExtensionBase для владельца. Не является отдельным контролом и не объявляет свойство BSL API.</xs:documentation></xs:annotation><xs:sequence><xs:group ref="ChartPropertiesBeforeBackColor"/><xs:group ref="ChartPropertiesAfterBackColor"/><xs:group ref="ChartData"/></xs:sequence></xs:complexType>
   <xs:complexType name="DrawingChartType"><xs:sequence><xs:group ref="ChartPropertiesBeforeBackColor"/><xs:element name="BackColor" type="ColorValueType" minOccurs="0"/><xs:group ref="ChartPropertiesAfterBackColor"/><xs:group ref="ChartData"/></xs:sequence></xs:complexType>
+  <xs:complexType name="GeographicalSchemaTitleType"><xs:sequence><xs:element name="Show" type="xs:boolean" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="GeographicalSchemaLegendType"><xs:sequence><xs:element name="Show" type="xs:boolean" minOccurs="0"/><xs:element name="Left" type="xs:long" minOccurs="0"/><xs:element name="Top" type="xs:long" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="GeographicalSchemaDrawingAreaType"><xs:sequence><xs:element name="Right" type="xs:long" minOccurs="0"/><xs:element name="Top" type="xs:long" minOccurs="0"/></xs:sequence></xs:complexType>
+  <xs:complexType name="GeographicalSchemaType"><xs:sequence><xs:element name="Title" type="GeographicalSchemaTitleType" minOccurs="0"/><xs:element name="Legend" type="GeographicalSchemaLegendType" minOccurs="0"/><xs:element name="DrawingArea" type="GeographicalSchemaDrawingAreaType" minOccurs="0"/></xs:sequence></xs:complexType>
   <xs:simpleType name="GraphicalSchemaGridDrawModeType">
     <xs:restriction base="xs:string">
       <xs:enumeration value="None"/>
@@ -4005,6 +4009,8 @@
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="GeographicalSchema" type="GeographicalSchemaType" minOccurs="0"/>
       <xs:element name="Events" type="GeographicalSchemaFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

@@ -629,6 +629,20 @@
           <Field name="EndOfPeriod" russianName="КонецПериода"/>
         </Fields><Events>
         </Events></NamedConcept>
+        <NamedConcept name="GeographicalSchema" apiName="GeographicalSchema" russianName="ГеографическаяСхема" russianType="ГеографическаяСхема"><Properties>
+          <NamedConcept name="Title" apiName="Title" russianName="Заголовок" russianType="Заголовок"><Properties>
+            <Property name="Show" apiName="Show" russianName="Отображать" russianType="Булево" valueCodec="boolean"/>
+          </Properties></NamedConcept>
+          <NamedConcept name="Legend" apiName="Legend" russianName="Легенда" russianType="Легенда"><Properties>
+            <Property name="Show" apiName="Show" russianName="Отображать" russianType="Булево" valueCodec="boolean"/>
+            <Property name="Left" apiName="Left" russianName="Лево" russianType="Число" valueCodec="integer"/>
+            <Property name="Top" apiName="Top" russianName="Верх" russianType="Число" valueCodec="integer"/>
+          </Properties></NamedConcept>
+          <NamedConcept name="DrawingArea" apiName="DrawingArea" russianName="ОбластьРисования" russianType="ОбластьРисования"><Properties>
+            <Property name="Right" apiName="Right" russianName="Право" russianType="Число" valueCodec="integer"/>
+            <Property name="Top" apiName="Top" russianName="Верх" russianType="Число" valueCodec="integer"/>
+          </Properties></NamedConcept>
+        </Properties></NamedConcept>
         <NamedConcept name="GraphicalSchema" apiName="GraphicalSchema" russianName="ГрафическаяСхема" russianType="ГрафическаяСхема"><Properties>
           <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
           <Property name="GridEnabled" apiName="GridEnabled" russianName="ИспользоватьСетку" russianType="Булево" valueCodec="boolean"/>
@@ -1319,6 +1333,7 @@
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
               <Property name="Enabled" apiName="Enabled" russianName="Доступность" russianType="Булево" valueCodec="boolean"/>
               <Property name="ToolTip" apiName="ToolTip" russianName="Подсказка" russianType="Строка" authoringId="20" authoringDefault="" valueCodec="localized-text"/>
+              <Property name="Border" apiName="Border" russianName="Рамка" russianType="Рамка" designerOnly="true" valueCodec="border"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
