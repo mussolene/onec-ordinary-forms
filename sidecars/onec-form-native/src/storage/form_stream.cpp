@@ -3558,6 +3558,13 @@ auto* input_field_scalar_settings(Info& info) {
     return scalar == contexts.end() ? nullptr : &scalar->items[1];
 }
 
+void upgrade_legacy_scalar_input_field_settings(LV& settings, std::string_view path) {
+    require_arity(settings, 6, path);
+    require_raw_constant(settings.items[0], "3", child_path(path, 0));
+    settings.items[0] = raw("4");
+    settings.items.push_back(raw("0"));
+}
+
 constexpr std::array input_field_bound_names{"MinValue", "MaxValue"};
 using InputFieldBounds = std::array<std::optional<model::PropertyValue>, input_field_bound_names.size()>;
 
@@ -4997,9 +5004,8 @@ DecodedOwnerPages decode_owner_pages(
         require_raw_constant(row.items[0], "2", child_path(row_path, 0));
         require_raw_constant(row.items[3], "1", child_path(row_path, 3));
         require_raw_constant(row.items[6], "0", child_path(row_path, 6));
-        if (integer_atom<std::int32_t>(row.items[7], child_path(row_path, 7)) != 0)
-            owner_loss({"OOF1106", DiagnosticSeverity::warning, {}, child_path(row_path, 7), {},
-                "supported LevelLine geometry", {}, "Unrepresented LevelLine setting omitted from draft"}, "LevelLines");
+        // Only right and bottom boundary edges use the offset. A guide uses its coordinate.
+        static_cast<void>(integer_atom<std::int64_t>(row.items[7], child_path(row_path, 7)));
         const bool global = bool_atom(row.items[8], child_path(row_path, 8));
         if (global ? index != global_line_page : index >= pages.size())
             fail("OOF1114", row_path, "level line assigned to its Page or to all pages",
@@ -5091,6 +5097,37 @@ DecodedOwnerPages decode_owner_pages(
         // Before generation 22 the independent background mirror is absent.
         normalized.items[normalized.items.size() - 6] = normalized.items[0].items[2];
     }
+    model::PanelPayload decoded_panel;
+    const auto tabs_path = child_path(owner_path, 3 + incoming_end - 2);
+    const auto tabs = integer_atom<std::size_t>(normalized.items[3], tabs_path);
+    const auto scroll = bool_atom(normalized.items[8], child_path(owner_path, 8 + incoming_end - 2));
+    if (panel && tabs == 13 && scroll && separate_by_page) {
+        decoded_panel.properties.set_explicit(model::PropertyId::from_name("ScrollPageMode"), true);
+        expected_owner[8] = normalized.items[8];
+        expected_owner[3] = normalized.items[3];
+    } else if (tabs < panel_show_tabs_members.size() && !scroll) {
+        if (!same_list_value(normalized.items[3], expected_owner[3]))
+            decoded_panel.properties.set_explicit(model::PropertyId::from_name("ShowTabs"),
+                model::EnumerationValue{"ShowTabs", std::string(panel_show_tabs_members[tabs])});
+        expected_owner[3] = normalized.items[3];
+    } else if (panel) {
+        fail("OOF1114", tabs_path, "named ShowTabs or scrolling mode with separate pages", std::to_string(tabs),
+            "Panel tab display disagrees with its page settings");
+    }
+    const auto location_index = normalized.items.size() - 9;
+    const auto location_path = child_path(owner_path, location_index + incoming_end - 2);
+    const auto location = integer_atom<std::int32_t>(normalized.items[location_index], location_path);
+    if (location >= 1 && location <= 5) {
+        if (location != 5) {
+            constexpr std::array members{"", "Left", "Top", "Right", "Bottom", "Center"};
+            decoded_panel.properties.set_explicit(model::PropertyId::from_name("PanelPictureLocation"),
+                model::EnumerationValue{"PanelPictureLocation", members[location]});
+        }
+        expected_owner[location_index] = normalized.items[location_index];
+    } else if (panel) {
+        fail("OOF1114", location_path, "PanelPictureLocation 1 through 5", std::to_string(location),
+            "Panel picture location is unsupported");
+    }
     if (!panel && version <= 21) {
         for (const auto slot : {1U, 5U, 12U}) {
             auto& field = normalized.items[0].items[slot];
@@ -5134,7 +5171,6 @@ DecodedOwnerPages decode_owner_pages(
     const auto endless_layout = bool_atom(normalized.items[endless_layout_slot],
         child_path(child_path(path, 1), endless_layout_slot + incoming_end - 2));
     expected.items[1].items[endless_layout_slot] = raw(endless_layout ? "1" : "0");
-    model::PanelPayload decoded_panel;
     decoded_panel.level_lines = std::move(global_level_lines);
     std::optional<LV> panel_picture;
     if (!auto_tab_order) decoded_panel.properties.set_explicit(model::PropertyId::from_name("AutoTabOrder"), false);
@@ -5218,36 +5254,10 @@ DecodedOwnerPages decode_owner_pages(
             CommonControlBaseCapabilities{false, false, {}, model::ControlKind::panel, model::ControlKind::panel});
         apply_common_control_base(decoded_panel.properties, common);
         require_arity(picture_wrapper, 11, picture_path);
-        const auto location_index = normalized.items.size() - 9;
-        const auto location = integer_atom<std::int32_t>(normalized.items[location_index], child_path(path, location_index));
-        if (location < 1 || location > 5)
-            fail("OOF1114", child_path(path, location_index), "PanelPictureLocation 1 through 5", std::to_string(location), "Panel picture location is unsupported");
-        if (location != 5) {
-            constexpr std::array members{"", "Left", "Top", "Right", "Bottom", "Center"};
-            decoded_panel.properties.set_explicit(model::PropertyId::from_name("PanelPictureLocation"), model::EnumerationValue{"PanelPictureLocation", members.at(location)});
-        }
         expected.items[1].items[2].items[2] = picture_wrapper.items[2];
-        expected.items[1].items[location_index] = normalized.items[location_index];
         panel_picture = picture_wrapper.items[2];
         for (const auto slot : {1U, 5U, 11U, 12U})
             expected.items[1].items[0].items[slot] = normalized.items[0].items[slot];
-        const auto tabs_path = child_path(child_path(path, 1), 3 + incoming_end - 2);
-        const auto tabs = integer_atom<std::size_t>(normalized.items[3], tabs_path);
-        const auto scroll = bool_atom(normalized.items[8], child_path(child_path(path, 1), 8 + incoming_end - 2));
-        if (tabs == 13) {
-            if (!scroll || !separate_by_page)
-                fail("OOF1114", tabs_path, "scroll mode with separate pages", std::to_string(tabs),
-                    "Panel scrolling mode disagrees with its page settings");
-            decoded_panel.properties.set_explicit(model::PropertyId::from_name("ScrollPageMode"), true);
-            expected.items[1].items[8] = raw("1");
-        } else {
-            if (tabs >= panel_show_tabs_members.size() || scroll)
-                fail("OOF1114", tabs_path, "ShowTabs value from 0 to 12 without scrolling", std::to_string(tabs),
-                    "Panel ShowTabs value or scrolling flag is unsupported");
-            if (tabs != 1) decoded_panel.properties.set_explicit(model::PropertyId::from_name("ShowTabs"),
-                model::EnumerationValue{"ShowTabs", std::string(panel_show_tabs_members[tabs])});
-        }
-        expected.items[1].items[3] = normalized.items[3];
     }
     const auto font_path = child_path(base_path, 4);
     const auto font = decode_control_font(normalized.items[0].items[4], font_path);
@@ -5356,7 +5366,8 @@ LV encode_owner_pages(
         "FieldBackColor", "FieldTextColor", "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border",
         "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, path);
     else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
-        "FieldBackColor", "FieldTextColor", "Font", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "Picture", "PictureSize"}, path);
+        "FieldBackColor", "FieldTextColor", "Font", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea",
+        "Picture", "PictureSize", "ShowTabs", "PanelPictureLocation"}, path);
     if (const auto* picture = properties.find(model::PropertyId::from_name("Picture"))) {
         const auto* reference = std::get_if<model::PictureRef>(&picture->value);
         const auto picture_path = std::string(path) + "/Picture";
@@ -5383,24 +5394,24 @@ LV encode_owner_pages(
         common.named_transparent_control = model::ControlKind::panel;
         common.transparent = explicit_bool(properties, "Transparent", false);
         encode_common_control_base(envelope.items[1].items[0], common, "$/Panel");
-        const auto picture_location = explicit_enum_storage_value(properties, "Panel", "PanelPictureLocation", "PanelPictureLocation", 5,
-            {{"Left", 1}, {"Top", 2}, {"Right", 3}, {"Bottom", 4}, {"Center", 5}});
-        envelope.items[1].items[envelope.items[1].items.size() - 9] = raw(std::to_string(picture_location));
         if (scroll) {
             envelope.items[1].items[9] = raw("13");
             envelope.items[1].items[14] = raw("1");
         }
-        if (const auto* entry = properties.find(model::PropertyId::from_name("ShowTabs"))) {
-            const auto* value = std::get_if<model::EnumerationValue>(&entry->value);
-            if (!value || value->type_name != "ShowTabs")
-                fail("OOF1122", "$/Panel/ShowTabs", "ShowTabs enumeration", "different type",
-                    "Panel ShowTabs has the wrong value type");
-            const auto member = std::ranges::find(panel_show_tabs_members, value->member);
-            if (member == panel_show_tabs_members.end())
-                fail("OOF1122", "$/Panel/ShowTabs", "known ShowTabs member", value->member,
-                    "Panel ShowTabs member is unsupported");
-            envelope.items[1].items[9] = raw(std::to_string(member - panel_show_tabs_members.begin()));
-        }
+    }
+    const auto picture_location = explicit_enum_storage_value(properties, "Panel", "PanelPictureLocation", "PanelPictureLocation", 5,
+        {{"Left", 1}, {"Top", 2}, {"Right", 3}, {"Bottom", 4}, {"Center", 5}});
+    envelope.items[1].items[envelope.items[1].items.size() - 9] = raw(std::to_string(picture_location));
+    if (const auto* entry = properties.find(model::PropertyId::from_name("ShowTabs"))) {
+        const auto* value = std::get_if<model::EnumerationValue>(&entry->value);
+        if (!value || value->type_name != "ShowTabs")
+            fail("OOF1122", "$/Panel/ShowTabs", "ShowTabs enumeration", "different type",
+                "Panel ShowTabs has the wrong value type");
+        const auto member = std::ranges::find(panel_show_tabs_members, value->member);
+        if (member == panel_show_tabs_members.end())
+            fail("OOF1122", "$/Panel/ShowTabs", "known ShowTabs member", value->member,
+                "Panel ShowTabs member is unsupported");
+        envelope.items[1].items[9] = raw(std::to_string(member - panel_show_tabs_members.begin()));
     }
     envelope.items[1].items[0].items[4] = encode_control_font(explicit_control_font(properties, "$/Panel/Font"), "$/Panel/Font");
     for (const auto& [name, slot] : owner_page_color_slots) {
@@ -6438,13 +6449,10 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
         require_arity(context, 2, path);
         require_arity(context.items[1], 2, path);
         auto& scalar = context.items[1].items[1];
-        require_arity(scalar, 6, path);
-        require_raw_constant(scalar.items[0], "3", path);
-        if (uuid_atom(context.items[1].items[0], path).canonical != "9a7643d2-19e9-45e2-8893-280bc9195a97")
+        if (uuid_atom(context.items[1].items[0], path).canonical != input_field_scalar_context_guid)
             fail("OOF1114", std::string(path), "scalar InputField context", {}, "Legacy Cell editor context is unsupported");
-        context.items[1].items[0] = raw("9a7643d2-19e9-45e2-8893-280bc9195a97");
-        scalar.items[0] = raw("4");
-        scalar.items.push_back(raw("0"));
+        context.items[1].items[0] = raw(std::string(input_field_scalar_context_guid));
+        upgrade_legacy_scalar_input_field_settings(scalar, child_path(child_path(child_path(path, 3), 1), 1));
     }
     auto& base = payload.items[0];
     read_common_control_base(base, path, [&] {
@@ -6764,14 +6772,21 @@ LV canonical_table_column_properties(bool has_editor) {
 struct TableColumnLayout {
     RecordLayout record;
     bool has_layout_width;
+    bool inline_editor = false;
 };
 constexpr std::array table_column_layouts{
+    TableColumnLayout{{"14", 38}, false, true},
     TableColumnLayout{{"15", 40}, false}, TableColumnLayout{{"16", 40}, false},
     TableColumnLayout{{"17", 43}, false}, TableColumnLayout{{"18", 45}, false},
     TableColumnLayout{{"19", 46}, true}, TableColumnLayout{{"23", 52}, true},
 };
 
-std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_view path) {
+struct UpgradedTableColumnProperties {
+    LV properties;
+    const LV* inline_editor = nullptr;
+};
+
+std::optional<UpgradedTableColumnProperties> upgrade_table_column_properties(const LV& source, std::string_view path) {
     require_list(source, path);
     if (source.items.empty()) require_arity(source, 52, path);
     const auto version = raw_atom(source.items[0], child_path(path, 0));
@@ -6780,10 +6795,29 @@ std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_
     if (layout == table_column_layouts.end())
         fail("OOF1106", child_path(path, 0), "supported Table Column generation", version,
             "Table Column properties version is unsupported");
-    const bool has_editor = raw_atom(at(source, 38, path), child_path(path, 38)) != null_uuid;
+    const auto editor_slot = layout->inline_editor ? 15U : 38U;
+    const auto editor_path = child_path(path, editor_slot);
+    const auto editor_guid = raw_atom(at(source, editor_slot, path), editor_path);
+    const bool has_editor = editor_guid != null_uuid;
     require_arity(source, layout->record.arity - (has_editor ? 0 : 1), path);
     auto current = canonical_table_column_properties(has_editor);
-    std::copy(source.items.begin() + 1, source.items.end(), current.items.begin() + 1);
+    const LV* inline_editor = nullptr;
+    if (layout->inline_editor) {
+        std::copy(source.items.begin() + 1, source.items.begin() + 15, current.items.begin() + 1);
+        std::copy(source.items.begin() + 16, source.items.begin() + 31, current.items.begin() + 16);
+        std::copy(source.items.begin() + (has_editor ? 32 : 31), source.items.end(), current.items.begin() + 32);
+        current.items[38] = raw(editor_guid);
+        // Designer gives old columns the default ChangeSetting and ChangePosition.
+        const auto flags = integer_atom<std::uint32_t>(source.items[9], child_path(path, 9));
+        current.items[9] = raw(std::to_string(flags | 0xc00000U));
+        if (has_editor) {
+            const auto inline_path = child_path(path, 31);
+            require_arity(source.items[31], 1, inline_path);
+            inline_editor = &source.items[31].items[0];
+        }
+    } else {
+        std::copy(source.items.begin() + 1, source.items.end(), current.items.begin() + 1);
+    }
     if (!layout->has_layout_width)
         current.items[table_column_property_slot(45, has_editor)] = source.items[4];
     for (const auto& property : model::metamodel::table_column_enumeration_descriptors()) {
@@ -6797,7 +6831,7 @@ std::optional<LV> upgrade_table_column_properties(const LV& source, std::string_
         current.items[target_slot] = source.items[legacy_slot];
     }
     if (version == "23" && same_list_value(current, source)) return std::nullopt;
-    return current;
+    return UpgradedTableColumnProperties{std::move(current), inline_editor};
 }
 
 struct TableColumnRecordDescriptor {
@@ -8154,6 +8188,21 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
     const auto* descriptor = model::metamodel::find_standard_menu_command(action.command);
     if (descriptor == nullptr)
         fail("OOF1122", std::string(path), "known standard menu command", "unknown", "Standard command is unsupported");
+    const bool uses_default_collection = action.context == model::StandardMenuActionContext::default_context &&
+        action.command != model::StandardMenuCommand::close &&
+        action.source != model::StandardMenuActionSource::missing_control;
+    std::optional<std::string> source_priority;
+    if (action.source_placement_priority) {
+        const auto priority_path = std::string(path) + "/SourcePlacementPriority";
+        if (action.context == model::StandardMenuActionContext::unassigned ||
+            (action.context == model::StandardMenuActionContext::default_context && !uses_default_collection))
+            fail("OOF1122", priority_path, "assigned command context", {}, "StandardAction source priority requires an assigned context");
+        try {
+            source_priority = value_codec::compact_platform_decimal(action.source_placement_priority->canonical);
+        } catch (const std::invalid_argument& error) {
+            fail("OOF1115", priority_path, "decimal priority of the source button", {}, error.what());
+        }
+    }
     std::uint32_t source;
     switch (action.source) {
         case model::StandardMenuActionSource::form: source = std::numeric_limits<std::uint32_t>::max(); break;
@@ -8169,14 +8218,14 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
         }
         default: fail("OOF1122", std::string(path), "named standard command source", "unknown", "Standard command source is unsupported");
     }
-    if (action.command != model::StandardMenuCommand::close &&
-        action.context == model::StandardMenuActionContext::default_context &&
-        action.source != model::StandardMenuActionSource::missing_control) {
+    if (uses_default_collection) {
         if (action.command_bar.id().value() != 0)
             fail("OOF1123", std::string(path), "Default context without CommandBar reference", "commandBarId", "Standard command context is invalid");
+        auto context = encode_automatic_menu_context(4);
+        if (source_priority) context.items[1] = raw(std::move(*source_priority));
         return list({raw("6"), raw(std::to_string(source)),
             raw(std::string(descriptor->storage_namespace)), raw(std::to_string(descriptor->storage_id)),
-            encode_automatic_menu_context(4),
+            std::move(context),
             raw("0"), raw("1")});
     }
     LV context;
@@ -8220,6 +8269,7 @@ LV encode_standard_menu_action(const model::StandardMenuAction& action,
         }
         default: fail("OOF1122", std::string(path), "Default or CommandBar", "unknown", "Standard command context is unsupported");
     }
+    if (source_priority) context.items[1] = raw(std::move(*source_priority));
     return list({raw("6"), raw(std::to_string(source)), raw(std::string(descriptor->storage_namespace)), raw(std::to_string(descriptor->storage_id)),
         std::move(context), raw("0"), raw("1")});
 }
@@ -8249,11 +8299,18 @@ model::StandardMenuAction decode_standard_menu_action(const LV& value, std::stri
         action.source = model::StandardMenuActionSource::control;
         action.source_control = model::ControlRef{model::ObjectId{source}};
     } else fail("OOF1114", child_path(path, 1), "Form, AllSources, or positive int32 control reference", std::to_string(source), "Standard command source is unsupported");
-    const auto kind = integer_atom<std::uint64_t>(context.items[1], child_path(context_path, 1));
+    const auto priority_path = child_path(context_path, 1);
+    std::string source_priority;
+    try {
+        source_priority = value_codec::canonical_platform_decimal(raw_atom(context.items[1], priority_path));
+    } catch (const std::invalid_argument& error) {
+        fail("OOF1115", priority_path, "decimal priority of the source button", {}, error.what());
+    }
     const auto marker = uuid_atom(context.items[2], child_path(context_path, 2)).canonical;
     const auto id = integer_atom<std::uint64_t>(context.items[3], child_path(context_path, 3));
     const bool automatic = bool_atom(context.items[4], child_path(context_path, 4));
-    if (automatic && kind == 99) {
+    if (source_priority != "99") action.source_placement_priority = model::DecimalValue{source_priority};
+    if (automatic) {
         if (local_submenus) {
             const auto submenu = local_submenus->find(menu_group_key(marker, id));
             if (submenu != local_submenus->end()) {
@@ -8279,10 +8336,11 @@ model::StandardMenuAction decode_standard_menu_action(const LV& value, std::stri
     }
     if (!automatic && marker == standard_menu_default_context_marker &&
         id == static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) &&
-        (kind == 0 || kind == 99)) {
-        action.context = kind == 0 ? model::StandardMenuActionContext::default_context :
+        (source_priority == "0" || source_priority == "99")) {
+        action.source_placement_priority.reset();
+        action.context = source_priority == "0" ? model::StandardMenuActionContext::default_context :
             model::StandardMenuActionContext::unassigned;
-    } else if (kind == 99 && marker == command_bar_root_marker && id > 0) {
+    } else if (marker == command_bar_root_marker && id > 0 && (!automatic || source_priority == "99")) {
         if (id == 4) action.context = model::StandardMenuActionContext::form;
         else {
             action.context = model::StandardMenuActionContext::command_bar;
@@ -16725,7 +16783,7 @@ model::TableColumn decode_table_column(
     require_raw_constant(info.items[0], "8", child_path(info_path, 0));
     const auto properties_path = child_path(info_path, 1);
     const auto upgraded_properties = upgrade_table_column_properties(info.items[1], properties_path);
-    const auto& properties = upgraded_properties ? *upgraded_properties : info.items[1];
+    const auto& properties = upgraded_properties ? upgraded_properties->properties : info.items[1];
     const bool has_editor = raw_atom(properties.items[38], child_path(properties_path, 38)) != null_uuid;
 
     model::TableColumn column;
@@ -16847,15 +16905,20 @@ model::TableColumn decode_table_column(
                 describe(editor_guid), "Table Column editor kind is unsupported");
         }
         const auto& packet = properties.items[39];
-        auto inflated = decode_table_column_editor_packet(packet, child_path(properties_path, 39));
+        const auto editor_path = child_path(properties_path, 39);
+        const auto* inline_editor = upgraded_properties ? upgraded_properties->inline_editor : nullptr;
+        auto inflated = inline_editor ? TableColumnEditorPacket{} : decode_table_column_editor_packet(packet, editor_path);
         LV editor_info;
-        try {
-            editor_info = list_stream::parse(inflated.text);
-        } catch (const std::exception& error) {
-            fail("OOF1114", child_path(properties_path, 39), "valid embedded Table Column editor ListStream", {}, error.what());
+        if (inline_editor) {
+            editor_info = *inline_editor;
+        } else {
+            try {
+                editor_info = list_stream::parse(inflated.text);
+            } catch (const std::exception& error) {
+                fail("OOF1114", editor_path, "valid embedded Table Column editor ListStream", {}, error.what());
+            }
         }
         column.control->kind = editor_kind;
-        const auto editor_path = child_path(properties_path, 39);
         DraftInputFieldLinks link_draft{mode, warnings, reconstruction_complete, table_id, "TableColumn"};
         std::vector<LV> original_links;
         bool input_field_scalar_pair = false;
@@ -16877,7 +16940,12 @@ model::TableColumn decode_table_column(
             const auto payload_path = editor_path + "/payload";
             const auto base_path = editor_path + "/base";
             auto& payload = editor_info.items[2].items[0];
-            read_editor_properties(payload, model::ControlKind::input_field, payload_path);
+            const auto generation = read_editor_properties(payload, model::ControlKind::input_field, payload_path);
+            if (generation == "19") {
+                if (auto* scalar = input_field_scalar_settings(editor_info);
+                    scalar && scalar->is_list && !scalar->items.empty() && same_list_value(scalar->items[0], raw("3")))
+                    upgrade_legacy_scalar_input_field_settings(*scalar, child_path(editor_path, 3));
+            }
             apply_input_field_layout(column.control->properties, decode_input_field_layout(payload, payload_path));
             read_input_field_scroll_bars(payload, column.control->properties, payload_path);
             auto& base = payload.items[0];

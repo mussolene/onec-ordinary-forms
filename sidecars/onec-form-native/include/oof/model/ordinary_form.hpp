@@ -688,6 +688,7 @@ struct StandardMenuAction {
     std::optional<CommandBarButtonRef> submenu = std::nullopt;
     std::optional<ObjectId> context_source = std::nullopt;
     std::optional<PlatformCommandGroup> context_group = std::nullopt;
+    std::optional<DecimalValue> source_placement_priority = std::nullopt;
     friend bool operator==(const StandardMenuAction&, const StandardMenuAction&) = default;
 };
 

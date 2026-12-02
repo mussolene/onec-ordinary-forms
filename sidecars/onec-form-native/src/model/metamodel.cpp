@@ -2934,7 +2934,7 @@ struct Metamodel::Impl {
             std::string_view{"SeparateByPage"}, std::string_view{"AutoLink"},
             std::string_view{"UseOnlyVisibleArea"}, std::string_view{"Picture"}, std::string_view{"PictureSize"},
             std::string_view{"Font"}, std::string_view{"Border"}, std::string_view{"FieldBackColor"},
-            std::string_view{"FieldTextColor"}};
+            std::string_view{"FieldTextColor"}, std::string_view{"ShowTabs"}, std::string_view{"PanelPictureLocation"}};
         for (const auto& descriptor : panel_properties) {
             if (std::ranges::find(root_panel_names, descriptor.api_name) == root_panel_names.end())
                 continue;
@@ -2942,6 +2942,8 @@ struct Metamodel::Impl {
             root_panel_properties.back().authoring_id.reset();
             if (descriptor.api_name == "AutoLink")
                 root_panel_properties.back().default_value = {DefaultKind::boolean, "true"};
+            if (descriptor.api_name == "ShowTabs")
+                root_panel_properties.back().default_value = {DefaultKind::none, {}};
         }
         if (root_panel_properties.size() != root_panel_names.size())
             throw std::logic_error("missing Form.Panel property descriptor");

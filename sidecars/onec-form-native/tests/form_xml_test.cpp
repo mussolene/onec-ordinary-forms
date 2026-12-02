@@ -5249,7 +5249,7 @@ void test_main_panel_typed_xml_contract() {
     expect(implicit.ok() && implicit.value().find("<Panel>") == std::string::npos, "default traversal must not create an explicit panel value");
     const std::array<std::pair<std::string_view, model::PropertyValue>, 4> unsupported{{
         {"Enabled", false}, {"ToolTip", std::string("Tip")}, {"Transparent", true},
-        {"ShowTabs", model::EnumerationValue{"ShowTabs", "Bottom"}},
+        {"ScrollPageMode", true},
     }};
     for (const auto& [name, value] : unsupported) {
         auto invalid_form = parsed.value().form();

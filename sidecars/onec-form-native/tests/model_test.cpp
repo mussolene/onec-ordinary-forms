@@ -3360,7 +3360,7 @@ void test_help_metamodel() {
             root_auto_link->default_value.canonical == "true" &&
             nested_auto_link->default_value.canonical == "false",
         "AutoLink должен учитывать разные defaults корневой и вложенной Panel");
-    expect(registry.root_panel_properties().size() == 13 &&
+    expect(registry.root_panel_properties().size() == 15 &&
             registry.root_panel_property("Font") &&
             registry.root_panel_property("Border") &&
             registry.root_panel_property("FieldBackColor") &&
@@ -3369,6 +3369,9 @@ void test_help_metamodel() {
             registry.root_panel_property("UseOnlyVisibleArea") &&
             registry.root_panel_property("Picture") &&
             registry.root_panel_property("PictureSize") &&
+            registry.root_panel_property("ShowTabs") &&
+            registry.root_panel_property("ShowTabs")->default_value.kind == DefaultKind::none &&
+            registry.root_panel_property("PanelPictureLocation") &&
             !registry.root_panel_property("ScrollPageMode"),
         "Корневая Panel должна предоставлять только поддержанные общие свойства");
     const MetamodelCoverage& coverage = metamodel_coverage();

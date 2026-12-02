@@ -2166,7 +2166,7 @@ private:
             const std::string_view attr_name(reinterpret_cast<const char*>(attr->name));
             if (attr_name != "command" && attr_name != "context" && attr_name != "commandBarId" &&
                 attr_name != "contextSourceId" && attr_name != "contextGroup" &&
-                attr_name != "source" && attr_name != "sourceControlId") {
+                attr_name != "source" && attr_name != "sourceControlId" && attr_name != "sourcePlacementPriority") {
                 fail("OOF2003", child, std::string(owner), std::string(attr_name),
                     "registered StandardAction attribute", std::string(attr_name), "Unsupported StandardAction attribute");
             }
@@ -2234,6 +2234,16 @@ private:
         } else fail("OOF2003", child, std::string(owner), "source", "Form, AllSources, Control, or MissingControl", source, "Unknown standard menu action source");
         if (source != "Control" && source_control_id)
             fail("OOF2003", child, std::string(owner), "sourceControlId", "absent unless source is Control", *source_control_id, "Standard action source attributes are inconsistent");
+        if (const auto priority = optional_attribute(child, "sourcePlacementPriority")) {
+            if (action.context == model::StandardMenuActionContext::unassigned ||
+                (action.context == model::StandardMenuActionContext::default_context &&
+                 (action.command == model::StandardMenuCommand::close ||
+                  action.source == model::StandardMenuActionSource::missing_control)))
+                fail("OOF2003", child, std::string(owner), "sourcePlacementPriority", "assigned command context",
+                    context, "StandardAction source priority requires an assigned context");
+            auto value = canonical_decimal(*priority, child, "sourcePlacementPriority", owner);
+            if (value != "99") action.source_placement_priority = model::DecimalValue{std::move(value)};
+        }
         return action;
     }
 
@@ -5847,6 +5857,8 @@ private:
         attributes.emplace_back("source", source);
         if (action.source == model::StandardMenuActionSource::control)
             attributes.emplace_back("sourceControlId", object_id_text(action.source_control.id()));
+        if (action.source_placement_priority && action.source_placement_priority->canonical != "99")
+            attributes.emplace_back("sourcePlacementPriority", action.source_placement_priority->canonical);
         if (action.submenu && !action.submenu->path.empty()) {
             writer_.open("StandardAction", attributes);
             for (const auto& name : action.submenu->path) writer_.empty("Button", {{"name", name}});

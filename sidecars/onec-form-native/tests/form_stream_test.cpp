@@ -667,7 +667,7 @@ void test_legacy_table_property_layouts() {
 
 void test_table_column_generation_prototypes() {
     struct Layout { std::string_view version; std::size_t arity; };
-    constexpr std::array layouts{Layout{"15", 40}, Layout{"16", 40}, Layout{"17", 43},
+    constexpr std::array layouts{Layout{"14", 38}, Layout{"15", 40}, Layout{"16", 40}, Layout{"17", 43},
         Layout{"18", 45}, Layout{"19", 46}, Layout{"23", 52}};
     const auto properties = [](auto& stream) -> auto& {
         auto* record = find_record_with_guid(stream, model::metamodel::descriptor_for(model::ControlKind::table).guid);
@@ -709,6 +709,15 @@ void test_table_column_generation_prototypes() {
                 auto legacy = current.value();
                 auto& stored = properties(legacy);
                 stored.items[0] = list_stream::ListValue::raw_atom(std::string(layout.version));
+                if (layout.version == "14") {
+                    stored.items[15] = stored.items[38];
+                    stored.items[9].atom = std::to_string(std::stoul(stored.items[9].atom) & ~0xc00000U);
+                    if (has_editor) {
+                        stored.items[31] = list_stream::ListValue::list({table_column_editor_info(legacy, 0)});
+                    } else {
+                        stored.items.erase(stored.items.begin() + 31);
+                    }
+                }
                 stored.items.resize(layout.arity - (has_editor ? 0 : 1));
                 for (const auto slot : {22U, 23U, 24U}) {
                     auto& font = stored.items[slot];
@@ -8465,7 +8474,7 @@ void test_standard_menu_action_default_context_and_control_source() {
             };
             rejects([](auto& action) { action.items.at(1) = list_stream::ListValue::raw_atom("999"); });
             rejects([](auto& action) { action.items.at(1) = list_stream::ListValue::raw_atom("2147483648"); });
-            rejects([](auto& action) { action.items.at(4).items.at(1) = list_stream::ListValue::raw_atom("1"); });
+            rejects([](auto& action) { action.items.at(4).items.at(1) = list_stream::ListValue::raw_atom("invalid"); });
             if (std::string_view(context) == "Form" || std::string_view(context) == "CommandBar") {
                 auto generated = encoded.value();
                 find_action(generated).items.at(4).items.at(4) = list_stream::ListValue::raw_atom("1");
@@ -8490,6 +8499,18 @@ void test_standard_menu_action_default_context_and_control_source() {
             }
         }
     }
+    auto priority_xml = make_xml("Default", "Form");
+    const std::string command = R"(command="Close")";
+    priority_xml.replace(priority_xml.find(command), command.size(), R"(command="Refresh")");
+    priority_xml.insert(priority_xml.find("/></CommandBarButton>"), R"( sourcePlacementPriority="-3.25")");
+    const auto priority_form = source::parse_form_xml(priority_xml);
+    expect(priority_form.ok(), "named source priority for an assigned standard action must parse");
+    const auto priority_wire = form_stream::encode_document(priority_form.value());
+    expect(priority_wire && find_action(priority_wire.value()).items.at(4).items.at(1).atom == "-3.25",
+        "StandardAction source priority must be written to the source button's context");
+    const auto priority_readback = form_stream::decode_document(priority_wire.value(), "StandardDefault");
+    expect(priority_readback && get_action(priority_readback.value()).source_placement_priority == model::DecimalValue{"-3.25"},
+        "the source button's priority must survive independently of the visible button's priority");
     std::string shared_xml = R"XML(<Form id="1" name="SharedFormContexts" ordinaryFormVersion="2.1"><ChildItems>)XML";
     for (unsigned index = 0; index < 12; ++index)
         shared_xml += "<CommandBar id=\"" + std::to_string(index + 20) + "\" name=\"Bar" +
@@ -8813,8 +8834,8 @@ void test_save_restore_standard_actions_batch_aliases_and_guards() {
     }, "a known command number in an unrelated namespace must reject");
     rejects([](auto& payload) { payload.items.at(1) = list_stream::ListValue::raw_atom("2147483648"); },
         "runtime standard commands must reject source IDs outside the named domain");
-    rejects([](auto& payload) { payload.items.at(4).items.at(1) = list_stream::ListValue::raw_atom("1"); },
-        "runtime standard commands must reject unknown context kinds");
+    rejects([](auto& payload) { payload.items.at(4).items.at(1) = list_stream::ListValue::raw_atom("not-a-priority"); },
+        "standard commands must reject a malformed source priority");
     rejects([](auto& payload) { payload.items.at(4).items.at(2) = list_stream::ListValue::raw_atom("00000000-0000-0000-0000-000000000000"); },
         "runtime standard commands must reject unknown context GUIDs");
     rejects([](auto& payload) { payload.items.at(4).items.at(3) = list_stream::ListValue::raw_atom("3"); },
@@ -23174,6 +23195,8 @@ void test_root_panel_shared_layout_and_context_defaults() {
     form.panel.properties.set_explicit(PropertyId::from_name("SeparateByPage"), false);
     form.panel.properties.set_explicit(PropertyId::from_name("AutoLink"), false);
     form.panel.properties.set_explicit(PropertyId::from_name("UseOnlyVisibleArea"), false);
+    form.panel.properties.set_explicit(PropertyId::from_name("ShowTabs"), EnumerationValue{"ShowTabs", "DontUse"});
+    form.panel.properties.set_explicit(PropertyId::from_name("PanelPictureLocation"), EnumerationValue{"PanelPictureLocation", "Top"});
     BorderValue border;
     border.border_type = ControlBorderType::single;
     border.width = 1;
@@ -23214,8 +23237,10 @@ void test_root_panel_shared_layout_and_context_defaults() {
     const auto xml = source::serialize_form_xml(loaded.value());
     expect(xml.ok() && xml.value().find("<AutoLink>false</AutoLink>") != std::string::npos &&
         xml.value().find("<SeparateByPage>false</SeparateByPage>") != std::string::npos &&
-        xml.value().find("<UseOnlyVisibleArea>false</UseOnlyVisibleArea>") != std::string::npos,
-        "Корневое значение false нельзя пропускать по default вложенной панели");
+        xml.value().find("<UseOnlyVisibleArea>false</UseOnlyVisibleArea>") != std::string::npos &&
+        xml.value().find("<ShowTabs type=\"ShowTabs\" member=\"DontUse\"/>") != std::string::npos &&
+        xml.value().find("<PanelPictureLocation type=\"PanelPictureLocation\" member=\"Top\"/>") != std::string::npos,
+        "Настройки корневой панели должны сохраняться независимо от числа страниц");
     const auto parsed = source::parse_form_xml(xml.value());
     expect(parsed.ok(), "Именованные флаги должны читаться без исходного BIN");
     const auto rebuilt = form_stream::encode_document(parsed.value());
@@ -29440,6 +29465,18 @@ void test_page_boundary_position_codec() {
         "Page boundaries must survive model -> XML -> model -> codec without source storage");
     const auto packed = form_stream::encode_document(reparsed.value());
     expect(packed.ok(), packed ? "write owner geometry" : packed.diagnostics().front().message);
+    auto legacy_line = packed.value();
+    auto& owner_layout = legacy_line.items[1].items[2].items[1].items[1];
+    auto line = std::ranges::find_if(owner_layout.items, [](const auto& record) {
+        return record.is_list && record.items.size() == 9 &&
+            record.items[0].atom == "2" && record.items[4].atom == "0";
+    });
+    expect(line != owner_layout.items.end(), "fixture must have a root level line");
+    if (line != owner_layout.items.end()) line->items[7] = list_stream::ListValue::raw_atom("31");
+    const auto legacy_guide = form_stream::decode_document(legacy_line, "PageBoundary");
+    expect(legacy_guide && legacy_guide.value().reconstruction_complete() &&
+        source::serialize_form_xml(legacy_guide.value()).value() == xml.value(),
+        "a legacy boundary offset field must not change a guide, a Page position, or its bindings");
     const auto unpacked = form_stream::decode_document(packed.value(), "PageBoundary");
     expect(unpacked.ok() && unpacked.value().reconstruction_complete(), "read owner level lines and rectangle");
     const auto roundtrip_xml = source::serialize_form_xml(unpacked.value());
