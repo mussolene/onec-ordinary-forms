@@ -958,6 +958,7 @@ struct CommandBarButtonActionState {
     std::optional<CommandBarAction> action;
     std::optional<StandardMenuAction> standard_action;
     std::optional<std::string> missing_local_command;
+    std::optional<CompositeIdValue> menu_reference;
     ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_2_ordinary_app;
     std::optional<ClientInterfaceTheme> client_interface_theme;
     friend bool operator==(const CommandBarButtonActionState&, const CommandBarButtonActionState&) = default;
@@ -985,6 +986,7 @@ struct CommandBarButton : CommandBarButtonActionState {
     std::optional<ObjectId> command_source;
     std::optional<SubmenuGeneration> generation;
     std::optional<CommandBarActionLink> action_link;
+    std::optional<CompositeIdValue> command_identity;
     std::uint64_t automatic_insertion_locks = 1;
     DecimalValue placement_priority{"100"};
     bool default_button = false;

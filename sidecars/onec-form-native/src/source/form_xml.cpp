@@ -4790,6 +4790,8 @@ private:
             else if (name == "StandardAction") {
                 item.standard_action = parse_standard_action(child, owner);
             }
+            else if (name == "MenuReference") item.menu_reference = parse_composite_id(child);
+            else if (name == "CommandIdentity") item.command_identity = parse_composite_id(child);
             else if (name == "MissingLocalCommand") {
                 item.missing_local_command = node_text(child);
             }
@@ -4846,7 +4848,8 @@ private:
         }
         const auto action_count = static_cast<unsigned>(item.action.has_value()) +
             static_cast<unsigned>(item.standard_action.has_value()) +
-            static_cast<unsigned>(item.missing_local_command.has_value());
+            static_cast<unsigned>(item.missing_local_command.has_value()) +
+            static_cast<unsigned>(item.menu_reference.has_value());
         if (action_count > 1)
             fail("OOF2003", node, std::string(owner), "Action", "at most one action value", "duplicated", "Action item cannot combine action values");
         if (item.action && item.action->handler.empty())
@@ -6807,6 +6810,7 @@ private:
             }
             if (item.clear_picture) writer_.empty("Picture");
             else if (item.picture) write_picture_reference("Picture", *item.picture, owner);
+            if (item.command_identity) write_composite_id("CommandIdentity", *item.command_identity, owner);
             if (item.action) {
                 writer_.open("Action", {{"handler", item.action->handler}, {"name", item.action->name}});
                 write_localized("Text", item.action->text, owner);
@@ -6821,6 +6825,7 @@ private:
                 const auto missing = missing_commands.try_emplace(*item.missing_local_command, missing_commands.size() + 1).first;
                 writer_.text("MissingLocalCommand", "MissingCommand" + std::to_string(missing->second));
             }
+            if (item.menu_reference) write_composite_id("MenuReference", *item.menu_reference, owner);
             if (item.type == model::CommandBarButtonKind::submenu && item.order != model::CommandBarButtonOrder::none) {
                 writer_.text("Order", item.order == model::CommandBarButtonOrder::ascending ? "Ascending" : "Descending");
             }

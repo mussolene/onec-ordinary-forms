@@ -5073,6 +5073,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
             std::set<PlatformCommandGroup> unowned_platform_groups;
             std::map<std::string_view, const CommandBarButton*> action_definitions;
             std::vector<const CommandBarButton*> action_references;
+            using CommandIdentityKey = std::pair<std::string_view, std::int64_t>;
+            std::set<CommandIdentityKey> command_identities;
+            std::set<CommandIdentityKey> menu_reference_targets;
             ObjectId current_source;
             if (owned_buttons_state->platform_group)
                 add_violation(report, InvariantCode::invalid_property, control.id, {},
@@ -5166,13 +5169,27 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                     const auto action_count = static_cast<unsigned>(item.action.has_value()) +
                         static_cast<unsigned>(item.standard_action.has_value()) +
-                        static_cast<unsigned>(item.missing_local_command.has_value());
+                        static_cast<unsigned>(item.missing_local_command.has_value()) +
+                        static_cast<unsigned>(item.menu_reference.has_value());
                     if (action_count > 1) invalid("Action menu item cannot combine action values");
                     if (item.missing_local_command && item.missing_local_command->empty())
                         invalid("MissingLocalCommand requires a local name");
                     if (item.action && item.action->handler.empty()) invalid("Action menu item requires a handler");
                     if (item.type != CommandBarButtonKind::action && action_count != 0)
                         invalid("only Action menu items may have an action value");
+                    for (const auto* identity : {&item.menu_reference, &item.command_identity}) {
+                        if (*identity && ((*identity)->is_null || (*identity)->object_id <= 0 ||
+                                (*identity)->object_id > std::numeric_limits<std::int32_t>::max() ||
+                                !canonical_nonzero_uuid((*identity)->uuid.canonical)))
+                            invalid("Menu command identity requires a nonzero UUID and a positive command ID");
+                    }
+                    if (item.command_identity && item.type != CommandBarButtonKind::action)
+                        invalid("CommandIdentity belongs to an Action item");
+                    if (const auto& reference = item.menu_reference)
+                        menu_reference_targets.emplace(reference->uuid.canonical, reference->object_id);
+                    if (const auto& identity = item.command_identity; identity &&
+                        !command_identities.emplace(identity->uuid.canonical, identity->object_id).second)
+                        invalid("CommandIdentity must be unique within the menu");
                     if (item.standard_action)
                         validate_standard_action(*item.standard_action, control,
                             command_bar != nullptr && depth == 0 && !current_source, invalid);
@@ -5245,6 +5262,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     validate_buttons(validate_buttons, source.buttons, source.buttons_state, 0);
                 }
             }
+            if (!std::ranges::includes(menu_reference_targets, command_identities))
+                add_violation(report, InvariantCode::invalid_property, control.id, {},
+                    "CommandIdentity must be the target of a MenuReference within the menu");
             for (const auto* item : action_references) {
                 const auto definition = action_definitions.find(item->action_link->name);
                 if (definition == action_definitions.end() || definition->second->type != item->type)

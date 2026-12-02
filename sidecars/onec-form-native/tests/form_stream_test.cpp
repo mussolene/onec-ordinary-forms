@@ -5833,6 +5833,55 @@ void test_missing_local_menu_commands() {
         "a target that exists within the menu must not be interpreted as missing");
 }
 
+void test_foreign_menu_command_references() {
+    const std::string source_xml = R"XML(
+      <Form id="1" name="MenuReference" ordinaryFormVersion="2.1">
+        <ChildItems><CommandBar id="2" name="Tools"><Position/><Buttons>
+          <CommandBarButton name="Referrer" type="Action" actionId="Referrer">
+            <Text>Reference</Text><Explanation>Details</Explanation><ToolTip>Common tip</ToolTip>
+            <Picture standardName="PictureLib.Refresh"/>
+            <MenuReference objectId="21" uuid="08e722b1-ef16-4802-ba45-b57de012ae57" isNull="false"/>
+          </CommandBarButton>
+          <CommandBarButton name="Other" type="Submenu"><Buttons>
+            <CommandBarButton name="Alias" type="Action" actionRef="Referrer"/>
+            <CommandBarButton name="Target" type="Action">
+              <CommandIdentity objectId="21" uuid="08e722b1-ef16-4802-ba45-b57de012ae57" isNull="false"/>
+              <Action handler="Run" name="Run"><Text/><ToolTip/><Description/></Action>
+            </CommandBarButton>
+          </Buttons></CommandBarButton>
+        </Buttons></CommandBar></ChildItems>
+      </Form>)XML";
+    const auto identity = source_xml.find("<CommandIdentity ");
+    const auto identity_size = source_xml.find("/>", identity) + 2 - identity;
+    for (const bool target_present : {true, false}) {
+        auto xml = source_xml;
+        if (!target_present) xml.erase(identity, identity_size);
+        const auto parsed = source::parse_form_xml(xml);
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto stored = form_stream::encode_document(parsed.value());
+        expect(stored.ok(), stored ? "" : stored.diagnostics().front().message);
+        const auto loaded = form_stream::decode_document(stored.value(), "MenuReference");
+        expect(loaded && loaded.value().reconstruction_complete(), "foreign menu references must decode completely");
+        const auto& menu = std::get<model::CommandBarPayload>(loaded.value().find_control(model::ObjectId{2})->payload);
+        const auto& referrer = menu.buttons.front();
+        const auto& target = menu.buttons.back().buttons.back();
+        expect(referrer.menu_reference && referrer.menu_reference->object_id == 21 &&
+            referrer.menu_reference->uuid.canonical == "08e722b1-ef16-4802-ba45-b57de012ae57" &&
+            referrer.tooltip && referrer.explanation && referrer.picture && !referrer.action,
+            "the foreign identity and action metadata must survive without substituting a handler");
+        expect(target.command_identity.has_value() == target_present &&
+            (!target_present || target.command_identity == referrer.menu_reference) && target.action &&
+            target.action->handler == "Run", "a named target in another collection must retain its identity and handler");
+        expect(source::verify_form_xml_readback(parsed.value(), loaded.value(), source::FormXmlMetadataAnnotations::include).ok(),
+            "both cases must preserve named XML");
+    }
+
+    auto invalid = source_xml;
+    const auto reference = invalid.find("<MenuReference ");
+    invalid.erase(reference, invalid.find("/>", reference) + 2 - reference);
+    expect(!source::parse_form_xml(invalid), "a command identity requires a matching reference in the menu");
+}
+
 void test_form_close_strict_action_guards() {
     model::Form form;
     form.id = model::ObjectId{1}; form.name = "CloseProbe";
@@ -7810,13 +7859,12 @@ void test_menu_collection_state_round_trip_and_invalid_membership() {
     const auto transient = form_stream::decode_document(generated, "AutomaticMenus");
     expect(transient.ok() && !transient.value().reconstruction_complete() && !form_stream::encode_document(transient.value()),
         "source-generated Action cannot claim a lossless rebuild when native Save omits it");
-    auto unknown_action = encoded.value();
-    auto& unknown_menu = menu_at(unknown_action);
-    auto& unknown_record = unknown_menu.items[5];
-    unknown_record.items[3] = list_stream::ListValue::raw_atom("abde0c9a-18a6-4e0c-bbaa-af26b911b3e6");
-    unknown_record.items[4] = list_stream::parse("{1,357c6a54-357d-425d-a2bd-22f4f6e86c87,123}");
-    expect(!form_stream::decode_document(unknown_action, "AutomaticMenus"),
-        "an unknown command reference cannot become an unassigned menu action");
+    auto invalid_action = encoded.value();
+    auto& invalid_record = menu_at(invalid_action).items[5];
+    invalid_record.items[3] = list_stream::ListValue::raw_atom("abde0c9a-18a6-4e0c-bbaa-af26b911b3e6");
+    invalid_record.items[4] = list_stream::parse("{1,00000000-0000-0000-0000-000000000000,123}");
+    expect(!form_stream::decode_document(invalid_action, "AutomaticMenus"),
+        "a command reference without a namespace cannot become an unassigned menu action");
 }
 
 void test_menu_first_match_duplicate_names() {
@@ -36715,6 +36763,7 @@ int main() {
         test_unnamed_secondary_command_bars();
         test_shared_menu_action_round_trip();
         test_missing_local_menu_commands();
+        test_foreign_menu_command_references();
         test_button_multiline_round_trip_and_validation();
         test_button_alignments_and_tooltip_round_trip();
         test_check_box_tooltip_round_trip_and_validation();
