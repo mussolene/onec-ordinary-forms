@@ -33299,6 +33299,52 @@ void test_text_length_and_inactive_qualifiers_round_trip() {
     }
 }
 
+void test_composition_current_data_paths() {
+    const std::string xml = R"XML(
+      <Form id="1" name="CompositionPaths" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Settings"><TypeDomain>
+          <Entry term="object" typeUuid="3c72ff56-7e04-4385-bc03-92d4bd6c351c"/>
+        </TypeDomain></Attribute></Attributes>
+        <ChildItems>
+          <Table id="3" name="SettingsGrid"><DataPath attributeId="2"/><Position/><Columns/>
+            <DataCompositionSettingsTableExtension/></Table>
+          <Table id="4" name="AvailableGrid"><DataPath tableId="3"><Member>Selection</Member>
+            <Member>SelectionAvailableFields</Member></DataPath><Position/><Columns/>
+            <DataCompositionAvailableFieldsTableExtension/></Table>
+          <Table id="5" name="SelectionGrid"><DataPath tableId="3"><Member>Selection</Member></DataPath>
+            <Position/><Columns/><DataCompositionSelectionTableExtension/></Table>
+          <CheckBox id="6" name="Use"><DataPath tableId="3"><Member>Use</Member></DataPath><Position/></CheckBox>
+        </ChildItems>
+      </Form>)XML";
+    const auto source = source::parse_form_xml(xml);
+    expect(source.ok(), source ? "" : source.diagnostics().front().message);
+    const auto stream = form_stream::encode_document(source.value());
+    expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);
+    const auto& links = stream.value().items[2].items[3].items;
+    const auto find_path = [&](std::uint64_t id) -> const list_stream::ListValue& {
+        const auto link = std::ranges::find_if(links.begin() + 1, links.end(), [&](const auto& entry) {
+            return entry.items[0].atom == std::to_string(id);
+        });
+        expect(link != links.end(), "the control must have a stored binding");
+        return link->items[1];
+    };
+    const auto& available = find_path(4);
+    expect(available.items[4].items[0].atom == "5" && available.items[5].items[0].atom == "0",
+        "CurrentData.Selection has its own identity and enters the Selection type for the available fields");
+    const auto& selection = find_path(5);
+    expect(selection.items[4].items[0].atom == "5",
+        "the Selection object itself must use the same CurrentData identity");
+    const auto& use = find_path(6);
+    expect(use.items[4].items[0].atom == "1", "CurrentData.Use has a Boolean descriptor");
+    const auto restored = form_stream::decode_document(stream.value(), "CompositionPaths");
+    expect(restored && restored.value().reconstruction_complete(), "registered paths must survive a strict BIN read");
+    expect(source::serialize_form_xml(restored.value()).value() == source::serialize_form_xml(source.value()).value(),
+        "the XML roundtrip must preserve the names and infer both scalar and object types");
+    auto invalid_xml = xml;
+    invalid_xml.replace(invalid_xml.find("SelectionAvailableFields"), 24, "FutureField");
+    expect(!source::parse_form_xml(invalid_xml), "an unrelated property must fail validation in the selected path owner");
+}
+
 void test_table_check_data_index() {
     struct Source {
         std::string_view type_id;
@@ -34147,6 +34193,7 @@ int main() {
         test_input_field_controller_properties_round_trip();
         test_text_length_and_inactive_qualifiers_round_trip();
         test_table_column_scalar_settings();
+        test_composition_current_data_paths();
         test_table_check_data_index();
         test_draft_table_column_source_fields();
         test_metadata_member_binding_shared_round_trip();

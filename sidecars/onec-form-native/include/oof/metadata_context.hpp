@@ -31,7 +31,7 @@ struct MetadataTypeDescriptor {
 
 using MetadataMemberKey = std::variant<model::UuidValue, std::int64_t>;
 
-enum class MetadataMemberScope : char { object = 'o', list_filter = 'f', register_records = 'r' };
+enum class MetadataMemberScope : char { object = 'o', list_filter = 'f', register_records = 'r', current_data = 'c' };
 
 struct MetadataMemberDescriptor {
     model::UuidValue owner_id;
@@ -67,6 +67,11 @@ public:
         std::vector<MetadataMemberDescriptor> members);
 
     [[nodiscard]] static const MetadataContext& platform_bindings();
+
+    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_table_current_data(
+        std::optional<model::TableSourceExtensionKind> source, std::span<const model::DataPathMember> members);
+    [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_table_current_data(
+        std::optional<model::TableSourceExtensionKind> source, std::span<const MetadataMemberKey> keys);
 
     [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_composite_path(
         const model::TypeDomainPatternValue& root,
@@ -111,7 +116,7 @@ private:
         const model::TypeDomainPatternValue& root,
         std::span<const std::string> names,
         std::span<const MetadataMemberKey> keys,
-        bool by_name) const;
+        bool by_name, MetadataMemberScope initial_scope = MetadataMemberScope::object) const;
 
     std::vector<MetadataTypeDescriptor> types_;
     std::vector<MetadataMemberDescriptor> members_;

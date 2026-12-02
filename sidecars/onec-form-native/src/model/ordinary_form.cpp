@@ -1642,9 +1642,11 @@ std::optional<TypeDomainPatternValue> OrdinaryFormDocument::resolve_data_path_ty
             return std::nullopt;
         }
         if (!table || table->kind() != ControlKind::table || path.members.empty()) return std::nullopt;
+        const auto source = std::get<TablePayload>(table->payload).source_extension;
+        if (const auto current = MetadataContext::resolve_table_current_data(source, path.members))
+            return *current ? current->value().leaf_type : std::nullopt;
         if (path.members.back().type) return path.members.back().type;
         if (path.members.size() == 1 && !path.members.front().uuid) {
-            const auto source = std::get<TablePayload>(table->payload).source_extension;
             const auto fields = metamodel::table_source_fields(source, metamodel::table_row_kind(*this, *table));
             const auto field = std::ranges::find(fields, path.members.front().name,
                 &metamodel::TableSourceFieldDescriptor::name);
@@ -4340,10 +4342,22 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     "Column data path has an invalid TypeDomain");
             }
         }
+        if (table && !path.column) {
+            const auto* payload = std::get_if<TablePayload>(&table->payload);
+            if (payload) {
+                if (const auto current = MetadataContext::resolve_table_current_data(payload->source_extension, path.members)) {
+                    if (!*current)
+                        add_violation(report, InvariantCode::invalid_property, source, table->id,
+                            current->diagnostics().front().message);
+                    return true;
+                }
+            }
+        }
+        return false;
     };
     const auto validate_input_field_link = [&](ObjectId source, const DataPath& link, bool type_link) {
-        validate_data_path_target(source, link);
-        if (link.table() && std::ranges::any_of(link.members, [](const auto& member) { return !member.uuid; })) {
+        const bool current_data = validate_data_path_target(source, link);
+        if (!current_data && link.table() && std::ranges::any_of(link.members, [](const auto& member) { return !member.uuid; })) {
             const auto* owner = find_control(link.table().id());
             const auto* payload = owner ? std::get_if<TablePayload>(&owner->payload) : nullptr;
             const auto fields = payload ? metamodel::table_source_fields(payload->source_extension,
@@ -5479,8 +5493,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
         validate_position(control.id, control.position, false);
         if (control.data_path.has_value()) {
-            validate_data_path_target(control.id, *control.data_path);
-            if (control.data_path->table()) {
+            const bool current_data = validate_data_path_target(control.id, *control.data_path);
+            if (control.data_path->table() && !current_data) {
                 const auto& members = control.data_path->members;
                 const bool standard_field = members.size() == 1 && !members.front().name.empty();
                 if (!control.data_path->column && !standard_field && (members.empty() || std::ranges::any_of(members, [](const auto& member) {

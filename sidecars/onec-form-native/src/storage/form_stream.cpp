@@ -2921,15 +2921,25 @@ std::optional<TableRowProvider> read_table_row_provider(const LV& record, std::s
 }
 
 model::DataPath decode_table_data_path(std::span<const MetadataMemberKey> keys, std::string_view path,
-    const TableRowProviders& providers) {
+    const TableRowProviders& providers, std::optional<model::TypeDomainPatternValue>* leaf_type = nullptr) {
     const auto* table_id = keys.empty() ? nullptr : std::get_if<std::int64_t>(&keys.front());
     if (!table_id || *table_id <= 0 || keys.size() < 2 || keys[1] != MetadataMemberKey{table_current_data_member} ||
         keys.size() - 2 > MetadataContext::max_path_depth)
         fail("OOF1122", std::string(path), "Table control and CurrentData", {}, "Table data path is unsupported");
     model::DataPath result{model::ControlRef{model::ObjectId{static_cast<std::uint64_t>(*table_id)}}, {}};
+    const auto owner = providers.find(static_cast<std::uint64_t>(*table_id));
+    if (owner != providers.end()) {
+        auto current = MetadataContext::resolve_table_current_data(owner->second.source, keys.subspan(2));
+        if (current) {
+            if (!*current) throw DecodeFailure(current->diagnostics().front());
+            auto resolved = current->take_value();
+            for (auto& name : resolved.members) result.members.emplace_back(std::move(name));
+            if (leaf_type) *leaf_type = std::move(resolved.leaf_type);
+            return result;
+        }
+    }
     if (keys.size() == 3) {
         if (const auto* key = std::get_if<std::int64_t>(&keys[2])) {
-            const auto owner = providers.find(static_cast<std::uint64_t>(*table_id));
             if (owner != providers.end()) {
                 const auto& provider = owner->second;
                 if (provider.source) {
@@ -2998,6 +3008,12 @@ StoredDataPath encode_data_path(const model::OrdinaryFormDocument& document,
         return encoded;
     }
     const auto source = provider ? provider->source : table_payload ? table_payload->source_extension : std::nullopt;
+    if (auto current = MetadataContext::resolve_table_current_data(source, value.members)) {
+        if (!*current) throw DecodeFailure(current->diagnostics().front());
+        auto resolved = current->take_value();
+        std::ranges::move(resolved.keys, std::back_inserter(encoded.members));
+        return encoded;
+    }
     const auto rows = provider ? provider->rows : control ? model::metamodel::table_row_kind(document, *control)
         : model::metamodel::TableRowKind::standard;
     const auto fields = model::metamodel::table_source_fields(source, rows);
@@ -20319,7 +20335,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                             bool platform_path = false;
                             auto resolved = [&]() -> ResolvedBinding {
                                 if (link.attribute_id.object_id == form_controls_path_root) {
-                                    auto path = decode_table_data_path(link.member_keys, "$/2/3", row_providers);
+                                    auto path = decode_table_data_path(link.member_keys, "$/2/3", row_providers, &resolved_type);
+                                    platform_path = resolved_type.has_value();
                                     if (path.members.empty() && !path.column)
                                         fail("OOF1122", "$/2/3", "field of Table current data", "no member",
                                             "Control DataPath must name a field of the current row");
@@ -20538,6 +20555,11 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (table == tables.end()) return false;
                     return document.find_current_data_column(*table->second, link->column->name).has_value();
                 }
+                if (table != tables.end()) {
+                    const auto source = std::get<model::TablePayload>(table->second->payload).source_extension;
+                    if (const auto current = MetadataContext::resolve_table_current_data(source, link->members))
+                        return current->ok();
+                }
                 if (link->members.size() == 1 && !link->members.front().uuid) {
                     if (table == tables.end()) return false;
                     const auto source = std::get<model::TablePayload>(table->second->payload).source_extension;
@@ -20597,7 +20619,8 @@ Result<model::OrdinaryFormDocument> decode_document(
                     report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});
-                } else if (input_type && item.control.data_path->table() && !item.control.data_path->members.empty() &&
+                } else if (input_type && item.control.data_path && item.control.data_path->table() &&
+                           !item.control.data_path->members.empty() &&
                            item.control.data_path->members.back().type == item.unbound_value_type) {
                     item.control.extension_properties.unset(model::PropertyId::from_name("ValueType"));
                 }

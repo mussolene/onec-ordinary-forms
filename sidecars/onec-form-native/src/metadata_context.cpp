@@ -195,13 +195,23 @@ Result<MetadataPath> register_records_path(const MetadataContext* context, const
     return Result<MetadataPath>::success(std::move(resolved));
 }
 
+constexpr std::string_view composition_settings_type_id = "3c72ff56-7e04-4385-bc03-92d4bd6c351c";
+
+std::optional<model::TypeDomainPatternValue> table_current_data_root(
+    std::optional<model::TableSourceExtensionKind> source) {
+    if (source != model::TableSourceExtensionKind::composition_settings) return std::nullopt;
+    return model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::object,
+        .type_uuid = model::UuidValue{std::string(composition_settings_type_id)}}}};
+}
+
 }  // namespace
 
 const MetadataContext& MetadataContext::platform_bindings() {
     static const auto context = [] {
         constexpr auto composer = settings_composer_type_id;
-        constexpr std::string_view settings = "3c72ff56-7e04-4385-bc03-92d4bd6c351c";
+        constexpr auto settings = composition_settings_type_id;
         constexpr std::string_view composition_filter = "f6841c6b-6c71-4c82-ae9e-d08b49db326c";
+        constexpr std::string_view group_fields = "e2e2f2e9-e309-4212-9c70-3ab32dd93b4d";
         constexpr std::string_view selection = "a549d202-3b0a-420b-ab2b-6b396fd38da2";
         constexpr std::string_view order = "11743ff3-2db3-4cfc-9404-90ed8209437f";
         constexpr std::string_view report_builder = "0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059";
@@ -210,6 +220,7 @@ const MetadataContext& MetadataContext::platform_bindings() {
             std::pair{composer, "DataCompositionSettingsComposer"},
             std::pair{settings, "DataCompositionSettings"},
             std::pair{composition_filter, "DataCompositionFilter"},
+            std::pair{group_fields, "DataCompositionGroupFields"},
             std::pair{selection, "DataCompositionSelection"},
             std::pair{order, "DataCompositionOrder"},
             std::pair{report_builder, "ReportBuilder"},
@@ -219,7 +230,10 @@ const MetadataContext& MetadataContext::platform_bindings() {
             std::int64_t key;
             std::string_view name;
             std::string_view type;
+            MetadataMemberScope scope = MetadataMemberScope::object;
+            model::TypeDomainTerm term = model::TypeDomainTerm::object;
         };
+        constexpr auto current_data = MetadataMemberScope::current_data;
         // Identities in the Designer data path are independent of IContext ordinals.
         constexpr Property properties[]{
             {composer, 0, "Settings", settings},
@@ -231,8 +245,19 @@ const MetadataContext& MetadataContext::platform_bindings() {
             {settings, 5, "OutputParameters", "3300f132-2b00-4f2d-a0bc-a1495d02d706"},
             {settings, 6, "UserFields", "58f85874-8948-4976-b0a6-b1b5fee095ba"},
             {composition_filter, 0, "FilterAvailableFields", available_fields},
+            {group_fields, 0, "GroupFieldsAvailableFields", available_fields},
             {selection, 0, "SelectionAvailableFields", available_fields},
             {order, 0, "OrderAvailableFields", available_fields},
+            {settings, 0, "ReportStructure", "9b6abf8b-0173-48e5-b0a0-83b21fcf63c5", current_data},
+            {settings, 1, "Use", {}, current_data, model::TypeDomainTerm::boolean},
+            {settings, 2, "DataParameters", "6217eee1-6289-49d2-9315-d87888cd2d62", current_data},
+            {settings, 3, "Filter", composition_filter, current_data},
+            {settings, 4, "GroupFields", group_fields, current_data},
+            {settings, 5, "Selection", selection, current_data},
+            {settings, 6, "Order", order, current_data},
+            {settings, 7, "ConditionalAppearance", "93de27ad-a2d8-4b10-a82b-483c9b0648fe", current_data},
+            {settings, 8, "OutputParameters", "3300f132-2b00-4f2d-a0bc-a1495d02d706", current_data},
+            {settings, 9, "UserFields", "58f85874-8948-4976-b0a6-b1b5fee095ba", current_data},
             {report_builder, 0, "Filter", "4652c4ec-1d1d-4af4-b835-e33fcb43af8c"},
             {report_builder, 1, "AvailableFields", "4d599114-9432-447f-ab67-2d9aafbce68e"},
             {report_builder, 2, "Order", "0bbd3a56-3629-40a6-bf30-f3ea76d721a5"},
@@ -246,10 +271,10 @@ const MetadataContext& MetadataContext::platform_bindings() {
             types.push_back({{std::string(id)}, {std::string(id)}, name, "Platform"});
         for (const auto& property : properties) {
             model::TypeDomainEntry entry;
-            entry.term = model::TypeDomainTerm::object;
-            entry.type_uuid = model::UuidValue{std::string(property.type)};
+            entry.term = property.term;
+            if (!property.type.empty()) entry.type_uuid = model::UuidValue{std::string(property.type)};
             members.push_back({{std::string(property.owner)}, std::string(property.name), property.key,
-                model::TypeDomainPatternValue{{std::move(entry)}}, {}});
+                model::TypeDomainPatternValue{{std::move(entry)}}, {}, property.scope});
         }
         auto bindings = create(std::move(types), std::move(members));
         if (!bindings) throw std::logic_error(bindings.diagnostics().front().message);
@@ -381,6 +406,33 @@ Result<MetadataPath> MetadataContext::resolve_keys(
     return resolve(root, {}, keys, false);
 }
 
+std::optional<Result<MetadataPath>> MetadataContext::resolve_table_current_data(
+    std::optional<model::TableSourceExtensionKind> source, std::span<const MetadataMemberKey> keys) {
+    const auto root = table_current_data_root(source);
+    if (!root || keys.empty()) return std::nullopt;
+    return platform_bindings().resolve(*root, {}, keys, false, MetadataMemberScope::current_data);
+}
+
+std::optional<Result<MetadataPath>> MetadataContext::resolve_table_current_data(
+    std::optional<model::TableSourceExtensionKind> source, std::span<const model::DataPathMember> members) {
+    const auto root = table_current_data_root(source);
+    if (!root || members.empty()) return std::nullopt;
+    std::vector<std::string> names;
+    names.reserve(members.size());
+    for (const auto& member : members) names.push_back(member.name);
+    auto resolved = platform_bindings().resolve(*root, names, {}, true, MetadataMemberScope::current_data);
+    if (!resolved) return resolved;
+    for (std::size_t index = 0; index < members.size(); ++index) {
+        const auto& member = members[index];
+        if ((member.uuid && MetadataMemberKey{*member.uuid} != resolved.value().keys[index]) ||
+            (member.type && member.type != resolved.value().member_types[index])) {
+            return path_failure("$/Path/" + std::to_string(index), "member matching its CurrentData descriptor",
+                member.name, "Named CurrentData member conflicts with its owner");
+        }
+    }
+    return resolved;
+}
+
 std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
     const model::TypeDomainPatternValue& root, std::span<const model::DataPathMember> members,
     std::optional<model::FormExtensionKind> main_extension, const MetadataContext* context) {
@@ -451,7 +503,7 @@ Result<MetadataPath> MetadataContext::resolve(
     const model::TypeDomainPatternValue& root,
     std::span<const std::string> names,
     std::span<const MetadataMemberKey> keys,
-    bool by_name) const {
+    bool by_name, MetadataMemberScope initial_scope) const {
     const std::size_t count = by_name ? names.size() : keys.size();
     if (count > max_path_depth)
         return path_failure("$/Path", "path depth within configured limit", std::to_string(count),
@@ -477,9 +529,10 @@ Result<MetadataPath> MetadataContext::resolve(
         if (!owner)
             return path_failure("$/Path/" + std::to_string(index), "registered TypeId for current owner",
                 current_type.canonical, "Metadata path owner type is not present in this context");
-        const bool filter = owner->category == "List" && count - index == 3 &&
+        const auto scope = index == 0 ? initial_scope : MetadataMemberScope::object;
+        const bool filter = scope == MetadataMemberScope::object && owner->category == "List" && count - index == 3 &&
             (by_name ? names[index] == "Filter" : keys[index] == MetadataMemberKey{list_filter_key});
-        const bool register_records = document_object(*owner) && count - index == 2 &&
+        const bool register_records = scope == MetadataMemberScope::object && document_object(*owner) && count - index == 2 &&
             (by_name ? names[index] == register_records_name : keys[index] == MetadataMemberKey{register_records_key});
         if (filter || register_records) {
             const auto selector = [&](std::size_t member_index) {
@@ -499,10 +552,10 @@ Result<MetadataPath> MetadataContext::resolve(
             result.leaf_type = std::move(tail.leaf_type);
             return Result<MetadataPath>::success(std::move(result));
         }
-        const auto* member = platform_object_member(*owner,
-            by_name ? std::string_view{names[index]} : std::string_view{}, by_name ? nullptr : &keys[index]);
+        const auto* member = scope == MetadataMemberScope::object ? platform_object_member(*owner,
+            by_name ? std::string_view{names[index]} : std::string_view{}, by_name ? nullptr : &keys[index]) : nullptr;
         if (!member) member = by_name
-            ? context.lookup_member(owner->owner_id, names[index]) : context.lookup_member(owner->owner_id, keys[index]);
+            ? context.lookup_member(owner->owner_id, names[index], scope) : context.lookup_member(owner->owner_id, keys[index], scope);
         const std::string path = "$/Path/" + std::to_string(index);
         if (member == nullptr)
             return path_failure(path, "member declared by current owner", by_name ? names[index] : key_description(keys[index]),
