@@ -398,7 +398,20 @@ bool test_standard_period_binding_members() {
                 "standard period members must preserve their named keys and exact types")) return false;
         }
     }
-    return true;
+    const UuidValue member{"22222222-2222-4222-8222-222222222222"};
+    const auto report = object_type("11111111-1111-4111-8111-111111111111");
+    const std::array xml{metadata_document("Report", "Probe", "99999999-9999-4999-8999-999999999999",
+        "ReportObject.Probe", report.entries.front().type_uuid->canonical, "<ChildObjects>" +
+        attribute_xml("Since", member.canonical, "<v8:Type>v8:StandardBeginningDate</v8:Type>") +
+        "</ChildObjects>")};
+    const auto index = oof::source::parse_metadata_context(xml);
+    if (!expect(index.ok(), "StandardBeginningDate must be accepted as a core metadata QName")) return false;
+    const std::array beginning_keys{MetadataMemberKey{member}, MetadataMemberKey{std::int64_t{1}}};
+    const std::array beginning_names{std::string{"Since"}, std::string{"Date"}};
+    const auto beginning = index.value().resolve_keys(report, beginning_keys);
+    const auto named = index.value().resolve_names(report, beginning_names);
+    return expect(beginning && named && beginning.value() == named.value() && beginning.value().leaf_type == date_only,
+        "StandardBeginningDate.Date must resolve to native key 1 with date-only qualifiers");
 }
 
 bool test_platform_binding_owners() {
@@ -692,6 +705,84 @@ bool test_constants_share_configuration_owner() {
         "Constant names, UUIDs and types must resolve under the shared platform owner only");
 }
 
+bool test_common_attribute_content() {
+    const auto common = [](std::string_view uuid, std::string_view name, std::string_view type,
+                           std::string_view auto_use, std::string_view content,
+                           std::string_view separation = "DontUse", std::string_view separated_use = "Independently") {
+        return "<MetaDataObject xmlns=\"" + std::string(md) + "\" xmlns:xr=\"" + std::string(xr) +
+            "\" xmlns:v8=\"" + std::string(core) + "\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">"
+            "<CommonAttribute uuid=\"" + std::string(uuid) + "\"><Properties><Name>" + std::string(name) +
+            "</Name><Type><v8:Type>" + std::string(type) + "</v8:Type></Type><Content>" +
+            std::string(content) + "</Content><AutoUse>" + std::string(auto_use) +
+            "</AutoUse><DataSeparation>" + std::string(separation) + "</DataSeparation><SeparatedDataUse>" +
+            std::string(separated_use) + "</SeparatedDataUse></Properties></CommonAttribute></MetaDataObject>";
+    };
+    const auto use = [](std::string_view owner, std::string_view mode) {
+        return "<xr:Item><xr:Metadata>" + std::string(owner) + "</xr:Metadata><xr:Use>" +
+            std::string(mode) + "</xr:Use></xr:Item>";
+    };
+    const UuidValue enabled{"44444444-4444-4444-8444-444444444441"};
+    const UuidValue automatic{"44444444-4444-4444-8444-444444444442"};
+    const UuidValue isolated{"44444444-4444-4444-8444-444444444443"};
+    const UuidValue combined{"44444444-4444-4444-8444-444444444444"};
+    const std::string_view catalog_owner = "11111111-1111-4111-8111-111111111111";
+    const std::string catalog_type = "22222222-2222-4222-8222-222222222221";
+    const std::string ref_type = "22222222-2222-4222-8222-222222222222";
+    const std::string manager_type = "22222222-2222-4222-8222-222222222223";
+    const std::string unrelated_type = "22222222-2222-4222-8222-222222222224";
+    const std::string document_type = "22222222-2222-4222-8222-222222222225";
+    const std::string second_catalog_type = "22222222-2222-4222-8222-222222222226";
+    const std::string_view document_owner = "11111111-1111-4111-8111-111111111114";
+    const std::array xml{
+        common(enabled.canonical, "Enabled", "xs:boolean", "DontUse",
+            use("Catalog.Items", "Use") + use("Document.Second", "Auto") + use("DataProcessor.Probe", "Use")),
+        metadata_document("Catalog", "Items", catalog_owner, "CatalogObject.Items", catalog_type, ""),
+        metadata_document("Catalog", "Items", catalog_owner, "CatalogRef.Items", ref_type, "", "Ref"),
+        metadata_document("Catalog", "Items", catalog_owner, "CatalogManager.Items", manager_type, "", "Manager"),
+        metadata_document("DataProcessor", "Probe", "11111111-1111-4111-8111-111111111113",
+            "DataProcessorObject.Probe", unrelated_type, ""),
+        metadata_document("Document", "Second", document_owner, "DocumentObject.Second", document_type, ""),
+        metadata_document("Catalog", "Other", "11111111-1111-4111-8111-111111111115",
+            "CatalogObject.Other", second_catalog_type, ""),
+        common(automatic.canonical, "Shared", "xs:string", "Use",
+            use("Catalog.Items", "Auto") + use("Document.Second", "DontUse") + use("Catalog.Missing", "Use")),
+        common(isolated.canonical, "Isolated", "xs:string", "Use", "", "Separate"),
+        common(combined.canonical, "Combined", "xs:string", "Use", "", "Separate", "IndependentlyAndSimultaneously"),
+    };
+    const auto parsed = oof::source::parse_metadata_context(xml);
+    if (!expect(parsed.ok(), "common attribute metadata must load in any document order")) return false;
+    const auto& context = parsed.value();
+    const auto by_key = [&](const std::string& type, const UuidValue& key) {
+        const std::array keys{MetadataMemberKey{key}};
+        return context.resolve_keys(object_type(type), keys);
+    };
+    const std::array names{std::string{"Enabled"}};
+    const auto by_name = context.resolve_names(object_type(catalog_type), names);
+    if (!expect(by_name && by_name.value().keys == std::vector<MetadataMemberKey>{enabled} &&
+           by_name.value().leaf_type && by_name.value().leaf_type->entries.front().term == TypeDomainTerm::boolean &&
+           by_key(catalog_type, enabled) && by_key(ref_type, enabled) && !by_key(manager_type, enabled) &&
+           !by_key(unrelated_type, enabled) && !by_key(document_type, enabled),
+           "explicit use must add the typed UUID only to eligible data owners")) return false;
+    if (!expect(by_key(catalog_type, automatic) && by_key(second_catalog_type, automatic) &&
+            !by_key(document_type, automatic) && !by_key(unrelated_type, automatic) &&
+            !by_key(catalog_type, isolated) && by_key(catalog_type, combined),
+            "AutoUse, explicit exclusion, and separator visibility must follow platform rules")) return false;
+
+    const auto rejects = [&](std::string extra) {
+        std::vector<std::string> input(xml.begin(), xml.end());
+        input.push_back(std::move(extra));
+        return !oof::source::parse_metadata_context(input);
+    };
+    if (!expect(rejects(xml.front()), "duplicate common attribute declaration must be rejected")) return false;
+    if (!expect(rejects(common("55555555-5555-4555-8555-555555555555", "Invalid", "xs:boolean", "Use",
+            use("Catalog.Items", "Use") + use("Catalog.Items", "DontUse"))),
+            "conflicting owner directives must be rejected")) return false;
+    return expect(rejects(metadata_document("Catalog", "Items", catalog_owner, "CatalogObject.Items", catalog_type,
+            "<ChildObjects>" + attribute_xml("Enabled", "66666666-6666-4666-8666-666666666666",
+                "<v8:Type>xs:boolean</v8:Type>") + "</ChildObjects>")),
+        "ordinary and common attributes must not collide in an enabled owner");
+}
+
 bool test_characteristic_type_set_alias() {
     const std::string chart = "<MetaDataObject xmlns=\"" + std::string(md) + "\" xmlns:xr=\"" + std::string(xr) +
         "\" xmlns:v8=\"" + std::string(core) + "\"><ChartOfCharacteristicTypes uuid=\""
@@ -953,6 +1044,6 @@ int main() {
         test_tabular_section_path_and_field_owner() && test_role_specific_exported_metadata_fields() &&
         test_characteristic_object_ref() && test_constants_share_configuration_owner() &&
         test_generated_type_categories_use_nominal_identity() &&
-        test_characteristic_type_set_alias() &&
+        test_common_attribute_content() && test_characteristic_type_set_alias() &&
         test_rejections() && test_factory_validation_and_unresolved_type() ? 0 : 1;
 }

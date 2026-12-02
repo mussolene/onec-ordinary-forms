@@ -36101,6 +36101,87 @@ void test_standard_metadata_bindings_round_trip() {
         "A bare form stream must not guess the nominal owner of an ambiguous numeric member");
 }
 
+void test_platform_member_authored_readback() {
+    const auto nominal = [](std::string_view guid) {
+        return model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::object,
+            .type_uuid = model::UuidValue{std::string(guid)}}}};
+    };
+    const auto beginning = nominal(model::metamodel::standard_beginning_date_editor_types.front());
+    const auto period = nominal(model::metamodel::standard_period_editor_types.front());
+    const auto root = nominal("11111111-2222-4333-8444-555555555555");
+    const model::UuidValue owner{"11111111-2222-4333-8444-000000000001"}, member{"11111111-2222-4333-8444-000000000002"};
+    const model::TypeDomainPatternValue date{{model::TypeDomainEntry{.term = model::TypeDomainTerm::date, .date = {true, false}}}};
+    std::vector<std::uint8_t> first;
+    for (const bool override_editor : {false, true}) {
+        const auto& declared_type = override_editor ? period : beginning;
+        const auto* field_name = override_editor ? "StartDate" : "Date";
+        auto metadata = oof::MetadataContext::create(
+            {{*root.entries.front().type_uuid, owner, "ReportObject.Probe", "Object"}},
+            {{owner, "Range", member, declared_type, {}}});
+        expect(metadata.ok(), "The synthetic report metadata must be valid");
+        const auto index = std::make_shared<const oof::MetadataContext>(metadata.take_value());
+        model::Form form;
+        form.id = model::ObjectId{1};
+        form.name = "PlatformBinding";
+        form.children = {model::ControlRef{model::ObjectId{3}}, model::ControlRef{model::ObjectId{4}}};
+        model::OrdinaryFormDocument source(std::move(form), index);
+        const model::AttributeRef attribute{model::ObjectId{2}};
+        source.add_attribute({attribute.id(), "Object", root});
+
+        model::InputFieldPayload editor;
+        editor.extensions.emplace_back(model::InputFieldExtensionKind::standard_beginning_date);
+        model::ControlNode range{model::ObjectId{3}, "RangeEditor", std::move(editor)};
+        range.data_path = model::DataPath{attribute, {{"Range", member, declared_type}}};
+        if (override_editor)
+            range.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), beginning);
+        source.add_control(std::move(range));
+        model::ControlNode day{model::ObjectId{4}, "DateEditor", model::InputFieldPayload{}};
+        day.data_path = model::DataPath{attribute, {{"Range", member, declared_type}, {field_name, {}, date}}};
+        source.add_control(std::move(day));
+
+        const auto index_bin = oof::save_form_bin(source);
+        expect(index_bin.ok(), index_bin ? "" : index_bin.diagnostics().front().message);
+        const auto named = oof::load_form_bin(index_bin.value(), "PlatformBinding", index);
+        expect(named.ok() && named.value().find_control(model::ObjectId{4})->data_path->members.back().name == field_name,
+            "The indexed owner must determine the member name despite the sibling editor type");
+        const auto xml = source::serialize_form_xml(named.value());
+        expect(xml.ok(), "The explicit nominal platform owner must survive XML serialization");
+        const auto unindexed = source::parse_form_xml(xml.value());
+        expect(unindexed.ok(), "Authored XML with the declared nominal owner must parse without metadata");
+        const auto authored_bin = oof::save_form_bin(unindexed.value());
+        expect(authored_bin.ok() && authored_bin.value() == index_bin.value(),
+            authored_bin ? "Authored verification must preserve exact binary identity" : authored_bin.diagnostics().front().message);
+        const auto bare = oof::load_form_bin(index_bin.value(), "PlatformBinding");
+        expect(!bare && std::ranges::any_of(bare.diagnostics(), [](const auto& issue) {
+            return issue.message == "Stored binding suffix has several platform owners";
+        }), "Cold read must report the wire ambiguity even with a sibling bound editor");
+        if (override_editor)
+            expect(index_bin.value() == first, "A sibling with independent ValueType can produce the same ambiguous binary");
+        else
+            first = index_bin.value();
+
+        auto encoded = form_stream::encode_document(unindexed.value());
+        expect(encoded.ok(), "Detached authoring must encode a strict stream");
+        auto& links = encoded.value().items[2].items[3].items;
+        const auto binding = std::ranges::find_if(links, [](const auto& link) {
+            return link.is_list && link.items.size() == 2 && link.items[0].atom == "4";
+        });
+        expect(binding != links.end(), "The date editor must have a stored binding");
+        binding->items[1].items[2] = list_stream::parse("{0,11111111-2222-4333-8444-000000000003}");
+        expect(!form_stream::decode_authored_document(encoded.value(), unindexed.value()),
+            "Authored verification must reject a different UUID prefix");
+
+        auto changed_editor = form_stream::encode_document(unindexed.value());
+        auto* record = const_cast<list_stream::ListValue*>(find_control_record(changed_editor.value(), 4));
+        expect(record != nullptr, "The date editor must have a stored ValueType");
+        auto date_time = date;
+        date_time.entries.front().date.time = true;
+        record->items[2].items[1] = list_stream::parse(value_codec::encode_type_domain(date_time));
+        expect(!form_stream::decode_authored_document(changed_editor.value(), unindexed.value()),
+            "Authored verification must reject a changed stored editor type");
+    }
+}
+
 void test_metadata_member_binding_shared_round_trip() {
     const model::UuidValue root_type{"11111111-1111-1111-1111-111111111111"};
     const model::UuidValue child_type{"33333333-3333-3333-3333-333333333333"};
@@ -36598,6 +36679,7 @@ int main() {
         test_chart_of_accounts_list_order_column();
         test_draft_table_column_source_fields();
         test_standard_metadata_bindings_round_trip();
+        test_platform_member_authored_readback();
         test_metadata_member_binding_shared_round_trip();
         test_constants_form_content_and_events();
         test_task_object_route_point_binding_round_trip();

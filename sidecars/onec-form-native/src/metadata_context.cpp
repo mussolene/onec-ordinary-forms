@@ -13,6 +13,15 @@ namespace oof {
 namespace {
 
 constexpr std::int64_t list_filter_key = -60001;
+const model::TypeDomainPatternValue list_filter_item_type{{model::TypeDomainEntry{
+    .term = model::TypeDomainTerm::object,
+    .type_uuid = model::UuidValue{"3bffcd36-90c6-4cac-958f-ee9b65288c98"},
+    .type_name = model::QualifiedName{"FilterItem"}}}};
+
+bool information_register_list(const MetadataTypeDescriptor& owner) {
+    return owner.category == "List" &&
+        owner.name.starts_with(model::metamodel::information_register_list_table_extension.generated_type_prefix);
+}
 constexpr std::int64_t register_records_key = -8;
 constexpr std::string_view register_records_name = "RegisterRecords";
 
@@ -154,7 +163,7 @@ std::span<const model::metamodel::TableSourceFieldDescriptor> standard_list_filt
 
 Result<MetadataPath> list_filter_path(const MetadataContext* context, const MetadataTypeDescriptor* owner,
     std::span<const model::metamodel::TableSourceFieldDescriptor> standard_fields,
-    MemberSelector field, MemberSelector property, std::size_t offset = 0,
+    MemberSelector field, std::optional<MemberSelector> property, std::size_t offset = 0,
     std::string_view root_name = "Filter", std::int64_t root_key = list_filter_key) {
     const auto field_path = "$/Path/" + std::to_string(offset + 1);
     const auto lookup = [&](MetadataMemberScope scope) -> const MetadataMemberDescriptor* {
@@ -162,8 +171,8 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
         return field.key ? context->lookup_member(owner->owner_id, *field.key, scope)
                          : context->lookup_member(owner->owner_id, field.name, scope);
     };
-    const auto* member = lookup(MetadataMemberScope::object);
-    const auto* criterion = root_key == list_filter_key ? lookup(MetadataMemberScope::list_filter) : nullptr;
+    const auto* member = lookup(property ? MetadataMemberScope::object : MetadataMemberScope::list_filter_item);
+    const auto* criterion = property && root_key == list_filter_key ? lookup(MetadataMemberScope::list_filter) : nullptr;
     if (member && criterion)
         return path_failure(field_path, "one list filter field or criterion", field.describe(),
             "List filter field is ambiguous in its owner");
@@ -173,7 +182,7 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
     MetadataPath resolved;
     resolved.keys.emplace_back(root_key);
     resolved.members.emplace_back(root_name);
-    resolved.member_types.resize(3);
+    resolved.member_types.resize(property ? 3 : 2);
     if (indexed) {
         if (!field.name.empty() && field.name != indexed->name)
             return path_failure(field_path, "filter field name matching the UUID in its owner",
@@ -191,12 +200,17 @@ Result<MetadataPath> list_filter_path(const MetadataContext* context, const Meta
         return path_failure(field_path, "filter field of the current list", field.describe(),
             "List filter field does not resolve in the current owner context");
     }
+    if (!property) {
+        resolved.leaf_type = list_filter_item_type;
+        resolved.member_types.back() = list_filter_item_type;
+        return Result<MetadataPath>::success(std::move(resolved));
+    }
     const auto found = std::ranges::find_if(list_filter_properties,
-        [&](const auto& descriptor) { return property.matches(descriptor); });
+        [&](const auto& descriptor) { return property->matches(descriptor); });
     const bool criterion_select_value = standard != standard_fields.end() && &*standard == &criterion_select_value_field;
     if (found == list_filter_properties.end() || (criterion_select_value && found->name != "Value"))
         return path_failure("$/Path/" + std::to_string(offset + 2), "named list filter property",
-            property.describe(), "List filter property is unknown");
+            property->describe(), "List filter property is unknown");
     resolved.keys.emplace_back(found->storage_identity);
     resolved.members.emplace_back(found->name);
     if (found->name == "Use") {
@@ -271,6 +285,7 @@ const MetadataContext& MetadataContext::platform_bindings() {
         constexpr std::string_view report_builder = "0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059";
         constexpr std::string_view available_fields = "9d9f5b23-a154-4b09-8a43-d8f7cbcff42e";
         constexpr auto standard_period = model::metamodel::standard_period_editor_types.front();
+        constexpr auto beginning_date = model::metamodel::standard_beginning_date_editor_types.front();
         constexpr std::string_view standard_period_variant = "64918fa8-6f26-4dc3-90e6-b6d3f5b0087f";
         const std::array owners{
             std::pair{composer, "DataCompositionSettingsComposer"},
@@ -281,6 +296,7 @@ const MetadataContext& MetadataContext::platform_bindings() {
             std::pair{order, "DataCompositionOrder"},
             std::pair{report_builder, "ReportBuilder"},
             std::pair{standard_period, "StandardPeriod"},
+            std::pair{beginning_date, "StandardBeginningDate"},
         };
         struct Property {
             std::string_view owner;
@@ -327,6 +343,7 @@ const MetadataContext& MetadataContext::platform_bindings() {
             {standard_period, 0, "Variant", standard_period_variant},
             {standard_period, 1, "StartDate", {}, MetadataMemberScope::object, model::TypeDomainTerm::date, date_only},
             {standard_period, 2, "EndDate", {}, MetadataMemberScope::object, model::TypeDomainTerm::date, date_only},
+            {beginning_date, 1, "Date", {}, MetadataMemberScope::object, model::TypeDomainTerm::date, date_only},
         };
         std::vector<MetadataTypeDescriptor> types;
         std::vector<MetadataMemberDescriptor> members;
@@ -412,7 +429,9 @@ Result<MetadataContext> MetadataContext::create(
             return Result<MetadataContext>::failure({error("$/Members/" + std::to_string(index),
                 "nonempty member name", "empty", "Metadata member name is empty")});
         }
-        const std::string scoped_name = member_key(member.owner_id, member.name, member.scope);
+        // A common attribute and an ordinary attribute share the same name and UUID namespace.
+        const auto scope = member.scope == MetadataMemberScope::common_attribute ? MetadataMemberScope::object : member.scope;
+        const std::string scoped_name = member_key(member.owner_id, member.name, scope);
         if (!member_names.insert(scoped_name).second) {
             return Result<MetadataContext>::failure({error("$/Members/" + std::to_string(index),
                 "unique member name per owner", member.name, "Metadata member name is duplicated")});
@@ -423,7 +442,7 @@ Result<MetadataContext> MetadataContext::create(
                     "canonical nonzero UUID member key", uuid->canonical, "Metadata member UUID key is invalid")});
             }
         }
-        const std::string scoped_key = member_key(member.owner_id, member.key, member.scope);
+        const std::string scoped_key = member_key(member.owner_id, member.key, scope);
         if (!member_keys.insert(scoped_key).second) {
             return Result<MetadataContext>::failure({error("$/Members/" + std::to_string(index),
                 "unique member key per owner", key_description(member.key), "Metadata member key is duplicated")});
@@ -538,7 +557,9 @@ Result<MetadataPath> MetadataContext::resolve_table_row_filter(
 std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
     const model::TypeDomainPatternValue& root, std::span<const model::DataPathMember> members,
     std::optional<model::FormExtensionKind> main_extension, const MetadataContext* context) {
-    const bool filter = members.size() == 3 && members.front().name == "Filter" && !members.front().uuid;
+    const bool filter = (members.size() == 2 || members.size() == 3) &&
+        members.front().name == "Filter" && !members.front().uuid;
+    const bool filter_item = filter && members.size() == 2;
     const bool register_records = members.size() == 2 && members.front().name == register_records_name && !members.front().uuid;
     if (!filter && !register_records) return std::nullopt;
     const auto type_id = singular_object_uuid(root);
@@ -557,6 +578,16 @@ std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
         if (entry.term != model::TypeDomainTerm::object || !(owner ? document_object(*owner) : offline_document))
             return path_failure("$/Path", "document object with register movements", type_id->canonical,
                 "RegisterRecords requires a document object owner");
+    } else if (filter_item) {
+        const auto& entry = root.entries.front();
+        if (entry.term != model::TypeDomainTerm::object || !members[1].uuid ||
+            (owner ? !information_register_list(*owner) :
+                main_extension != model::FormExtensionKind::information_register_record_list ||
+                members[1].type != list_filter_item_type ||
+                (entry.type_name && !entry.type_name->value.starts_with(
+                    model::metamodel::information_register_list_table_extension.generated_type_prefix))))
+            return path_failure("$/Path", "typed FilterItem UUID on an InformationRegisterList owner", {},
+                "Terminal Filter item requires an InformationRegisterList binding owner");
     } else if (owner) {
         if (owner->category != "List") return std::nullopt;
     } else if (const auto& name = root.entries.front().type_name) {
@@ -564,11 +595,12 @@ std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
         if (!family.ends_with("List")) return std::nullopt;
     }
 
-    if (filter && members[2].uuid)
+    if (filter && !filter_item && members[2].uuid)
         return path_failure("$/Path/2", "named list filter property", members[2].uuid->canonical,
             "List filter property cannot carry a configuration UUID");
     auto resolved = filter ? list_filter_path(context, owner,
-        standard_list_filter_fields(owner, main_extension, root.entries.front().type_name), selector, {members[2].name})
+        standard_list_filter_fields(owner, main_extension, root.entries.front().type_name), selector,
+        filter_item ? std::nullopt : std::optional{MemberSelector{members[2].name}})
                            : register_records_path(context, owner, selector);
     if (!resolved) return resolved;
     for (std::size_t index = 0; index < members.size(); ++index) {
@@ -584,7 +616,10 @@ std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
 std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
     const model::TypeDomainPatternValue& root, std::span<const MetadataMemberKey> keys,
     std::optional<model::FormExtensionKind> main_extension) {
-    const bool filter = keys.size() == 3 && keys.front() == MetadataMemberKey{list_filter_key};
+    const bool filter_item = keys.size() == 2 && keys.front() == MetadataMemberKey{list_filter_key} &&
+        std::holds_alternative<model::UuidValue>(keys[1]) &&
+        main_extension == model::FormExtensionKind::information_register_record_list;
+    const bool filter = filter_item || (keys.size() == 3 && keys.front() == MetadataMemberKey{list_filter_key});
     const bool register_records = keys.size() == 2 && keys.front() == MetadataMemberKey{register_records_key} &&
         main_extension == model::FormExtensionKind::document;
     if (!filter && !register_records) return std::nullopt;
@@ -595,8 +630,9 @@ std::optional<Result<MetadataPath>> MetadataContext::resolve_composite_path(
         if (root.entries.front().term != model::TypeDomainTerm::object) return std::nullopt;
         return register_records_path(nullptr, nullptr, {{}, &keys[1]});
     }
+    if (filter_item && root.entries.front().term != model::TypeDomainTerm::object) return std::nullopt;
     return list_filter_path(nullptr, nullptr, standard_list_filter_fields(nullptr, main_extension, root.entries.front().type_name),
-        {{}, &keys[1]}, {{}, &keys[2]});
+        {{}, &keys[1]}, filter_item ? std::nullopt : std::optional{MemberSelector{{}, &keys[2]}});
 }
 
 Result<MetadataPath> MetadataContext::resolve(
@@ -630,7 +666,11 @@ Result<MetadataPath> MetadataContext::resolve(
             return path_failure("$/Path/" + std::to_string(index), "registered TypeId for current owner",
                 current_type.canonical, "Metadata path owner type is not present in this context");
         const auto scope = index == 0 ? initial_scope : MetadataMemberScope::object;
-        const bool filter = scope == MetadataMemberScope::object && owner->category == "List" && count - index == 3 &&
+        const bool filter_item = index == 0 && count == 2 && root.entries.front().term == model::TypeDomainTerm::object &&
+            information_register_list(*owner) &&
+            (by_name || std::holds_alternative<model::UuidValue>(keys[index + 1]));
+        const bool filter = scope == MetadataMemberScope::object && owner->category == "List" &&
+            (filter_item || count - index == 3) &&
             (by_name ? names[index] == "Filter" : keys[index] == MetadataMemberKey{list_filter_key});
         const bool register_records = scope == MetadataMemberScope::object && document_object(*owner) && count - index == 2 &&
             (by_name ? names[index] == register_records_name : keys[index] == MetadataMemberKey{register_records_key});
@@ -640,7 +680,7 @@ Result<MetadataPath> MetadataContext::resolve(
             };
             auto composite = filter
                 ? list_filter_path(&context, owner, standard_list_filter_fields(owner),
-                    selector(index + 1), selector(index + 2), index)
+                    selector(index + 1), filter_item ? std::nullopt : std::optional{selector(index + 2)}, index)
                 : register_records_path(&context, owner, selector(index + 1), index);
             if (!composite) return composite;
             auto tail = composite.take_value();
@@ -655,8 +695,18 @@ Result<MetadataPath> MetadataContext::resolve(
         const MemberSelector selector = by_name ? MemberSelector{names[index]} : MemberSelector{{}, &keys[index]};
         const auto* member = scope == MetadataMemberScope::object
             ? platform_object_member(*owner, selector.name, selector.key) : nullptr;
-        if (!member) member = by_name
-            ? context.lookup_member(owner->owner_id, names[index], scope) : context.lookup_member(owner->owner_id, keys[index], scope);
+        const bool common_attributes_visible = scope == MetadataMemberScope::object &&
+            (owner->category == "Object" || owner->category == "Ref" || owner->category == "Selection" ||
+             owner->category == "Record" || owner->category == "RecordManager");
+        const auto lookup_property = [&](const MemberSelector& property) {
+            const auto lookup = [&](MetadataMemberScope member_scope) {
+                return property.key ? context.lookup_member(owner->owner_id, *property.key, member_scope)
+                    : context.lookup_member(owner->owner_id, property.name, member_scope);
+            };
+            const auto* indexed = lookup(scope);
+            return !indexed && common_attributes_visible ? lookup(MetadataMemberScope::common_attribute) : indexed;
+        };
+        if (!member) member = lookup_property(selector);
         const std::string path = "$/Path/" + std::to_string(index);
         std::optional<MetadataMemberDescriptor> standard;
         if (scope == MetadataMemberScope::object && index + 1 == count) {
@@ -670,8 +720,7 @@ Result<MetadataPath> MetadataContext::resolve(
                 const auto conflicts = [&](const MetadataMemberDescriptor* indexed) {
                     return indexed && (indexed->name != field->name || indexed->key != key);
                 };
-                if (conflicts(context.lookup_member(owner->owner_id, field->name, scope)) ||
-                    conflicts(context.lookup_member(owner->owner_id, key, scope)))
+                if (conflicts(lookup_property({field->name})) || conflicts(lookup_property({{}, &key})))
                     return path_failure(path, "unambiguous standard object member identity", selector.describe(),
                         "Standard object member conflicts with a configured member of the same owner");
                 const auto& owner_type = index == 0 ? root : *result.member_types[index - 1];

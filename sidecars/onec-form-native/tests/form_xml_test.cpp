@@ -3087,6 +3087,68 @@ void test_register_record_set_table_sources() {
     }
 }
 
+void test_information_register_filter_item_binding() {
+    namespace storage = oof::storage::form_stream;
+    const std::array metadata_xml{std::string(R"XML(
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">
+  <InformationRegister uuid="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1">
+    <InternalInfo><xr:GeneratedType name="InformationRegisterList.Probe" category="List">
+      <xr:TypeId>bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1</xr:TypeId>
+    </xr:GeneratedType></InternalInfo>
+    <Properties><Name>Probe</Name></Properties>
+    <ChildObjects>
+      <Dimension uuid="cccccccc-cccc-4ccc-8ccc-ccccccccccc1">
+        <Properties><Name>Selected</Name><MainFilter>true</MainFilter></Properties>
+      </Dimension>
+      <Dimension uuid="cccccccc-cccc-4ccc-8ccc-ccccccccccc2">
+        <Properties><Name>Other</Name><MainFilter>false</MainFilter></Properties>
+      </Dimension>
+    </ChildObjects>
+  </InformationRegister>
+</MetaDataObject>)XML")};
+    auto metadata = source::parse_metadata_context(metadata_xml);
+    expect(metadata.ok(), metadata ? "" : metadata.diagnostics().front().message);
+    const auto context = std::make_shared<const oof::MetadataContext>(metadata.take_value());
+    const std::string prefix = R"XML(
+<Form id="1" name="FilterProbe" ordinaryFormVersion="2.1">
+ <Attributes><Attribute id="2" name="List"><TypeDomain>
+  <Entry term="object" typeUuid="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"/>
+ </TypeDomain></Attribute></Attributes>
+ <ChildItems><Table id="3" name="Rows"><DataPath attributeId="2"/><Position/><Columns/>
+  <InformationRegisterListTableExtension><Bindings><Recorder><DataPath attributeId="2">
+    <Member>Filter</Member>)XML";
+    const std::string suffix = R"XML(
+  </DataPath></Recorder></Bindings></InformationRegisterListTableExtension>
+ </Table></ChildItems>
+</Form>)XML";
+    const std::string selected = R"XML(<Member name="Selected" uuid="cccccccc-cccc-4ccc-8ccc-ccccccccccc1"/>)XML";
+    for (const bool terminal_item : {true, false}) {
+        const auto xml = prefix + selected + (terminal_item ? "" : "<Member>Value</Member>") + suffix;
+        const auto parsed = source::parse_form_xml(xml, context);
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        const auto encoded = storage::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+        const auto loaded = storage::decode_document(encoded.value(), "FilterProbe", context);
+        expect(loaded.ok() && loaded.value().reconstruction_complete(), "registered Filter path must load completely");
+        const auto named = source::serialize_form_xml(loaded.value());
+        expect(named.ok(), named ? "" : named.diagnostics().front().message);
+        expect((named.value().find("typeName=\"FilterItem\"") != std::string::npos) == terminal_item &&
+            (named.value().find("<Member>Value</Member>") != std::string::npos) != terminal_item,
+            "the terminal item type differs from its Value property");
+        const auto detached = source::parse_form_xml(named.value());
+        expect(detached.ok(), detached ? "" : detached.diagnostics().front().message);
+        const auto rebuilt = storage::encode_document(detached.value());
+        expect(rebuilt.ok(), rebuilt ? "" : rebuilt.diagnostics().front().message);
+        const auto reopened = storage::decode_document(rebuilt.value(), "FilterProbe");
+        const bool same = reopened &&
+            source::verify_form_xml_readback(detached.value(), reopened.value(), source::FormXmlMetadataAnnotations::omit);
+        expect(same, "detached codec must retain the typed list filter path");
+    }
+    const auto other = R"XML(<Member name="Other" uuid="cccccccc-cccc-4ccc-8ccc-ccccccccccc2"/>)XML";
+    expect(!source::parse_form_xml(prefix + other + suffix, context), "terminal Filter requires an indexed main filter dimension");
+    expect(!source::parse_form_xml(prefix + selected + suffix), "detached Filter item requires its explicit type");
+}
+
 void test_register_table_column_owner() {
     const auto register_metadata = [](std::string_view name, char digit) {
         std::string xml = R"XML(
@@ -6740,6 +6802,7 @@ int main() {
         test_value_list_table_source();
         test_register_record_set_table_sources();
         test_register_table_column_owner();
+        test_information_register_filter_item_binding();
         test_tabular_section_table_xml_only_roundtrip();
         test_register_list_table_xml_only_roundtrip();
         test_metadata_list_source_authoring();

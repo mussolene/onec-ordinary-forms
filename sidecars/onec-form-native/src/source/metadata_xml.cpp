@@ -1,6 +1,8 @@
 #include "oof/source/metadata_xml.hpp"
+#include "oof/model/metamodel.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <climits>
@@ -129,6 +131,20 @@ struct PendingMember {
     xmlNodePtr type_node = nullptr;
     std::string path;
     std::optional<model::TypeDomainPatternValue> known_type{};
+    MetadataMemberScope scope = MetadataMemberScope::object;
+};
+
+struct PendingCommonAttribute {
+    PendingMember member;
+    bool automatic_use;
+    std::unordered_map<std::string, bool> overrides;
+};
+
+// These metadata classes support common attributes on their ordinary data objects.
+constexpr std::array<std::string_view, 12> common_attribute_owner_kinds{
+    "Catalog", "Document", "ChartOfCharacteristicTypes", "ChartOfAccounts",
+    "ChartOfCalculationTypes", "BusinessProcess", "Task", "ExchangePlan",
+    "InformationRegister", "AccumulationRegister", "AccountingRegister", "CalculationRegister",
 };
 
 struct TypeSet {
@@ -300,6 +316,12 @@ struct TypeParser {
                 continue;
             }
             if (qname_uri == core_uri) {
+                if (local == "StandardBeginningDate") {
+                    entry.term = model::TypeDomainTerm::object;
+                    entry.type_uuid = model::UuidValue{std::string(model::metamodel::standard_beginning_date_editor_types.front())};
+                    append_entry(domain, std::move(entry), path);
+                    continue;
+                }
                 if (local == "ValueList") entry.term = model::TypeDomainTerm::value_list;
                 else if (local == "ValueTable") entry.term = model::TypeDomainTerm::value_table;
                 else if (local == "ValueTree") entry.term = model::TypeDomainTerm::value_tree;
@@ -525,6 +547,10 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
 
         std::vector<MetadataTypeDescriptor> types;
         std::vector<PendingMember> pending_members;
+        std::vector<PendingCommonAttribute> common_attributes;
+        std::map<std::string, model::UuidValue, std::less<>> common_attribute_owners;
+        std::unordered_set<std::string> common_attribute_keys;
+        std::unordered_set<std::string> common_attribute_names;
         std::vector<PendingMember> filter_criteria;
         std::unordered_map<std::string, std::vector<std::size_t>> criteria_by_document;
         std::vector<std::pair<model::UuidValue, std::vector<std::string>>> journal_documents;
@@ -640,6 +666,49 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 }
             }
             const auto object_kind = local_name(metadata_object);
+            if (object_kind == "CommonAttribute") {
+                constexpr std::string_view property_path = "$/CommonAttribute/Properties";
+                auto member = describe_member(metadata_object, object_uuid);
+                if (!common_attribute_keys.insert(object_uuid.canonical).second ||
+                    !common_attribute_names.insert(member.name).second)
+                    fail("$/CommonAttribute", "unique common attribute UUID and name", {},
+                        "Common attribute declaration is duplicated");
+                const auto auto_use = content(direct_child(object_properties, "AutoUse", md_uri));
+                if (auto_use != "Use" && auto_use != "DontUse")
+                    fail(std::string(property_path) + "/AutoUse", "Use or DontUse", auto_use,
+                        "Common attribute automatic use is unsupported");
+
+                PendingCommonAttribute common{std::move(member), auto_use == "Use", {}};
+                std::unordered_set<std::string> targets;
+                for (const auto item : children(direct_child(object_properties, "Content", md_uri))) {
+                    if (!element(item, "Item", xr_uri))
+                        fail(std::string(property_path) + "/Content", "readable Item", local_name(item),
+                            "Common attribute content item is invalid");
+                    const auto owner = content(direct_child(item, "Metadata", xr_uri));
+                    const auto use = content(direct_child(item, "Use", xr_uri));
+                    if (owner.empty() || !targets.insert(owner).second)
+                        fail(std::string(property_path) + "/Content", "unique named metadata owner", {},
+                            "Common attribute content owner is missing or duplicated");
+                    if (use == "Use" || use == "DontUse")
+                        common.overrides.emplace(owner, use == "Use");
+                    else if (use != "Auto")
+                        fail(std::string(property_path) + "/Content/Use", "Use, DontUse, or Auto", use,
+                            "Common attribute content use is unsupported");
+                }
+                const auto separation = content(direct_child(object_properties, "DataSeparation", md_uri));
+                const auto separated_use = content(direct_child(object_properties, "SeparatedDataUse", md_uri));
+                if (separation == "DontUse" || (separation == "Separate" && separated_use == "IndependentlyAndSimultaneously"))
+                    common_attributes.push_back(std::move(common));
+                continue;
+            }
+            if (!object_types.empty() && std::ranges::find(common_attribute_owner_kinds, object_kind) !=
+                common_attribute_owner_kinds.end()) {
+                const auto [known, inserted] = common_attribute_owners.emplace(object_kind + "." + metadata_name, object_uuid);
+                if (!inserted && known->second != object_uuid)
+                    fail("$/MetadataObject/Properties/Name", "unique qualified common attribute owner", {},
+                        "Common attribute owner name has conflicting object UUIDs");
+            }
+
             if (object_kind == "FilterCriterion") {
                 const auto documents = reference_names(direct_child(object_properties, "Content", md_uri), true);
                 if (!documents.empty()) {
@@ -692,8 +761,16 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                     if (accounting_flag || ext_dimension_flag)
                         pending_members.push_back(describe_member(member, ext_dimension_flag ? ext_dimension_type->owner_id : object_uuid,
                             model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = model::TypeDomainTerm::boolean}}}));
-                    else
-                        pending_members.push_back(describe_member(member, object_uuid));
+                    else {
+                        auto descriptor = describe_member(member, object_uuid);
+                        if (object_kind == "InformationRegister" && kind == "Dimension" &&
+                            content(direct_child(direct_child(member, "Properties", md_uri), "MainFilter", md_uri)) == "true") {
+                            auto filter_item = descriptor;
+                            filter_item.scope = MetadataMemberScope::list_filter_item;
+                            pending_members.push_back(std::move(filter_item));
+                        }
+                        pending_members.push_back(std::move(descriptor));
+                    }
                     continue;
                 }
                 constexpr std::string_view section_path = "$/ChildObjects/TabularSection";
@@ -725,7 +802,30 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
             auto parsed = pending.known_type
                 ? std::pair{pending.known_type, std::optional<model::QualifiedName>{}}
                 : type_parser.parse_type_node(pending.type_node, pending.path);
-            members.push_back({pending.owner_id, pending.name, pending.key, std::move(parsed.first), std::move(parsed.second)});
+            members.push_back({pending.owner_id, pending.name, pending.key,
+                std::move(parsed.first), std::move(parsed.second), pending.scope});
+        }
+        for (const auto& common : common_attributes) {
+            const auto& pending = common.member;
+            auto [type, unresolved] = type_parser.parse_type_node(pending.type_node, pending.path);
+            const auto add = [&](const model::UuidValue& owner) {
+                if (members.size() >= MetadataContext::max_members)
+                    fail("$/Members", "bounded metadata member count", {}, "Too many common attribute members");
+                if (type) type_parser.charge(type->entries.size(), pending.path);
+                members.push_back({owner, pending.name, pending.key, type, unresolved, MetadataMemberScope::common_attribute});
+            };
+            if (common.automatic_use) {
+                for (const auto& [name, owner] : common_attribute_owners) {
+                    const auto override = common.overrides.find(name);
+                    if (override == common.overrides.end() || override->second) add(owner);
+                }
+            } else {
+                for (const auto& [name, use] : common.overrides) {
+                    if (!use) continue;
+                    const auto owner = common_attribute_owners.find(name);
+                    if (owner != common_attribute_owners.end()) add(owner->second);
+                }
+            }
         }
         for (const auto& [document, registers] : document_registers) {
             for (const auto& name : registers) {

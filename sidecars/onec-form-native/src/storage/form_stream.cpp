@@ -7582,7 +7582,9 @@ model::TableSourceBinding resolve_table_source_binding(const PendingTableSourceB
         if (!attribute) fail("OOF1123", std::string(path), "existing Attribute", "missing",
             "Table source DataPath Attribute does not resolve");
         model::DataPath result{reference, {}};
-        (void)decode_binding_members(document, attribute->type, target->members, result, path);
+        auto leaf_type = decode_binding_members(document, attribute->type, target->members, result, path);
+        if (leaf_type && result.members.size() == 2 && result.members.front().name == "Filter")
+            result.members.back().type = std::move(leaf_type);
         if (!document.supports_table_source_binding_path(result))
             fail("OOF1123", std::string(path), "terminal standard member or a recognized list filter", {},
                 "Table source DataPath cannot continue through this standard member");
@@ -21816,21 +21818,42 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                             }
                         }
                     }
-                    if (standard_binding) {
+                    struct AuthoredPlatformBinding {
+                        std::vector<MetadataMemberKey> keys;
+                        std::optional<model::TypeDomainPatternValue> leaf_type;
+                    };
+                    std::optional<AuthoredPlatformBinding> authored_platform_binding;
+                    if (source_attribute && !metadata_context && source_control->kind() == model::ControlKind::input_field) {
+                        const auto members = std::span(source_path->members);
+                        const auto suffix = std::ranges::find_if(members, [](const auto& member) { return !member.uuid; });
+                        if (suffix != members.begin() && suffix != members.end()) {
+                            const auto& owner_type = (suffix - 1)->type;
+                            const auto* registry = owner_type ? platform_binding_context(*owner_type) : nullptr;
+                            if (registry) {
+                                auto keys = encode_binding_members(*authored, *source_path);
+                                const auto offset = static_cast<std::size_t>(suffix - members.begin());
+                                auto resolved = registry->resolve_keys(*owner_type, std::span(keys).subspan(offset));
+                                if (!resolved) throw DecodeFailure(resolved.diagnostics().front());
+                                authored_platform_binding = AuthoredPlatformBinding{std::move(keys), std::move(resolved.value().leaf_type)};
+                            }
+                        }
+                    }
+                    if (standard_binding || authored_platform_binding) {
                         if (link_it == links_by_control.end() || source_control->kind() != kind)
-                            fail("OOF1123", "$/2/3", "authored standard object binding and control kind", {},
-                                "The writer omitted or changed an authored standard object binding");
+                            fail("OOF1123", "$/2/3", "authored metadata binding and control kind", {},
+                                "The writer omitted or changed an authored metadata binding");
                         const auto& link = *link_it->second;
                         const auto& members = source_path->members;
                         const auto stored = attributes_by_id.find(link.attribute_id.object_id);
-                        if (link.attribute_id.object_id != static_cast<std::int64_t>(source_attribute->id.value()) ||
-                            stored == attributes_by_id.end() || stored->second->type != source_attribute->type ||
-                            link.member_keys.size() != members.size() || link.member_keys.back() != standard_binding->key ||
-                            !std::ranges::equal(std::span(link.member_keys).first(members.size() - 1),
+                        const bool matches = authored_platform_binding ? link.member_keys == authored_platform_binding->keys :
+                            link.member_keys.size() == members.size() && link.member_keys.back() == standard_binding->key &&
+                            std::ranges::equal(std::span(link.member_keys).first(members.size() - 1),
                                 std::span(members).first(members.size() - 1),
-                                [](const auto& key, const auto& member) { return key == MetadataMemberKey{*member.uuid}; }))
-                            fail("OOF1123", "$/2/3", "authored root, UUID members and standard field key", {},
-                                "The stored standard object binding differs from the authored binding");
+                                [](const auto& key, const auto& member) { return key == MetadataMemberKey{*member.uuid}; });
+                        if (link.attribute_id.object_id != static_cast<std::int64_t>(source_attribute->id.value()) ||
+                            stored == attributes_by_id.end() || stored->second->type != source_attribute->type || !matches)
+                            fail("OOF1123", "$/2/3", "authored root, UUID members and named field keys", {},
+                                "The stored binding differs from the authored binding");
                     }
                     const bool choice_field_guid =
                         guid == model::metamodel::descriptor_for(model::ControlKind::choice_field).guid;
@@ -21877,9 +21900,13 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                                 const auto& root = *attribute_it->second;
                                 ResolvedBinding target{root.name, root.type, model::DataPath{
                                     model::AttributeRef{model::ObjectId{static_cast<std::uint64_t>(root.id.object_id)}}, {}}};
-                                if (standard_binding) {
+                                if (standard_binding || authored_platform_binding) {
+                                    if (authored_platform_binding && (!stored_type ||
+                                        stored_type != authored->input_field_editor_type(*source_control)))
+                                        fail("OOF1123", "$/2/3", "authored editor ValueType", {},
+                                            "The stored value type differs from the authored editor");
                                     target.data_path.members = source_path->members;
-                                    resolved_type = standard_binding->type;
+                                    resolved_type = authored_platform_binding ? authored_platform_binding->leaf_type : standard_binding->type;
                                 } else {
                                     resolved_type = decode_binding_members(document, root.type, link.member_keys,
                                         target.data_path, "$/2/3", true, stored_type ? &*stored_type : nullptr);

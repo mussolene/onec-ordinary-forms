@@ -1733,6 +1733,13 @@ bool InputFieldLinks::has_independent_column_target(const DataPath& path) noexce
 
 std::optional<FormExtensionKind> OrdinaryFormDocument::composite_binding_extension(AttributeRef root) const {
     if (form_.main_attribute == root) return form_.extension;
+    if (std::ranges::any_of(collections_.controls, [&](const auto& control) {
+            const auto* table = std::get_if<TablePayload>(&control.payload);
+            const auto& path = control.data_path;
+            return table && table->source_extension == TableSourceExtensionKind::information_register_list &&
+                path && path->attribute() == root && path->members.empty() && !path->column;
+        }))
+        return FormExtensionKind::information_register_record_list;
     if (form_.extension != FormExtensionKind::catalog_list || !form_.main_attribute) return std::nullopt;
 
     const auto* main = find_attribute(form_.main_attribute.id());
@@ -5909,7 +5916,10 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         if ((member.name.empty() && !member.uuid) ||
                             (member.uuid && !valid_typed_uuid(member.uuid->canonical)))
                             invalid_table("Table source binding DataPath member requires a name or nonzero UUID");
-                        if (member.type)
+                        const bool terminal_filter_item = path->members.size() == 2 &&
+                            path->members.front().name == "Filter" && !path->members.front().uuid &&
+                            &member == &path->members.back() && member.uuid;
+                        if (member.type && !terminal_filter_item)
                             invalid_table("Table source binding member types belong to the metadata context");
                     }
                     if (!supports_table_source_binding_path(*path))

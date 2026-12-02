@@ -32,7 +32,9 @@ struct MetadataTypeDescriptor {
 
 using MetadataMemberKey = std::variant<model::UuidValue, std::int64_t>;
 
-enum class MetadataMemberScope : char { object = 'o', list_filter = 'f', register_records = 'r', current_data = 'c' };
+enum class MetadataMemberScope : char {
+    object = 'o', common_attribute = 'a', list_filter = 'f', list_filter_item = 'i', register_records = 'r', current_data = 'c'
+};
 
 struct MetadataMemberDescriptor {
     model::UuidValue owner_id;
