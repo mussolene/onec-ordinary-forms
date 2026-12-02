@@ -1102,9 +1102,6 @@ model::FontValue parse_font(xmlNodePtr node) {
     const bool has_style = !std::holds_alternative<std::monostate>(value.style);
     if ((value.kind == model::FontKind::windows_font) != value.windows_font.has_value())
         fail("OOF2003", node, {}, "windowsFont", "selector required only for Windows font", "invalid selector", "Windows font selector is inconsistent");
-    if (value.kind == model::FontKind::style_reference && !has_style) {
-        fail("OOF2003", node, {}, "kind", "style reference", "missing", "Style font must carry a style reference");
-    }
     if (value.kind != model::FontKind::style_reference && has_style) {
         fail("OOF2003", node, {}, "kind", "font without style reference", "style", "Only a style font may carry a style reference");
     }
@@ -5212,8 +5209,8 @@ private:
             {"kind", std::string(font_kind_name(value.kind))},
         };
         const bool has_style = !std::holds_alternative<std::monostate>(value.style);
-        if ((value.kind == model::FontKind::style_reference) != has_style) {
-            serialization_fail(std::string(object_id), std::string(name), "style only for styleReference font", has_style ? "unexpected style" : "missing style", "Font style representation is inconsistent");
+        if (value.kind != model::FontKind::style_reference && has_style) {
+            serialization_fail(std::string(object_id), std::string(name), "style only for styleReference font", "unexpected style", "Font style representation is inconsistent");
         }
         if (has_style) append_style_attributes(attributes, value.style, object_id, name);
         if ((value.kind == model::FontKind::windows_font) != value.windows_font.has_value())

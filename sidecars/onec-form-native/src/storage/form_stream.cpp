@@ -4496,10 +4496,8 @@ model::Position decode_geometry(
         const auto target_edge = integer_atom<std::int32_t>(primary.items[2], child_path(primary_path, 2));
         const auto offset = integer_atom<std::int32_t>(primary.items[3], child_path(primary_path, 3));
         std::optional<model::AnchorBinding> binding_value;
-        if (target_id == -1) {
-            require_exact(primary, parse_constant("{2,-1,6,0}"), primary_path,
-                "Empty primary binding must use the platform sentinel");
-        } else {
+        // The target sentinel leaves the coordinate and offset inactive.
+        if (target_id != -1) {
             if (target_id < 0) {
                 fail("OOF1114", child_path(primary_path, 1), "Form ID 0 or positive control ID", std::to_string(target_id),
                     "Primary binding target ID is invalid");
@@ -4522,10 +4520,7 @@ model::Position decode_geometry(
         const auto secondary_id = integer_atom<std::int64_t>(secondary.items[1], child_path(secondary_path, 1));
         const auto secondary_edge = integer_atom<std::int32_t>(secondary.items[2], child_path(secondary_path, 2));
         const auto secondary_offset = integer_atom<std::int32_t>(secondary.items[3], child_path(secondary_path, 3));
-        if (secondary_id == -1) {
-            require_exact(secondary, parse_constant("{2,-1,6,0}"), secondary_path,
-                "Empty proportional binding must use the platform sentinel");
-        } else {
+        if (secondary_id != -1) {
             if (!binding_value.has_value()) {
                 fail("OOF1122", secondary_path, "proportional binding with a primary binding", describe(secondary),
                     "Proportional binding without a primary binding is not representable in the model");
@@ -11231,7 +11226,9 @@ void validate_radio_groups(const model::OrdinaryFormDocument& document) {
 DecodedControl decode_html_document_field(
     const LV& record,
     std::string_view path,
-    const GeometryContext& context) {
+    const GeometryContext& context,
+    Diagnostics& warnings,
+    bool& reconstruction_complete) {
     require_arity(record, 6, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::html_document_field);
     require_raw_constant(record.items[0], descriptor.guid, child_path(path, 0));
@@ -11261,8 +11258,8 @@ DecodedControl decode_html_document_field(
     auto named_events = decode_control_event_collection(data.items[2], child_path(data_path, 2),
         model::ControlKind::html_document_field);
     normalized_data.items[2] = list({raw("0")});
-    require_exact(normalized_data, canonical_html_document_field_data(0), data_path,
-        "HTMLDocumentField contains an unproven property or storage variation");
+    report_unrepresented_fields(normalized_data, canonical_html_document_field_data(0),
+        data_path, "HTMLDocumentField", raw_id, warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
     const auto& metadata = record.items[4];
@@ -17195,7 +17192,8 @@ DecodedControl decode_table(
     const auto info_path = child_path(path, 2);
     const auto& info = record.items[2];
     require_arity(info, 5, info_path);
-    require_raw_constant(info.items[0], "5", child_path(info_path, 0));
+    if (!same_list_value(info.items[0], raw("4")))
+        require_raw_constant(info.items[0], "5", child_path(info_path, 0));
     std::optional<model::TableSourceExtensionKind> source_extension;
     const model::metamodel::TableSourceExtensionDescriptor* source_descriptor = nullptr;
     if (info.items[3].is_list && info.items[3].items.size() == 2 && !info.items[3].items[0].is_list) {
@@ -17421,6 +17419,7 @@ DecodedControl decode_table(
     apply_common_control_base(control.properties(), common);
     LV normalized_info = info;
     if (upgraded_properties) normalized_info.items[2].items[1] = *upgraded_properties;
+    normalized_info.items[0] = canonical_info.items[0];
     normalized_info.items[2].items[0] = std::move(base);
     normalized_info.items[4] = list({raw("0")});
     if (document_list_source) normalized_info.items[3].items[1].items[1] = list({raw("0")});
@@ -17476,7 +17475,7 @@ DecodedControl decode_table(
         normalized_table_properties.items.at(slot) = raw("1");
     }
     read_grid_appearance(normalized_table_properties, canonical_info.items[2].items[1],
-        control.properties(), table_properties_path);
+        control.properties(), table_properties_path, mode == FormReadMode::draft);
     auto& normalized_base = normalized_info.items[2].items[0];
     const auto& canonical_base = canonical_info.items[2].items[0];
     for (const auto slot : {4U, 6U, 11U}) normalized_base.items.at(slot) = canonical_base.items.at(slot);
@@ -20433,7 +20432,7 @@ Result<model::OrdinaryFormDocument> decode_document(
                     child = decode_usual_group(record, record_path, context, warnings, reconstruction_complete);
 
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::html_document_field).guid)
-                    child = decode_html_document_field(record, record_path, context);
+                    child = decode_html_document_field(record, record_path, context, warnings, reconstruction_complete);
                 else if (guid == picture_descriptor.guid) child = decode_picture_decoration(record, record_path, context, warnings, reconstruction_complete);
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::splitter).guid)
                     child = decode_splitter(record, record_path, context, warnings, reconstruction_complete);

@@ -729,6 +729,13 @@ void test_font() {
     expect(codec::decode_font(codec::encode_font(style_override)) == style_override,
         "style Font preserves explicit false bold");
 
+    auto unassigned_style = style;
+    unassigned_style.style = {};
+    expect(codec::decode_font("{6,2,0,{0},1}") == unassigned_style &&
+               codec::encode_font(unassigned_style) == "{8,2,0,{0},1,100}" &&
+               codec::decode_font(codec::encode_font(unassigned_style)) == unassigned_style,
+        "an unassigned Font style reference is distinct from a named style and Automatic");
+
     for (const auto& [base, prefix] : std::array{
              std::pair{automatic, std::string{"{8,3,"}},
              std::pair{style, std::string{"{8,2,"}},

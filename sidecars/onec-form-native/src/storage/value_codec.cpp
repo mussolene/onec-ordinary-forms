@@ -775,8 +775,8 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
             if (style) {
                 if (!model::metamodel::find_named_font(style->value))
                     throw std::runtime_error("Font requires a known named platform style reference");
-            } else if (!composite_style || composite_style->is_null ||
-                is_null_uuid(composite_style->uuid)) {
+            } else if (has_style && (!composite_style || composite_style->is_null ||
+                is_null_uuid(composite_style->uuid))) {
                 throw std::runtime_error("Font requires a non-null composite style reference");
             }
         } else if (value.kind != model::FontKind::automatic || has_style) {
@@ -790,9 +790,10 @@ void write_font(list_stream::ListOutStream& out, const model::FontValue& value) 
             if (composite_style) {
                 out.write_int64(composite_style->object_id);
                 out.write_guid(composite_style->uuid.canonical);
+            } else if (const auto* name = std::get_if<model::QualifiedName>(&value.style)) {
+                out.write_int64(model::metamodel::find_named_font(name->value)->native_id);
             } else {
-                const auto& name = std::get<model::QualifiedName>(value.style).value;
-                out.write_int64(model::metamodel::find_named_font(name)->native_id);
+                out.write_int64(0);
             }
             out.end_list();
         }
@@ -855,7 +856,7 @@ model::FontValue read_font(list_stream::ListInStream& in) {
                 if (in.has_next() || is_null_uuid(uuid))
                     throw std::runtime_error("Font composite style reference is malformed");
                 value.style = model::CompositeIdValue{style_id, std::move(uuid), false};
-            } else {
+            } else if (style_id != 0) {
                 const auto* style = model::metamodel::find_named_font(style_id);
                 if (!style) throw std::runtime_error("Font style identifier is unsupported");
                 value.style = model::QualifiedName{std::string(style->name)};

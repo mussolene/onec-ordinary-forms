@@ -508,6 +508,20 @@ void test_legacy_table_property_layouts() {
     const auto default_record = *default_record_ptr;
     const auto varied_record = *varied_record_ptr;
 
+    auto legacy_envelope = varied_native.value();
+    auto& legacy_record = *table_record(legacy_envelope);
+    legacy_record.items.at(2).items.at(0) = list_stream::ListValue::raw_atom("4");
+    auto& inactive = legacy_record.items.at(3).items.at(6).items.at(1);
+    inactive = list_stream::parse("{2,-1,4,0}");
+    const auto legacy = form_stream::decode_document(legacy_envelope, "LegacyTableProperties");
+    expect(legacy.ok() && legacy.value().reconstruction_complete(),
+        "old Table envelope and inactive anchor coordinate must decode");
+    if (legacy && legacy.value().reconstruction_complete()) {
+        const auto rebuilt = form_stream::encode_document(legacy.value());
+        expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(varied_native.value()),
+            "upgrading the envelope must preserve named Table properties and leave the anchor inactive");
+    }
+
     for (const bool use_varied : {false, true}) {
         const auto& source_record = use_varied ? varied_record : default_record;
         for (const auto& layout : layouts) {
@@ -10510,12 +10524,12 @@ void test_button_then_label_decoration_round_trip() {
 
     auto unsupported_leaf = encoded.value();
     auto& label_record = unsupported_leaf.items[1].items[2].items[2].items[2];
-    label_record.items[3].items[6].items[2] = list_stream::parse("{2,-1,6,7}");
+    label_record.items[3].items[6].items[1] = list_stream::parse("{2,0,6,7}");
     expect_failure(
         form_stream::decode_document(unsupported_leaf, "Main"),
         "OOF1114",
-        "$/1/2/2/2/3/6/2",
-        "unsupported LabelDecoration storage leaves must fail closed");
+        "$/1/2/2/2/3/6/1/2",
+        "an active LabelDecoration anchor must reject an invalid coordinate");
 }
 
 void test_legacy_properties_restore_whole_controls() {
@@ -12782,10 +12796,21 @@ void test_html_document_field_output_platform_record_and_guards() {
     invalid_output.items[1].items[2].items[2].items[1].items[2].items[6] = list_stream::ListValue::raw_atom("3");
     expect_failure(form_stream::decode_document(invalid_output, "HtmlOutput"), "OOF1114",
         "$/1/2/2/1/2/6", "unknown HTMLDocumentField Output storage values must be rejected");
-    auto invalid_data_slot = auto_stream.value();
-    invalid_data_slot.items[1].items[2].items[2].items[1].items[2].items[1] = list_stream::ListValue::raw_atom("1");
-    expect_failure(form_stream::decode_document(invalid_data_slot, "HtmlOutput"), "OOF1114",
-        "$/1/2/2/1/2", "unproven HTMLDocumentField data variations must be rejected");
+    auto unknown_data = auto_stream.value();
+    auto& html_data = unknown_data.items[1].items[2].items[2].items[1].items[2];
+    html_data.items[1] = list_stream::ListValue::raw_atom("1");
+    html_data.items[6] = list_stream::ListValue::raw_atom("2");
+    const auto html_draft = form_stream::decode_document(unknown_data, "HtmlOutput", {}, oof::FormReadMode::draft);
+    const auto* html_control = html_draft ? html_draft.value().find_control(model::ObjectId{2}) : nullptr;
+    expect(html_control && !html_draft.value().reconstruction_complete() &&
+        std::ranges::any_of(html_draft.diagnostics(), [](const auto& issue) {
+            return issue.code == "OOF1140" && issue.property == "HTMLDocumentField";
+        }), "unrepresented HTMLDocumentField data must be reported without dropping the control");
+    if (html_control) {
+        const auto* output = html_control->properties().find(model::PropertyId::from_name("Output"));
+        expect(output && output->value == model::PropertyValue{model::EnumerationValue{"Output", "Disable"}},
+            "an unknown HTMLDocumentField field must leave its named Output intact");
+    }
     auto invalid_metadata = auto_stream.value();
     invalid_metadata.items[1].items[2].items[2].items[1].items[4].items[2] = list_stream::ListValue::raw_atom("7");
     expect_failure(form_stream::decode_document(invalid_metadata, "HtmlOutput"), "OOF1106",
@@ -22434,9 +22459,10 @@ void test_two_input_fields_round_trip() {
         [](const list_stream::ListValue& item) { return item.items.size() > 1 ? item.items[1].atom : std::string{}; });
     expect(check_box_record != unsupported_checkbox_geometry.items[1].items[2].items[2].items.end(),
         "mixed stream must contain the CheckBox geometry record");
-    check_box_record->items[3].items[6].items[2] = list_stream::parse("{2,-1,6,7}");
+    check_box_record->items[3].items[6].items[1] = list_stream::parse("{2,0,2,7}");
+    check_box_record->items[3].items[6].items[2] = list_stream::parse("{2,-2,6,7}");
     expect_failure(form_stream::decode_document(unsupported_checkbox_geometry, "Mixed"), "OOF1114",
-        "$/1/2/2/4/3/6/2", "CheckBox must reject a non-sentinel secondary tuple");
+        "$/1/2/2/4/3/6/2/1", "CheckBox must reject an invalid secondary target");
 
     auto changed_button_index = mixed_encoded.value();
     changed_button_index.items[1].items[2].items[2].items[2].items[3].items[geometry_tail_start(changed_button_index.items[1].items[2].items[2].items[2].items[3]) + 2] =

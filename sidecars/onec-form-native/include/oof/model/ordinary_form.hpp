@@ -499,6 +499,7 @@ enum class WindowsFont : std::uint8_t { default_gui, oem_fixed, ansi_fixed, ansi
 
 struct FontValue {
     FontKind kind = FontKind::automatic;
+    // A style font can have no assigned style.
     StyleReference style;
     std::optional<std::string> face_name;
     bool face_name_explicit = true;
