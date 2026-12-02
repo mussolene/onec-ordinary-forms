@@ -2530,6 +2530,34 @@ private:
         return members;
     }
 
+    model::TableEventSource parse_event_source(xmlNodePtr node, std::string_view owner_id) {
+        require_typed_container(node, owner_id, "event");
+        model::TableEventSource source;
+        source.event = required_attribute(node, "event", owner_id);
+        const auto owners = element_children(node);
+        if (owners.size() != 1) fail("OOF2003", node, std::string(owner_id), "EventSource", "one FormRef or ControlRef",
+            "missing or multiple", "Event source requires one typed owner");
+        auto* owner = owners.front();
+        require_typed_container(owner, owner_id, "id");
+        if (!element_children(owner).empty()) fail("OOF2003", owner, std::string(owner_id), "EventSource", "empty reference",
+            "content", "Event source reference cannot contain children");
+        const auto id = parse_object_id(required_attribute(owner, "id", owner_id), owner, "id", owner_id);
+        if (node_name(owner) == "FormRef") source.owner = model::FormRef{id};
+        else if (node_name(owner) == "ControlRef") source.owner = model::ControlRef{id};
+        else fail("OOF2003", owner, std::string(owner_id), "EventSource", "FormRef or ControlRef", node_name(owner),
+            "Event source owner kind is unsupported");
+        return source;
+    }
+
+    model::TypeLinkSource parse_type_link(xmlNodePtr node, std::string_view owner_id) {
+        const auto children = element_children(node);
+        if (children.size() == 1 && node_name(children.front()) == "EventSource") {
+            require_typed_container(node, owner_id);
+            return parse_event_source(children.front(), owner_id);
+        }
+        return parse_data_path(node, owner_id);
+    }
+
     model::DataPath parse_data_path(xmlNodePtr node, std::string_view owner_id) {
         const auto table_id = optional_attribute(node, "tableId");
         if (table_id) {
@@ -3053,9 +3081,16 @@ private:
             fail("OOF2003", node, std::string(owner), std::string(mm::scalar_input_field_controller_xml_name),
                 "one scalar controller element", "duplicate", "Invalid scalar controller placement");
         placement.emplace(extensions.empty() ? std::nullopt : std::optional{extensions.back().kind});
+        bool seen_mask = false;
         bool seen_field_settings = false;
         for (auto* child : element_children(node)) {
             const auto name = node_name(child);
+            if (name == "Mask" && !seen_mask) {
+                placement->mask = std::get<std::string>(
+                    parse_property_value(child, mm::ValueCodec::string, owner, typed_budget_));
+                seen_mask = true;
+                continue;
+            }
             require_typed_container(child, owner);
             if (name != "FieldSettings" || seen_field_settings)
                 fail("OOF2003", child, std::string(owner), name, "one FieldSettings element",
@@ -4027,22 +4062,7 @@ private:
                             if (node_name(target) == "DataPath") {
                                 table.source_bindings.push_back({kind, parse_data_path(target, id_text)});
                             } else if (node_name(target) == "EventSource") {
-                                require_typed_container(target, id_text, "event");
-                                model::TableEventSource source;
-                                source.event = required_attribute(target, "event", id_text);
-                                const auto owners = element_children(target);
-                                if (owners.size() != 1) fail("OOF2003", target, id_text, "EventSource", "one FormRef or ControlRef",
-                                    "missing or multiple", "Event source requires one typed owner");
-                                auto* owner = owners.front();
-                                require_typed_container(owner, id_text, "id");
-                                if (!element_children(owner).empty()) fail("OOF2003", owner, id_text, "EventSource", "empty reference",
-                                    "content", "Event source reference cannot contain children");
-                                const auto reference = parse_object_id(required_attribute(owner, "id", id_text), owner, "id", id_text);
-                                if (node_name(owner) == "FormRef") source.owner = model::FormRef{reference};
-                                else if (node_name(owner) == "ControlRef") source.owner = model::ControlRef{reference};
-                                else fail("OOF2003", owner, id_text, "EventSource", "FormRef or ControlRef", node_name(owner),
-                                    "Event source owner kind is unsupported");
-                                table.source_bindings.push_back({kind, std::move(source)});
+                                table.source_bindings.push_back({kind, parse_event_source(target, id_text)});
                             } else fail("OOF2003", target, id_text, "Bindings", "DataPath or EventSource", node_name(target),
                                 "Table source binding target is unsupported");
                         }
@@ -4078,7 +4098,7 @@ private:
                 if (type_link_seen)
                     fail("OOF2003", child, id_text, name, "one TypeLink", "duplicate", "Duplicate InputField TypeLink");
                 type_link_seen = true;
-                input_field->links.type_link = parse_data_path(child, id_text);
+                input_field->links.type_link = parse_type_link(child, id_text);
             } else if (dendrogram != nullptr && name == "Items") {
                 if (dendrogram_items_seen) {
                     fail("OOF2003", child, id_text, name, "one owned Items collection", "duplicate", "Dendrogram Items is duplicated");
@@ -4404,7 +4424,7 @@ private:
                         const std::string property_name = node_name(property_node);
                         if (property_name == "TypeLink" && column.control->kind == model::ControlKind::input_field &&
                             !column.control->links.type_link) {
-                            column.control->links.type_link = parse_data_path(property_node, owner);
+                            column.control->links.type_link = parse_type_link(property_node, owner);
                             continue;
                         }
                         if (column.control->kind == model::ControlKind::input_field &&
@@ -6322,6 +6342,24 @@ private:
         writer_.close(name);
     }
 
+    void write_event_source(const model::TableEventSource& source) {
+        writer_.open("EventSource", {{"event", source.event}});
+        if (const auto* form = std::get_if<model::FormRef>(&source.owner))
+            writer_.empty("FormRef", {{"id", object_id_text(form->id())}});
+        else writer_.empty("ControlRef", {{"id", object_id_text(std::get<model::ControlRef>(source.owner).id())}});
+        writer_.close("EventSource");
+    }
+
+    void write_type_link(const model::TypeLinkSource& source) {
+        if (const auto* path = std::get_if<model::DataPath>(&source)) {
+            write_data_path(*path, "TypeLink");
+        } else {
+            writer_.open("TypeLink");
+            write_event_source(std::get<model::TableEventSource>(source));
+            writer_.close("TypeLink");
+        }
+    }
+
     void write_data_path(const model::DataPath& path, std::string_view name = "DataPath",
         bool leaf_type_from_metadata = false) {
         if (const auto table = path.table()) {
@@ -7002,26 +7040,30 @@ private:
             placement->input_qualifiers != default_input_qualifiers;
         const bool write_scalar = placement && (!type || !model::input_field_type_has_scalar(*type) ||
             placement->after != model::default_scalar_controller_anchor(extensions) ||
-            !placement->field_settings.empty() || write_qualifiers);
+            !placement->mask.empty() || !placement->field_settings.empty() || write_qualifiers);
         const auto write_scalar_controller = [&] {
-            if (placement->field_settings.empty() && !write_qualifiers) {
+            const bool write_settings = !placement->field_settings.empty() || write_qualifiers;
+            if (placement->mask.empty() && !write_settings) {
                 writer_.empty(mm::scalar_input_field_controller_xml_name);
                 return;
             }
             writer_.open(mm::scalar_input_field_controller_xml_name);
-            writer_.open("FieldSettings");
-            for (const auto name : mm::scalar_input_field_settings) {
-                const auto* property = metamodel_.property(model::ControlKind::input_field, name);
-                if (const auto* setting = placement->field_settings.find(property->id))
-                    write_property(*property, setting->value, owner);
+            if (!placement->mask.empty()) writer_.text("Mask", placement->mask);
+            if (write_settings) {
+                writer_.open("FieldSettings");
+                for (const auto name : mm::scalar_input_field_settings) {
+                    const auto* property = metamodel_.property(model::ControlKind::input_field, name);
+                    if (const auto* setting = placement->field_settings.find(property->id))
+                        write_property(*property, setting->value, owner);
+                }
+                if (write_qualifiers) {
+                    const auto& qualifiers = *placement->input_qualifiers;
+                    writer_.empty("InputQualifiers", {{"length", std::to_string(qualifiers.length)},
+                        {"precision", std::to_string(qualifiers.precision)},
+                        {"nonNegative", qualifiers.non_negative ? "true" : "false"}});
+                }
+                writer_.close("FieldSettings");
             }
-            if (write_qualifiers) {
-                const auto& qualifiers = *placement->input_qualifiers;
-                writer_.empty("InputQualifiers", {{"length", std::to_string(qualifiers.length)},
-                    {"precision", std::to_string(qualifiers.precision)},
-                    {"nonNegative", qualifiers.non_negative ? "true" : "false"}});
-            }
-            writer_.close("FieldSettings");
             writer_.close(mm::scalar_input_field_controller_xml_name);
         };
         if (write_scalar && !placement->after)
@@ -7376,7 +7418,7 @@ private:
             write_data_path(*control.data_path, "DataPath", descriptor.data_path_leaf_type_from_metadata);
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload);
             input_field != nullptr && input_field->links.type_link)
-            write_data_path(*input_field->links.type_link, "TypeLink");
+            write_type_link(*input_field->links.type_link);
         if (const auto* input_field = std::get_if<model::InputFieldPayload>(&control.payload)) {
             const auto type = input_field->scalar_controller ? document_.input_field_editor_type(control) : std::nullopt;
             write_input_field_extensions(input_field->extensions, input_field->links, input_field->scalar_controller, type, id);
@@ -7567,14 +7609,7 @@ private:
                         if (found == table->source_bindings.end()) continue;
                         writer_.open(names[role]);
                         if (const auto* path = std::get_if<model::DataPath>(&found->source)) write_data_path(*path);
-                        else {
-                            const auto& source = std::get<model::TableEventSource>(found->source);
-                            writer_.open("EventSource", {{"event", source.event}});
-                            if (const auto* form = std::get_if<model::FormRef>(&source.owner))
-                                writer_.empty("FormRef", {{"id", object_id_text(form->id())}});
-                            else writer_.empty("ControlRef", {{"id", object_id_text(std::get<model::ControlRef>(source.owner).id())}});
-                            writer_.close("EventSource");
-                        }
+                        else write_event_source(std::get<model::TableEventSource>(found->source));
                         writer_.close(names[role]);
                     }
                     writer_.close("Bindings");
@@ -7723,7 +7758,7 @@ private:
                 if (column.control->default_string_length)
                     writer_.text("DefaultStringLength", std::to_string(*column.control->default_string_length));
                 if (column.control->links.type_link)
-                    write_data_path(*column.control->links.type_link, "TypeLink");
+                    write_type_link(*column.control->links.type_link);
                 write_input_field_extensions(column.control->extensions, column.control->links,
                     column.control->scalar_controller, column.control->value_type, owner);
                 const auto write_editor_property = [&](std::string_view name) {

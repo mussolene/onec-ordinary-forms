@@ -907,6 +907,7 @@
               <Property name="VerticalScrollBar" apiName="VerticalScrollBar" russianName="ВертикальнаяПолосаПрокрутки" russianType="ИспользованиеПолосыПрокрутки" valueCodec="enumeration"/>
               <Property name="ValueListItemType" apiName="ValueListItemType" russianName="Тип элементов списка значений" russianType="ОписаниеТипов" designerOnly="true" valueCodec="type-domain"/>
               <Property name="DefaultStringLength" apiName="DefaultStringLength" russianName="Длина строкового режима" russianType="Число" designerOnly="true" valueCodec="unsigned32"/>
+              <Property name="FixFractionalLength" apiName="FixFractionalLength" russianName="Фикс. длина дробной части" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
             </Properties>
             <Events>
               <Event name="AutoCompleteText" apiName="AutoCompleteText" russianName="АвтоПодборТекста"/>
@@ -1216,6 +1217,9 @@
               <Property name="Step" apiName="Step" russianName="Шаг" russianType="Число" valueCodec="integer32"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
               <Property name="Transparent" apiName="Transparent" russianName="Прозрачный фон" russianType="Булево" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
+              <Property name="TextColor" apiName="TextColor" russianName="Цвет текста" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
             </Properties>
             <Events>
             </Events>
@@ -2305,6 +2309,7 @@
           <Property name="SpinButton" apiName="SpinButton" russianName="КнопкаРегулирования" russianType="Булево" valueCodec="boolean"/>
           <Property name="ChoiceListButton" apiName="ChoiceListButton" russianName="КнопкаСпискаВыбора" russianType="Булево" valueCodec="boolean"/>
           <Property name="MarkNegatives" apiName="MarkNegatives" russianName="ВыделятьОтрицательные" russianType="Булево" valueCodec="boolean"/>
+          <Property name="FixFractionalLength" apiName="FixFractionalLength" russianName="Фикс. длина дробной части" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
           <Property name="AutoMarkIncomplete" apiName="AutoMarkIncomplete" russianName="АвтоОтметкаНезаполненного" russianType="Булево" valueCodec="boolean"/>
           <Property name="AutoChoiceIncomplete" apiName="AutoChoiceIncomplete" russianName="АвтоВыборНезаполненного" russianType="Булево" valueCodec="boolean"/>
           <Property name="Transparent" apiName="Transparent" russianName="ПрозрачныйФон" russianType="Булево" valueCodec="boolean"/>
@@ -2355,6 +2360,7 @@
           <Property name="SpinButton" apiName="SpinButton" russianName="КнопкаРегулирования" russianType="Булево" valueCodec="boolean"/>
           <Property name="ChoiceListButton" apiName="ChoiceListButton" russianName="КнопкаСпискаВыбора" russianType="Булево" valueCodec="boolean"/>
           <Property name="MarkNegatives" apiName="MarkNegatives" russianName="ВыделятьОтрицательные" russianType="Булево" valueCodec="boolean"/>
+          <Property name="FixFractionalLength" apiName="FixFractionalLength" russianName="Фикс. длина дробной части" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
           <Property name="AutoMarkIncomplete" apiName="AutoMarkIncomplete" russianName="АвтоОтметкаНезаполненного" russianType="Булево" valueCodec="boolean"/>
           <Property name="AutoChoiceIncomplete" apiName="AutoChoiceIncomplete" russianName="АвтоВыборНезаполненного" russianType="Булево" valueCodec="boolean"/>
           <Property name="Transparent" apiName="Transparent" russianName="ПрозрачныйФон" russianType="Булево" valueCodec="boolean"/>

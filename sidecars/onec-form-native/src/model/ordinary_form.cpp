@@ -4499,10 +4499,20 @@ ValidationReport OrdinaryFormDocument::validate() const {
     };
     const auto validate_type_link = [&](ObjectId owner, const InputFieldLinks& links, const PropertySet& properties,
             bool column_editor = false) {
+        const auto* item = properties.find(PropertyId::from_name("TypeLinkItem"));
+        const bool nondefault_item = item && std::holds_alternative<std::int64_t>(item->value) &&
+            std::get<std::int64_t>(item->value) != 1;
         if (links.type_link) {
-            validate_input_field_link(owner, *links.type_link, true, column_editor);
-        } else if (const auto* item = properties.find(PropertyId::from_name("TypeLinkItem"));
-                   item && std::holds_alternative<std::int64_t>(item->value) && std::get<std::int64_t>(item->value) != 1) {
+            if (const auto* path = std::get_if<DataPath>(&*links.type_link)) {
+                validate_input_field_link(owner, *path, true, column_editor);
+            } else {
+                const auto& source = std::get<TableEventSource>(*links.type_link);
+                const auto* form_ref = std::get_if<FormRef>(&source.owner);
+                if (!form_ref || form_ref->id() != form_.id || source.event != type_link_form_event_name || nondefault_item)
+                    add_violation(report, InvariantCode::invalid_property, owner, {},
+                        "Event TypeLink requires the current Form's ObjectActivationProcessing and item 1");
+            }
+        } else if (nondefault_item) {
             add_violation(report, InvariantCode::invalid_property, owner, {},
                 "InputField TypeLinkItem requires a named TypeLink source");
         }
@@ -4753,17 +4763,24 @@ ValidationReport OrdinaryFormDocument::validate() const {
         }
     };
 
+    enum class ScalarControllerOwner { input_field, table_column, spreadsheet_cell };
     const auto validate_scalar_controller = [&](ObjectId owner, const std::optional<ScalarControllerPlacement>& placement,
         const InputFieldExtensions& extensions, const std::optional<TypeDomainPatternValue>& type,
-        const PropertySet& properties, bool cell_editor = false) {
+        const PropertySet& properties, ScalarControllerOwner controller_owner) {
         if (!placement) return;
         const auto* list_choice = properties.find(PropertyId::from_name("ListChoiceMode"));
         if (!type || !input_field_type_has_scalar(*type, metadata_context_.get(), true) ||
             (list_choice && list_choice->value == PropertyValue{true}) ||
             (placement->after && !has_input_field_extension(extensions, *placement->after)) ||
-            (placement->input_qualifiers && !cell_editor))
+            (placement->input_qualifiers && controller_owner != ScalarControllerOwner::spreadsheet_cell))
             add_violation(report, InvariantCode::invalid_property, owner, {},
                 "Scalar controller requires a compatible ValueType and a valid placement");
+        if (!placement->mask.empty() && (controller_owner != ScalarControllerOwner::input_field ||
+            !extensions.empty() || !type || type->entries.size() != 1 ||
+            type->entries.front().term != TypeDomainTerm::date ||
+            type->entries.front().date != DateQualifiers{true, false}))
+            add_violation(report, InvariantCode::invalid_property, owner, {},
+                "Scalar controller Mask requires a standalone calendar-date InputField");
         validate_property_set(owner, placement->field_settings, [](PropertyId id) -> const metamodel::PropertyDescriptor* {
             const auto* descriptor = metamodel::find_property(ControlKind::input_field, id);
             return descriptor && std::ranges::find(metamodel::scalar_input_field_settings, descriptor->api_name) !=
@@ -5226,7 +5243,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const bool has_item_type = control.properties().contains(item_type);
             const auto type = has_item_type || !input->extensions.empty() || input->scalar_controller
                 ? input_field_editor_type(control) : std::nullopt;
-            validate_scalar_controller(control.id, input->scalar_controller, input->extensions, type, control.properties());
+            validate_scalar_controller(control.id, input->scalar_controller, input->extensions, type, control.properties(),
+                ScalarControllerOwner::input_field);
             if (has_item_type) {
                 if (!type || !list_item_type_applicable(*type, control.properties()))
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
@@ -5579,7 +5597,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         }
                         supported = supported && kind == ControlKind::input_field;
                         validate_scalar_controller(control.id, cell.control->scalar_controller, {},
-                            effective_type, cell.control->properties, true);
+                            effective_type, cell.control->properties, ScalarControllerOwner::spreadsheet_cell);
                     }
                     cell.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
                         const auto property = std::ranges::find(properties, entry.id, &metamodel::PropertyDescriptor::id);
@@ -6000,7 +6018,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 }
                 validate_type_link(control.id, links, column.control->properties, true);
                 validate_scalar_controller(control.id, column.control->scalar_controller,
-                    column.control->extensions, column.control->value_type, column.control->properties);
+                    column.control->extensions, column.control->value_type, column.control->properties,
+                    ScalarControllerOwner::table_column);
                 if (!column.control->extensions.empty()) {
                     validate_input_extension_properties(control.id, column.control->extensions);
                     const auto& type = column.control->value_type;

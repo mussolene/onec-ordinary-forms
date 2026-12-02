@@ -1880,6 +1880,9 @@ constexpr ControlColorPropertySpec base_color_properties[]{
     {model::ControlKind::picture_decoration, "FieldBackColor", 7, ControlColorDefault::automatic},
     {model::ControlKind::picture_decoration, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::progress_bar, "BackColor", 2, ControlColorDefault::automatic},
+    {model::ControlKind::progress_bar, "TextColor", 3, ControlColorDefault::automatic},
+    {model::ControlKind::progress_bar, "FieldBackColor", 7, ControlColorDefault::automatic},
+    {model::ControlKind::progress_bar, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::radio_button, "TextColor", 3, ControlColorDefault::automatic},
     {model::ControlKind::radio_button, "FieldTextColor", 8, ControlColorDefault::automatic},
     {model::ControlKind::radio_button, "BackColor", 2, ControlColorDefault::automatic},
@@ -2905,6 +2908,29 @@ LV canonical_text_document_field_info(bool read_only, std::size_t editor_extensi
 enum class InputFieldFlagScope { payload, base_info, root_info };
 
 constexpr std::string_view input_type_link_data_source_guid = "c866d8e7-76ff-4334-9d02-144f1efe5e1d";
+constexpr std::string_view ctrl_event_link_guid = "1fd7d9d4-0172-40e8-a7c6-b17e872d8c75";
+
+struct StoredEventLink {
+    std::int32_t owner_id;
+    std::int32_t event_id;
+};
+
+StoredEventLink decode_event_link(const LV& record, std::string_view path) {
+    const auto& payload = at(record, 2, path);
+    require_arity(payload, 3, child_path(path, 2));
+    require_raw_constant(payload.items[0], "1", path);
+    const auto owner = integer_atom<std::int32_t>(payload.items[1], path);
+    const auto event = integer_atom<std::int32_t>(payload.items[2], path);
+    if (owner < 0 || event < 0)
+        fail("OOF1122", std::string(path), "nonnegative owner and event references", "negative",
+            "Event source reference is invalid");
+    return {owner, event};
+}
+
+LV encode_event_link(std::size_t role, std::uint64_t owner, std::uint32_t event) {
+    return list({raw(std::to_string(role)), raw(std::string(ctrl_event_link_guid)),
+        list({raw("1"), raw(std::to_string(owner)), raw(std::to_string(event))})});
+}
 
 struct TableRowProvider {
     struct ColumnKey {
@@ -3135,6 +3161,20 @@ struct InputFieldLinkReadContext {
     const std::unordered_set<std::uint64_t>* declared_tables = nullptr;
 };
 
+void report_optional_input_field_link_failure(InputFieldLinkReadContext& draft, std::string_view property,
+    const DecodeFailure& error) {
+    const auto& code = error.diagnostic().code;
+    if (draft.mode != FormReadMode::draft || (code != "OOF1122" && code != "OOF1123" && code != "OOF3001")) throw;
+    auto issue = error.diagnostic();
+    issue.severity = DiagnosticSeverity::warning;
+    issue.object_id = std::to_string(draft.owner);
+    issue.property = std::string(draft.owner_kind) + "/" + std::string(property);
+    issue.message = "Optional InputField link omitted from draft: " + issue.message;
+    draft.warnings.push_back(std::move(issue));
+    draft.reconstruction_complete = false;
+    draft.omitted = true;
+}
+
 std::optional<model::DataPath> decode_input_field_link(const LV& record,
     const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers,
     InputFieldLinkReadContext& draft, std::string_view property) {
@@ -3202,16 +3242,7 @@ std::optional<model::DataPath> decode_input_field_link(const LV& record,
             keys, result, path, false);
         return result;
     } catch (const DecodeFailure& error) {
-        const auto& code = error.diagnostic().code;
-        if (draft.mode != FormReadMode::draft || (code != "OOF1122" && code != "OOF1123" && code != "OOF3001")) throw;
-        auto issue = error.diagnostic();
-        issue.severity = DiagnosticSeverity::warning;
-        issue.object_id = std::to_string(draft.owner);
-        issue.property = std::string(draft.owner_kind) + "/" + std::string(property);
-        issue.message = "Optional InputField link omitted from draft: " + issue.message;
-        draft.warnings.push_back(std::move(issue));
-        draft.reconstruction_complete = false;
-        draft.omitted = true;
+        report_optional_input_field_link_failure(draft, property, error);
         return std::nullopt;
     }
 }
@@ -3231,14 +3262,19 @@ LV encode_input_field_link(const model::DataPath& link, const model::OrdinaryFor
     return list({raw("0"), raw(std::string(input_type_link_data_source_guid)), list(std::move(parts))});
 }
 
-std::optional<model::DataPath> decode_input_field_link_collection(LV& collection,
-    const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers,
-    InputFieldLinkReadContext& draft, std::string_view property) {
+const LV* input_field_link_record(const LV& collection, std::string_view path) {
     require_raw_constant(at(collection, 0, path), "1", path);
     const bool has_link = bool_atom(at(collection, 1, path), path);
     require_arity(collection, has_link ? 3 : 2, path);
-    if (!has_link) return std::nullopt;
-    auto link = decode_input_field_link(collection.items[2], document, child_path(path, 2), providers, draft, property);
+    return has_link ? &collection.items[2] : nullptr;
+}
+
+std::optional<model::DataPath> decode_input_field_link_collection(LV& collection,
+    const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers,
+    InputFieldLinkReadContext& draft, std::string_view property) {
+    const auto* record = input_field_link_record(collection, path);
+    if (!record) return std::nullopt;
+    auto link = decode_input_field_link(*record, document, child_path(path, 2), providers, draft, property);
     if (!link) collection = list({raw("1"), raw("0")});
     return link;
 }
@@ -3251,8 +3287,29 @@ std::int64_t read_input_field_type_link(LV& info, model::InputFieldLinks& links,
     if (index < 0 || index == std::numeric_limits<std::int32_t>::max())
         fail("OOF1114", index_path, "zero-based TypeLinkItem in 0..2147483646", {},
             "InputField TypeLinkItem index is outside its supported range");
-    links.type_link = decode_input_field_link_collection(info.items[8], document, child_path(path, 8),
-        providers, draft, "TypeLink");
+    auto& collection = info.items[8];
+    const auto collection_path = child_path(path, 8);
+    const auto* record = input_field_link_record(collection, collection_path);
+    if (!record) return 1;
+    const auto link_path = child_path(collection_path, 2);
+    if (raw_atom(at(*record, 1, link_path), child_path(link_path, 1)) == ctrl_event_link_guid) {
+        try {
+            require_arity(*record, 3, link_path);
+            require_raw_constant(record->items[0], "0", child_path(link_path, 0));
+            const auto target = decode_event_link(*record, link_path);
+            const auto* descriptor = model::metamodel::find_form_event(model::type_link_form_event_name);
+            if (target.owner_id != 0 || !descriptor ||
+                descriptor->storage_event_id != static_cast<std::uint32_t>(target.event_id) || index != 0)
+                fail("OOF1123", link_path, "Form.ObjectActivationProcessing with item 1", {},
+                    "Event TypeLink target is unsupported");
+            links.type_link = model::TableEventSource{model::FormRef{document.form().id}, std::string(descriptor->api_name)};
+        } catch (const DecodeFailure& error) {
+            report_optional_input_field_link_failure(draft, "TypeLink", error);
+        }
+    } else if (auto link = decode_input_field_link(*record, document, link_path, providers, draft, "TypeLink")) {
+        links.type_link = std::move(*link);
+    }
+    if (!links.type_link) collection = list({raw("1"), raw("0")});
     return links.type_link ? static_cast<std::int64_t>(index) + 1 : 1;
 }
 
@@ -3271,6 +3328,7 @@ constexpr std::array input_field_flag_mappings{
     InputFieldFlagMapping{"ChooseType", InputFieldFlagScope::root_info, 6, true, no_paired_slot},
     InputFieldFlagMapping{"ListChoiceMode", InputFieldFlagScope::root_info, 9, false, no_paired_slot},
     InputFieldFlagMapping{"MarkNegatives", InputFieldFlagScope::payload, 27, false, no_paired_slot},
+    InputFieldFlagMapping{"FixFractionalLength", InputFieldFlagScope::payload, 11, true, no_paired_slot},
     InputFieldFlagMapping{"ChoiceButton", InputFieldFlagScope::payload, 7, false, no_paired_slot},
     InputFieldFlagMapping{"OpenButton", InputFieldFlagScope::payload, 10, false, no_paired_slot},
     InputFieldFlagMapping{"ClearButton", InputFieldFlagScope::payload, 8, false, no_paired_slot},
@@ -4407,6 +4465,8 @@ LV canonical_input_field_info(
     if (has_extensions && !model::input_field_reference_type_compatible(type, extensions))
         fail("OOF1122", "$/InputField/ValueType", "ValueType compatible with the reference extension", "incompatible type",
             "Reference InputField extension requires a compatible nominal type");
+    const auto& scalar_mask = scalar_controller && !scalar_controller->mask.empty()
+        ? scalar_controller->mask : text_values.mask;
     if (system_enum_context) {
         contexts.push_back(default_input_field_system_enum_context(enum_guid));
         if (input_type_has_type_description(type))
@@ -4416,13 +4476,13 @@ LV canonical_input_field_info(
                 return entry.term == model::TypeDomainTerm::string || entry.term == model::TypeDomainTerm::boolean ||
                     entry.term == model::TypeDomainTerm::numeric || entry.term == model::TypeDomainTerm::date;
             })) {
-            contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
+            contexts.push_back(canonical_input_field_scalar_pair(flags, scalar_mask));
         }
     } else {
         if (scalar_controller || (!type.entries.empty() && !has_extensions && !plain_reference &&
                 (!value_list_context || type.entries.size() > 1)) || composite_reference ||
             (data_composition_field && type.entries.size() > 1))
-            contexts.push_back(canonical_input_field_scalar_pair(flags, text_values.mask));
+            contexts.push_back(canonical_input_field_scalar_pair(flags, scalar_mask));
         if (value_list_context && !explicit_value_list && owner == InputFieldOwner::table_column)
             contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
         for (const auto& extension : extensions) {
@@ -5507,7 +5567,20 @@ void write_input_field_type_link(LV& info, const model::InputFieldLinks& links,
     if (links.type_link) {
         const auto link_path = std::string(path) + "/TypeLink";
         if (!document) fail("OOF1123", link_path, "document for TypeLink", {}, "Editor link context is missing");
-        info.items[8] = list({raw("1"), raw("1"), encode_input_field_link(*links.type_link, *document, link_path, providers)});
+        LV record;
+        if (const auto* data_path = std::get_if<model::DataPath>(&*links.type_link)) {
+            record = encode_input_field_link(*data_path, *document, link_path, providers);
+        } else {
+            const auto& source = std::get<model::TableEventSource>(*links.type_link);
+            const auto* form = std::get_if<model::FormRef>(&source.owner);
+            const auto* descriptor = model::metamodel::find_form_event(source.event);
+            if (!form || form->id() != document->form().id || source.event != model::type_link_form_event_name ||
+                !descriptor || !descriptor->storage_event_id || item != 1)
+                fail("OOF1123", link_path, "Form.ObjectActivationProcessing with item 1", {},
+                    "Event TypeLink target is unsupported");
+            record = encode_event_link(0, 0, *descriptor->storage_event_id);
+        }
+        info.items[8] = list({raw("1"), raw("1"), std::move(record)});
     } else if (item != 1) {
         fail("OOF1122", std::string(path) + "/TypeLink", "named source for nondefault TypeLinkItem", {},
             "InputField TypeLinkItem cannot be reconstructed without its source");
@@ -6966,7 +7039,7 @@ struct TableColumnLayout {
     bool inline_editor = false;
 };
 constexpr std::array table_column_layouts{
-    TableColumnLayout{{"14", 38}, false, true},
+    TableColumnLayout{{"13", 37}, false, true}, TableColumnLayout{{"14", 38}, false, true},
     TableColumnLayout{{"15", 40}, false}, TableColumnLayout{{"16", 40}, false},
     TableColumnLayout{{"17", 43}, false}, TableColumnLayout{{"18", 45}, false},
     TableColumnLayout{{"19", 46}, true}, TableColumnLayout{{"23", 52}, true},
@@ -7327,19 +7400,14 @@ std::optional<LV> upgrade_table_properties(const LV& properties, std::string_vie
 }
 
 constexpr std::array<std::size_t, 9> hierarchical_source_property_slots{1, 2, 3, 4, 5, 6, 7, 10, 11};
-constexpr std::string_view ctrl_event_link_guid = "1fd7d9d4-0172-40e8-a7c6-b17e872d8c75";
 
 struct PendingTableDataPath {
     model::CompositeIdValue attribute;
     std::vector<MetadataMemberKey> members;
 };
-struct PendingTableEventSource {
-    std::int32_t owner_id = 0;
-    std::int32_t event_id = 0;
-};
 struct PendingTableSourceBinding {
     model::TableSourceBindingRole role;
-    std::variant<PendingTableDataPath, PendingTableEventSource> source;
+    std::variant<PendingTableDataPath, StoredEventLink> source;
 };
 
 std::vector<PendingTableSourceBinding> decode_table_source_bindings(const LV& value,
@@ -7362,13 +7430,7 @@ std::vector<PendingTableSourceBinding> decode_table_source_bindings(const LV& va
         const auto factory = raw_atom(row.items[1], child_path(row_path, 1));
         const auto& payload = row.items[2];
         if (factory == ctrl_event_link_guid) {
-            require_arity(payload, 3, child_path(row_path, 2));
-            require_raw_constant(payload.items[0], "1", row_path);
-            const auto owner = integer_atom<std::int32_t>(payload.items[1], row_path);
-            const auto event = integer_atom<std::int32_t>(payload.items[2], row_path);
-            if (owner < 0 || event < 0) fail("OOF1122", row_path, "nonnegative owner and event references", "negative",
-                "Table event source reference is invalid");
-            result.push_back({binding_roles[role], PendingTableEventSource{owner, event}});
+            result.push_back({binding_roles[role], decode_event_link(row, row_path)});
         } else if (factory == input_type_link_data_source_guid) {
             require_raw_constant(at(payload, 0, row_path), "2", row_path);
             const auto depth = integer_atom<std::size_t>(at(payload, 1, row_path), row_path);
@@ -7445,8 +7507,7 @@ LV encode_table_source_bindings(const std::vector<model::TableSourceBinding>& bi
             if (!descriptor || !descriptor->storage_event_id || owner_id > std::numeric_limits<std::int32_t>::max())
                 fail("OOF1123", std::string(path), "named event of an existing owner", "unresolved",
                     "Table event source does not resolve");
-            rows.push_back(list({raw(std::to_string(role)), raw(std::string(ctrl_event_link_guid)),
-                list({raw("1"), raw(std::to_string(owner_id)), raw(std::to_string(*descriptor->storage_event_id))})}));
+            rows.push_back(encode_event_link(role, owner_id, *descriptor->storage_event_id));
         }
     }
     return list(std::move(rows));
@@ -7466,7 +7527,7 @@ model::TableSourceBinding resolve_table_source_binding(const PendingTableSourceB
                 "Table source DataPath cannot continue through this standard member");
         return {binding.role, std::move(result)};
     }
-    const auto& target = std::get<PendingTableEventSource>(binding.source);
+    const auto& target = std::get<StoredEventLink>(binding.source);
     model::TableEventSource result;
     std::array<std::span<const model::metamodel::EventDescriptor>, 2> descriptors{};
     if (target.owner_id == 0) {
@@ -9655,7 +9716,41 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
     }
     if (default_selected && default_item_id != 0 && !entry_ids.contains(default_item_key))
         fail("OOF1114", std::string(path), "existing default menu item", std::to_string(default_item_id), "DefaultButton references a missing menu item");
-    if (consumed_groups.size() != groups.size() || consumed_actions.size() != actions.size())
+    const auto only_unused_generated_submenus = [&] {
+        if (!command_bar_id || !secondary || legacy_menu || default_item_id != 0) return false;
+        using Group = model::PlatformCommandGroup;
+        const auto* context = model::metamodel::find_platform_command_group(Group::actions);
+        if (groups.contains(menu_group_key(context->storage_namespace, context->storage_id))) return false;
+        // Designer removes these alternate generators when only their Form-context counterpart is linked.
+        std::set<Group> unused_targets;
+        return std::ranges::all_of(actions, [&](const auto& entry) {
+            if (consumed_actions.contains(entry.first)) return true;
+            const auto& record = entry.second;
+            const auto& action = *record.value;
+            if (record.uses != 0 || record.mask != 0 || !same_list_value(action.items[2], raw("1")) ||
+                !same_list_value(action.items[3], raw(std::string(generated_submenu_reference_guid)))) return false;
+            const bool document_time = record.layout->version == "7" && same_list_value(action.items[6], raw("0"));
+            if (!document_time && record.layout->version != "6") return false;
+            const auto target_group = document_time ? Group::document_time : Group::go_to;
+            if (!unused_targets.insert(target_group).second) return false;
+            const auto* target = model::metamodel::find_platform_command_group(target_group);
+            if (!consumed_groups.contains(menu_group_key(target->storage_namespace, target->storage_id))) return false;
+            const auto orphan_settings = list({raw("4"), raw(std::string(target->storage_namespace)),
+                raw(std::to_string(target->storage_id)),
+                encode_automatic_menu_context(context->storage_id, true, context->storage_namespace), raw("0"), raw("0")});
+            if (!same_list_value(action.items[4], orphan_settings)) return false;
+            auto reachable = action;
+            reachable.items[4].items[3] = encode_automatic_menu_context(4);
+            if (document_time) reachable.items[6] = raw("1");
+            return std::ranges::any_of(actions, [&](const auto& candidate) {
+                if (!consumed_actions.contains(candidate.first)) return false;
+                reachable.items[1] = candidate.second.value->items[1];
+                return same_list_value(reachable, *candidate.second.value);
+            });
+        });
+    };
+    if (consumed_groups.size() != groups.size() ||
+        (consumed_actions.size() != actions.size() && !only_unused_generated_submenus()))
         fail("OOF1114", std::string(path), "all owned menu objects consumed", "orphan", "Menu has unconsumed objects");
     const auto resolve_submenus = [&](const auto& self, auto& entries) -> void {
         for (auto& item : entries) {
@@ -17247,8 +17342,21 @@ DecodedControl decode_input_field(
         return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
     }, {warnings, raw_id, "InputField", CommonControlBaseStatePolicy::named_client_window});
     const bool retain_editor = mode == FormReadMode::draft;
+    const bool calendar_date_scalar = scalar_pair_present && !list_choice_mode && input_extensions.empty() &&
+        is_supported_input_date_type_domain(control_type) &&
+        control_type.entries.front().date == model::DateQualifiers{true, false};
     const auto mask = read_input_field_mask(info, control_type, list_choice_mode,
-        !retain_editor && !list_choice_mode && input_extensions.empty() && scalar_pair_present, info_path);
+        !retain_editor && !list_choice_mode && input_extensions.empty() && scalar_pair_present &&
+            !calendar_date_scalar, info_path);
+    if (calendar_date_scalar) {
+        const auto* settings = input_field_scalar_settings(info);
+        const auto settings_path = child_path(info_path, 3);
+        auto controller_mask = string_atom(at(*settings, 4, settings_path), settings_path);
+        if (!controller_mask.empty()) {
+            if (!scalar_controller) scalar_controller.emplace(scalar_after);
+            scalar_controller->mask = std::move(controller_mask);
+        }
+    }
     static_cast<void>(integer_atom<std::uint32_t>(payload.items[14], child_path(payload_path, 14)));
     const auto common = decode_common_control_base(
         base_info, base_info_path, CommonControlBaseCapabilities{true, true, model::ControlKind::input_field,
@@ -17298,7 +17406,8 @@ DecodedControl decode_input_field(
             (!control_type.entries.empty() && input_extensions.empty() && !plain_reference && !list_choice_mode &&
              (!value_list_type || control_type.entries.size() > 1)) ||
             (!input_extensions.empty() && composite_reference)) {
-            auto scalar_pair = canonical_input_field_scalar_pair(input_field_flags, mask);
+            const auto& scalar_mask = calendar_date_scalar && scalar_controller ? scalar_controller->mask : mask;
+            auto scalar_pair = canonical_input_field_scalar_pair(input_field_flags, scalar_mask);
             for (std::size_t index = 0; index < input_bounds.size(); ++index)
                 if (input_bounds[index])
                     scalar_pair.items[1].items[1 + index] = encoded_typed_value(*input_bounds[index], info_path);
@@ -18711,8 +18820,9 @@ LV encode_progress_bar(
             "single numeric Attribute", attribute->name, "ProgressBar DataPath must target a single numeric attribute");
     }
     require_allowed_properties(control.properties(),
-        {"MaxValue", "MinValue", "Step", "Font", "BorderColor", "BackColor", "Border",
-            "ShowStyle", "ShowPercent", "Orientation"}, "$/ProgressBar", control.kind());
+        {"MaxValue", "MinValue", "Step", "Font", "BorderColor", "BackColor", "TextColor",
+            "FieldBackColor", "FieldTextColor", "Border", "ShowStyle", "ShowPercent", "Orientation"},
+        "$/ProgressBar", control.kind());
     const auto font = explicit_control_font(control.properties(), "$/ProgressBar/Font");
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "ProgressBar");
     const std::int32_t max_value = explicit_integer(control.properties(), "MaxValue", 100, "$/ProgressBar/MaxValue");
@@ -19365,7 +19475,8 @@ LV encode_input_field(
         fail("OOF1122", "$/InputField", "named InputField with optional resolved DataPath and plain Position", control.name, "InputField uses a storage concept outside the supported profile");
     }
     require_allowed_properties(control.properties(), {
-        "Enabled", "ReadOnly", "ToolTip", "Format", "Wrap", "ChooseType", "MarkNegatives", "ChoiceButton", "OpenButton",
+        "Enabled", "ReadOnly", "ToolTip", "Format", "Wrap", "ChooseType", "MarkNegatives", "FixFractionalLength",
+        "ChoiceButton", "OpenButton",
         "ClearButton", "SpinButton", "ChoiceListButton", "ListChoiceMode", "Transparent", "MultiLine",
         "ExtendedEdit", "PasswordMode", "AutoChoiceIncomplete", "AutoMarkIncomplete", "Border", "Picture", "ChoiceButtonPicture",
         "HorizontalAlign", "VerticalAlign", "HorizontalScrollBar", "VerticalScrollBar", "ChoiceListHeight", "ChoiceListWidth", "IncompleteChoiceMode", "Font", "BorderColor", "ButtonTextColor", "FieldTextColor", "ButtonBackColor", "FieldBackColor", "BackColor", "TextColor", "Shortcut", "TextEdit", "MinValue", "MaxValue", "Mask", "TypeLinkItem", "ValueListItemType", "DefaultStringLength",
@@ -21536,7 +21647,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                         dependent_controls[path->table().id().value()].push_back(&item);
                 }
             }
-            const auto resolve_table_link = [&](std::optional<model::DataPath>& link, bool resolve_leaf_type = false) -> bool {
+            const auto resolve_table_link = [&](model::DataPath* link, bool resolve_leaf_type = false) -> bool {
                 if (!link) return true;
                 if (link->attribute())
                     return mode == FormReadMode::strict || document.find_attribute(link->attribute().id());
@@ -21589,7 +21700,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                     !metadata_context->lookup_member(owner->owner_id, MetadataMemberKey{*path.members.front().uuid});
             };
             const auto resolve_links = [&](model::ObjectId owner, model::InputFieldLinks& links, bool column_editor) {
-                const auto resolve = [&](std::string_view name, std::optional<model::DataPath>& link) {
+                const auto resolve = [&](std::string_view name, model::DataPath* link) {
                     const bool absent_attribute = column_editor && link && link->attribute() &&
                         !document.find_attribute(link->attribute().id());
                     if (!absent_attribute && resolve_table_link(link)) return false;
@@ -21610,11 +21721,13 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                         "$/References", std::string(name), "available Attribute or Table row field",
                         std::to_string((link->table() ? link->table().id() : link->attribute().id()).value()),
                         "Optional InputField link omitted from draft"});
-                    link.reset();
                     return true;
                 };
-                (void)resolve("ChoiceByOwner", links.choice_by_owner);
-                return resolve("TypeLink", links.type_link);
+                if (resolve("ChoiceByOwner", links.choice_by_owner ? &*links.choice_by_owner : nullptr))
+                    links.choice_by_owner.reset();
+                if (!links.type_link || !resolve("TypeLink", std::get_if<model::DataPath>(&*links.type_link))) return false;
+                links.type_link.reset();
+                return true;
             };
             const auto report_data_path = [&](DecodedControl& item, Diagnostic issue) {
                 const auto kind = item.control.kind();
@@ -21639,7 +21752,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
             };
             for (auto& item : pending_controls) {
                 const bool input_type = item.control.kind() == model::ControlKind::input_field && item.unbound_value_type.has_value();
-                if (!resolve_table_link(item.control.data_path, input_type)) {
+                if (!resolve_table_link(item.control.data_path ? &*item.control.data_path : nullptr, input_type)) {
                     report_data_path(item, {"OOF1123", DiagnosticSeverity::error,
                         std::to_string(item.control.id.value()), "$/2/3", {},
                         "field UUID declared by the Table row source", {}, "Table DataPath field name is unresolved"});

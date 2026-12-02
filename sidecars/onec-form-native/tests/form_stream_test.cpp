@@ -667,7 +667,7 @@ void test_legacy_table_property_layouts() {
 
 void test_table_column_generation_prototypes() {
     struct Layout { std::string_view version; std::size_t arity; };
-    constexpr std::array layouts{Layout{"14", 38}, Layout{"15", 40}, Layout{"16", 40}, Layout{"17", 43},
+    constexpr std::array layouts{Layout{"13", 37}, Layout{"14", 38}, Layout{"15", 40}, Layout{"16", 40}, Layout{"17", 43},
         Layout{"18", 45}, Layout{"19", 46}, Layout{"23", 52}};
     const auto properties = [](auto& stream) -> auto& {
         auto* record = find_record_with_guid(stream, model::metamodel::descriptor_for(model::ControlKind::table).guid);
@@ -709,7 +709,7 @@ void test_table_column_generation_prototypes() {
                 auto legacy = current.value();
                 auto& stored = properties(legacy);
                 stored.items[0] = list_stream::ListValue::raw_atom(std::string(layout.version));
-                if (layout.version == "14") {
+                if (layout.version == "13" || layout.version == "14") {
                     stored.items[15] = stored.items[38];
                     stored.items[9].atom = std::to_string(std::stoul(stored.items[9].atom) & ~0xc00000U);
                     if (has_editor) {
@@ -2687,7 +2687,9 @@ void test_table_input_field_value_type_round_trip() {
         expect(expected && actual && expected->value == actual->value,
             "embedded Format, ToolTip and Border must survive XML and stream serialization");
     }
-    for (const auto [version, arity] : {std::pair{"21", 39U}, std::pair{"30", 44U}}) {
+    expect(table_column_editor_info(encoded.value(), 0).items[2].items[0].items[11].atom == "0",
+        "Explicit false FixFractionalLength must use the persisted Edit Boolean");
+    for (const auto [version, arity] : {std::pair{"21", 39U}, std::pair{"29", 43U}, std::pair{"30", 44U}}) {
         auto old_record = encoded.value();
         auto old_editor = table_column_editor_info(old_record, 0);
         auto& old_payload = old_editor.items[2].items[0];
@@ -2704,6 +2706,11 @@ void test_table_input_field_value_type_round_trip() {
         const auto old_decoded = form_stream::decode_document(old_record, "LegacyEditor");
         expect(old_decoded.ok() && old_decoded.value().reconstruction_complete(),
             "legacy InputField generations must use the shared property record migration");
+        const auto* old_owner = old_decoded.value().find_control(model::ObjectId{3});
+        const auto& old_control = std::get<model::TablePayload>(old_owner->payload).columns.front().control;
+        const auto* fixed_fraction = old_control->properties.find(model::PropertyId::from_name("FixFractionalLength"));
+        expect(fixed_fraction && !std::get<bool>(fixed_fraction->value),
+            "Legacy InputField upgrades must retain the saved FixFractionalLength value");
     }
     auto reencoded = form_stream::encode_document(decoded.value());
     expect(reencoded.ok() && list_stream::dump_compact(reencoded.value()) ==
@@ -3741,6 +3748,83 @@ void test_form_designer_grid_settings() {
         "Запись должна отклонять неизвестные параметры редактора");
 }
 
+void test_event_type_link_storage() {
+    constexpr std::string_view xml = R"XML(<Form id="1" name="EventLink" ordinaryFormVersion="2.1">
+      <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+      <ChildItems>
+        <InputField id="3" name="Standalone">
+          <TypeLink><EventSource event="ObjectActivationProcessing"><FormRef id="1"/></EventSource></TypeLink>
+          <ValueType><Entry term="string" length="10"/></ValueType><Position/>
+        </InputField>
+        <Table id="4" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+          <Column id="5" name="Value"><DataPath>Value</DataPath><Header/>
+            <ValueType><Entry term="string" length="10"/></ValueType>
+            <Control type="InputField"><ValueType><Entry term="string" length="10"/></ValueType>
+              <TypeLink><EventSource event="ObjectActivationProcessing"><FormRef id="1"/></EventSource></TypeLink>
+            </Control>
+          </Column>
+        </Columns></Table>
+      </ChildItems></Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    expect(parsed.value().collections().events.empty(), "a TypeLink source event need not have a handler");
+    const auto storage = form_stream::encode_document(parsed.value());
+    expect(storage.ok(), storage ? "" : storage.diagnostics().front().message);
+    const auto binary = oof::save_form_bin(parsed.value());
+    expect(binary.ok(), binary ? "" : binary.diagnostics().front().message);
+    const auto reopened = oof::load_form_bin(binary.value(), "EventLink");
+    expect(reopened && reopened.value().reconstruction_complete(), "both event TypeLinks must read back strictly");
+    const auto& standalone = std::get<model::InputFieldPayload>(reopened.value().find_control(model::ObjectId{3})->payload);
+    const auto& table = std::get<model::TablePayload>(reopened.value().find_control(model::ObjectId{4})->payload);
+    const auto source = model::TypeLinkSource{model::TableEventSource{model::FormRef{model::ObjectId{1}},
+        "ObjectActivationProcessing"}};
+    expect(standalone.links.type_link == source && table.columns.front().control->links.type_link == source,
+        "standalone and column event links have the same named source");
+    const auto named = oof::source::serialize_form_xml(reopened.value());
+    expect(named.ok(), "event link must serialize as named XML");
+    const auto authored = oof::source::parse_form_xml(named.value());
+    expect(authored.ok(), authored ? "" : authored.diagnostics().front().message);
+    const auto rebuilt = oof::save_form_bin(authored.value());
+    expect(rebuilt && rebuilt.value() == binary.value(), "named event TypeLinks must rebuild without a baseline");
+
+    const auto event_records = [](list_stream::ListValue& value) {
+        std::vector<list_stream::ListValue*> records;
+        const auto inspect = [&](const auto& self, list_stream::ListValue& node) -> void {
+            if (!node.is_list) return;
+            if (node.items.size() == 3 && node.items[1].atom == "1fd7d9d4-0172-40e8-a7c6-b17e872d8c75")
+                records.push_back(&node);
+            for (auto& item : node.items) self(self, item);
+        };
+        inspect(inspect, value);
+        return records;
+    };
+    auto foreign_owner = storage.value();
+    auto records = event_records(foreign_owner);
+    expect(records.size() == 2, "standalone event and outer embedded event are stored outside the compressed editor");
+    records.front()->items[2].items[1] = list_stream::ListValue::raw_atom("4");
+    expect(!form_stream::decode_document(foreign_owner), "cold strict read must reject an unproved Control owner");
+    const auto draft = form_stream::decode_document(foreign_owner, "EventLink", {}, oof::FormReadMode::draft);
+    expect(draft && !draft.value().reconstruction_complete() && draft.value().find_control(model::ObjectId{3}),
+        "draft keeps the standalone InputField with an unsupported event link");
+    expect(!std::get<model::InputFieldPayload>(draft.value().find_control(model::ObjectId{3})->payload).links.type_link,
+        "unsupported event link is omitted from the draft");
+    auto mismatched_mirror = storage.value();
+    event_records(mismatched_mirror).back()->items[2].items[2] = list_stream::ListValue::raw_atom("70004");
+    expect(!form_stream::decode_document(mismatched_mirror), "outer event must match the inner column link");
+    auto foreign_column = storage.value();
+    auto inner = table_column_editor_info(foreign_column, 0);
+    event_records(inner).front()->items[2].items[1] = list_stream::ListValue::raw_atom("3");
+    replace_table_column_editor_info(foreign_column, 0, inner);
+    event_records(foreign_column).back()->items[2].items[1] = list_stream::ListValue::raw_atom("3");
+    const auto draft_column = form_stream::decode_document(foreign_column, "EventLink", {}, oof::FormReadMode::draft);
+    expect(draft_column && !draft_column.value().reconstruction_complete(), "unsupported mirrored link gives a draft");
+    const auto* draft_table = draft_column.value().find_control(model::ObjectId{4});
+    expect(draft_table != nullptr, "draft keeps the table with an unsupported event link");
+    const auto& columns = std::get<model::TablePayload>(draft_table->payload).columns;
+    expect(columns.size() == 1 && columns.front().control && !columns.front().control->links.type_link,
+        "draft keeps the column editor and omits the unsupported event link");
+}
+
 void test_input_type_link_item_storage() {
     constexpr std::array<std::int64_t, 12> values{2, 3, 4, 5, 8, 13, 21, 34, 55, 89, 2147483646, 2147483647};
     std::string xml = R"XML(<Form id="1" name="TypeLinks" ordinaryFormVersion="2.1"><Attributes><Attribute id="10" name="AccountSource"><TypeDomain><Entry term="object" typeUuid="013bfc4f-b337-46de-b58f-368c7765ea1e"/></TypeDomain></Attribute></Attributes><ChildItems>)XML";
@@ -3941,7 +4025,7 @@ void test_repeated_table_column_names_keep_typed_targets() {
                 "event ownership must carry the same local column identity");
         }
         const auto& links = selectable.columns[2].control->links;
-        expect(links.type_link->column->local_id == model::TableColumnLocalId{71} &&
+        expect(std::get<model::DataPath>(*links.type_link).column->local_id == model::TableColumnLocalId{71} &&
             links.choice_by_owner->column->local_id == model::TableColumnLocalId{first_key},
             "TypeLink and ChoiceByOwner must keep independent repeated column targets");
         const auto detached = source::serialize_form_xml(document, nullptr, source::FormXmlMetadataAnnotations::omit);
@@ -8836,6 +8920,91 @@ void test_standard_actions_share_a_named_submenu() {
     expect(!source::parse_form_xml(dangling_source), "standard action ContextSourceId must resolve");
 }
 
+void test_unused_generated_submenu_is_normalized() {
+    constexpr std::string_view xml = R"XML(
+<Form id="1" name="UnusedGeneratedSubmenu" ordinaryFormVersion="2.1">
+  <ChildItems><CommandBar id="10" name="Tools"><Position/><Buttons>
+    <CommandBarButton name="Time" type="Submenu"><Generation context="Form"/><Buttons commandGroup="DocumentTime"/></CommandBarButton>
+    <CommandBarButton name="Navigate" type="Submenu"><Generation context="Form"/><Buttons commandGroup="GoTo"/></CommandBarButton>
+    <CommandBarButton name="First" type="Action" actionId="First"><Action handler="Run" name="Work"><Text/><ToolTip/><Description/></Action></CommandBarButton>
+    <CommandBarButton name="Second" type="Action" actionRef="First"/>
+  </Buttons></CommandBar></ChildItems>
+</Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    using LV = list_stream::ListValue;
+    const auto menu_for = [](LV& form) -> LV& {
+        const auto* bar = find_record_with_guid(form, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
+        expect(bar != nullptr, "the fixture must have a command bar");
+        return const_cast<LV*>(bar)->items[2].items[1].items[7];
+    };
+    const auto add_actions = [](LV& menu, const std::vector<LV>& actions) {
+        const auto count = std::stoul(menu.items[4].atom);
+        menu.items.insert(menu.items.begin() + 5 + count, actions.begin(), actions.end());
+        menu.items[4] = LV::raw_atom(std::to_string(count + actions.size()));
+    };
+    auto canonical = encoded.take_value();
+    auto& menu = menu_for(canonical);
+    std::vector<LV> unused;
+    std::optional<LV> time;
+    for (std::size_t i = 5; i < 5 + std::stoul(menu.items[4].atom); ++i) {
+        auto& action = menu.items[i];
+        if (action.items[3].atom != "c93a51ed-b2d1-47f1-948d-38373f8710af") continue;
+        const auto is_time = action.items[4].items[2].atom == "4";
+        action.items.resize(is_time ? 7 : 6);
+        action.items[0] = LV::raw_atom(is_time ? "7" : "6");
+        if (is_time) {
+            action.items[6] = LV::raw_atom("1");
+            time = action;
+        }
+        auto orphan = action;
+        orphan.items[1] = LV::raw_atom(is_time ? "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222");
+        orphan.items[4].items[3].items[3] = LV::raw_atom("55");
+        if (is_time) orphan.items[6] = LV::raw_atom("0");
+        unused.push_back(std::move(orphan));
+    }
+    expect(unused.size() == 2 && time.has_value(), "both confirmed generations must be exercised");
+    const auto expected = form_stream::decode_document(canonical, "UnusedGeneratedSubmenu");
+    expect(expected.ok() && expected.value().reconstruction_complete(), "the reachable graph must be valid");
+    auto with_unused = canonical;
+    add_actions(menu_for(with_unused), unused);
+    const auto decoded = form_stream::decode_document(with_unused, "UnusedGeneratedSubmenu");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(), "unused alternate generators must be omitted");
+    const auto named = source::serialize_form_xml(decoded.value());
+    const auto expected_named = source::serialize_form_xml(expected.value());
+    expect(named.ok() && expected_named.ok() && named.value() == expected_named.value() &&
+        named.value().find("actionRef=\"First\"") != std::string::npos,
+        "the target groups and both reachable buttons sharing an action must survive");
+
+    auto with_unvisited_group = with_unused;
+    auto& bad_menu = menu_for(with_unvisited_group);
+    constexpr std::string_view group_id = "33333333-3333-4333-8333-333333333333";
+    constexpr std::string_view action_id = "44444444-4444-4444-8444-444444444444";
+    auto loop_action = *time;
+    loop_action.items[1] = LV::raw_atom(std::string(action_id));
+    loop_action.items[4].items[1] = LV::raw_atom(std::string(group_id));
+    loop_action.items[4].items[2] = LV::raw_atom("77");
+    add_actions(bad_menu, {loop_action});
+    const auto groups = 5 + std::stoul(bad_menu.items[4].atom);
+    auto group = bad_menu.items[groups + 1];
+    expect(group.items[6].items[9].atom == "1", "the first sample entry is a submenu");
+    group.items.resize(8);
+    group.items[1] = LV::raw_atom(std::string(group_id));
+    group.items[2] = LV::raw_atom("77");
+    group.items[4] = LV::raw_atom("1");
+    group.items[5] = LV::raw_atom(std::string(action_id));
+    const auto& button = group.items[6].items;
+    group.items[7] = list_stream::parse("{-1,0,{1," + button[6].atom + "," + button[7].atom + ",0}}");
+    bad_menu.items[groups] = LV::raw_atom(std::to_string(std::stoul(bad_menu.items[groups].atom) + 1));
+    bad_menu.items.push_back(std::move(group));
+    const auto unresolved = form_stream::decode_document(with_unvisited_group, "UnusedGeneratedSubmenu");
+    expect(!unresolved.ok() && std::ranges::any_of(unresolved.diagnostics(), [](const auto& issue) {
+        return issue.code == "OOF1114" && issue.message == "Menu has unconsumed objects";
+    }), "a detached closed collection must remain diagnosed");
+}
+
 void test_standard_menu_action_default_context_and_control_source() {
     const auto make_xml = [](std::string_view context, std::string_view source_name) {
         return std::string("<Form id=\"1\" name=\"StandardDefault\" ordinaryFormVersion=\"2.1\"><ChildItems>") +
@@ -10913,7 +11082,7 @@ void test_attribute_id_zero_form_bin_round_trip() {
     expect(input && input->data_path && input->data_path->attribute() == model::AttributeRef{model::ObjectId{3}} &&
         object_label && object_label->data_path &&
         object_label->data_path->attribute() == model::AttributeRef{model::ObjectId{0}} &&
-        payload && payload->links.type_link == model::DataPath{model::AttributeRef{model::ObjectId{0}}, {}},
+        payload && payload->links.type_link == model::TypeLinkSource{model::DataPath{model::AttributeRef{model::ObjectId{0}}, {}}},
         "Form.bin must preserve the typed DataPath and TypeLink AttributeRef values at ID 0");
     const auto serialized = source::serialize_form_xml(loaded.value());
     expect(serialized.ok() && serialized.value().find("<MainAttribute attributeId=\"0\"/>") != std::string::npos &&
@@ -16244,6 +16413,9 @@ void test_common_control_font_and_border_color() {
         NamedColorCase{model::ControlKind::calendar_field, "ButtonTextColor", 10, button_text_default},
         NamedColorCase{model::ControlKind::usual_group, "TextColor", 3, automatic_color},
         NamedColorCase{model::ControlKind::progress_bar, "BackColor", 2, automatic_color},
+        NamedColorCase{model::ControlKind::progress_bar, "TextColor", 3, automatic_color},
+        NamedColorCase{model::ControlKind::progress_bar, "FieldBackColor", 7, automatic_color},
+        NamedColorCase{model::ControlKind::progress_bar, "FieldTextColor", 8, automatic_color},
         NamedColorCase{model::ControlKind::track_bar, "ButtonBackColor", 9, button_back_default},
     };
     for (const auto& test_case : named_color_cases) {
@@ -19605,8 +19777,9 @@ void test_button_label_input_field_round_trip() {
     expect_failure(form_stream::decode_document(unknown_auto_mark_flag, "Main"), "OOF1105",
         "$/1/2/2/3/2/2/0/35", "unknown AutoMarkIncomplete flag value must be rejected");
 
-    constexpr std::array<std::pair<std::string_view, bool>, 14> input_field_flags{{
-        {"Wrap", true}, {"ChooseType", true}, {"MarkNegatives", false}, {"ChoiceButton", false},
+    constexpr std::array<std::pair<std::string_view, bool>, 15> input_field_flags{{
+        {"Wrap", true}, {"ChooseType", true}, {"MarkNegatives", false}, {"FixFractionalLength", true},
+        {"ChoiceButton", false},
         {"OpenButton", false}, {"ClearButton", false}, {"SpinButton", false},
         {"ChoiceListButton", false}, {"Transparent", false},
         {"MultiLine", false}, {"ExtendedEdit", false}, {"PasswordMode", false},
@@ -19814,6 +19987,35 @@ void test_input_field_date_type_domain_round_trip() {
     expect(xml_encoded.ok() && list_stream::dump_compact(xml_encoded.value()) ==
                list_stream::dump_compact(encoded.value()),
         "Date-only InputField must survive public XML and native reconstruction");
+
+    for (const bool legacy : {false, true}) {
+        auto controller_mask_record = encoded.value();
+        auto& info = controller_mask_record.items[1].items[2].items[2].items[1].items[2];
+        auto& payload = info.items[2].items[0];
+        if (legacy) {
+            payload.items[1] = list_stream::ListValue::raw_atom("30");
+            payload.items.resize(44);
+        }
+        info.items[3].items[1].items[1].items[4] = list_stream::parse(R"("9999-99-99")");
+        const auto mask_decoded = form_stream::decode_document(controller_mask_record, "DateInput");
+        expect(mask_decoded.ok() && mask_decoded.value().reconstruction_complete(),
+            "a calendar-date scalar controller mask must decode in both editor generations");
+        const auto* mask_control = mask_decoded.value().find_control(model::ObjectId{2});
+        const auto& controller = std::get<model::InputFieldPayload>(mask_control->payload).scalar_controller;
+        expect(controller && controller->mask == "9999-99-99" &&
+               !mask_control->properties().contains(model::PropertyId::from_name("Mask")),
+            "a calendar-date mask belongs to the scalar controller");
+        auto mask_xml = source::serialize_form_xml(mask_decoded.value()).value();
+        mask_xml.replace(mask_xml.find("9999-99-99"), 10, "99.99.9999");
+        const auto mask_document = source::parse_form_xml(mask_xml);
+        expect(mask_document.ok(), "the scalar controller Mask must be editable in named XML");
+        const auto mask_rebuilt = form_stream::encode_document(mask_document.value());
+        expect(mask_rebuilt.ok(), "the edited calendar-date scalar controller Mask must compile");
+        const auto& rebuilt_info = mask_rebuilt.value().items[1].items[2].items[2].items[1].items[2];
+        expect(list_stream::dump_compact(rebuilt_info.items[3].items[1].items[1].items[4]) == R"("99.99.9999")" &&
+               list_stream::dump_compact(rebuilt_info.items[2].items[0].items[21]) == R"("")",
+            "the edited mask must update the scalar controller without setting the Edit mask");
+    }
 
     const auto date_time = make_type(model::TypeDomainTerm::date, {true, true});
     const auto date_time_encoded = form_stream::encode_document(make_document(date_time));
@@ -21349,6 +21551,7 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     auto independent_type = qualified_cells[1].typed_value->type;
     independent_type.entries.front().numeric = {15, 3, true};
     qualified_cells[1].control->properties.set_explicit(editor_value_type, independent_type);
+    qualified_cells[1].control->properties.set_explicit(model::PropertyId::from_name("FixFractionalLength"), false);
     editor.properties.set_explicit(model::PropertyId::from_name("ChoiceButton"), true);
     editor.properties.set_explicit(model::PropertyId::from_name("HorizontalScrollBar"),
         model::EnumerationValue{"ScrollBarUse", "UseAlways"});
@@ -35100,7 +35303,7 @@ void test_unavailable_optional_table_member_round_trip() {
             expect(selector != nullptr, "selector must survive");
             const auto& links = std::get<model::InputFieldPayload>(selector->payload).links;
             expect(links.choice_by_owner && links.choice_by_owner->members.front() == model::DataPathMember{"", foreign_member} &&
-                   links.type_link && links.type_link->members.front() == model::DataPathMember{"", absent_member},
+                   links.type_link && std::get<model::DataPath>(*links.type_link).members.front() == model::DataPathMember{"", absent_member},
                 "preserve each original UUID without inventing a member name");
             const auto source_xml = source::serialize_form_xml(reopened.value(), nullptr, source::FormXmlMetadataAnnotations::omit);
             expect(source_xml && source_xml.value() == expected.value() &&
@@ -35739,7 +35942,8 @@ int main() {
         test_button_form_action_source_batch();
         test_command_bar_standard_menu_action_round_trip_and_guards();
         test_standard_actions_share_a_named_submenu();
-        test_standard_menu_action_default_context_and_control_source();
+    test_unused_generated_submenu_is_normalized();
+    test_standard_menu_action_default_context_and_control_source();
         test_save_restore_standard_actions_batch_aliases_and_guards();
         test_command_bar_legacy8_and_base10_batch();
         test_command_bar_creation_state_and_strict_record_guards();
@@ -35757,6 +35961,7 @@ int main() {
         test_attribute_allocator_is_separate_from_control_ids();
         test_usual_group_named_record_round_trip_and_rejections();
         test_geographical_schema_runtime_scale();
+        test_event_type_link_storage();
         test_input_type_link_item_storage();
         test_table_current_data_column_roles();
         test_repeated_table_column_names_keep_typed_targets();

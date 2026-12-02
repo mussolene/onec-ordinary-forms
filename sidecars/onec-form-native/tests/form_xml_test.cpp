@@ -1182,7 +1182,7 @@ void test_input_field_type_link_xml_contract() {
     expect(parsed.ok(), parsed ? "twelve typed TypeLinks must parse" : parsed.diagnostics().front().message);
     for (int index = 0; index < 12; ++index) {
         const auto* input = std::get_if<model::InputFieldPayload>(&parsed.value().find_control(model::ObjectId{200 + static_cast<std::uint64_t>(index)})->payload);
-        expect(input && input->links.type_link == model::DataPath{model::AttributeRef{model::ObjectId{100 + static_cast<std::uint64_t>(index)}}, {}},
+        expect(input && input->links.type_link == model::TypeLinkSource{model::DataPath{model::AttributeRef{model::ObjectId{100 + static_cast<std::uint64_t>(index)}}, {}}},
             "TypeLink must resolve as a named local Attribute reference");
     }
     auto serialized = source::serialize_form_xml(parsed.value());
@@ -1216,7 +1216,7 @@ void test_attribute_id_zero_xml_contract() {
     const auto* zero_payload = zero_input ? std::get_if<model::InputFieldPayload>(&zero_input->payload) : nullptr;
     expect(zero_payload && zero_input->data_path &&
         zero_input->data_path->attribute() == model::AttributeRef{model::ObjectId{0}} &&
-        zero_payload->links.type_link == model::DataPath{model::AttributeRef{model::ObjectId{0}}, {}},
+        zero_payload->links.type_link == model::TypeLinkSource{model::DataPath{model::AttributeRef{model::ObjectId{0}}, {}}},
         "DataPath and TypeLink must retain explicit Attribute ID 0");
     expect(absent_main.value().find_control(model::ObjectId{5}) &&
         !absent_main.value().find_control(model::ObjectId{5})->data_path,

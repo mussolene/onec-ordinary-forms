@@ -1176,8 +1176,8 @@ void append_document_types(std::string& output) {
     }
     output += R"XSD(  </xs:restriction></xs:simpleType>
 
-  <xs:complexType name="DataPathType">
-    <xs:choice minOccurs="0">
+  <xs:group name="DataPathTargetGroup">
+    <xs:choice>
       <xs:element name="Member" type="DataPathMemberType" maxOccurs="128"/>
       <xs:element name="Column"><xs:complexType>
         <xs:sequence>
@@ -1188,8 +1188,29 @@ void append_document_types(std::string& output) {
         <xs:attribute name="id" type="xs:unsignedInt" use="optional"/>
       </xs:complexType></xs:element>
     </xs:choice>
+  </xs:group>
+  <xs:attributeGroup name="DataPathSourceAttributes">
     <xs:attribute name="attributeId" type="AttributeIdType" use="optional"/>
     <xs:attribute name="tableId" type="ObjectIdType" use="optional"/>
+  </xs:attributeGroup>
+  <xs:complexType name="DataPathType">
+    <xs:group ref="DataPathTargetGroup" minOccurs="0"/>
+    <xs:attributeGroup ref="DataPathSourceAttributes"/>
+  </xs:complexType>
+  <xs:complexType name="TypeLinkType">
+    <xs:choice minOccurs="0">
+      <xs:group ref="DataPathTargetGroup"/>
+      <xs:element name="EventSource" type="TypeLinkEventSourceType"/>
+    </xs:choice>
+    <xs:attributeGroup ref="DataPathSourceAttributes"/>
+  </xs:complexType>
+  <xs:complexType name="TypeLinkEventSourceType">
+    <xs:sequence>
+      <xs:element name="FormRef"><xs:complexType><xs:attribute name="id" type="ObjectIdType" use="required"/></xs:complexType></xs:element>
+    </xs:sequence>
+    <xs:attribute name="event" type="xs:NCName" use="required" fixed=")XSD";
+    output += model::type_link_form_event_name;
+    output += R"XSD("/>
   </xs:complexType>
 
   <xs:simpleType name="BindingCoordinateType">
@@ -1876,6 +1897,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     }
     output +=
         "  <xs:complexType name=\"ScalarInputFieldControllerType\"><xs:sequence>\n"
+        "    <xs:element name=\"Mask\" type=\"xs:string\" minOccurs=\"0\"/>\n"
         "    <xs:element name=\"FieldSettings\" minOccurs=\"0\"><xs:complexType><xs:sequence>\n";
     for (const auto name : model::metamodel::scalar_input_field_settings) {
         const auto* descriptor = metamodel.property(model::ControlKind::input_field, name);
@@ -1902,7 +1924,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "    <xs:sequence>\n"
         "      <xs:element name=\"ValueType\" type=\"TypeDomainValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"DefaultStringLength\" type=\"xs:unsignedInt\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
-        "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"TypeLink\" type=\"TypeLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         ;
     const auto append_input_field_extension = [&](const auto& extension) {
         output += "        <xs:element";
@@ -2115,7 +2137,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         output +=
             "      <xs:element name=\"DataPath\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         if (control.kind == model::ControlKind::input_field)
-            output += "      <xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+            output += "      <xs:element name=\"TypeLink\" type=\"TypeLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         if (control.kind == model::ControlKind::input_field) append_input_field_controllers(false);
         append_control_extension_elements(
             output,

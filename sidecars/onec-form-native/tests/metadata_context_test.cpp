@@ -333,6 +333,35 @@ bool test_register_list_filter_fields() {
         "AccountDt requires separately established correspondence before it can be resolved");
 }
 
+bool test_standard_period_binding_members() {
+    const auto period = object_type("2fdc88ec-7c9b-43cd-8ba5-873f043bdd88");
+    const auto variant = object_type("64918fa8-6f26-4dc3-90e6-b6d3f5b0087f");
+    TypeDomainEntry date;
+    date.term = TypeDomainTerm::date;
+    date.date = {true, false};
+    const TypeDomainPatternValue date_only{{date}};
+    const std::array names{std::string{"Variant"}, std::string{"StartDate"}, std::string{"EndDate"}};
+    const std::array types{variant, date_only, date_only};
+
+    const auto detached = MetadataContext::create({}, {});
+    if (!expect(detached.ok(), "empty configuration index must be valid")) return false;
+    const auto& platform = MetadataContext::platform_bindings();
+    for (const auto* context : {&platform, &detached.value()}) {
+        for (std::size_t index = 0; index < names.size(); ++index) {
+            const std::array name{names[index]};
+            const std::array key{MetadataMemberKey{static_cast<std::int64_t>(index)}};
+            const auto by_name = context->resolve_names(period, name);
+            const auto by_key = context->resolve_keys(period, key);
+            if (!expect(by_name && by_key && by_name.value() == by_key.value() &&
+                by_key.value().members == std::vector<std::string>{name[0]} &&
+                by_name.value().keys == std::vector<MetadataMemberKey>{key[0]} &&
+                by_key.value().leaf_type == types[index],
+                "standard period members must preserve their named keys and exact types")) return false;
+        }
+    }
+    return true;
+}
+
 bool test_platform_binding_owners() {
     const auto composer = object_type("cab0d12b-3c88-4993-8edc-8c3827cadc7d");
     const auto report_builder = object_type("0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059");
@@ -879,7 +908,7 @@ int main() {
     return test_configuration_type_schema() && test_configuration_type_schema_rejections() &&
         test_context_lookup_and_path() && test_list_filter_paths() && test_journal_filter_criteria() &&
         test_document_register_records() && test_register_list_filter_fields() &&
-        test_platform_binding_owners() &&
+        test_platform_binding_owners() && test_standard_period_binding_members() &&
         test_xml_cross_document_and_shared_owner() && test_report_settings_composer_path() &&
         test_tabular_section_path_and_field_owner() && test_role_specific_exported_metadata_fields() &&
         test_characteristic_object_ref() && test_constants_share_configuration_owner() &&

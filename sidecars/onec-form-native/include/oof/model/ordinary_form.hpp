@@ -595,8 +595,17 @@ struct DataPath {
     friend bool operator==(const DataPath&, const DataPath&) = default;
 };
 
+struct TableEventSource {
+    std::variant<FormRef, ControlRef> owner;
+    std::string event;
+    friend bool operator==(const TableEventSource&, const TableEventSource&) = default;
+};
+
+using TypeLinkSource = std::variant<DataPath, TableEventSource>;
+inline constexpr std::string_view type_link_form_event_name = "ObjectActivationProcessing";
+
 struct InputFieldLinks {
-    std::optional<DataPath> type_link;
+    std::optional<TypeLinkSource> type_link;
     std::optional<DataPath> choice_by_owner;
 
     [[nodiscard]] static bool has_independent_column_target(const DataPath& path) noexcept;
@@ -1343,6 +1352,7 @@ struct ScalarControllerPlacement {
     std::optional<InputFieldExtensionKind> after;
     PropertySet field_settings{};
     std::optional<NumericQualifiers> input_qualifiers{};
+    std::string mask{};
     friend bool operator==(const ScalarControllerPlacement&, const ScalarControllerPlacement&) = default;
 };
 [[nodiscard]] inline bool has_input_field_extension(
@@ -1935,12 +1945,6 @@ struct TableColumn {
 };
 
 enum class TableSourceBindingRole : std::uint8_t { owner, parent, active_row, recorder, filter_criterion };
-
-struct TableEventSource {
-    std::variant<FormRef, ControlRef> owner;
-    std::string event;
-    friend bool operator==(const TableEventSource&, const TableEventSource&) = default;
-};
 
 struct TableSourceBinding {
     TableSourceBindingRole role = TableSourceBindingRole::owner;

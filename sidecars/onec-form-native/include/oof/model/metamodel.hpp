@@ -1534,8 +1534,8 @@ private:
 // Свойства вложенных редакторов используют дескрипторы исходного контрола.
 inline constexpr std::initializer_list<std::string_view> table_column_input_boolean_properties{
     "Enabled", "ReadOnly", "Wrap", "ChooseType", "ChoiceButton", "OpenButton", "ClearButton",
-    "SpinButton", "ChoiceListButton", "MarkNegatives", "AutoMarkIncomplete", "AutoChoiceIncomplete", "Transparent",
-    "ListChoiceMode", "MultiLine", "ExtendedEdit", "PasswordMode", "TextEdit"};
+    "SpinButton", "ChoiceListButton", "MarkNegatives", "FixFractionalLength", "AutoMarkIncomplete",
+    "AutoChoiceIncomplete", "Transparent", "ListChoiceMode", "MultiLine", "ExtendedEdit", "PasswordMode", "TextEdit"};
 
 inline constexpr std::array<std::string_view, 3> table_column_input_scalar_properties{"Mask", "MinValue", "MaxValue"};
 

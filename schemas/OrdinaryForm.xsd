@@ -1579,8 +1579,8 @@
     <xs:enumeration value="PictureData"/>
   </xs:restriction></xs:simpleType>
 
-  <xs:complexType name="DataPathType">
-    <xs:choice minOccurs="0">
+  <xs:group name="DataPathTargetGroup">
+    <xs:choice>
       <xs:element name="Member" type="DataPathMemberType" maxOccurs="128"/>
       <xs:element name="Column"><xs:complexType>
         <xs:sequence>
@@ -1591,8 +1591,27 @@
         <xs:attribute name="id" type="xs:unsignedInt" use="optional"/>
       </xs:complexType></xs:element>
     </xs:choice>
+  </xs:group>
+  <xs:attributeGroup name="DataPathSourceAttributes">
     <xs:attribute name="attributeId" type="AttributeIdType" use="optional"/>
     <xs:attribute name="tableId" type="ObjectIdType" use="optional"/>
+  </xs:attributeGroup>
+  <xs:complexType name="DataPathType">
+    <xs:group ref="DataPathTargetGroup" minOccurs="0"/>
+    <xs:attributeGroup ref="DataPathSourceAttributes"/>
+  </xs:complexType>
+  <xs:complexType name="TypeLinkType">
+    <xs:choice minOccurs="0">
+      <xs:group ref="DataPathTargetGroup"/>
+      <xs:element name="EventSource" type="TypeLinkEventSourceType"/>
+    </xs:choice>
+    <xs:attributeGroup ref="DataPathSourceAttributes"/>
+  </xs:complexType>
+  <xs:complexType name="TypeLinkEventSourceType">
+    <xs:sequence>
+      <xs:element name="FormRef"><xs:complexType><xs:attribute name="id" type="ObjectIdType" use="required"/></xs:complexType></xs:element>
+    </xs:sequence>
+    <xs:attribute name="event" type="xs:NCName" use="required" fixed="ObjectActivationProcessing"/>
   </xs:complexType>
 
   <xs:simpleType name="BindingCoordinateType">
@@ -1789,6 +1808,7 @@
     <xs:element name="SpinButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChoiceListButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="MarkNegatives" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="FixFractionalLength" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="AutoMarkIncomplete" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="AutoChoiceIncomplete" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -2731,6 +2751,7 @@
     <xs:element name="AvailableValues" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
   <xs:complexType name="ScalarInputFieldControllerType"><xs:sequence>
+    <xs:element name="Mask" type="xs:string" minOccurs="0"/>
     <xs:element name="FieldSettings" minOccurs="0"><xs:complexType><xs:sequence>
       <xs:element name="MinValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MaxValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
@@ -2758,7 +2779,7 @@
     <xs:sequence>
       <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DefaultStringLength" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="TypeLink" type="DataPathType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TypeLink" type="TypeLinkType" minOccurs="0" maxOccurs="1"/>
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="CatalogInputFieldExtension" type="CatalogInputFieldExtensionType"/>
         <xs:element name="ChartOfAccountsInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
@@ -2796,6 +2817,7 @@
       <xs:element name="SpinButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChoiceListButton" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MarkNegatives" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FixFractionalLength" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AutoMarkIncomplete" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AutoChoiceIncomplete" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3517,7 +3539,7 @@
   <xs:complexType name="InputFieldType">
     <xs:sequence>
       <xs:element name="DataPath" type="DataPathType" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="TypeLink" type="DataPathType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TypeLink" type="TypeLinkType" minOccurs="0" maxOccurs="1"/>
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="CatalogInputFieldExtension" type="CatalogInputFieldExtensionType"/>
         <xs:element name="ChartOfAccountsInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
@@ -3600,6 +3622,7 @@
       <xs:element name="VerticalScrollBar" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ValueListItemType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DefaultStringLength" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FixFractionalLength" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="InputFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -3857,6 +3880,9 @@
       <xs:element name="Step" type="xs:int" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Transparent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ProgressBarEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

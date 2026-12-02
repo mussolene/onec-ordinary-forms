@@ -981,10 +981,12 @@ void test_data_path_position_and_bindings(
     const Metamodel& metamodel,
     xmlNodePtr schema
 ) {
-    const auto alternatives = direct_children(schema_component(schema, "complexType", "DataPathType"), "choice");
-    expect(alternatives.size() == 1 && attribute(alternatives.front(), "minOccurs") == "0",
+    const auto data_path = schema_component(schema, "complexType", "DataPathType");
+    const auto target = direct_child(data_path, "group");
+    expect(target && attribute(target, "ref") == "DataPathTargetGroup" && attribute(target, "minOccurs") == "0",
         "DataPath must allow a whole row or one named path alternative");
-    const auto members = direct_children(alternatives.front(), "element");
+    const auto alternatives = direct_child(schema_component(schema, "group", "DataPathTargetGroup"), "choice");
+    const auto members = direct_children(alternatives, "element");
     expect(members.size() == 2, "DataPath must allow members and column data references");
     expect_element_shape(members[0], "Member", "DataPathMemberType", "", "128");
     expect(attribute(members[1], "name") == "Column", "DataPath must expose a named collection column");
@@ -998,8 +1000,14 @@ void test_data_path_position_and_bindings(
     expect_type_attribute(schema, "DataPathMemberType", "side", "AccountingFieldSideType", "optional");
     expect_type_attribute(schema, "DataPathMemberType", "dimensionNumber", "xs:unsignedInt", "optional");
     expect_type_attribute(schema, "TableColumnMetadataFieldType", "side", "AccountingFieldSideType", "optional");
-    expect_type_attribute(schema, "DataPathType", "attributeId", "AttributeIdType", "optional");
-    expect_type_attribute(schema, "DataPathType", "tableId", "ObjectIdType", "optional");
+    const auto source = direct_child(data_path, "attributeGroup");
+    expect(source && attribute(source, "ref") == "DataPathSourceAttributes", "DataPath must preserve its root attributes");
+    const auto sources = schema_component(schema, "attributeGroup", "DataPathSourceAttributes");
+    for (const auto& [name, type] : {std::pair{"attributeId", "AttributeIdType"}, std::pair{"tableId", "ObjectIdType"}}) {
+        const auto root = direct_child_with_attribute(sources, "attribute", "name", name);
+        expect(root && attribute(root, "type") == type && attribute(root, "use") == "optional",
+            "DataPath root attribute shape must be preserved");
+    }
 
     expect(
         enumeration_values(schema, "BindingCoordinateType") ==
@@ -1092,7 +1100,7 @@ void test_control_surfaces_and_property_order(
         std::size_t cursor = 0;
         expect_element_shape(elements[cursor++], "DataPath", "DataPathType", "0", "1");
         if (control.kind == oof::model::ControlKind::input_field)
-            expect_element_shape(elements[cursor++], "TypeLink", "DataPathType", "0", "1");
+            expect_element_shape(elements[cursor++], "TypeLink", "TypeLinkType", "0", "1");
 
         for (const auto& descriptor : extension_properties) {
             if (descriptor.persistence == PersistenceClass::runtime_only) {
@@ -1330,12 +1338,13 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     xmlNodePtr type = schema_component(schema, "complexType", "TableColumnControlType");
     expect(type != nullptr, "Table Column Control must have its named type");
     const auto elements = direct_children(direct_child(type, "sequence"), "element");
-    const std::array<std::pair<std::string_view, std::string_view>, 56> expected{{
+    const std::array<std::pair<std::string_view, std::string_view>, 57> expected{{
         {"ValueType", "TypeDomainValueType"}, {"DefaultStringLength", "xs:unsignedInt"},
-        {"TypeLink", "DataPathType"}, {"Enabled", "xs:boolean"},
+        {"TypeLink", "TypeLinkType"}, {"Enabled", "xs:boolean"},
         {"ReadOnly", "xs:boolean"}, {"Wrap", "xs:boolean"}, {"ChooseType", "xs:boolean"},
         {"ChoiceButton", "xs:boolean"}, {"OpenButton", "xs:boolean"}, {"ClearButton", "xs:boolean"},
         {"SpinButton", "xs:boolean"}, {"ChoiceListButton", "xs:boolean"}, {"MarkNegatives", "xs:boolean"},
+        {"FixFractionalLength", "xs:boolean"},
         {"AutoMarkIncomplete", "xs:boolean"}, {"AutoChoiceIncomplete", "xs:boolean"},
         {"Transparent", "xs:boolean"}, {"ListChoiceMode", "xs:boolean"}, {"MultiLine", "xs:boolean"},
         {"ExtendedEdit", "xs:boolean"}, {"PasswordMode", "xs:boolean"}, {"TextEdit", "xs:boolean"},
@@ -2387,14 +2396,20 @@ void test_standard_menu_action_schema(xmlSchemaPtr schema) {
 }
 
 void test_input_field_type_link_schema(const GeneratedSchemas& schemas, xmlSchemaPtr schema) {
-    const auto type = schemas.ordinary_form_xsd.find("<xs:element name=\"TypeLink\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>");
+    const auto type = schemas.ordinary_form_xsd.find("<xs:element name=\"TypeLink\" type=\"TypeLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>");
     expect(type != std::string::npos, "InputField and its column editor share the named link type");
     expect(validate_document(schema,
         R"XML(<Form id="1" name="Link" ordinaryFormVersion="2.1"><Attributes><Attribute id="2" name="Object"><TypeDomain><Entry term="object" typeUuid="12345678-1234-1234-1234-123456789abc"/></TypeDomain></Attribute></Attributes><ChildItems><InputField id="3" name="Input"><TypeLink attributeId="2"/><Position/></InputField></ChildItems></Form>)XML") == 0,
-        "InputField TypeLink must validate through the shared DataPathType");
+        "InputField TypeLink must validate through the preserved DataPath branch");
     expect(validate_document(schema,
         R"XML(<Form id="1" name="Link" ordinaryFormVersion="2.1"><ChildItems><CheckBox id="3" name="Check"><TypeLink attributeId="2"/><Position/></CheckBox></ChildItems></Form>)XML") != 0,
         "other control schemas must reject TypeLink");
+    expect(validate_document(schema,
+        R"XML(<Form id="1" name="Link" ordinaryFormVersion="2.1"><ChildItems><InputField id="3" name="Input"><TypeLink><EventSource event="ObjectActivationProcessing"><FormRef id="1"/></EventSource></TypeLink><Position/></InputField></ChildItems></Form>)XML") == 0,
+        "TypeLink accepts the confirmed Form event source");
+    expect(validate_document(schema,
+        R"XML(<Form id="1" name="Link" ordinaryFormVersion="2.1"><ChildItems><InputField id="3" name="Input"><TypeLink><EventSource event="ObjectActivationProcessing"><ControlRef id="3"/></EventSource></TypeLink><Position/></InputField></ChildItems></Form>)XML") != 0,
+        "TypeLink does not accept a Control event source");
 }
 
 void test_attribute_id_zero_schema(xmlSchemaPtr schema, xmlNodePtr schema_root) {

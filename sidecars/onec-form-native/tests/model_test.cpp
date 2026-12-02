@@ -1992,7 +1992,7 @@ void test_input_field_type_link_model() {
         const ObjectId control_id{200 + index};
         const OrdinaryFormDocument::ObjectKey owner{ObjectCategory::control, control_id};
         const auto* input = std::get_if<InputFieldPayload>(&document.find_control(control_id)->payload);
-        expect(input && input->links.type_link == DataPath{AttributeRef{ObjectId{100 + index}}, {}} &&
+        expect(input && input->links.type_link == TypeLinkSource{DataPath{AttributeRef{ObjectId{100 + index}}, {}}} &&
             document.get_prop_val(owner, PropertyId::from_name("TypeLinkItem")).value == PropertyValue{std::int64_t{2}} &&
             document.set_prop_val(owner, PropertyId::from_name("TypeLinkItem"), std::int64_t{3}) == PropertyMutationStatus::read_only &&
             document.reset_prop_val(owner, PropertyId::from_name("TypeLinkItem")) == PropertyMutationStatus::read_only,
@@ -3385,11 +3385,11 @@ void test_help_metamodel() {
         "coverage target must explicitly exclude ActiveX without changing the help catalog");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 556,
+        coverage.control_property_occurrences == 560,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(
-        coverage.unique_control_property_names == 250,
+        coverage.unique_control_property_names == 251,
         "concrete properties include the verified Designer property names");
     for (const auto name : {"TextColor", "FieldBackColor", "FieldTextColor", "PictureColor"}) {
         const auto* field = find_property(ControlKind::command_bar, name);
@@ -3432,7 +3432,7 @@ void test_help_metamodel() {
         "release coverage is blocked by 14 unclassified live value codecs");
 
     expect(
-        property_descriptors(ControlKind::input_field).size() == 56,
+        property_descriptors(ControlKind::input_field).size() == 57,
         "InputField must include its documented surface and persisted editor settings");
     for (const auto& spec : detail::input_field_scroll_bar_specs) {
         const auto* property = find_property(ControlKind::input_field, spec.property);

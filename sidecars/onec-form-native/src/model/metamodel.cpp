@@ -353,7 +353,8 @@ constexpr std::array table_layouts{
 };
 constexpr std::array list_box_layouts{
     StorageRecordLayout{"10", 23}, StorageRecordLayout{"11", 23}, StorageRecordLayout{"12", 24},
-    StorageRecordLayout{"14", 27}, StorageRecordLayout{"15", 27}, StorageRecordLayout{"18", 33},
+    StorageRecordLayout{"14", 27}, StorageRecordLayout{"15", 27}, StorageRecordLayout{"17", 30},
+    StorageRecordLayout{"18", 33},
     StorageRecordLayout{"19", 33}, StorageRecordLayout{"23", 38},
 };
 constexpr std::array spreadsheet_field_layouts{
@@ -2077,15 +2078,20 @@ void apply_proven_storage_overrides(
             owner_properties.push_back(property);
         }
     }
-    for (const auto& [name, localized] : std::array{
-             std::pair{"TextColor", u8"Цвет текста"}, std::pair{"FieldTextColor", u8"Цвет текста поля"}}) {
+    for (const auto& [kind, name, localized] : std::array{
+             std::tuple{ControlKind::table, "TextColor", u8"Цвет текста"},
+             std::tuple{ControlKind::table, "FieldTextColor", u8"Цвет текста поля"},
+             std::tuple{ControlKind::progress_bar, "TextColor", u8"Цвет текста"},
+             std::tuple{ControlKind::progress_bar, "FieldBackColor", u8"Цвет фона поля"},
+             std::tuple{ControlKind::progress_bar, "FieldTextColor", u8"Цвет текста поля"}}) {
+        auto& owner_properties = properties[static_cast<std::size_t>(kind)];
         PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
-            PropertySurface::control_payload, ControlKind::table, table.back().order + 1,
+            PropertySurface::control_payload, kind, owner_properties.back().order + 1,
             name, name, localized, u8"Цвет", ValueKind::color, ValueCodec::color,
             ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
             StorageCodec::control_base, {DefaultKind::color, "automatic"}};
         property.designer_only = true;
-        table.push_back(property);
+        owner_properties.push_back(property);
     }
     std::ranges::find(table, "RowSelectionMode", &PropertyDescriptor::api_name)->api_access = ApiAccess::read_write;
     for (const auto name : {"HeaderHeight", "FooterHeight"}) {
@@ -2304,6 +2310,24 @@ void apply_proven_storage_overrides(
         .version_mask = VersionMask::platform_8_5,
         .persistence = PersistenceClass::persisted_editable,
         .storage_codec = StorageCodec::control_info,
+        .designer_only = true,
+    });
+
+    input_field.push_back(PropertyDescriptor{
+        .id = PropertyId::from_name("FixFractionalLength"),
+        .control_kind = ControlKind::input_field,
+        .order = scroll_bar_order + 2,
+        .xml_name = "FixFractionalLength",
+        .api_name = "FixFractionalLength",
+        .russian_name = u8"Фикс. длина дробной части",
+        .platform_type = u8"Булево",
+        .value_kind = ValueKind::boolean,
+        .value_codec = ValueCodec::boolean,
+        .api_access = ApiAccess::read_write,
+        .version_mask = VersionMask::platform_8_5,
+        .persistence = PersistenceClass::persisted_editable,
+        .storage_codec = StorageCodec::control_info,
+        .default_value = {DefaultKind::boolean, "true"},
         .designer_only = true,
     });
 

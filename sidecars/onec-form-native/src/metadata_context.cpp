@@ -263,6 +263,8 @@ const MetadataContext& MetadataContext::platform_bindings() {
         constexpr std::string_view order = "11743ff3-2db3-4cfc-9404-90ed8209437f";
         constexpr std::string_view report_builder = "0dda99d9-ae9f-43d2-b7ac-44f3fb0d4059";
         constexpr std::string_view available_fields = "9d9f5b23-a154-4b09-8a43-d8f7cbcff42e";
+        constexpr auto standard_period = model::metamodel::standard_period_editor_types.front();
+        constexpr std::string_view standard_period_variant = "64918fa8-6f26-4dc3-90e6-b6d3f5b0087f";
         const std::array owners{
             std::pair{composer, "DataCompositionSettingsComposer"},
             std::pair{settings, "DataCompositionSettings"},
@@ -271,6 +273,7 @@ const MetadataContext& MetadataContext::platform_bindings() {
             std::pair{selection, "DataCompositionSelection"},
             std::pair{order, "DataCompositionOrder"},
             std::pair{report_builder, "ReportBuilder"},
+            std::pair{standard_period, "StandardPeriod"},
         };
         struct Property {
             std::string_view owner;
@@ -279,8 +282,10 @@ const MetadataContext& MetadataContext::platform_bindings() {
             std::string_view type;
             MetadataMemberScope scope = MetadataMemberScope::object;
             model::TypeDomainTerm term = model::TypeDomainTerm::object;
+            model::DateQualifiers date{};
         };
         constexpr auto current_data = MetadataMemberScope::current_data;
+        constexpr model::DateQualifiers date_only{true, false};
         // Identities in the Designer data path are independent of IContext ordinals.
         constexpr Property properties[]{
             {composer, 0, "Settings", settings},
@@ -312,6 +317,9 @@ const MetadataContext& MetadataContext::platform_bindings() {
             {report_builder, 4, "RowDimensions", "c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"},
             {report_builder, 5, "ColumnDimensions", "c7a7b7cd-91cd-41cc-9790-e0e9fa39e766"},
             {report_builder, 6, "ConditionalAppearance", "7dd764b6-b22f-4712-8edc-c0d634340e60"},
+            {standard_period, 0, "Variant", standard_period_variant},
+            {standard_period, 1, "StartDate", {}, MetadataMemberScope::object, model::TypeDomainTerm::date, date_only},
+            {standard_period, 2, "EndDate", {}, MetadataMemberScope::object, model::TypeDomainTerm::date, date_only},
         };
         std::vector<MetadataTypeDescriptor> types;
         std::vector<MetadataMemberDescriptor> members;
@@ -320,6 +328,7 @@ const MetadataContext& MetadataContext::platform_bindings() {
         for (const auto& property : properties) {
             model::TypeDomainEntry entry;
             entry.term = property.term;
+            entry.date = property.date;
             if (!property.type.empty()) entry.type_uuid = model::UuidValue{std::string(property.type)};
             members.push_back({{std::string(property.owner)}, std::string(property.name), property.key,
                 model::TypeDomainPatternValue{{std::move(entry)}}, {}, property.scope});
