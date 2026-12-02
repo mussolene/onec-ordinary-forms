@@ -2514,6 +2514,9 @@ void apply_proven_storage_overrides(
         event->storage_tag = "e1692cc2-605b-4535-84dd-28440238746c";
         event->storage_event_id = id;
     }
+    // The ValueTree source stores its handlers after the grid's event descriptors.
+    append_authoring_event(ControlKind::table, "BeforeExpand", u8"ПередРазворачиванием", 10000U);
+    append_authoring_event(ControlKind::table, "BeforeCollapse", u8"ПередСворачиванием", 10001U);
 
     constexpr std::array choice_input_events{
         std::pair{"StartListChoice", 1U}, std::pair{"StartChoice", 2U}, std::pair{"Clearing", 3U},
@@ -4515,12 +4518,22 @@ const PropertyDescriptor* find_property(const ControlNode& control, PropertyId i
     return find_property(control.kind(), id);
 }
 
+std::span<const EventDescriptor> table_event_descriptors(TableEventRecord record) noexcept {
+    const auto events = event_descriptors(ControlKind::table);
+    const auto first_source = std::ranges::find(events, "BeforeExpand", &EventDescriptor::api_name);
+    const auto grid_count = static_cast<std::size_t>(first_source - events.begin());
+    return record == TableEventRecord::grid ? events.first(grid_count) : events.subspan(grid_count);
+}
+
 const EventDescriptor* find_event(const ControlNode& control, std::string_view name) noexcept {
     if (control.kind() == ControlKind::table) {
         if (const auto* table = std::get_if<TablePayload>(&control.payload); table && table->source_extension) {
             const auto descriptors = table_source_event_descriptors(*table->source_extension);
             const auto found = std::ranges::find(descriptors, name, &EventDescriptor::api_name);
             if (found != descriptors.end()) return &*found;
+            const auto grid_events = table_event_descriptors(TableEventRecord::grid);
+            const auto grid = std::ranges::find(grid_events, name, &EventDescriptor::api_name);
+            return grid == grid_events.end() ? nullptr : &*grid;
         }
     }
     return find_event(control.kind(), name);

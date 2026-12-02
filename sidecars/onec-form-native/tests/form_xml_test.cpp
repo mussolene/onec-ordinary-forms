@@ -2630,6 +2630,31 @@ void test_value_tree_table_xml_contract() {
     const auto value_table_action = source::parse_form_xml(xml("valueTable", "", action));
     expect(value_table_action.ok() && value_table_action.value().find_event(model::ObjectId{4})->name == "OnCurrentParentChange",
         "ValueTable must preserve the parent-change handler saved in Designer");
+    constexpr std::string_view tree_actions = R"XML(<Events>
+        <OnCurrentParentChange id="4">HandleParent</OnCurrentParentChange>
+        <BeforeExpand id="5">HandleExpand</BeforeExpand>
+        <BeforeCollapse id="6">HandleCollapse</BeforeCollapse>
+        </Events>)XML";
+    const auto tree_document = source::parse_form_xml(xml("valueTree", "", tree_actions));
+    expect(tree_document.ok(), "ValueTree must expose both source events alongside grid events");
+    const auto stream = oof::storage::form_stream::encode_document(tree_document.value());
+    expect(stream.ok(), "ValueTree source and grid events must both encode");
+    const auto& info = stream.value().items[1].items[2].items[2].items[1].items[2];
+    expect(info.items[3].items[1].items[3].items.size() == 3 && info.items[4].items.size() == 2,
+        "ValueTree source events must be saved independently of grid events");
+    const auto decoded = oof::storage::form_stream::decode_document(stream.value(), "TreeForm");
+    expect(decoded.ok() && decoded.value().reconstruction_complete(), "ValueTree source events must decode completely");
+    const auto* decoded_table = decoded.value().find_control(model::ObjectId{3});
+    expect(decoded_table && decoded_table->events.size() == 3, "the table must retain all three event references");
+    for (const auto& [name, handler] : std::array{
+             std::pair{"OnCurrentParentChange", "HandleParent"},
+             std::pair{"BeforeExpand", "HandleExpand"}, std::pair{"BeforeCollapse", "HandleCollapse"}}) {
+        expect(std::ranges::any_of(decoded_table->events, [&](const auto reference) {
+            const auto* event = decoded.value().find_event(reference.id());
+            return event && event->name == name && event->handler == handler;
+        }), "named ValueTree events must retain their handlers after reading the binary");
+    }
+    expect(!source::parse_form_xml(xml("valueTable", "", tree_actions)), "ValueTable must reject ValueTree source events");
 }
 
 void test_table_column_visibility_and_empty_collections_xml() {

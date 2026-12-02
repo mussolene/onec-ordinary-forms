@@ -5714,6 +5714,14 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 std::ranges::find(source_properties, "Tree", &metamodel::PropertyDescriptor::api_name) == source_properties.end()) {
                 invalid_table("Table Tree property requires a hierarchical source");
             }
+            if (!tree_source && !has_source_extension) {
+                const auto tree_events = metamodel::table_event_descriptors(metamodel::TableEventRecord::value_tree);
+                for (const auto reference : control.events) {
+                    if (const auto* event = find_event(reference.id()); event &&
+                        std::ranges::find(tree_events, event->name, &metamodel::EventDescriptor::api_name) != tree_events.end())
+                        invalid_table("Table BeforeExpand and BeforeCollapse require a ValueTree source");
+                }
+            }
             const auto change_row_order = PropertyId::from_name(detail::table_change_row_order);
             if (control.properties().find(change_row_order) && !metamodel::find_property(control, change_row_order))
                 invalid_table("ChangeRowOrder requires a Table source declaring the property");

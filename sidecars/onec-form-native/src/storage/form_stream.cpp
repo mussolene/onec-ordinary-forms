@@ -3079,18 +3079,20 @@ std::optional<model::DataPath> decode_input_field_link(const LV& record,
             "InputField link path depth is unsupported");
     require_arity(value, depth + 2, path);
     const auto root = composite_id(value.items[2], path);
-    if (!root.is_null || (root.object_id < 0 && root.object_id != form_controls_path_root))
-        fail("OOF1122", std::string(path), "Attribute or Table data", {}, "InputField link root is unsupported");
-    std::vector<MetadataMemberKey> keys;
-    for (std::size_t index = 3; index < value.items.size(); ++index) {
-        const auto key = composite_id(value.items[index], path);
-        if (key.is_null) keys.emplace_back(key.object_id);
-        else if (key.object_id == 0 && key.uuid.canonical != null_uuid) keys.emplace_back(key.uuid);
-        else fail("OOF1123", std::string(path), "known member or metadata UUID", {}, "InputField link member is unsupported");
-    }
-    if (root.object_id != form_controls_path_root && keys.size() > MetadataContext::max_path_depth)
+    if (root.object_id != form_controls_path_root && depth - 1 > MetadataContext::max_path_depth)
         fail("OOF1122", std::string(path), "bounded link members", {}, "InputField link path depth is unsupported");
     try {
+        if (!root.is_null || (root.object_id < 0 && root.object_id != form_controls_path_root))
+            fail("OOF1122", std::string(path), "Attribute or Table data", {}, "InputField link root is unsupported");
+        std::vector<MetadataMemberKey> keys;
+        keys.reserve(depth - 1);
+        for (std::size_t index = 3; index < value.items.size(); ++index) {
+            const auto key = composite_id(value.items[index], path);
+            if (key.is_null) keys.emplace_back(key.object_id);
+            else if (key.object_id == 0 && key.uuid.canonical != null_uuid) keys.emplace_back(key.uuid);
+            else fail("OOF1123", child_path(path, index), "known member or metadata UUID", {},
+                "InputField link member is unsupported");
+        }
         if (root.object_id == form_controls_path_root)
             return decode_table_data_path(keys, path, providers, document.metadata_context().get());
         const auto attr = model::AttributeRef{model::ObjectId{static_cast<std::uint64_t>(root.object_id)}};
@@ -3100,7 +3102,8 @@ std::optional<model::DataPath> decode_input_field_link(const LV& record,
             keys, result, path, false);
         return result;
     } catch (const DecodeFailure& error) {
-        if (draft.mode != FormReadMode::draft || error.diagnostic().code != "OOF1123") throw;
+        const auto& code = error.diagnostic().code;
+        if (draft.mode != FormReadMode::draft || (code != "OOF1122" && code != "OOF1123" && code != "OOF3001")) throw;
         auto issue = error.diagnostic();
         issue.severity = DiagnosticSeverity::warning;
         issue.object_id = std::to_string(draft.owner);
@@ -7236,8 +7239,13 @@ model::TableSourceBinding resolve_table_source_binding(const PendingTableSourceB
             "Table event source Control does not resolve");
         result.owner = reference;
         descriptors[0] = model::metamodel::event_descriptors(control->kind());
-        if (const auto* table = std::get_if<model::TablePayload>(&control->payload); table && table->source_extension)
-            descriptors[1] = model::metamodel::table_source_event_descriptors(*table->source_extension);
+        if (const auto* table = std::get_if<model::TablePayload>(&control->payload)) {
+            descriptors[0] = model::metamodel::table_event_descriptors(model::metamodel::TableEventRecord::grid);
+            if (table->source_extension)
+                descriptors[1] = model::metamodel::table_source_event_descriptors(*table->source_extension);
+            else if (const auto type = document.table_source_type(*control); type && is_single_value_tree_type_domain(*type))
+                descriptors[1] = model::metamodel::table_event_descriptors(model::metamodel::TableEventRecord::value_tree);
+        }
     }
     for (const auto collection : descriptors) {
         const auto found = std::ranges::find_if(collection, [&](const auto& event) {
@@ -17227,8 +17235,8 @@ DecodedControl decode_table(
         tree_mode = bool_atom(mode.items[1], child_path(mode_path, 1));
         const auto settings_path = child_path(mode_path, 1);
         change_row_order = bool_atom(mode.items[2], child_path(settings_path, 2));
-        require_exact(mode.items[3], list({raw("0")}), child_path(settings_path, 3),
-            "ValueTree Table mode record is unsupported");
+        source_events = decode_named_control_events(mode.items[3], child_path(settings_path, 3),
+            model::metamodel::table_event_descriptors(model::metamodel::TableEventRecord::value_tree));
     } else {
         const auto source_path = child_path(info_path, 3);
         const auto& source = info.items[3];
@@ -17241,8 +17249,8 @@ DecodedControl decode_table(
         require_exact(settings, list({raw("5"), raw("0"), raw("0"), raw(change_row_order ? "1" : "0")}),
             settings_path, "ValueTable Table mode record is unsupported");
     }
-    auto named_events = decode_control_event_collection(info.items[4], child_path(info_path, 4),
-        model::ControlKind::table);
+    auto named_events = decode_named_control_events(info.items[4], child_path(info_path, 4),
+        model::metamodel::table_event_descriptors(model::metamodel::TableEventRecord::grid));
     named_events.insert(named_events.end(), std::make_move_iterator(source_events.begin()),
         std::make_move_iterator(source_events.end()));
     if (linked_attribute && stored_type != linked_attribute->required_type()) {
@@ -17382,6 +17390,7 @@ DecodedControl decode_table(
     normalized_info.items[2].items[0] = std::move(base);
     normalized_info.items[4] = list({raw("0")});
     if (document_list_source) normalized_info.items[3].items[1].items[1] = list({raw("0")});
+    if (tree_source) normalized_info.items[3].items[1].items[3] = list({raw("0")});
     if (source_property_layout || hierarchical_source || tabular_section_source || list_source)
         normalized_info.items[3] = canonical_info.items[3];
     if (!read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), false);
@@ -18696,7 +18705,8 @@ LV encode_table(
     std::vector<model::EventRef> source_events;
     const auto source_descriptors = has_source_extension
         ? model::metamodel::table_source_event_descriptors(*table.source_extension)
-        : std::span<const model::metamodel::EventDescriptor>{};
+        : tree_source ? model::metamodel::table_event_descriptors(model::metamodel::TableEventRecord::value_tree)
+                      : std::span<const model::metamodel::EventDescriptor>{};
     for (const auto reference : control.events) {
         const auto* event = document.find_event(reference.id());
         if (event && std::ranges::any_of(source_descriptors,
@@ -18704,7 +18714,10 @@ LV encode_table(
         else common_events.push_back(reference);
     }
     info.items.at(4) = encode_named_control_events(document, model::ControlRef{control.id}, common_events,
-        model::metamodel::event_descriptors(control.kind()), "$/Table/Events");
+        model::metamodel::table_event_descriptors(model::metamodel::TableEventRecord::grid), "$/Table/Events");
+    if (tree_source)
+        info.items[3].items[1].items[3] = encode_named_control_events(document, model::ControlRef{control.id}, source_events,
+            source_descriptors, "$/Table/Events");
     if (document_list_source || catalog_list_source)
         info.items[3].items[1].items[catalog_list_source ? 8 : 1] = encode_named_control_events(document, model::ControlRef{control.id}, source_events,
             source_descriptors, "$/Table/DocumentListTableExtension/Events");

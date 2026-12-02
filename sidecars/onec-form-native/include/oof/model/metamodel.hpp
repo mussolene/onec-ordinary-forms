@@ -1426,6 +1426,8 @@ inline constexpr std::array<std::string_view, 22> table_column_choice_field_prop
 [[nodiscard]] std::span<const PropertyDescriptor> table_source_property_descriptors(TableSourceExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const PropertyDescriptor> input_field_extension_property_descriptors(InputFieldExtensionKind kind) noexcept;
 [[nodiscard]] std::span<const EventDescriptor> table_source_event_descriptors(TableSourceExtensionKind kind) noexcept;
+enum class TableEventRecord { grid, value_tree };
+[[nodiscard]] std::span<const EventDescriptor> table_event_descriptors(TableEventRecord record) noexcept;
 [[nodiscard]] std::span<const StandardPictureDescriptor> standard_picture_descriptors() noexcept;
 [[nodiscard]] const StandardPictureDescriptor* find_standard_picture(std::string_view runtime_name) noexcept;
 [[nodiscard]] const StandardPictureDescriptor* find_standard_picture_by_guid(std::string_view guid) noexcept;

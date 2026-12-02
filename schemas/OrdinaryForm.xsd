@@ -2434,6 +2434,8 @@
       <xs:element name="OnDataGet" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="OnCurrentParentChange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DragCheck" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeExpand" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeCollapse" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 

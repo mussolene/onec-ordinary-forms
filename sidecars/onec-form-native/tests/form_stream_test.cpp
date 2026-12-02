@@ -3918,6 +3918,30 @@ void test_table_current_data_column_roles() {
         expect(std::ranges::find(draft_links.diagnostics(), property, &oof::Diagnostic::property) !=
             draft_links.diagnostics().end(), "draft must identify the specific lost link");
 
+    auto compound = invalid_links;
+    auto compound_editor = table_column_editor_info(compound, 2);
+    auto& compound_contexts = compound_editor.items.at(3).items;
+    auto compound_selection = std::ranges::find_if(compound_contexts, [&](const auto& context) {
+        return context.is_list && context.items.front().atom == catalog->guid;
+    });
+    const auto unsupported_key = list_stream::ListValue::list({list_stream::ListValue::raw_atom("1"),
+        list_stream::ListValue::raw_atom("22222222-2222-4222-8222-222222222222")});
+    compound_selection->items.at(1).items.at(4).items.at(2).items.at(2).items.back() = unsupported_key;
+    replace_table_column_editor_info(compound, 2, compound_editor);
+    auto* compound_table = find_record_with_guid(compound, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    compound_table->items.at(2).items.at(2).items.at(1).items.at(23).items.at(3)
+        .items.at(1).items.at(1).items.at(1).items.at(39).items.at(2).items.at(2).items.back() = unsupported_key;
+    expect(!form_stream::decode_document(compound), "strict decoding must reject unsupported compound link keys");
+    const auto compound_draft = form_stream::decode_document(compound, "CurrentDataRoles", {}, oof::FormReadMode::draft);
+    expect(compound_draft && !compound_draft.value().reconstruction_complete(), "compound link must leave a draft");
+    const auto* recovered_table = compound_draft.value().find_control(model::ObjectId{3});
+    expect(recovered_table != nullptr, "a compound link must not remove its owning table");
+    const auto& recovered_columns = std::get<model::TablePayload>(recovered_table->payload).columns;
+    expect(recovered_columns.size() == 3 && recovered_columns.back().control &&
+        recovered_columns.back().control->links.type_link && !recovered_columns.back().control->links.choice_by_owner &&
+        std::ranges::find(compound_draft.diagnostics(), "TableColumn/ChoiceByOwner", &oof::Diagnostic::property) !=
+            compound_draft.diagnostics().end(), "draft must keep the whole column and report the unsupported compound link");
+
     mirror.atom = "998";
     const auto inconsistent = form_stream::decode_document(invalid_links, "CurrentDataRoles", {}, oof::FormReadMode::draft);
     expect(inconsistent && std::ranges::any_of(inconsistent.diagnostics(), [](const auto& diagnostic) {
