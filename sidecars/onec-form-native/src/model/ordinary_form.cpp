@@ -1593,8 +1593,8 @@ bool input_field_has_independent_text_length(const TypeDomainPatternValue& type)
     return term != TypeDomainTerm::numeric && term != TypeDomainTerm::date;
 }
 
-std::uint32_t input_field_default_text_length(const TypeDomainPatternValue& type) noexcept {
-    if (type.entries.size() == 1 && type.entries.front().term == TypeDomainTerm::string)
+std::uint32_t input_field_default_text_length(const TypeDomainPatternValue& type, bool has_mask) noexcept {
+    if (!has_mask && type.entries.size() == 1 && type.entries.front().term == TypeDomainTerm::string)
         return type.entries.front().string.length;
     return 0;
 }
@@ -1605,7 +1605,7 @@ NumericQualifiers spreadsheet_cell_default_input_qualifiers(const TypeDomainPatt
         if (qualifiers.length == 0) return {10, 0, qualifiers.non_negative};
         return qualifiers;
     }
-    return {has_mask ? 0U : input_field_default_text_length(type), 0, false};
+    return {input_field_default_text_length(type, has_mask), 0, false};
 }
 
 InvariantError::InvariantError(ValidationReport report)
@@ -2236,11 +2236,8 @@ bool input_typed_property_applicable(const OrdinaryFormDocument& document, const
     const auto type = descriptor.api_name == "DefaultStringLength"
         ? document.input_field_editor_type(control) : effective_input_type(document, control);
     if (!type) return false;
-    if (descriptor.api_name == "DefaultStringLength") {
-        const auto* mask = control.properties().find(PropertyId::from_name("Mask"));
-        return input_field_has_independent_text_length(*type) &&
-            (!mask || mask->value == PropertyValue{std::string{}});
-    }
+    if (descriptor.api_name == "DefaultStringLength")
+        return input_field_has_independent_text_length(*type);
     const auto* list_mode = control.properties().find(PropertyId::from_name("ListChoiceMode"));
     if (list_mode && list_mode->value == PropertyValue{true}) return false;
     return type->entries.size() == 1 && type->entries.front().term == TypeDomainTerm::numeric;
@@ -2740,8 +2737,10 @@ PropertyReadResult OrdinaryFormDocument::get_prop_val(ObjectKey owner, PropertyI
             return {PropertyReadStatus::unsupported_surface, std::nullopt};
         if (control.kind() == ControlKind::input_field && descriptor->api_name == "DefaultStringLength" &&
             !control.properties().contains(property)) {
+            const auto* mask = control.properties().find(PropertyId::from_name("Mask"));
             return {PropertyReadStatus::proven_default, PropertyValue{
-                static_cast<std::int64_t>(input_field_default_text_length(*input_field_editor_type(control)))}};
+                static_cast<std::int64_t>(input_field_default_text_length(*input_field_editor_type(control),
+                    mask && mask->value != PropertyValue{std::string{}}))}};
         }
         if (is_string_input_property(*descriptor) ||
             (control.kind() == ControlKind::input_field && descriptor->api_name == "TypeRestriction")) {
@@ -5133,7 +5132,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
             if (control.properties().contains(length_id) &&
                 !input_typed_property_applicable(*this, control, *metamodel::find_property(control, length_id)))
                 add_violation(report, InvariantCode::invalid_property, control.id, {},
-                    "DefaultStringLength requires an unmasked text editor");
+                    "DefaultStringLength requires a text editor");
             if (!input->extensions.empty()) {
                 validate_input_extension_properties(control.id, input->extensions);
                 if (std::ranges::any_of(input->extensions, [](const auto& value) {

@@ -22347,9 +22347,18 @@ void test_input_field_masks() {
     auto& info = mismatch.items[1].items[2].items[2].items[1].items[2];
     info.items[3].items[1].items[1].items[4] = list_stream::ListValue::string_atom("different");
     expect(!form_stream::decode_document(mismatch, "InputMasks").ok(), "mismatched Mask copies must be rejected");
-    auto wrong_length = encoded.value();
-    wrong_length.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[14] = list_stream::ListValue::raw_atom("64");
-    expect(!form_stream::decode_document(wrong_length, "InputMasks").ok(), "unproven masked editor length must not normalize silently");
+    auto explicit_length = encoded.value();
+    explicit_length.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[14] = list_stream::ListValue::raw_atom("64");
+    const auto loaded_length = form_stream::decode_document(explicit_length, "InputMasks");
+    expect(loaded_length && loaded_length.value().reconstruction_complete(), "masked editors can retain an independent string length");
+    const auto named_length = source::serialize_form_xml(loaded_length.value());
+    expect(named_length && named_length.value().find("<DefaultStringLength>64</DefaultStringLength>") != std::string::npos,
+        "masked string length must remain explicit when equal to the declared type length");
+    const auto parsed_length = source::parse_form_xml(named_length.value());
+    expect(parsed_length.ok(), "masked length is a named editable property");
+    const auto rebuilt_length = form_stream::encode_document(parsed_length.value());
+    expect(rebuilt_length && list_stream::dump_compact(rebuilt_length.value()) == list_stream::dump_compact(explicit_length),
+        "masked editor rebuild must preserve the length independently of both mask copies");
 }
 
 void test_unbound_numeric_input_bounds() {
@@ -32341,6 +32350,8 @@ void test_standard_members_of_main_form_objects() {
         Sample{"ChartOfAccountsItemFormExtension", "OffBalance", -11, "boolean"},
         Sample{"ChartOfAccountsItemFormExtension", "ExtDimensionTypes", -12},
         Sample{"CharacteristicTypeItemFormExtension", "Description", -9},
+        Sample{"TaskFormExtension", "Number", -2},
+        Sample{"TaskFormExtension", "BusinessProcess", -7},
         Sample{"TaskFormExtension", "Description", -9},
         Sample{"InformationRegisterRecordFormExtension", "Period", -2},
     };
@@ -32364,6 +32375,28 @@ void test_standard_members_of_main_form_objects() {
         expect(reopened.ok() && reopened.value().reconstruction_complete() &&
             reopened.value().find_control(model::ObjectId{2})->data_path->members.front().name == sample.member,
             "standard member must read back by its named identity");
+        if (sample.extension != "TaskFormExtension") continue;
+        const auto metadata = oof::MetadataContext::create(
+            {{{"22222222-2222-4222-8222-222222222222"}, {"33333333-3333-4333-8333-333333333333"},
+                "TaskObject.Probe", "Object"}}, {});
+        expect(metadata.ok(), "Task fixture must declare its nominal owner without configured members");
+        const auto indexed = std::make_shared<const oof::MetadataContext>(metadata.value());
+        const auto binary = oof::save_form_bin(doc.value());
+        expect(binary.ok(), binary ? "" : binary.diagnostics().front().message);
+        for (const auto& context : {std::shared_ptr<const oof::MetadataContext>{}, indexed}) {
+            const auto loaded = oof::load_form_bin(binary.value(), "StandardMembers", context);
+            expect(loaded && loaded.value().reconstruction_complete(), loaded ?
+                "Task path must decode completely" : loaded.diagnostics().front().message);
+            const auto* field = loaded.value().find_control(model::ObjectId{2});
+            expect(field && field->data_path && field->data_path->members.front().name == sample.member,
+                "MainAttribute's TaskFormExtension must name the stored member independently of the index");
+            const auto named = source::serialize_form_xml(loaded.value());
+            expect(named.ok(), named ? "" : named.diagnostics().front().message);
+            const auto parsed = source::parse_form_xml(named.value(), context);
+            expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+            const auto rebuilt = oof::save_form_bin(parsed.value());
+            expect(rebuilt && rebuilt.value() == binary.value(), "Named Task member must rebuild byte-for-byte");
+        }
     }
 }
 
@@ -33858,6 +33891,35 @@ void test_table_source_grid_authoring_flags() {
         const auto unknown = form_stream::decode_document(encoded.value(), "GridAuthoringFlags");
         expect(unknown && !unknown.value().reconstruction_complete(),
             "an unconfirmed flag must still be reported");
+    }
+
+    for (const auto kind : {Kind::filter_criterion_list, Kind::enum_list}) {
+        const auto* descriptor = model::metamodel::find_table_source_extension(kind);
+        const auto parsed = source::parse_form_xml(std::string(R"XML(
+          <Form id="1" name="ListSourceDefaults" ordinaryFormVersion="2.1">
+            <Attributes><Attribute id="2" name="Rows"><TypeDomain>
+              <Entry term="object" typeUuid="11111111-1111-4111-8111-111111111111"/>
+            </TypeDomain></Attribute></Attributes>
+            <ChildItems><Table id="3" name="Grid"><DataPath attributeId="2"/><Position/><Columns/><)XML") +
+            std::string(descriptor->xml_name) + R"XML(/></Table></ChildItems>
+          </Form>)XML");
+        expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+        auto encoded = form_stream::encode_document(parsed.value());
+        expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+        auto* record = find_record_with_guid(encoded.value(),
+            model::metamodel::descriptor_for(model::ControlKind::table).guid);
+        auto& flags = record->items[2].items[2].items[1].items[1].atom;
+        const auto original = static_cast<std::uint32_t>(std::stoul(flags));
+        expect((original & 0x20000U) == 0, "list source initialization must disable automatic row activation");
+        const auto loaded = form_stream::decode_document(encoded.value(), "ListSourceDefaults");
+        expect(loaded && loaded.value().reconstruction_complete() &&
+            source::verify_form_xml_readback(parsed.value(), loaded.value(), source::FormXmlMetadataAnnotations::omit).ok(),
+            "both list sources must round-trip with the native default and all named properties");
+
+        flags = std::to_string(original | 0x20000U);
+        const auto nondefault = form_stream::decode_document(encoded.value(), "ListSourceDefaults");
+        expect(nondefault && !nondefault.value().reconstruction_complete(),
+            "an explicit Grid flag different from the source default must still be reported");
     }
 }
 

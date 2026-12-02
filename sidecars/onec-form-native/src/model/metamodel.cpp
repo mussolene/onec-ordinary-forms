@@ -3967,13 +3967,14 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
         result[2].order = 2;
         return result;
     }();
-    constexpr std::uint32_t record_set_grid_flags_to_clear = 0x20000U;
+    constexpr std::uint32_t grid_automatic_row_activation = 0x20000U;
     constexpr auto list_extension = [](TableSourceExtensionKind kind, std::string_view guid,
         std::string_view xml_name, std::u8string_view russian_name, std::string_view type_prefix,
-        std::span<const TableSourceFieldDescriptor> fields, TableListSourceLayout layout) {
+        std::span<const TableSourceFieldDescriptor> fields, TableListSourceLayout layout,
+        std::uint32_t grid_initial_flags_to_clear = 0) {
         return TableSourceExtensionDescriptor{.kind = kind, .guid = guid, .xml_name = xml_name,
             .russian_name = russian_name, .standard_fields = fields, .generated_type_prefix = type_prefix,
-            .list_layout = layout};
+            .list_layout = layout, .grid_initial_flags_to_clear = grid_initial_flags_to_clear};
     };
     using enum TableListFieldKind;
     using enum TableSourceExtensionKind;
@@ -3984,11 +3985,6 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
     static constexpr std::array exchange_fields{code_and_description[0], code_and_description[1],
         TableSourceFieldDescriptor{"SentNo", -9, u8"НомерОтправленного"},
         TableSourceFieldDescriptor{"ReceivedNo", -10, u8"НомерПринятого"},
-    };
-    static constexpr std::array task_fields{business_process_fields[0], business_process_fields[1],
-        TableSourceFieldDescriptor{"BusinessProcess", -7, u8"БизнесПроцесс"},
-        TableSourceFieldDescriptor{"Description", -9, u8"Наименование"},
-        TableSourceFieldDescriptor{"Executed", -10, u8"Выполнена"},
     };
     static constexpr std::array accounting_list_fields{register_list_fields[0], register_list_fields[1],
         register_list_fields[2], register_list_fields[3], accounting_register_record_set_fields[4],
@@ -4054,7 +4050,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             "ChartOfCalculationTypesList.", code_and_description, {calculation_type_generations, exchange_list_layout}),
         list_extension(task_list, "6438f3ff-436d-4690-a134-d62bf247035b",
             "TaskListTableExtension", u8"Расширение табличного поля списка задач", "TaskList.",
-            task_fields, {task_generations, task_list_layout}),
+            task_list_fields, {task_generations, task_list_layout}),
         list_extension(business_process_list, "109b0a45-5431-4266-be4a-5c8730d37331",
             "BusinessProcessListTableExtension", u8"Расширение табличного поля списка бизнес-процессов", "BusinessProcessList.",
             business_process_fields, {process_generations, process_list_layout}),
@@ -4068,10 +4064,11 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             {register_generations, register_list_fields_layout, register_list_binding_roles}),
         list_extension(filter_criterion_list, "f3e3cfa1-1ae3-11d6-a3c7-0050bae0a776",
             "FilterCriterionListTableExtension", u8"Расширение табличного поля списка критерия отбора", "FilterCriterionList.",
-            criterion_fields, {criterion_generations, criterion_list_layout, criterion_binding_roles}),
+            criterion_fields, {criterion_generations, criterion_list_layout, criterion_binding_roles},
+            grid_automatic_row_activation),
         list_extension(enum_list, "700565fa-6005-499e-864c-7fd1cbfb38db",
             "EnumListTableExtension", u8"Расширение табличного поля списка перечисления", "EnumList.",
-            enum_fields, {enum_generations, enum_list_layout}),
+            enum_fields, {enum_generations, enum_list_layout}, grid_automatic_row_activation),
         TableSourceExtensionDescriptor{TableSourceExtensionKind::value_list, "1a8e49a1-4dad-4421-8145-6b379f9935c7",
             "ValueListTableExtension", u8"Расширение табличного поля списка значений", value_list_fields, {}, {},
             TableSourcePropertyLayout{{}, 2, value_list_properties}, TypeDomainTerm::value_list, TableSourceColumnLayout::value_list},
@@ -4085,7 +4082,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             .property_layout = TableSourcePropertyLayout{{}, 7, record_set_properties, 0, 0, 0},
             .column_layout = TableSourceColumnLayout::row_fields,
             .column_owner_categories = record_set_column_owners,
-            .grid_initial_flags_to_clear = record_set_grid_flags_to_clear,
+            .grid_initial_flags_to_clear = grid_automatic_row_activation,
         },
         TableSourceExtensionDescriptor{
             .kind = TableSourceExtensionKind::accumulation_register_record_set,
@@ -4097,7 +4094,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             .property_layout = TableSourcePropertyLayout{{}, 6, record_set_properties, 0, 0, 0},
             .column_layout = TableSourceColumnLayout::row_fields,
             .column_owner_categories = record_set_column_owners,
-            .grid_initial_flags_to_clear = record_set_grid_flags_to_clear,
+            .grid_initial_flags_to_clear = grid_automatic_row_activation,
         },
         TableSourceExtensionDescriptor{
             .kind = TableSourceExtensionKind::accounting_register_record_set,
@@ -4109,7 +4106,7 @@ std::span<const TableSourceExtensionDescriptor> table_source_extension_descripto
             .property_layout = TableSourcePropertyLayout{{}, 2, record_set_properties, 0, 0, 0},
             .column_layout = TableSourceColumnLayout::row_fields,
             .column_owner_categories = record_set_column_owners,
-            .grid_initial_flags_to_clear = record_set_grid_flags_to_clear,
+            .grid_initial_flags_to_clear = grid_automatic_row_activation,
         },
         TableSourceExtensionDescriptor{TableSourceExtensionKind::report_filter, "0e9cdf36-6766-4c9d-b31b-08edb1404abb",
             "ReportFilterTableExtension", u8"Отбор построителя отчета", report_filter_fields, {}, {},

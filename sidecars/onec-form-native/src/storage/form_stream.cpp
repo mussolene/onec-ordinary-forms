@@ -149,9 +149,6 @@ std::span<const StandardMemberDescriptor> standard_binding_members(
     static constexpr StandardMemberDescriptor characteristic_type[]{
         {"Parent", -6}, {"Code", -8}, {"Description", -9}, {"ValueType", -11},
     };
-    static constexpr StandardMemberDescriptor task[]{
-        {"Date", -3}, {"Description", -9}, {"Executed", -10},
-    };
     static constexpr StandardMemberDescriptor register_record[]{
         {"Period", -2},
     };
@@ -174,7 +171,7 @@ std::span<const StandardMemberDescriptor> standard_binding_members(
         case model::FormExtensionKind::business_process: return business_process_fields;
         case model::FormExtensionKind::exchange_plan_node: return exchange_plan;
         case model::FormExtensionKind::characteristic_item: return characteristic_type;
-        case model::FormExtensionKind::task: return task;
+        case model::FormExtensionKind::task: return task_list_fields;
         case model::FormExtensionKind::information_register_record: return register_record;
         case model::FormExtensionKind::calculation_type_item: return calculation_type;
         case model::FormExtensionKind::chart_of_accounts_item: return chart_of_accounts;
@@ -3948,7 +3945,7 @@ void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatter
     InputFieldOwner owner, bool has_mask) {
     const bool cell = owner == InputFieldOwner::spreadsheet_cell;
     auto qualifiers = cell ? model::spreadsheet_cell_default_input_qualifiers(type, has_mask) :
-        model::NumericQualifiers{has_mask ? 0U : model::input_field_default_text_length(type), 0, false};
+        model::NumericQualifiers{model::input_field_default_text_length(type, has_mask), 0, false};
     unsigned mode = 0;
     unsigned date_parts = 0;
     if (type.entries.size() == 1) {
@@ -16802,9 +16799,6 @@ DecodedControl decode_input_field(
             expected_payload.items[input_field_length_slot]);
         const bool precision_matches = same_list_value(normalized_payload.items[input_field_precision_slot],
             expected_payload.items[input_field_precision_slot]);
-        if (is_single_string_type_domain(control_type) && !list_choice_mode && !mask.empty() && !length_matches)
-            fail("OOF1114", info_path, "zero length for masked String InputField", {},
-                "InputField payload length differs from its named String type");
         if (is_supported_input_date_type_domain(control_type) && (!length_matches || !precision_matches))
             fail("OOF1114", payload_path, "zero Date InputField payload qualifiers", {},
                 "Date InputField payload qualifiers must be zero");
@@ -16813,8 +16807,7 @@ DecodedControl decode_input_field(
                 "InputField numeric payload qualifiers differ from its named Numeric type");
     }
     std::optional<std::uint32_t> default_string_length;
-    if (known_composite_state && mask.empty() &&
-        model::input_field_has_independent_text_length(control_type) &&
+    if (known_composite_state && model::input_field_has_independent_text_length(control_type) &&
         same_list_value(normalized_payload.items[input_field_mode_slot], raw("0"))) {
         default_string_length = read_default_string_length(expected_info, normalized_info, info_path);
         normalized_payload.items[input_field_length_slot] = expected_payload.items[input_field_length_slot];

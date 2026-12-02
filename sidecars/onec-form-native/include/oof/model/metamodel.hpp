@@ -527,6 +527,12 @@ inline constexpr std::array business_process_fields{
     TableSourceFieldDescriptor{"HeadTask", -8, u8"ВедущаяЗадача"},
     TableSourceFieldDescriptor{"Started", -9, u8"Стартован"},
 };
+inline constexpr std::array task_list_fields{
+    document_list_fields[0], document_list_fields[1],
+    TableSourceFieldDescriptor{"BusinessProcess", -7, u8"БизнесПроцесс"},
+    TableSourceFieldDescriptor{"Description", -9, u8"Наименование"},
+    TableSourceFieldDescriptor{"Executed", -10, u8"Выполнена"},
+};
 inline constexpr std::array chart_of_accounts_fields{
     TableSourceFieldDescriptor{"Code", -7, u8"Код"},
     TableSourceFieldDescriptor{"Description", -8, u8"Наименование"},
