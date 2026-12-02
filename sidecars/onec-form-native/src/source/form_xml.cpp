@@ -4359,6 +4359,9 @@ private:
             else if (name == "StandardAction") {
                 item.standard_action = parse_standard_action(child, owner);
             }
+            else if (name == "MissingLocalCommand") {
+                item.missing_local_command = node_text(child);
+            }
             else if (name == "Order") {
                 has_order = true;
                 const auto order = node_text(child);
@@ -4410,11 +4413,14 @@ private:
                 item.command_source = parse_object_id(required_attribute(child, "sourceId", owner), child, "sourceId", owner);
             else fail("OOF2003", child, std::string(owner), name, "declared button menu field", name, "Unknown button menu field");
         }
-        if (item.action && item.standard_action)
-            fail("OOF2003", node, std::string(owner), "Action", "at most one Action or StandardAction", "duplicated", "Action item cannot combine action values");
+        const auto action_count = static_cast<unsigned>(item.action.has_value()) +
+            static_cast<unsigned>(item.standard_action.has_value()) +
+            static_cast<unsigned>(item.missing_local_command.has_value());
+        if (action_count > 1)
+            fail("OOF2003", node, std::string(owner), "Action", "at most one action value", "duplicated", "Action item cannot combine action values");
         if (item.action && item.action->handler.empty())
             fail("OOF2003", node, std::string(owner), "Action", "non-empty action handler", "empty", "Action requires a handler");
-        if (item.type != model::CommandBarButtonKind::action && (item.action || item.standard_action))
+        if (item.type != model::CommandBarButtonKind::action && action_count != 0)
             fail("OOF2003", node, std::string(owner), "Action", "Action item only", "present", "Only Action items may declare an action value");
         if (item.type != model::CommandBarButtonKind::submenu && has_order)
             fail("OOF2003", node, std::string(owner), "Order", "Submenu only", "present", "Only Submenu items may declare an order");
@@ -6165,7 +6171,8 @@ private:
         writer_.close("Page");
     }
 
-    void write_command_bar_buttons(const std::vector<model::CommandBarButton>& buttons, std::string_view owner, const model::CommandBarButtonsState& state) {
+    void write_command_bar_buttons(const std::vector<model::CommandBarButton>& buttons, std::string_view owner,
+        const model::CommandBarButtonsState& state, std::unordered_map<std::string_view, std::size_t>& missing_commands) {
         if (buttons.empty() && state == model::CommandBarButtonsState{}) return;
         XmlAttributes attributes;
         if (state.auto_fill) attributes.emplace_back("autoFill", "true");
@@ -6259,6 +6266,10 @@ private:
             if (item.standard_action) {
                 write_standard_action(*item.standard_action);
             }
+            if (item.missing_local_command) {
+                const auto missing = missing_commands.try_emplace(*item.missing_local_command, missing_commands.size() + 1).first;
+                writer_.text("MissingLocalCommand", "MissingCommand" + std::to_string(missing->second));
+            }
             if (item.type == model::CommandBarButtonKind::submenu && item.order != model::CommandBarButtonOrder::none) {
                 writer_.text("Order", item.order == model::CommandBarButtonOrder::ascending ? "Ascending" : "Descending");
             }
@@ -6288,7 +6299,7 @@ private:
             if (item.command_source)
                 writer_.empty("CommandSourceRef", {{"sourceId", object_id_text(*item.command_source)}});
             else
-                write_command_bar_buttons(item.buttons, owner, item.buttons_state);
+                write_command_bar_buttons(item.buttons, owner, item.buttons_state, missing_commands);
             writer_.close("CommandBarButton");
         }
         writer_.close("Buttons");
@@ -7045,8 +7056,9 @@ private:
             buttons_state = &command_bar->buttons_state;
         }
         if (owned_buttons != nullptr) {
+            std::unordered_map<std::string_view, std::size_t> missing_commands;
             for (const auto& property : metamodel_.properties_for(control.kind())) {
-                if (property.api_name == "Buttons") write_command_bar_buttons(*owned_buttons, id, *buttons_state);
+                if (property.api_name == "Buttons") write_command_bar_buttons(*owned_buttons, id, *buttons_state, missing_commands);
                 else if (const auto* entry = control.properties().find(property.id);
                     entry != nullptr && !equals_descriptor_default(property, entry->value))
                     write_property(property, entry->value, id);
@@ -7060,7 +7072,7 @@ private:
                         XmlAttributes attributes{{"id", object_id_text(source_id)}};
                         if (source->standard_context) attributes.emplace_back("standardContext", "true");
                         writer_.open("CommandSource", attributes);
-                        write_command_bar_buttons(source->buttons, id, source->buttons_state);
+                        write_command_bar_buttons(source->buttons, id, source->buttons_state, missing_commands);
                         writer_.close("CommandSource");
                     }
                     writer_.close("CommandSources");

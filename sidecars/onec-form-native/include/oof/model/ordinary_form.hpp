@@ -919,6 +919,7 @@ struct CommandBarButtonActionState {
     bool clear_picture = false;
     std::optional<CommandBarAction> action;
     std::optional<StandardMenuAction> standard_action;
+    std::optional<std::string> missing_local_command;
     ClientInterfaceVariant client_interface_variant = ClientInterfaceVariant::version8_2_ordinary_app;
     std::optional<ClientInterfaceTheme> client_interface_theme;
     friend bool operator==(const CommandBarButtonActionState&, const CommandBarButtonActionState&) = default;

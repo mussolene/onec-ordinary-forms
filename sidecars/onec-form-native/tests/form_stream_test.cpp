@@ -5171,6 +5171,47 @@ void test_shared_menu_action_round_trip() {
     expect(!source::parse_form_xml(invalid), "a Separator cannot use an Action definition");
 }
 
+void test_missing_local_menu_commands() {
+    const auto parsed = source::parse_form_xml(R"XML(
+      <Form id="1" name="MissingActions" ordinaryFormVersion="2.1">
+        <ChildItems><CommandBar id="2" name="Tools"><Position/><Buttons>
+          <CommandBarButton name="First" type="Action" actionId="First">
+            <Text>First caption</Text><MissingLocalCommand>OldCommand</MissingLocalCommand>
+          </CommandBarButton>
+          <CommandBarButton name="More" type="Submenu"><CommandSourceRef sourceId="5"/></CommandBarButton>
+        </Buttons><CommandSources><CommandSource id="5"><Buttons>
+          <CommandBarButton name="Second" type="Action">
+            <Text>Separate action</Text><MissingLocalCommand>OldCommand</MissingLocalCommand>
+          </CommandBarButton>
+          <CommandBarButton name="Third" type="Action">
+            <Text>Another target</Text><MissingLocalCommand>RemovedAction</MissingLocalCommand>
+          </CommandBarButton>
+          <CommandBarButton name="Alias" type="Action" actionRef="First"/>
+        </Buttons></CommandSource></CommandSources></CommandBar></ChildItems>
+      </Form>)XML");
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    const auto loaded = form_stream::decode_document(encoded.value(), "MissingActions");
+    expect(loaded && loaded.value().reconstruction_complete(), "local references must be decoded without dropping their identities");
+    const auto& menu = std::get<model::CommandBarPayload>(loaded.value().find_control(model::ObjectId{2})->payload);
+    const auto& source_buttons = menu.command_sources.front().buttons;
+    expect(menu.buttons.front().missing_local_command == source_buttons[0].missing_local_command &&
+        menu.buttons.front().missing_local_command != source_buttons[1].missing_local_command &&
+        source_buttons[2].action_link && !source_buttons[2].missing_local_command,
+        "a common missing target must remain distinct from a shared action record");
+    expect(source::verify_form_xml_readback(parsed.value(), loaded.value(),
+        source::FormXmlMetadataAnnotations::include).ok(),
+        "authored local names must normalize consistently on both sides of the binary roundtrip");
+
+    auto* bar = find_record_with_guid(encoded.value(), model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);
+    auto& menu_record = bar->items.at(2).items.at(1).items.at(7);
+    auto& missing_reference = menu_record.items.at(5).items.at(4);
+    missing_reference.items.at(2).atom = "1";
+    expect(!form_stream::decode_document(encoded.value(), "MissingActions"),
+        "a target that exists within the menu must not be interpreted as missing");
+}
+
 void test_form_close_strict_action_guards() {
     model::Form form;
     form.id = model::ObjectId{1}; form.name = "CloseProbe";
@@ -7508,6 +7549,20 @@ void test_menu_action_generations_share_named_model() {
                 const auto rebuilt = form_stream::encode_document(parsed.value());
                 expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(current.value()),
                     "XML старого поколения должен собираться в текущем поколении с тем же состоянием");
+                if (command_bar && kind != model::CommandBarButtonKind::submenu) {
+                    auto old_bar = legacy;
+                    auto& old_menu = menu_at(old_bar);
+                    old_menu.items[0].atom = "3";
+                    for (std::size_t index = 0; index < count; ++index)
+                        old_menu.items[5 + index].items[0].atom = "5";
+                    auto& group = old_menu.items[6 + count];
+                    group.items[0].atom = "4";
+                    group.items.back().items.pop_back();
+                    const auto old_document = form_stream::decode_document(old_bar, "MenuGenerations");
+                    expect(old_document && old_document.value().reconstruction_complete() &&
+                        source::serialize_form_xml(old_document.value()).value() == xml.value(),
+                        "early CommandBar must preserve the collection and its named actions");
+                }
                 for (int variant = 0; variant < 3; ++variant) {
                     auto generation7 = legacy;
                     auto& older_menu = menu_at(generation7);
@@ -34430,6 +34485,7 @@ int main() {
         test_button_click_action_metadata_warning_round_trip();
         test_menu_action_values_and_optional_overrides_round_trip();
         test_shared_menu_action_round_trip();
+        test_missing_local_menu_commands();
         test_button_multiline_round_trip_and_validation();
         test_button_alignments_and_tooltip_round_trip();
         test_check_box_tooltip_round_trip_and_validation();

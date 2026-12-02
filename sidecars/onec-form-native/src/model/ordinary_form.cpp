@@ -4966,9 +4966,15 @@ ValidationReport OrdinaryFormDocument::validate() const {
                             default: invalid("Unknown shared action link role");
                         }
                     }
-                    if (item.action && item.standard_action) invalid("Action menu item cannot combine Action and StandardAction");
+                    const auto action_count = static_cast<unsigned>(item.action.has_value()) +
+                        static_cast<unsigned>(item.standard_action.has_value()) +
+                        static_cast<unsigned>(item.missing_local_command.has_value());
+                    if (action_count > 1) invalid("Action menu item cannot combine action values");
+                    if (item.missing_local_command && item.missing_local_command->empty())
+                        invalid("MissingLocalCommand requires a local name");
                     if (item.action && item.action->handler.empty()) invalid("Action menu item requires a handler");
-                    if (item.type != CommandBarButtonKind::action && (item.action || item.standard_action)) invalid("only Action menu items may have an Action or StandardAction value");
+                    if (item.type != CommandBarButtonKind::action && action_count != 0)
+                        invalid("only Action menu items may have an action value");
                     if (item.standard_action) validate_standard_action(*item.standard_action, control, invalid);
                     if (item.order != CommandBarButtonOrder::none && item.order != CommandBarButtonOrder::ascending && item.order != CommandBarButtonOrder::descending) invalid("unknown menu order");
                     if (item.type != CommandBarButtonKind::submenu && item.order != CommandBarButtonOrder::none) invalid("only Submenu menu items may have an order");

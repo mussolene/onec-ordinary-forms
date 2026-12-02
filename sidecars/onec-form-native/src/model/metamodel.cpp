@@ -1902,27 +1902,31 @@ void apply_proven_storage_overrides(
         property.value_codec = ValueCodec::enumeration;
         property.allows_undefined = spec.allows_undefined;
     }
-    for (const auto& [name, russian_name, members, default_value] : interface_properties) {
-        if (std::string_view(name) == "ClientInterfaceVariant") continue;
-        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
-            PropertySurface::control_payload, ControlKind::table, table.back().order + 1,
-            name, name, russian_name, russian_name, ValueKind::enumeration, ValueCodec::enumeration,
-            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
-            StorageCodec::control_base, {DefaultKind::enumeration, default_value}};
-        property.designer_only = true;
-        property.enumeration_type = name;
-        property.enumeration_members = members;
-        table.push_back(property);
-    }
-    {
-        constexpr auto name = detail::table_inherit_client_os_info;
-        PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
-            PropertySurface::control_payload, ControlKind::table, table.back().order + 1,
-            name, name, u8"Наследовать сведения об ОС клиента", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
-            ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
-            StorageCodec::control_base, {DefaultKind::boolean, "false"}};
-        property.designer_only = true;
-        table.push_back(property);
+    for (const auto kind : {ControlKind::table, ControlKind::button}) {
+        auto& owner_properties = properties[static_cast<std::size_t>(kind)];
+        auto order = std::ranges::max_element(owner_properties, {}, &PropertyDescriptor::order)->order + 1;
+        for (const auto& [name, russian_name, members, default_value] : interface_properties) {
+            if (std::string_view(name) == "ClientInterfaceVariant") continue;
+            PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+                PropertySurface::control_payload, kind, order++,
+                name, name, russian_name, russian_name, ValueKind::enumeration, ValueCodec::enumeration,
+                ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+                StorageCodec::control_base, {DefaultKind::enumeration, default_value}};
+            property.designer_only = true;
+            property.enumeration_type = name;
+            property.enumeration_members = members;
+            owner_properties.push_back(property);
+        }
+        {
+            constexpr auto name = detail::inherit_client_os_info;
+            PropertyDescriptor property{PropertyId::from_name(name), DescriptorOwner::control,
+                PropertySurface::control_payload, kind, order++,
+                name, name, u8"Наследовать сведения об ОС клиента", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+                ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+                StorageCodec::control_base, {DefaultKind::boolean, "false"}};
+            property.designer_only = true;
+            owner_properties.push_back(property);
+        }
     }
     for (const auto& [name, localized] : std::array{
              std::pair{"TextColor", u8"Цвет текста"}, std::pair{"FieldTextColor", u8"Цвет текста поля"}}) {

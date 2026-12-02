@@ -2014,6 +2014,7 @@ enum class CommonControlBaseStatePolicy {
     strict_default_layouts,
     strict_default_layouts_with_constructor_first,
     choice_editor_window,
+    button_inherited_window,
 };
 
 struct StateLayout {
@@ -2026,6 +2027,14 @@ constexpr std::array common_base_state_layouts{
     StateLayout{2},
 };
 constexpr std::array common_base_state_slots{16U, 17U, 18U, 19U};
+
+bool button_inherits_client_window(const LV& base) {
+    const auto [variant, os, theme, scale] = common_base_state_slots;
+    return same_list_value(base.items[variant], raw("2")) &&
+        same_list_value(base.items[os], raw("0")) &&
+        same_list_value(base.items[theme], raw("0")) &&
+        same_list_value(base.items[scale], raw("0"));
+}
 
 struct CommonControlBaseReadContext {
     Diagnostics& diagnostics;
@@ -2094,8 +2103,11 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
         });
     const auto copied_end = legacy_zero_state ? base.items.begin() + 16 : base.items.end();
     std::copy(base.items.begin() + 1, copied_end, current.items.begin() + 1);
-    if (legacy_interface_state && !legacy_zero_state &&
-        read_context.state_policy == CommonControlBaseStatePolicy::choice_editor_window) {
+    const bool inherited_button_window = read_context.state_policy == CommonControlBaseStatePolicy::button_inherited_window &&
+        version == "16" && same_list_value(base.items[state_slots[0]], raw("2")) &&
+        same_list_value(base.items[state_slots[1]], raw("0"));
+    if ((legacy_interface_state && !legacy_zero_state &&
+            read_context.state_policy == CommonControlBaseStatePolicy::choice_editor_window) || inherited_button_window) {
         // WinControl::Load zeroes window state that the historical base did not store.
         for (const auto slot : state_slots)
             if (slot >= base.items.size()) current.items[slot] = raw("0");
@@ -8479,7 +8491,15 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
     const auto action_count = std::ranges::count_if(items, [&](const Item& item) {
         return !is_action_reference(item);
     });
-    const auto max_id = static_cast<std::uint64_t>(items.size());
+    auto max_id = static_cast<std::uint64_t>(items.size());
+    std::unordered_map<std::string_view, std::uint64_t> missing_commands;
+    for (const auto& item : items) {
+        const auto& name = item.entry->missing_local_command;
+        if (!name || missing_commands.contains(*name)) continue;
+        if (max_id == std::numeric_limits<std::int32_t>::max())
+            fail("OOF1122", "$/Button/Buttons/MissingLocalCommand", "free local command identity", {}, "Menu command identities are exhausted");
+        missing_commands.emplace(*name, ++max_id);
+    }
     using ActionCollectionTarget = std::variant<const model::CommandBarButton*, model::ObjectId>;
     std::unordered_map<const model::CommandBarButton*, ActionCollectionTarget> submenu_targets;
     std::unordered_set<const model::CommandBarButton*> custom_submenu_contexts;
@@ -8596,6 +8616,8 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
         } else if (entry.action) {
             action_kind = menu_action_guid;
             action = encode_menu_action(*entry.action, "$/Button/Buttons/Action");
+        } else if (entry.missing_local_command) {
+            action = list({raw("1"), raw(owner), raw(std::to_string(missing_commands.at(*entry.missing_local_command)))});
         } else if (entry.type == model::CommandBarButtonKind::submenu) {
             const auto target = has_local_collection(entry) ? submenu_identity(entry) : platform_identity(*entry.generation->target_group);
             if (entry.generation || custom_submenu_contexts.contains(&entry)) {
@@ -8799,7 +8821,9 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                                model::ObjectId command_bar_id = {}, bool default_selected = false, bool secondary = false) {
     require_list(menu, path);
     if (menu.items.size() < 7) fail("OOF1102", std::string(path), "menu header and collections", describe(menu), "Menu is incomplete");
-    require_raw_constant(menu.items[0], "5", path);
+    const bool legacy_menu = command_bar_id && same_list_value(menu.items[0], raw("3"));
+    if (!legacy_menu) require_raw_constant(menu.items[0], "5", path);
+    const auto no_submenu_orders = list({raw("0")});
     const auto owner = uuid_atom(menu.items[1], child_path(path, 1)).canonical;
     const auto max_id = integer_atom<std::uint64_t>(menu.items[2], path);
     require_raw_constant(menu.items[3], "1", path);
@@ -8831,7 +8855,10 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         require_list(action, action_path);
         if (action.items.size() < 6) fail("OOF1102", action_path, "action header", describe(action), "Menu action is incomplete");
         const auto version = raw_atom(action.items[0], child_path(action_path, 0));
-        const auto layout = std::ranges::find(menu_action_layouts, version, &RecordLayout::version);
+        // Old CommandBar actions have the generation 6 fields and owner defaults.
+        if (legacy_menu) require_raw_constant(action.items[0], "5", child_path(action_path, 0));
+        const auto layout = std::ranges::find(menu_action_layouts,
+            legacy_menu ? std::string_view{"6"} : std::string_view{version}, &RecordLayout::version);
         if (layout == menu_action_layouts.end())
             fail("OOF1114", child_path(action_path, 0), "Menu action version 6, 7 or 8",
                 version, "Menu action record version is unsupported");
@@ -8846,7 +8873,11 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
     const auto group_count = integer_atom<std::size_t>(menu.items[5 + action_count], path);
     if (group_count != menu.items.size() - 6 - action_count || group_count == 0)
         fail("OOF1102", std::string(path), "exact menu collection count", describe(menu), "Menu collection count is inconsistent");
+    if (legacy_menu && group_count != 1)
+        fail("OOF1106", std::string(path), "one legacy CommandBar collection", std::to_string(group_count),
+            "Legacy CommandBar collection count is unsupported");
     std::unordered_map<std::string, const LV*> groups;
+    std::unordered_set<std::uint64_t> occupied_local_ids;
     std::unordered_map<std::string, std::uint64_t> local_submenus;
     struct ActionCollectionPath {
         std::optional<model::ObjectId> source;
@@ -8859,9 +8890,10 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         const auto& group = menu.items[6 + action_count + i];
         require_list(group, path);
         if (group.items.size() < 6) fail("OOF1102", std::string(path), "collection header", describe(group), "Menu collection is incomplete");
-        require_raw_constant(group.items[0], "5", path);
+        require_raw_constant(group.items[0], legacy_menu ? "4" : "5", path);
         const auto id = integer_atom<std::uint64_t>(group.items[2], path);
         const auto marker = uuid_atom(group.items[1], path).canonical;
+        if (marker == owner) occupied_local_ids.insert(id);
         (void)bool_atom(group.items[3], child_path(path, 3));
         const auto key = menu_group_key(marker, id);
         if (command_bar_id && (marker != root_marker || id != root_group_id) &&
@@ -8875,15 +8907,20 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         for (std::size_t index = 0; index < count; ++index) {
             const auto guid = uuid_atom(group.items[5 + 2 * index], path).canonical;
             if (const auto action = actions.find(guid); action != actions.end()) ++action->second.uses;
+            const auto& props = group.items[6 + 2 * index];
+            if (props.is_list && props.items.size() > 7 && uuid_atom(props.items[6], path).canonical == owner)
+                occupied_local_ids.insert(integer_atom<std::uint64_t>(props.items[7], path));
         }
         const auto& footer = group.items.back();
         require_list(footer, path);
-        if (footer.items.size() < 3)
-            fail("OOF1102", std::string(path), "automatic buttons state and submenu orders", {}, "Menu footer is incomplete");
+        const std::size_t footer_size = legacy_menu ? 2 : 3;
+        if (footer.items.size() < footer_size)
+            fail("OOF1102", std::string(path), "complete menu footer", {}, "Menu footer is incomplete");
         const auto member_count = integer_atom<std::size_t>(footer.items[1], path);
-        if (member_count > (footer.items.size() - 3) / 2 || footer.items.size() != 3 + 2 * member_count)
+        if (legacy_menu) require_raw_constant(footer.items[1], "0", path);
+        if (member_count > (footer.items.size() - footer_size) / 2 || footer.items.size() != footer_size + 2 * member_count)
             fail("OOF1102", std::string(path), "exact automatic membership size", {}, "Menu automatic membership count is inconsistent");
-        const auto& refs = footer.items.back();
+        const auto& refs = legacy_menu ? no_submenu_orders : footer.items.back();
         require_list(refs, path);
         const auto ref_count = integer_atom<std::size_t>(at(refs, 0, path), path);
         if (ref_count > (refs.items.size() - 1) / 3 || refs.items.size() != 1 + 3 * ref_count)
@@ -8900,6 +8937,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
         }
     }
     const auto root_key = menu_group_key(root_marker, root_group_id);
+    std::unordered_map<std::uint64_t, std::size_t> missing_commands;
     const bool has_root = groups.contains(root_key);
     DecodedMenu decoded;
     if (command_bar_id.value() != 0 && default_item_id == 0 && root_marker != command_bar_root_marker &&
@@ -9177,9 +9215,21 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                             entry.standard_action = decode_standard_menu_action(
                                 action.items[4], child_path(action_path, 4), &local_submenus);
                         } else if (raw_atom(action.items[3], child_path(action_path, 3)) == menu_reference_guid) {
-                            require_exact(action.items[4], list({raw("1"), raw(std::string(standard_menu_default_context_marker)),
-                                raw(std::to_string(std::numeric_limits<std::int32_t>::max()))}),
-                                child_path(action_path, 4), "Unassigned menu action has an unsupported source reference");
+                            const auto& reference = action.items[4];
+                            const auto reference_path = child_path(action_path, 4);
+                            require_arity(reference, 3, reference_path);
+                            require_raw_constant(reference.items[0], "1", child_path(reference_path, 0));
+                            const auto marker = uuid_atom(reference.items[1], child_path(reference_path, 1)).canonical;
+                            const auto local_id = integer_atom<std::uint32_t>(reference.items[2], child_path(reference_path, 2));
+                            if (marker == owner && local_id != 0 && local_id <= max_id &&
+                                !occupied_local_ids.contains(local_id)) {
+                                const auto missing = missing_commands.try_emplace(local_id, missing_commands.size() + 1).first;
+                                entry.missing_local_command = "MissingCommand" + std::to_string(missing->second);
+                            } else if (marker != standard_menu_default_context_marker ||
+                                local_id != static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+                                fail("OOF1114", reference_path, "unassigned or missing local menu command", {},
+                                    "Unassigned menu action has an unsupported source reference");
+                            }
                         } else {
                             require_raw_constant(action.items[3], menu_action_guid, child_path(action_path, 3));
                             entry.action = decode_menu_action(action.items[4], child_path(action_path, 4));
@@ -9382,7 +9432,8 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             placement_representable = false;
         }
         submenu_refs[0] = raw(std::to_string(submenu_count));
-        require_exact(footer.items.back(), list(std::move(submenu_refs)), path, "Menu submenu references are inconsistent");
+        require_exact(legacy_menu ? no_submenu_orders : footer.items.back(),
+            list(std::move(submenu_refs)), path, "Menu submenu references are inconsistent");
         std::unordered_set<std::string> included;
         const auto member_count = integer_atom<std::size_t>(footer.items[1], path);
         for (std::size_t index = 0; index < member_count; ++index) {
@@ -10629,7 +10680,7 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     const std::string base_path = child_path(properties_path, 0);
     read_common_control_base(base, base_path, [&] {
         return canonical_button_base(true);
-    }, {warnings, raw_id, "Button", CommonControlBaseStatePolicy::strict_default_layouts});
+    }, {warnings, raw_id, "Button", CommonControlBaseStatePolicy::button_inherited_window});
     const auto common = decode_common_control_base(base, base_path, CommonControlBaseCapabilities{
         true, true, model::ControlKind::button, std::nullopt, model::ControlKind::button});
     const bool enabled = common.enabled;
@@ -10638,18 +10689,21 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     const auto button_back_color = decode_control_color(base.items[9], child_path(base_path, 9));
     const auto button_text_color = decode_control_color(base.items[10], child_path(base_path, 10));
     const auto& font = *common.font;
-    const auto observed_state_value = integer_atom<std::int32_t>(base.items[17], child_path(base_path, 17));
-    if (observed_state_value != 1 && observed_state_value != 2)
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, child_path(base_path, 17), "Button");
-    // Наблюдались 1 у нетронутой записи и 2 после изменения Button в Designer.
-    // Это внутреннее состояние, его общая семантика не установлена.
+    const auto os = common_base_state_slots[1];
+    const bool inherited_client_window = button_inherits_client_window(base);
+    const auto observed_os = integer_atom<std::int32_t>(base.items[os], child_path(base_path, os));
+    if (!inherited_client_window && observed_os != 1 && observed_os != 2)
+        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, child_path(base_path, os), "Button");
+    const auto expected_base = canonical_button_base(enabled, tool_tip, &border_color, &button_text_color,
+        &button_back_color, &font, "$/Button", model::ControlKind::button, common.transparent);
     auto normalized_base = base;
-    normalized_base.items[17] = raw("2");
+    normalized_base.items[os] = expected_base.items[os];
+    if (inherited_client_window)
+        for (const auto& spec : model::detail::control_base_window_enum_specs)
+            normalized_base.items[spec.slot] = expected_base.items[spec.slot];
     normalize_control_base_appearance(normalized_base, model::ControlKind::button, base_path);
-    report_unrepresented_fields(normalized_base,
-        canonical_button_base(enabled, tool_tip, &border_color, &button_text_color, &button_back_color, &font,
-            "$/Button", model::ControlKind::button, common.transparent),
-        base_path, "Button", raw_id, warnings, reconstruction_complete);
+    report_unrepresented_fields(normalized_base, expected_base, base_path, "Button",
+        raw_id, warnings, reconstruction_complete);
     const auto caption = decoded_localized_text(
         properties.items[2],
         child_path(properties_path, 2));
@@ -10751,6 +10805,11 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
         model::ButtonPayload{},
     };
     decode_control_metadata(metadata, metadata_path, control, form_id);
+    if (inherited_client_window) {
+        control.properties().set_explicit(model::PropertyId::from_name(model::detail::inherit_client_os_info), true);
+        for (const auto& spec : model::detail::control_base_window_enum_specs)
+            read_control_enumeration(base, spec, control.properties(), base_path, "Button");
+    }
     if (default_button)
         control.extension_properties.set_explicit(model::PropertyId::from_name("DefaultButton"), true);
     if (caption != model::PropertyValue{std::string{}}) {
@@ -17470,7 +17529,7 @@ DecodedControl decode_table(
     if (base_generation < 16) base.items[os] = raw("0");
     if (base_generation < 17) base.items[theme] = raw("0");
     if (base_generation < 18) base.items[scale] = raw("0");
-    for (const auto& spec : model::detail::table_base_window_enum_specs) {
+    for (const auto& spec : model::detail::control_base_window_enum_specs) {
         const auto stored = integer_atom<std::int64_t>(base.items[spec.slot], child_path(base_path, spec.slot));
         if (stored >= 0 && static_cast<std::uint64_t>(stored) < spec.members.size()) {
             read_control_enumeration(base, spec, control.properties(), base_path, "Table");
@@ -17478,7 +17537,7 @@ DecodedControl decode_table(
         }
     }
     if (same_list_value(base.items[os], raw("0"))) {
-        control.properties().set_explicit(model::PropertyId::from_name(model::detail::table_inherit_client_os_info), true);
+        control.properties().set_explicit(model::PropertyId::from_name(model::detail::inherit_client_os_info), true);
         base.items[os] = canonical_info.items[2].items[0].items[os];
     }
     const auto common = decode_common_control_base(base, base_path,
@@ -17713,7 +17772,8 @@ LV encode_button(
     require_allowed_properties(control.properties(),
         {"Caption", "Enabled", "MultiLine", "ToolTip", "HorizontalAlign", "VerticalAlign",
             "PictureLocation", "PictureSize", "MenuMode", "BorderColor", "ButtonTextColor", "ButtonBackColor",
-            "Font", "Shortcut", "Picture", "Transparent"}, "$/Button", model::ControlKind::button);
+            "Font", "Shortcut", "Picture", "Transparent", "ClientInterfaceTheme", "ClientInterfaceScale",
+            model::detail::inherit_client_os_info}, "$/Button", model::ControlKind::button);
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto caption = explicit_localized_text(control.properties(), "Caption", "$/Button");
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/Button");
@@ -17741,7 +17801,19 @@ LV encode_button(
         picture_location, picture_size, menu_mode, multi_line, tool_tip,
         border_color, button_text_color, button_back_color, font, shortcut,
         explicit_bool(control.properties(), "Transparent", false));
-    encode_named_control_colors(button_properties.items[0], model::ControlKind::button, control.properties(), "$/Button");
+    auto& base = button_properties.items[0];
+    const auto os = common_base_state_slots[1];
+    bool window_settings_changed = explicit_bool(control.properties(), model::detail::inherit_client_os_info, false);
+    if (window_settings_changed) base.items[os] = raw("0");
+    for (const auto& spec : model::detail::control_base_window_enum_specs) {
+        auto value = write_control_enumeration(control.properties(), spec, "Button");
+        window_settings_changed |= !same_list_value(value, base.items[spec.slot]);
+        base.items[spec.slot] = std::move(value);
+    }
+    if (window_settings_changed && !button_inherits_client_window(base))
+        fail("OOF1122", "$/Button", "inherit client OS with unspecified theme and scale", "different window settings",
+            "Button client window settings are outside the confirmed storage combination");
+    encode_named_control_colors(base, model::ControlKind::button, control.properties(), "$/Button");
     button_properties.items[5] = raw(explicit_bool(control.extension_properties, "DefaultButton", false) ? "1" : "0");
     button_properties.items[8] = encode_named_control_picture(document, control, "Picture", "$/Button/Picture");
     const auto& menu_entries = std::get<model::ButtonPayload>(control.payload).buttons;
@@ -18771,7 +18843,7 @@ LV encode_table(
         ? model::metamodel::table_source_property_descriptors(*table.source_extension)
         : std::span<const model::metamodel::PropertyDescriptor>{};
     require_allowed_properties(control.properties(), {"ReadOnly", "Font", "BorderColor", "TextColor", "FieldBackColor", "FieldTextColor",
-        "ClientInterfaceTheme", "ClientInterfaceScale", model::detail::table_inherit_client_os_info,
+        "ClientInterfaceTheme", "ClientInterfaceScale", model::detail::inherit_client_os_info,
         "AutoInsertNewRow", "Footer", "Header", "EnableStartDrag", "EnableDrag", "ChangeSettingOfColumns",
         "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines", "UseAlternationRowColor",
         "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
@@ -18875,9 +18947,9 @@ LV encode_table(
     encode_common_control_base(base, common, "$/Table");
     write_common_control_base_scalars(base, control.kind(), control.properties());
     encode_named_control_colors(base, model::ControlKind::table, control.properties(), "$/Table");
-    for (const auto& spec : model::detail::table_base_window_enum_specs)
+    for (const auto& spec : model::detail::control_base_window_enum_specs)
         base.items[spec.slot] = write_control_enumeration(control.properties(), spec, "Table");
-    if (explicit_bool(control.properties(), model::detail::table_inherit_client_os_info, false))
+    if (explicit_bool(control.properties(), model::detail::inherit_client_os_info, false))
         base.items[common_base_state_slots[1]] = raw("0");
     return list({
         raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),

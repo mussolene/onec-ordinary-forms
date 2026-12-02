@@ -13,7 +13,7 @@ inline constexpr std::string_view table_tree_cell_appearance = "TreeCellAppearan
 inline constexpr std::string_view table_tree_row_appearance = "TreeRowAppearance";
 inline constexpr std::string_view table_drag_auto_scroll = "DragAutoScroll";
 inline constexpr std::string_view table_change_row_order = "ChangeRowOrder";
-inline constexpr std::string_view table_inherit_client_os_info = "InheritClientOSInfo";
+inline constexpr std::string_view inherit_client_os_info = "InheritClientOSInfo";
 
 inline bool table_tree_appearance_property(PropertyId id) {
     return id == PropertyId::from_name(table_tree_cell_appearance) ||
@@ -84,7 +84,7 @@ inline constexpr std::array<ControlEnumSpec, 8> table_enum_specs{{
     {"Output", "Output", table_output, 24, 0, "Output.Auto"},
 }};
 
-inline constexpr std::array<ControlEnumSpec, 2> table_base_window_enum_specs{{
+inline constexpr std::array<ControlEnumSpec, 2> control_base_window_enum_specs{{
     {"ClientInterfaceTheme", "ClientInterfaceTheme", client_interface_themes, 18, 1,
         "ClientInterfaceTheme.Light"},
     {"ClientInterfaceScale", "ClientInterfaceScale", client_interface_scales, 19, 2,

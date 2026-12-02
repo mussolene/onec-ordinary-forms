@@ -123,7 +123,8 @@ void test_button_base_state_normalization() {
         const auto canonical_bytes = oof::save_form_bin(button_document(enabled, utf8_caption));
         expect(canonical_bytes.ok(), "Button fixture must encode");
 
-        const auto alter_button_record = [&](std::string_view state, bool alter_neighbor) {
+        const auto alter_button_record = [&](std::string_view state, bool alter_neighbor,
+            std::string_view theme = "1", std::string_view scale = "2", bool legacy = false) {
             auto container = formbin::parse_container(canonical_bytes.value());
             auto form_file = std::find_if(
                 container.files.begin(), container.files.end(),
@@ -140,6 +141,12 @@ void test_button_base_state_normalization() {
             auto& base = payload.items[1].items[2].items[2].items[1]
                              .items[2].items[1].items[0];
             base.items[17] = oof::storage::list_stream::ListValue::raw_atom(std::string(state));
+            base.items[18] = oof::storage::list_stream::ListValue::raw_atom(std::string(theme));
+            base.items[19] = oof::storage::list_stream::ListValue::raw_atom(std::string(scale));
+            if (legacy) {
+                base.items[0] = oof::storage::list_stream::ListValue::raw_atom("16");
+                base.items.resize(18);
+            }
             if (alter_neighbor) {
                 base.items[16] = oof::storage::list_stream::ListValue::raw_atom("3");
             }
@@ -186,6 +193,43 @@ void test_button_base_state_normalization() {
             canonical_payload.items[1].items[2].items[2].items[1]
                 .items[2].items[1].items[0].items[17].atom == "2",
             "writer must emit the observed edited-control state 2");
+
+        const auto inherited_current = alter_button_record("0", false, "0", "0");
+        for (const bool legacy : {false, true}) {
+            const auto inherited = oof::load_form_bin(alter_button_record("0", false, "0", "0", legacy), "Main");
+            expect(inherited.ok() && inherited.value().reconstruction_complete(),
+                "Button inherited client window must decode in generations 16 and 19");
+            auto named = source::serialize_form_xml(inherited.value());
+            expect(named.ok() &&
+                    named.value().find("<InheritClientOSInfo>true</InheritClientOSInfo>") != std::string::npos &&
+                    named.value().find(R"(<ClientInterfaceTheme type="ClientInterfaceTheme" member="Unspecified"/>)") != std::string::npos &&
+                    named.value().find(R"(<ClientInterfaceScale type="ClientInterfaceScale" member="Unspecified"/>)") != std::string::npos,
+                "Button inherited window state must appear as named properties");
+            auto parsed = source::parse_form_xml(named.value());
+            expect(parsed.ok(), "named Button window properties must parse");
+            parsed.value().set_module(inherited.value().module());
+            const auto rebuilt = oof::save_form_bin(parsed.value());
+            expect(rebuilt.ok() && rebuilt.value() == inherited_current,
+                "XML-only rebuild must write inherited window state using the current layout");
+
+            named.value().replace(named.value().find(utf8_caption), utf8_caption.size(), "Edited");
+            parsed = source::parse_form_xml(named.value());
+            expect(parsed.ok(), "named Button must remain editable with inherited state");
+            parsed.value().set_module(inherited.value().module());
+            const auto edited = oof::save_form_bin(parsed.value());
+            expect(edited.ok(), "Button with edited caption must build with inherited window state");
+            const auto reread = oof::load_form_bin(edited.value(), "Main");
+            expect(reread.ok() && reread.value().reconstruction_complete() &&
+                    reread.value().module().text == inherited.value().module().text,
+                "edited Button must reload with its module and inherited window state");
+            const auto edited_xml = source::serialize_form_xml(reread.value());
+            expect(edited_xml.ok() && edited_xml.value() == named.value(),
+                "edited Button must reload with the new caption and the same window settings");
+        }
+        const auto unknown_window = oof::load_form_bin(alter_button_record("0", true, "0", "0"), "Main");
+        expect(unknown_window.ok() && !unknown_window.value().reconstruction_complete() &&
+                std::ranges::any_of(unknown_window.diagnostics(), [](const auto& issue) { return issue.code == "OOF1140"; }),
+            "unknown interface variant must keep inherited Button state incomplete");
 
         for (const std::string_view unsupported_state : {"0", "3"}) {
             const auto partial = oof::load_form_bin(
