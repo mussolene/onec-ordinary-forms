@@ -106,6 +106,14 @@ struct MemberSelector {
     }
 };
 
+MetadataMemberDescriptor standard_object_descriptor(const model::UuidValue& owner_id,
+    const model::metamodel::TableSourceFieldDescriptor& field) {
+    MetadataMemberDescriptor descriptor{owner_id, std::string(field.name), field.storage_identity, {}, {}};
+    if (field.leaf_term)
+        descriptor.type = model::TypeDomainPatternValue{{model::TypeDomainEntry{.term = *field.leaf_term}}};
+    return descriptor;
+}
+
 Result<MetadataPath> list_filter_path(const MetadataContext* context, const MetadataTypeDescriptor* owner,
     bool catalog_list, MemberSelector field, MemberSelector property, std::size_t offset = 0,
     std::string_view root_name = "Filter", std::int64_t root_key = list_filter_key) {
@@ -293,6 +301,26 @@ const MetadataContext& MetadataContext::platform_bindings() {
         return bindings.take_value();
     }();
     return context;
+}
+
+std::optional<Result<MetadataMemberDescriptor>> MetadataContext::resolve_standard_object_member(
+    const model::TypeDomainPatternValue& owner, const model::DataPathMember& member) {
+    const auto type_id = singular_object_uuid(owner);
+    if (!type_id || !valid_uuid(type_id->canonical) || !nonzero_uuid(type_id->canonical) ||
+        platform_bindings().lookup_type(*type_id)) return std::nullopt;
+    const auto& type_name = owner.entries.front().type_name;
+    if (!type_name) return std::nullopt;
+    const auto fields = model::metamodel::standard_object_fields(type_name->value);
+    const auto field = std::ranges::find(fields, member.name, &model::metamodel::TableSourceFieldDescriptor::name);
+    if (field == fields.end()) return std::nullopt;
+    if (member.uuid || member.has_accounting_qualifiers())
+        return Result<MetadataMemberDescriptor>::failure({error("$/Path", "named standard object field", member.name,
+            "Standard object member cannot carry a configuration UUID or accounting qualifiers")});
+    auto descriptor = standard_object_descriptor({}, *field);
+    if (member.type && descriptor.type && *member.type != *descriptor.type)
+        return Result<MetadataMemberDescriptor>::failure({error("$/Path", "standard object member type", member.name,
+            "Named standard object member TypeDomain conflicts with its descriptor")});
+    return Result<MetadataMemberDescriptor>::success(std::move(descriptor));
 }
 
 Result<MetadataContext> MetadataContext::create(
@@ -582,13 +610,44 @@ Result<MetadataPath> MetadataContext::resolve(
             result.leaf_type = std::move(tail.leaf_type);
             return Result<MetadataPath>::success(std::move(result));
         }
-        const auto* member = scope == MetadataMemberScope::object ? platform_object_member(*owner,
-            by_name ? std::string_view{names[index]} : std::string_view{}, by_name ? nullptr : &keys[index]) : nullptr;
+        const MemberSelector selector = by_name ? MemberSelector{names[index]} : MemberSelector{{}, &keys[index]};
+        const auto* member = scope == MetadataMemberScope::object
+            ? platform_object_member(*owner, selector.name, selector.key) : nullptr;
         if (!member) member = by_name
             ? context.lookup_member(owner->owner_id, names[index], scope) : context.lookup_member(owner->owner_id, keys[index], scope);
         const std::string path = "$/Path/" + std::to_string(index);
+        std::optional<MetadataMemberDescriptor> standard;
+        if (scope == MetadataMemberScope::object && index + 1 == count) {
+            const auto fields = model::metamodel::standard_object_fields(owner->name, owner->category);
+            const auto field = std::ranges::find_if(fields, [&](const auto& candidate) {
+                return selector.matches(candidate) || (member &&
+                    (member->name == candidate.name || member->key == MetadataMemberKey{candidate.storage_identity}));
+            });
+            if (field != fields.end()) {
+                const MetadataMemberKey key{field->storage_identity};
+                const auto conflicts = [&](const MetadataMemberDescriptor* indexed) {
+                    return indexed && (indexed->name != field->name || indexed->key != key);
+                };
+                if (conflicts(context.lookup_member(owner->owner_id, field->name, scope)) ||
+                    conflicts(context.lookup_member(owner->owner_id, key, scope)))
+                    return path_failure(path, "unambiguous standard object member identity", selector.describe(),
+                        "Standard object member conflicts with a configured member of the same owner");
+                const auto& owner_type = index == 0 ? root : *result.member_types[index - 1];
+                const auto& declared_name = owner_type.entries.front().type_name;
+                if (declared_name && declared_name->value != owner->name)
+                    return path_failure(path, "standard object owner name matching its registered TypeId", declared_name->value,
+                        "Declared standard object owner name conflicts with the metadata context");
+                result.standard_terminal_owner = model::QualifiedName{owner->name};
+                if (index != 0)
+                    result.member_types[index - 1]->entries.front().type_name = result.standard_terminal_owner;
+                if (!member) {
+                    standard = standard_object_descriptor(owner->owner_id, *field);
+                    member = &*standard;
+                }
+            }
+        }
         if (member == nullptr)
-            return path_failure(path, "member declared by current owner", by_name ? names[index] : key_description(keys[index]),
+            return path_failure(path, "member declared by current owner", selector.describe(),
                 "Metadata member does not resolve in the current owner context");
         if (by_name) result.keys.push_back(member->key);
         else result.members.push_back(member->name);

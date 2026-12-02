@@ -80,12 +80,12 @@ bool valid_border_value(const BorderValue& value) noexcept {
         value.width > 5) return false;
     switch (value.kind) {
         case BorderKind::absolute:
-            return std::holds_alternative<std::monostate>(value.style) &&
-                (value.border_type != ControlBorderType::without_border || value.width <= 1) &&
+            return std::holds_alternative<std::monostate>(value.style) && !value.override_type && !value.override_width &&
+                (!value.family || *value.family == BorderFamily::controls || *value.family == BorderFamily::group_box) &&
                 (value.border_type != ControlBorderType::rounded || value.width == 1);
         case BorderKind::style_reference:
-            if ((value.border_type == ControlBorderType::without_border && value.width > 1) ||
-                (value.border_type == ControlBorderType::rounded && value.width != 1)) return false;
+            if (value.family || (value.border_type == ControlBorderType::rounded && value.width != 1)) return false;
+            if (std::holds_alternative<std::monostate>(value.style)) return true;
             if (const auto* name = std::get_if<QualifiedName>(&value.style)) return !name->value.empty();
             if (const auto* composite = std::get_if<CompositeIdValue>(&value.style)) {
                 const auto& uuid = composite->uuid.canonical;
@@ -5277,6 +5277,8 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     (range.column_set && !set_ids.contains(range.column_set->canonical)))
                     invalid_spreadsheet("Spreadsheet range requires valid endpoints and an existing ColumnSet");
             };
+            if (static_cast<std::size_t>(spreadsheet->step_direction) >= metamodel::spreadsheet_step_directions.size())
+                invalid_spreadsheet("Spreadsheet StepDirection is invalid");
             const auto& print = spreadsheet->print_layout;
             if (print.area) {
                 validate_range(print.area->range, false);

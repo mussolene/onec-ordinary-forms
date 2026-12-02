@@ -1395,8 +1395,13 @@ void test_catalog_table_source_metadata_context() {
     auto& flags = table->items[2].items[2].items[1].items[1].atom;
     flags = std::to_string(std::stoul(flags) | 0x80U);
     const auto decoded = form_stream::decode_document(alternative, "Catalog");
-    expect(decoded && !decoded.value().reconstruction_complete(),
-        "an unverified flag state on a CatalogList must remain a draft");
+    expect(decoded && decoded.value().reconstruction_complete(),
+        "The verified CatalogList flag must preserve a complete named model");
+    if (decoded) {
+        const auto rebuilt = form_stream::encode_document(decoded.value());
+        expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+            "The verified CatalogList flag must rebuild canonically");
+    }
 }
 
 void test_list_source_standard_fields() {
@@ -7154,7 +7159,9 @@ void test_button_picture_enums_round_trip_and_validation() {
         "Button picture enums must re-encode without changing either property");
     const std::array empty_picture_aliases{
         list_stream::parse("{3,0,{0},\"\",-1,-1,0,0}"),
-        list_stream::parse("{4,0,{0},\"\",-1,-1,0,0,\"\"}")};
+        list_stream::parse("{4,0,{0},\"\",-1,-1,0,0,\"\"}"),
+        list_stream::parse("{3,0,{0,894cf65b-4109-4533-a1d7-c87b1fcc80a3},\"\",-1,-1,1,0}"),
+        list_stream::parse("{4,0,{0,894cf65b-4109-4533-a1d7-c87b1fcc80a3},\"\",-1,-1,1,0,\"\"}")};
     for (const auto& alias : empty_picture_aliases) {
         auto aliased = encoded.value();
         auto* first_button = const_cast<list_stream::ListValue*>(find_record_with_guid(
@@ -9487,6 +9494,52 @@ void test_command_bar_border_named_round_trip_and_guards() {
     expect(styled_single_rebuilt.ok() &&
         list_stream::dump_compact(styled_single_rebuilt.value()) == list_stream::dump_compact(styled_single.value()),
         "styled Single Border XML must rebuild the same Form.bin record");
+    model::BorderValue without_border;
+    without_border.width = 3;
+    model::BorderValue group_box;
+    group_box.width = 1;
+    group_box.family = model::BorderFamily::group_box;
+    model::BorderValue empty_style;
+    empty_style.kind = model::BorderKind::style_reference;
+    empty_style.width = 3;
+    const auto make_label_document = [](const model::BorderValue& border) {
+        model::Form form; form.id = model::ObjectId{1}; form.name = "LabelBorder";
+        form.children = {model::ControlRef{model::ObjectId{2}}};
+        model::OrdinaryFormDocument document(std::move(form));
+        model::ControlNode label{model::ObjectId{2}, "Label", model::LabelDecorationPayload{}};
+        label.properties().set_explicit(model::PropertyId::from_name("Border"), border);
+        document.add_control(std::move(label));
+        return document;
+    };
+    for (const auto& [border, native] : std::array{
+            std::pair{without_border, "{3,0,{0},0,3,0,48312c09-257f-4b29-b280-284dd89efc1e}"},
+            std::pair{group_box, "{3,0,{0},0,1,0,cf48d3ca-5bd4-45b9-bb8f-a0922a8335f2}"},
+            std::pair{empty_style, "{3,1,{0},0,3,0}"}}) {
+        auto binary = form_stream::encode_document(make_label_document(border));
+        expect(binary.ok(), "Label Border must encode");
+        border_at(binary.value()) = list_stream::parse(native);
+        const auto loaded = form_stream::decode_document(binary.value(), "LabelBorder");
+        expect(loaded.ok(), "Native Label Border record must decode");
+        const auto xml = source::serialize_form_xml(loaded.value());
+        expect(xml.ok(), "Label Border must serialize as named XML");
+        const auto parsed = source::parse_form_xml(xml.value());
+        expect(parsed.ok(), "Label Border XML must parse independently");
+        const auto* entry = parsed.value().find_control(model::ObjectId{2})->properties().find(model::PropertyId::from_name("Border"));
+        expect(entry && std::get<model::BorderValue>(entry->value) == border, "Native Label Border fields must survive XML");
+        const auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt.ok(), "Named Label Border must rebuild");
+    }
+    for (const auto mask : {1U, 2U, 3U}) {
+        empty_style.override_type = (mask & 1U) != 0;
+        empty_style.override_width = (mask & 2U) != 0;
+        const auto encoded = form_stream::encode_document(make_label_document(empty_style));
+        expect(encoded.ok() && border_at(encoded.value()).items[5].atom == std::to_string(mask),
+            "Style Border retains independent native override flags");
+        const auto decoded = form_stream::decode_document(encoded.value(), "LabelBorderOverrides");
+        expect(decoded.ok(), "Style Border override flags must decode");
+        const auto* entry = decoded.value().find_control(model::ObjectId{2})->properties().find(model::PropertyId::from_name("Border"));
+        expect(entry && std::get<model::BorderValue>(entry->value) == empty_style, "Style Border override flags must survive reuse");
+    }
     style.style = model::QualifiedName{"StyleBorders.Unknown"};
     expect(!form_stream::encode_document(make_document(style)), "unknown style name must reject");
     model::BorderValue rounded; rounded.border_type = model::ControlBorderType::rounded; rounded.width = 1;
@@ -9955,12 +10008,13 @@ void test_button_external_picture_assets_round_trip() {
         {0xff,0xd8,0xff,1,2,3,4,5},
         {'B','M',1,2,3,4,5,6},
         synthetic_dib_icon(),
+        {'I','I',42,0,8,0,0,0,0,0,0,0,0,0},
     };
-    const std::array<model::PictureFormat, 5> formats{
+    const std::array<model::PictureFormat, 6> formats{
         model::PictureFormat::gif, model::PictureFormat::png,
-        model::PictureFormat::jpeg, model::PictureFormat::bmp, model::PictureFormat::ico};
-    const std::array<std::string_view, 5> names{"Gif", "Png", "Jpeg", "Bmp", "Ico"};
-    const std::array<std::string_view, 5> extensions{"gif", "png", "jpeg", "bmp", "ico"};
+        model::PictureFormat::jpeg, model::PictureFormat::bmp, model::PictureFormat::ico, model::PictureFormat::tiff};
+    const std::array<std::string_view, 6> names{"Gif", "Png", "Jpeg", "Bmp", "Ico", "Tiff"};
+    const std::array<std::string_view, 6> extensions{"gif", "png", "jpeg", "bmp", "ico", "tiff"};
     model::Form form;
     form.id = model::ObjectId{1};
     form.name = "Pictures";
@@ -9980,7 +10034,7 @@ void test_button_external_picture_assets_round_trip() {
         document.add_control(std::move(button));
     }
     const auto encoded = form_stream::encode_document(document);
-    expect(encoded.ok(), "named external GIF, PNG, JPEG, BMP, and ICO assets must encode");
+    expect(encoded.ok(), "named external GIF, PNG, JPEG, BMP, ICO, and TIFF assets must encode");
     const auto decoded = form_stream::decode_document(encoded.value(), "Pictures");
     expect(decoded.ok(), "external Button picture descriptors must decode");
     expect(decoded.value().assets().size() == formats.size(), "each decoded button image must materialize one asset");
@@ -9999,12 +10053,31 @@ void test_button_external_picture_assets_round_trip() {
     }
     const auto reencoded = form_stream::encode_document(decoded.value());
     expect(reencoded.ok() && list_stream::dump_compact(reencoded.value()) == list_stream::dump_compact(encoded.value()),
-        "all five external picture descriptors must re-encode without loss");
+        "all external picture descriptors must re-encode without loss");
+    for (const bool split : {false, true}) {
+        auto legacy = encoded.value();
+        auto& picture = legacy.items[1].items[2].items[2].items[1].items[2].items[1].items[8];
+        picture.items[0] = list_stream::ListValue::raw_atom("3");
+        picture.items.pop_back();
+        auto& chunks = picture.items[7].items[0].items;
+        const auto joined = chunks[0].atom + chunks[1].atom;
+        chunks = {list_stream::ListValue::raw_atom(split ? joined.substr(0, 75) : joined)};
+        if (split) chunks.push_back(list_stream::ListValue::raw_atom(joined.substr(75)));
+        const auto loaded = form_stream::decode_document(legacy, "Pictures");
+        expect(loaded.ok() && loaded.value().reconstruction_complete(),
+            "Transport chunk sizes must not prevent decoding a complete picture");
+        if (loaded.ok()) {
+            const auto rebuilt_picture = form_stream::encode_document(loaded.value());
+            expect(rebuilt_picture.ok() && list_stream::dump_compact(rebuilt_picture.value()) ==
+                list_stream::dump_compact(encoded.value()), "Picture bytes must rebuild with canonical chunks");
+        }
+    }
     const auto xml = source::serialize_form_xml(decoded.value());
-    expect(xml.ok() && xml.value().find("format=\"ico\"") != std::string::npos,
-        "ICO must have a named external asset format in public XML");
+    expect(xml.ok() && xml.value().find("format=\"ico\"") != std::string::npos &&
+        xml.value().find("format=\"tiff\"") != std::string::npos,
+        "ICO and TIFF must have named external asset formats in public XML");
     auto parsed = source::parse_form_xml(xml.value());
-    expect(parsed.ok(), "all five named picture asset formats must parse from XML");
+    expect(parsed.ok(), "all named picture asset formats must parse from XML");
     for (const auto& asset : decoded.value().assets()) parsed.value().set_asset_bytes(asset.id, asset.bytes);
     const auto rebuilt = form_stream::encode_document(parsed.value());
     expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
@@ -10049,7 +10122,7 @@ void test_button_external_picture_assets_round_trip() {
     auto invalid_base64 = encoded.value();
     invalid_base64.items[1].items[2].items[2].items[1].items[2].items[1].items[8].items[7].items[0].items[0] =
         list_stream::ListValue::raw_atom("#base64:!!!!");
-    expect_failure(form_stream::decode_document(invalid_base64, "Pictures"), "OOF1114", "$/1/2/2/1/2/1/8/7/0/0",
+    expect_failure(form_stream::decode_document(invalid_base64, "Pictures"), "OOF1114", "$/1/2/2/1/2/1/8/7",
         "malformed Button image base64 must be rejected");
 }
 
@@ -15746,6 +15819,16 @@ void test_legacy_common_control_base10_batch() {
     const auto unverified_mirror = form_stream::decode_document(form_legacy_mirror, "LegacyFormState");
     expect(!unverified_mirror.ok() || !unverified_mirror.value().reconstruction_complete(),
         "unverified legacy automatic Form BackColor payload must remain guarded");
+    mirror_owner.items[0].items[2] = mirror_owner.items[mirror_owner.items.size() - 6];
+    const auto repeated_mirror = form_stream::decode_document(form_legacy_mirror, "LegacyFormState");
+    expect(repeated_mirror.ok() && repeated_mirror.value().reconstruction_complete(),
+        "A repeated legacy color must be projected from its named common base");
+    if (repeated_mirror.ok()) {
+        const auto repeated_rebuilt = form_stream::encode_document(repeated_mirror.value());
+        expect(repeated_rebuilt.ok() && list_stream::dump_compact(repeated_rebuilt.value()) ==
+            list_stream::dump_compact(form_current.value()),
+            "The repeated automatic background must rebuild in the canonical format");
+    }
     auto form_nonzero = form_legacy;
     form_nonzero.items[1].items[2].items[1].items[1].items[0].items[16] = list_stream::ListValue::raw_atom("1");
     const auto form_nonzero_decoded = form_stream::decode_document(form_nonzero, "LegacyFormState");
@@ -16934,10 +17017,12 @@ void test_named_borders_for_ordinary_controls_and_calendar_selection_mode() {
         malformed([](auto& value) { value.items[3] = list_stream::ListValue::raw_atom("99"); }, "type");
         malformed([](auto& value) { value.items[4] = list_stream::ListValue::raw_atom("6"); }, "width");
         malformed([](auto& value) { value.items[5] = list_stream::ListValue::raw_atom("4"); }, "state");
-        malformed([&](auto& value) {
-            value.items[6] = list_stream::ListValue::raw_atom(
-                test_case.group_border ? std::string(standard_factory) : std::string(group_factory));
-        }, "foreign owner factory");
+        auto alternate_family = single_encoded.value();
+        border_record(alternate_family, test_case)->items[6] = list_stream::ListValue::raw_atom(
+            test_case.group_border ? std::string(standard_factory) : std::string(group_factory));
+        const auto loaded_family = form_stream::decode_document(alternate_family, "AlternateBorderFamily");
+        expect(loaded_family.ok() && loaded_family.value().reconstruction_complete(),
+            "The named Border family must remain distinct from the owner's default");
         malformed([](auto& value) {
             value.items[6] = list_stream::ListValue::raw_atom("11111111-1111-4111-8111-111111111111");
         }, "unknown factory");
@@ -21632,12 +21717,15 @@ void test_spreadsheet_document_field_named_properties_and_events() {
 void test_spreadsheet_print_layout() {
     const auto source_xml = R"XML(<Form id="1" name="PrintLayout" ordinaryFormVersion="2.1"><ChildItems>
       <SpreadsheetDocumentField id="2" name="MainColumns"><Position/><Document width="6" height="6">
+        <TemplateMode>true</TemplateMode>
+        <StepDirection type="SpreadsheetDocumentStepDirectionType" member="WithoutMove"/>
         <PrintArea firstRow="1" firstColumn="2" lastRow="3" lastColumn="4" type="Rectangle"/>
         <RepeatOnRowPrint firstRow="1" rowCount="1"/>
         <RepeatOnColumnPrint defaultColumnSet="true"/>
       </Document></SpreadsheetDocumentField>
       <SpreadsheetDocumentField id="3" name="ExtraColumns"><Position/><Document width="6" height="6">
         <ColumnSet uuid="4c2b1f44-a1c3-4f91-b4be-0ddc49ed5109" width="6"><DefaultColumnFormat/></ColumnSet>
+        <StepDirection type="SpreadsheetDocumentStepDirectionType" member="ByRows"/>
         <RepeatOnRowPrint firstRow="2" rowCount="0"/>
         <RepeatOnColumnPrint firstColumn="3" columnCount="2" columnSetUuid="4c2b1f44-a1c3-4f91-b4be-0ddc49ed5109"/>
       </Document></SpreadsheetDocumentField>
@@ -30265,6 +30353,18 @@ void test_page_table_codec() {
         "duplicate Page IDs must fail on encode");
     const auto names_table = form_stream::encode_page_table({page, edited});
     expect(names_table.ok(), "distinct Page names must encode");
+    auto blank_first = page;
+    auto blank_second = edited;
+    blank_first.name.clear();
+    blank_second.name.clear();
+    const auto blank_names = form_stream::encode_page_table({blank_first, blank_second});
+    expect(blank_names.ok(), "Two unnamed Pages must retain their distinct IDs and positions");
+    if (blank_names.ok()) {
+        const auto blank_readback = form_stream::decode_page_table(blank_names.value(), 1);
+        expect(blank_readback.ok() && blank_readback.value().size() == 2 &&
+            blank_readback.value()[0].name.empty() && blank_readback.value()[1].name.empty(),
+            "Unnamed Pages must return with both names empty");
+    }
     malformed = names_table.value();
     malformed.items[3].items[6] = list_stream::ListValue::string_atom(page.name);
     expect_failure(form_stream::decode_page_table(malformed, 1), "OOF1122", "$/Pages/3/6",
@@ -34471,6 +34571,79 @@ void test_constants_form_content_and_events() {
         "object property edits must validate Content as an ordered set");
 }
 
+void test_standard_metadata_bindings_round_trip() {
+    const model::UuidValue root_id{"11111111-1111-4111-8111-111111111111"};
+    const model::UuidValue document_id{"22222222-2222-4222-8222-222222222222"};
+    const model::UuidValue catalog_id{"33333333-3333-4333-8333-333333333333"};
+    const model::UuidValue nested_key{"44444444-4444-4444-8444-444444444444"};
+    const auto nominal = [](const auto& id) {
+        return model::TypeDomainPatternValue{{model::TypeDomainEntry{
+            .term = model::TypeDomainTerm::object, .type_uuid = id}}};
+    };
+    const model::TypeDomainPatternValue text{{model::TypeDomainEntry{
+        .term = model::TypeDomainTerm::string, .string = model::LengthQualifiers{20, true}}}};
+    const model::TypeDomainPatternValue date{{model::TypeDomainEntry{.term = model::TypeDomainTerm::date}}};
+    auto metadata = oof::MetadataContext::create(
+        {{root_id, root_id, "CatalogObject.Root", "Object"},
+         {document_id, document_id, "DocumentObject.Invoice", "Object"},
+         {catalog_id, catalog_id, "CatalogObject.Products", "Object"}},
+        {{root_id, "Invoice", nested_key, nominal(document_id), {}}});
+    expect(metadata.ok(), "Generated owner types must form a valid metadata index");
+    const auto index = std::make_shared<const oof::MetadataContext>(metadata.take_value());
+    model::Form form;
+    form.id = model::ObjectId{1};
+    form.name = "StandardMetadata";
+    form.extension = model::FormExtensionKind::catalog_item;
+    form.main_attribute = model::AttributeRef{model::ObjectId{2}};
+    form.children = {model::ControlRef{model::ObjectId{10}}, model::ControlRef{model::ObjectId{11}},
+        model::ControlRef{model::ObjectId{12}}};
+    model::OrdinaryFormDocument source(std::move(form), index);
+    source.add_attribute({model::ObjectId{2}, "Object", nominal(root_id)});
+    source.add_attribute({model::ObjectId{3}, "Doc", nominal(document_id)});
+    source.add_attribute({model::ObjectId{4}, "Cat", nominal(catalog_id)});
+    const auto add = [&](model::ObjectId id, model::ObjectId owner, auto members) {
+        model::ControlNode field{id, "Field" + std::to_string(id.value()), model::InputFieldPayload{}};
+        field.data_path = model::DataPath{model::AttributeRef{owner}, std::move(members)};
+        source.add_control(std::move(field));
+    };
+    add(model::ObjectId{10}, model::ObjectId{3}, std::vector<model::DataPathMember>{{"Number", {}, text}});
+    add(model::ObjectId{11}, model::ObjectId{4}, std::vector<model::DataPathMember>{{"Code", {}, text}});
+    add(model::ObjectId{12}, model::ObjectId{2},
+        std::vector<model::DataPathMember>{{"Invoice", nested_key}, {"Date", {}, date}});
+    const auto encoded = form_stream::encode_document(source);
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    if (!encoded) return;
+    const auto decoded = form_stream::decode_document(encoded.value(), "StandardMetadata", index);
+    expect(decoded.ok() && decoded.value().reconstruction_complete(),
+        decoded ? "Indexed owner resolution must be complete" : decoded.diagnostics().front().message);
+    if (!decoded) return;
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml.ok() && xml.value().find("typeName=\"DocumentObject.Invoice\"") != std::string::npos &&
+        xml.value().find("typeName=\"CatalogObject.Products\"") != std::string::npos,
+        "Root and intermediate owner types must be named in the portable XML");
+    if (!xml) return;
+    const auto portable = source::parse_form_xml(xml.value());
+    expect(portable.ok(), "The named model must load without a metadata index");
+    if (!portable) return;
+    const auto autonomous = form_stream::encode_document(portable.value());
+    expect(autonomous.ok() && list_stream::dump_compact(autonomous.value()) == list_stream::dump_compact(encoded.value()),
+        autonomous ? "Both builds must use the same scoped standard keys" : autonomous.diagnostics().front().message);
+    const auto indexed_binary = oof::save_form_bin(decoded.value());
+    const auto authored_binary = oof::save_form_bin(portable.value());
+    expect(indexed_binary.ok() && authored_binary.ok() && indexed_binary.value() == authored_binary.value(),
+        authored_binary ? "Both Form.bin builds must match byte for byte" : authored_binary.diagnostics().front().message);
+    auto mutated = encoded.value();
+    auto& links = mutated.items[2].items[3].items;
+    expect(links.size() > 1, "The fixture must emit an attribute link table");
+    auto& first = links[1].items.back().items.back().items.front();
+    first = list_stream::ListValue::raw_atom("-3");
+    expect(!form_stream::decode_authored_document(mutated, portable.value()),
+        "The authored readback must reject a changed standard field key");
+    const auto detached = form_stream::decode_document(encoded.value(), "StandardMetadata");
+    expect(!detached || !detached.value().reconstruction_complete(),
+        "A bare form stream must not guess the nominal owner of an ambiguous numeric member");
+}
+
 void test_metadata_member_binding_shared_round_trip() {
     const model::UuidValue root_type{"11111111-1111-1111-1111-111111111111"};
     const model::UuidValue child_type{"33333333-3333-3333-3333-333333333333"};
@@ -34959,6 +35132,7 @@ int main() {
         test_table_source_grid_authoring_flags();
         test_table_check_data_index();
         test_draft_table_column_source_fields();
+        test_standard_metadata_bindings_round_trip();
         test_metadata_member_binding_shared_round_trip();
         test_constants_form_content_and_events();
         test_table_current_data_binding_round_trip();

@@ -505,6 +505,12 @@ struct TableSourceFieldDescriptor {
     std::optional<std::uint32_t> check_data_index{};
     std::optional<TypeDomainTerm> leaf_term{};
 };
+
+[[nodiscard]] std::span<const TableSourceFieldDescriptor> standard_binding_members(
+    std::optional<FormExtensionKind> extension) noexcept;
+[[nodiscard]] std::span<const TableSourceFieldDescriptor> standard_object_fields(
+    std::string_view type_name, std::optional<std::string_view> category = std::nullopt) noexcept;
+
 enum class TableRowKind : std::uint8_t { standard, calculation_type, ext_dimension };
 inline constexpr std::array<std::string_view, 3> table_column_data_role_names{"DataPath", "CheckData", "PictureData"};
 inline constexpr std::array<std::string_view, 2> accounting_field_side_names{"Debit", "Credit"};
@@ -645,11 +651,14 @@ inline constexpr TableSourceExtensionDescriptor document_list_table_extension{
     document_list_fields,
 };
 inline constexpr TableSourceExtensionDescriptor catalog_list_table_extension{
-    TableSourceExtensionKind::catalog_list,
-    "99f52caa-7b96-4bd4-a649-aedbd230a555",
-    "CatalogListTableExtension",
-    u8"Расширение табличного поля списка справочника",
-    catalog_list_fields, "CatalogList.", HierarchicalTableSourceLayout{catalog_list_generations, catalog_list_binding_roles},
+    .kind = TableSourceExtensionKind::catalog_list,
+    .guid = "99f52caa-7b96-4bd4-a649-aedbd230a555",
+    .xml_name = "CatalogListTableExtension",
+    .russian_name = u8"Расширение табличного поля списка справочника",
+    .standard_fields = catalog_list_fields,
+    .generated_type_prefix = "CatalogList.",
+    .hierarchical_layout = HierarchicalTableSourceLayout{catalog_list_generations, catalog_list_binding_roles},
+    .grid_flags_outside_authoring_model = 0x80U,
 };
 inline constexpr TableSourceExtensionDescriptor characteristic_type_list_table_extension{
     TableSourceExtensionKind::characteristic_type_list,
@@ -1007,6 +1016,9 @@ struct SpreadsheetViewProperty {
     std::size_t slot;
     bool document_only = false;
 };
+
+inline constexpr std::string_view spreadsheet_step_direction_type = "SpreadsheetDocumentStepDirectionType";
+inline constexpr std::array<std::string_view, 3> spreadsheet_step_directions{"ByRows", "ByColumns", "WithoutMove"};
 
 inline constexpr std::array spreadsheet_area_kinds{
     std::pair{"Table", SpreadsheetAreaKind::table},

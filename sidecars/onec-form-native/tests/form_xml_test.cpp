@@ -5774,12 +5774,10 @@ void test_command_bar_border_xml_contract() {
         "<Border kind=\"absolute\" borderType=\"Single\" width=\"6\"/>",
         "<Border kind=\"absolute\" borderType=\"Single\" width=\"-1\"/>",
         "<Border kind=\"absolute\" borderType=\"Single\" width=\"1.5\"/>",
-        "<Border kind=\"absolute\" borderType=\"WithoutBorder\" width=\"2\"/>",
         "<Border kind=\"absolute\" borderType=\"Rounded\" width=\"0\"/>",
         "<Border kind=\"absolute\" borderType=\"Single\" width=\"1\" styleName=\"StyleBorders.ControlBorder\"/>",
         "<Border kind=\"styleReference\" styleName=\"StyleBorders.ControlBorder\" borderType=\"WithoutBorder\"/>",
         "<Border kind=\"styleReference\" styleName=\"StyleBorders.ControlBorder\" width=\"0\"/>",
-        "<Border kind=\"styleReference\"/>",
         "<Border kind=\"styleReference\" styleName=\"\"/>",
         "<Border kind=\"styleReference\" styleObjectId=\"5\"/>",
         "<Border kind=\"styleReference\" styleObjectId=\"0\" styleUuid=\"00000000-0000-0000-0000-000000000000\"/>",
@@ -5794,7 +5792,14 @@ void test_command_bar_border_xml_contract() {
     model::BorderValue invalid; invalid.width = 6;
     expect(!source::serialize_form_xml(document_with_border(invalid)).ok(), "writer must reject invalid model Border");
     invalid = model::BorderValue{}; invalid.kind = model::BorderKind::style_reference;
-    expect(!source::serialize_form_xml(document_with_border(invalid)).ok(), "writer must reject style Border without a reference");
+    round_trip("<Border kind=\"styleReference\"/>", invalid);
+    model::BorderValue group_box;
+    group_box.width = 3;
+    group_box.family = model::BorderFamily::group_box;
+    round_trip("<Border kind=\"absolute\" borderType=\"WithoutBorder\" width=\"3\" family=\"GroupBox\"/>", group_box);
+    invalid.width = 3;
+    invalid.override_width = true;
+    round_trip("<Border kind=\"styleReference\" borderType=\"WithoutBorder\" width=\"3\" overrideWidth=\"true\"/>", invalid);
 }
 
 void test_chart_base_value_xml() {

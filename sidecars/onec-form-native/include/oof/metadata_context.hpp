@@ -51,6 +51,7 @@ struct MetadataPath {
     std::optional<model::TypeDomainPatternValue> leaf_type;
     std::optional<model::QualifiedName> unresolved_type;
     std::vector<std::optional<model::TypeDomainPatternValue>> member_types;
+    std::optional<model::QualifiedName> standard_terminal_owner{};
 
     friend bool operator==(const MetadataPath&, const MetadataPath&) = default;
 };
@@ -68,6 +69,10 @@ public:
         std::vector<MetadataMemberDescriptor> members);
 
     [[nodiscard]] static const MetadataContext& platform_bindings();
+
+    // The returned descriptor describes a platform field, without a configuration owner ID.
+    [[nodiscard]] static std::optional<Result<MetadataMemberDescriptor>> resolve_standard_object_member(
+        const model::TypeDomainPatternValue& owner, const model::DataPathMember& member);
 
     [[nodiscard]] static std::optional<Result<MetadataPath>> resolve_table_current_data(
         std::optional<model::TableSourceExtensionKind> source, std::span<const model::DataPathMember> members);

@@ -91,11 +91,11 @@ std::string canonical_module_text(std::string_view text, bool platform_crlf) {
 
 }  // namespace
 
-Result<model::OrdinaryFormDocument> load_form_stream(
+static Result<model::OrdinaryFormDocument> load_form_stream_impl(
     std::span<const std::uint8_t> bytes,
     std::string_view form_name,
     std::shared_ptr<const MetadataContext> metadata_context,
-    FormReadMode mode) {
+    FormReadMode mode, const model::OrdinaryFormDocument* authored) {
     try {
         storage::list_stream::ListValue payload;
         try {
@@ -114,6 +114,7 @@ Result<model::OrdinaryFormDocument> load_form_stream(
             }
         };
         normalize_guid_atoms(normalize_guid_atoms, payload);
+        if (authored) return storage::form_stream::decode_authored_document(payload, *authored);
         return storage::form_stream::decode_document(payload, form_name, std::move(metadata_context), mode);
     } catch (const std::exception& error) {
         return Result<model::OrdinaryFormDocument>::failure({diagnostic(
@@ -123,6 +124,12 @@ Result<model::OrdinaryFormDocument> load_form_stream(
             {},
             error.what())});
     }
+}
+
+Result<model::OrdinaryFormDocument> load_form_stream(
+    std::span<const std::uint8_t> bytes, std::string_view form_name,
+    std::shared_ptr<const MetadataContext> metadata_context, FormReadMode mode) {
+    return load_form_stream_impl(bytes, form_name, std::move(metadata_context), mode, nullptr);
 }
 
 Result<model::FormModule> load_form_module(std::span<const std::uint8_t> bytes) {
@@ -205,7 +212,8 @@ Result<std::vector<std::uint8_t>> save_form_stream(const model::OrdinaryFormDocu
             return Result<std::vector<std::uint8_t>>::failure(encoded.diagnostics());
         }
         auto bytes = bom_payload(storage::list_stream::dump_listout(encoded.value()));
-        const auto verified = load_form_stream(bytes, document.form().name, document.metadata_context());
+        const auto verified = load_form_stream_impl(bytes, document.form().name, document.metadata_context(),
+            FormReadMode::strict, &document);
         if (!verified) {
             return Result<std::vector<std::uint8_t>>::failure(verified.diagnostics());
         }

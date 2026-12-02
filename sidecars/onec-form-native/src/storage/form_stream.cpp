@@ -135,49 +135,7 @@ struct ResolvedBinding {
 
 using StandardMemberDescriptor = model::metamodel::TableSourceFieldDescriptor;
 
-std::span<const StandardMemberDescriptor> standard_binding_members(
-    std::optional<model::FormExtensionKind> extension) {
-    if (!extension) return {};
-    using namespace model::metamodel;
-    static constexpr StandardMemberDescriptor catalog[]{
-        catalog_list_fields[0], catalog_list_fields[1], catalog_list_fields[2], catalog_list_fields[3],
-        {"DeletionMark", -7, u8"ПометкаУдаления"}, {"Ref", -8, u8"Ссылка"},
-    };
-    static constexpr StandardMemberDescriptor exchange_plan[]{
-        {"Code", -2}, {"Description", -3}, {"SentNo", -9}, {"ReceivedNo", -10},
-    };
-    static constexpr StandardMemberDescriptor characteristic_type[]{
-        {"Parent", -6}, {"Code", -8}, {"Description", -9}, {"ValueType", -11},
-    };
-    static constexpr StandardMemberDescriptor register_record[]{
-        {"Period", -2},
-    };
-    static constexpr StandardMemberDescriptor calculation_type[]{
-        catalog_list_fields[0], catalog_list_fields[1],
-        {"ActionPeriodIsBasic", -4, u8"ПериодДействияБазовый"},
-        {"DeletionMark", -5, u8"ПометкаУдаления"}, {"Ref", -6, u8"Ссылка"},
-        {"Predefined", -8, u8"Предопределенный"}, {"PredefinedDataName", -11, u8"ИмяПредопределенныхДанных"},
-        {"BaseCalculationTypes", -10, u8"БазовыеВидыРасчета"},
-        {"DisplacingCalculationTypes", -20, u8"ВытесняющиеВидыРасчета"},
-        {"LeadingCalculationTypes", -30, u8"ВедущиеВидыРасчета"},
-    };
-    static constexpr StandardMemberDescriptor chart_of_accounts[]{
-        chart_of_accounts_fields[0], chart_of_accounts_fields[1], chart_of_accounts_fields[2], chart_of_accounts_fields[3],
-        {"Parent", -6, u8"Родитель"}, {"ExtDimensionTypes", -12, u8"ВидыСубконто"}, {"Order", -17, u8"Порядок"},
-    };
-    switch (*extension) {
-        case model::FormExtensionKind::catalog_item: return catalog;
-        case model::FormExtensionKind::document: return std::span(document_list_fields).first<2>();
-        case model::FormExtensionKind::business_process: return business_process_fields;
-        case model::FormExtensionKind::exchange_plan_node: return exchange_plan;
-        case model::FormExtensionKind::characteristic_item: return characteristic_type;
-        case model::FormExtensionKind::task: return task_list_fields;
-        case model::FormExtensionKind::information_register_record: return register_record;
-        case model::FormExtensionKind::calculation_type_item: return calculation_type;
-        case model::FormExtensionKind::chart_of_accounts_item: return chart_of_accounts;
-        default: return {};
-    }
-}
+using model::metamodel::standard_binding_members;
 
 const MetadataContext* platform_binding_context(const model::TypeDomainPatternValue& type) {
     if (type.entries.size() != 1) return nullptr;
@@ -261,13 +219,14 @@ std::optional<model::TypeDomainPatternValue> decode_binding_members(
                     "Only CatalogItem.Parent can precede another standard member");
         }
         model::DataPathMember member{std::move(name), uuid ? std::optional{*uuid} : std::nullopt};
-        if (stored_leaf && uuid && resolved && index + 1 < keys.size() &&
+        if (uuid && resolved && index + 1 < keys.size() &&
             std::holds_alternative<std::int64_t>(keys[index + 1])) {
             if (index + 1 == resolved_start) {
                 member.type = std::move(suffix_owner);
             } else if (index >= resolved_start) {
                 const auto& type = resolved->member_types[index - resolved_start];
-                if (type && platform_binding_context(*type)) member.type = type;
+                const bool standard_terminal = index + 2 == keys.size() && resolved->standard_terminal_owner;
+                if (type && (standard_terminal || (stored_leaf && platform_binding_context(*type)))) member.type = type;
             }
         }
         path.members.push_back(std::move(member));
@@ -302,6 +261,15 @@ std::vector<MetadataMemberKey> encode_binding_members(
         for (const auto& member : path.members) names.push_back(member.name);
         auto resolved = context->resolve_names(attribute->type, names);
         if (!resolved) throw DecodeFailure(resolved.diagnostics().front());
+        if (const auto& owner = resolved.value().standard_terminal_owner) {
+            const auto* declared = path.members.size() == 1 ? &attribute->type
+                : path.members[path.members.size() - 2].type
+                    ? &*path.members[path.members.size() - 2].type : nullptr;
+            if (declared && declared->entries.size() == 1 && declared->entries.front().type_name &&
+                declared->entries.front().type_name != owner)
+                fail("OOF1123", "$/DataPath/Member", owner->value,
+                    declared->entries.front().type_name->value, "Named standard member owner conflicts with its type UUID");
+        }
         auto keys = std::move(resolved.value().keys);
         for (std::size_t index = 0; index < path.members.size(); ++index) {
             const auto& member = path.members[index];
@@ -319,11 +287,13 @@ std::vector<MetadataMemberKey> encode_binding_members(
         return keys;
     }
     std::vector<MetadataMemberKey> keys;
+    const auto* declared_owner = attribute ? &attribute->type : nullptr;
     for (std::size_t index = 0; index < path.members.size(); ++index) {
         const auto& member = path.members[index];
         if (member.uuid) {
             keys.emplace_back(*member.uuid);
             standard_members = {};
+            declared_owner = member.type ? &*member.type : nullptr;
             if (index + 1 < path.members.size() && member.type && platform_binding_context(*member.type) &&
                 !path.members[index + 1].uuid) {
                 std::vector<std::string> names;
@@ -345,9 +315,17 @@ std::vector<MetadataMemberKey> encode_binding_members(
         }
         const auto standard = std::ranges::find(standard_members, member.name,
             &StandardMemberDescriptor::name);
-        if (standard == standard_members.end())
+        if (standard == standard_members.end()) {
+            if (declared_owner && index + 1 == path.members.size()) {
+                if (auto resolved = MetadataContext::resolve_standard_object_member(*declared_owner, member)) {
+                    if (!*resolved) throw DecodeFailure(resolved->diagnostics().front());
+                    keys.push_back(std::move(resolved->value().key));
+                    return keys;
+                }
+            }
             fail("OOF1123", "$/DataPath/Member", "metadata member UUID or known standard member for this object",
                 member.name, "Named metadata member has no supported serialized identity");
+        }
         keys.emplace_back(standard->storage_identity);
         const bool catalog_parent = document.form().extension == model::FormExtensionKind::catalog_item &&
             standard->name == "Parent";
@@ -1167,7 +1145,15 @@ bool is_empty_picture_descriptor(const LV& value) {
         ? parse_constant("{3,0,{0},\"\",-1,-1,1,0}")
         : canonical_button_picture();
     for (std::size_t index = 0; index < expected.items.size(); ++index) {
-        if (index == 4 || index == 5) {
+        if (index == 2) {
+            const auto& identity = value.items[index];
+            if (same_list_value(identity, expected.items[index])) continue;
+            // The empty picture kind never resolves a stored picture identity.
+            if (!identity.is_list || identity.items.size() != 2 ||
+                !same_list_value(identity.items[0], raw("0")) ||
+                !list_stream::detail::is_raw_atom(identity.items[1]) ||
+                !list_stream::detail::is_canonical_guid(identity.items[1].atom)) return false;
+        } else if (index == 4 || index == 5) {
             const auto& dimension = value.items[index];
             if (dimension.is_list || dimension.atom_kind != LV::AtomKind::raw) return false;
             std::int32_t parsed_dimension{};
@@ -1711,6 +1697,9 @@ constexpr std::array<std::pair<model::ControlBorderType, std::uint32_t>, 9> nati
     {model::ControlBorderType::double_underline, 5}, {model::ControlBorderType::overline, 7},
     {model::ControlBorderType::rounded, 6}}};
 
+constexpr std::string_view controls_border_class = "48312c09-257f-4b29-b280-284dd89efc1e";
+constexpr std::string_view group_box_border_class = "cf48d3ca-5bd4-45b9-bb8f-a0922a8335f2";
+
 model::BorderValue control_border_default(std::optional<model::ControlKind> owner) {
     model::BorderValue value;
     if (owner == model::ControlKind::usual_group) {
@@ -1733,34 +1722,34 @@ LV encode_control_border(const model::BorderValue& border, std::string_view path
         LV style;
         const auto* name = std::get_if<model::QualifiedName>(&border.style);
         const auto* reference = std::get_if<model::CompositeIdValue>(&border.style);
-        if (name && name->value == "StyleBorders.ControlBorder") style = list({raw("-18")});
+        if (std::holds_alternative<std::monostate>(border.style)) style = list({raw("0")});
+        else if (name && name->value == "StyleBorders.ControlBorder") style = list({raw("-18")});
         else if (reference && !reference->is_null && reference->uuid.canonical != null_uuid)
             style = encoded_composite_id(*reference, path);
         else
             fail("OOF1122", std::string(path), "standard or metadata Border style reference",
                 "unsupported style border", "Border style is unsupported");
-        if (type == native_border_types.end() || border.width > 5 ||
-            (border.border_type == model::ControlBorderType::without_border && border.width > 1) ||
+        if (!model::valid_border_value(border) || type == native_border_types.end() ||
             (border.border_type == model::ControlBorderType::rounded &&
-                ((owner != model::ControlKind::usual_group && owner != model::ControlKind::chart) || border.width != 1)))
+                owner != model::ControlKind::usual_group && owner != model::ControlKind::chart))
             fail("OOF1122", std::string(path), "named style with supported Border type and width",
                 "unsupported style border", "Border style is unsupported");
+        const unsigned overrides = (border.override_type ? 1U : 0U) | (border.override_width ? 2U : 0U);
         return list({raw("3"), raw("1"), std::move(style), raw(std::to_string(type->second)),
-            raw(std::to_string(border.width)), raw("0")});
+            raw(std::to_string(border.width)), raw(std::to_string(overrides))});
     }
-    if (border.kind != model::BorderKind::absolute || type == native_border_types.end() ||
-        !std::holds_alternative<std::monostate>(border.style) || border.width > 5 ||
-        (border.border_type == model::ControlBorderType::without_border && border.width > 1) ||
+    if (!model::valid_border_value(border) || border.kind != model::BorderKind::absolute || type == native_border_types.end() ||
         (border.border_type == model::ControlBorderType::rounded &&
-            ((owner != model::ControlKind::usual_group && owner != model::ControlKind::chart) || border.width != 1)))
+            owner != model::ControlKind::usual_group && owner != model::ControlKind::chart))
         fail("OOF1122", std::string(path), "supported absolute Border type and integer width 0..5",
             "unsupported border", "Border cannot be represented by this control");
     const auto state = border == control_border_default(owner) ? "0" : "3";
-    const auto factory = owner == model::ControlKind::usual_group
-        ? "cf48d3ca-5bd4-45b9-bb8f-a0922a8335f2" : "48312c09-257f-4b29-b280-284dd89efc1e";
+    const auto family = border.family.value_or(owner == model::ControlKind::usual_group
+        ? model::BorderFamily::group_box : model::BorderFamily::controls);
+    const auto factory = family == model::BorderFamily::group_box ? group_box_border_class : controls_border_class;
     return list({raw("3"), raw("0"), list({raw(owner == model::ControlKind::splitter &&
             border == control_border_default(owner) ? "-18" : "0")}), raw(std::to_string(type->second)),
-        raw(std::to_string(border.width)), raw(state), raw(factory)});
+        raw(std::to_string(border.width)), raw(state), raw(std::string(factory))});
 }
 
 model::BorderValue decode_control_border(const LV& value, std::string_view path,
@@ -1778,9 +1767,16 @@ model::BorderValue decode_control_border(const LV& value, std::string_view path,
         border.kind = model::BorderKind::style_reference;
         border.border_type = type->first;
         border.width = integer_atom<std::uint32_t>(value.items[4], child_path(path, 4));
-        border.style = model::QualifiedName{"StyleBorders.ControlBorder"};
-        if (value.items[2].is_list && value.items[2].items.size() == 2)
+        if (same_list_value(value.items[2], list({raw("-18")})))
+            border.style = model::QualifiedName{"StyleBorders.ControlBorder"};
+        else if (value.items[2].is_list && value.items[2].items.size() == 2)
             border.style = composite_id(value.items[2], child_path(path, 2));
+        const auto overrides = integer_atom<unsigned>(value.items[5], child_path(path, 5));
+        if (overrides > 3)
+            fail("OOF1114", child_path(path, 5), "Border type and width override flags", std::to_string(overrides),
+                "Unsupported style Border overrides");
+        border.override_type = (overrides & 1U) != 0;
+        border.override_width = (overrides & 2U) != 0;
         require_exact(value, encode_control_border(border, path, owner), path, "Unsupported named Border style");
         return border;
     }
@@ -1791,14 +1787,18 @@ model::BorderValue decode_control_border(const LV& value, std::string_view path,
     if (type == native_border_types.end()) fail("OOF1114", child_path(path, 3), "supported Border type", std::to_string(type_code), "Unsupported Border type");
     border.border_type = type->first;
     border.width = integer_atom<std::uint32_t>(value.items[4], child_path(path, 4));
-    if (border.width > 5 || (border.border_type == model::ControlBorderType::without_border && border.width > 1) ||
-        (border.border_type == model::ControlBorderType::rounded &&
+    if (border.width > 5 || (border.border_type == model::ControlBorderType::rounded &&
             ((owner != model::ControlKind::usual_group && owner != model::ControlKind::chart) || border.width != 1)))
-        fail("OOF1114", child_path(path, 4), "integer Border width 0..5 (WithoutBorder at most 1)",
+        fail("OOF1114", child_path(path, 4), "integer Border width 0..5",
             std::to_string(border.width), "Unsupported Border width");
     const auto state = integer_atom<unsigned>(value.items[5], child_path(path, 5));
     if (state != 0 && state != 3) fail("OOF1114", child_path(path, 5), "observed Border state 0 or 3", std::to_string(state), "Unsupported Border state");
     auto normalized = value;
+    const auto factory = raw_atom(value.items[6], child_path(path, 6));
+    const bool owner_uses_group_box = owner == model::ControlKind::usual_group;
+    if (factory == group_box_border_class && !owner_uses_group_box) border.family = model::BorderFamily::group_box;
+    if ((factory == controls_border_class || factory == null_uuid) && owner_uses_group_box)
+        border.family = model::BorderFamily::controls;
     const auto expected = encode_control_border(border, path, owner);
     normalized.items[5] = expected.items[5];
     if (owner == model::ControlKind::splitter && border == control_border_default(owner) &&
@@ -1806,11 +1806,7 @@ model::BorderValue decode_control_border(const LV& value, std::string_view path,
          list_stream::dump_compact(value.items[2]) == "{-18}"))
         normalized.items[2] = expected.items[2];
     // V8Border::operator== трактует nil как kControlsBordersClass для абсолютной рамки.
-    // У другого семейства рамок, например UsualGroup, эта подстановка неприменима.
-    if (expected.items[6].atom == "48312c09-257f-4b29-b280-284dd89efc1e" &&
-        !value.items[6].is_list && value.items[6].atom_kind == LV::AtomKind::raw &&
-        value.items[6].atom == "00000000-0000-0000-0000-000000000000")
-        normalized.items[6] = expected.items[6];
+    if (factory == null_uuid) normalized.items[6] = expected.items[6];
     require_exact(normalized, expected, path, "Border record contains unsupported fields");
     return border;
 }
@@ -5200,6 +5196,8 @@ DecodedOwnerPages decode_owner_pages(
     normalized.items[1] = expected_owner[1];
 
     const auto owner_base_path = child_path(owner_path, 0);
+    const bool repeated_background = version < 22 || same_list_value(
+        normalized.items[normalized.items.size() - 6], at(normalized.items[0], 2, owner_base_path));
     read_common_control_base(normalized.items[0], owner_base_path, [&] {
         return expected_owner[0];
     }, {warnings, owner_id, panel ? "Panel" : "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
@@ -5386,13 +5384,15 @@ DecodedOwnerPages decode_owner_pages(
             const auto& canonical_mirror = expected.items[1].items[0].items[slot];
             expected.items[1].items[repeat_index] = canonical_mirror;
             if (!same_list_value(stored_mirror, canonical_mirror)) {
-                const auto mirror = decode_control_color(stored_mirror, repeat_path);
                 // FrameBaseLayouter applies the common-base color when opening either owner.
-                if (mirror == model::ColorValue{}) {
-                    if (!same_list_value(stored_mirror, parse_constant("{3,4,{0}}")) &&
-                        !same_list_value(stored_mirror, parse_constant("{4,4,{0},4}"))) continue;
-                } else if (mirror != color) {
-                    continue;
+                if (!repeated_background) {
+                    const auto mirror = decode_control_color(stored_mirror, repeat_path);
+                    if (mirror == model::ColorValue{}) {
+                        if (!same_list_value(stored_mirror, parse_constant("{3,4,{0}}")) &&
+                            !same_list_value(stored_mirror, parse_constant("{4,4,{0},4}"))) continue;
+                    } else if (mirror != color) {
+                        continue;
+                    }
                 }
                 stored_mirror = canonical_mirror;
                 warnings.push_back({"OOF1146", DiagnosticSeverity::info, std::to_string(owner_id),
@@ -6015,6 +6015,7 @@ std::string_view picture_format_extension(model::PictureFormat format) {
         case model::PictureFormat::jpeg: return "jpeg";
         case model::PictureFormat::bmp: return "bmp";
         case model::PictureFormat::ico: return "ico";
+        case model::PictureFormat::tiff: return "tiff";
     }
     return {};
 }
@@ -6028,6 +6029,10 @@ std::optional<model::PictureFormat> picture_format_from_bytes(const std::vector<
     if (bytes.size() >= png.size() && std::equal(png.begin(), png.end(), bytes.begin())) return model::PictureFormat::png;
     if (bytes.size() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) return model::PictureFormat::jpeg;
     if (bytes.size() >= 2 && bytes[0] == 'B' && bytes[1] == 'M') return model::PictureFormat::bmp;
+    constexpr std::array<std::uint8_t, 4> tiff_le{'I', 'I', 42, 0};
+    constexpr std::array<std::uint8_t, 4> tiff_be{'M', 'M', 0, 42};
+    if (bytes.size() >= 8 && (std::ranges::equal(tiff_le, std::span(bytes).first<4>()) ||
+        std::ranges::equal(tiff_be, std::span(bytes).first<4>()))) return model::PictureFormat::tiff;
     if (bytes.size() >= 22 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0) {
         const auto uint16_le = [&](std::size_t offset) {
             return static_cast<std::uint16_t>(bytes[offset] | (static_cast<unsigned>(bytes[offset + 1]) << 8));
@@ -6482,8 +6487,14 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     if (envelope_version != 1 && envelope_version != 2)
         fail("OOF1114", std::string(path), "Cell editor envelope 1 or 2", {}, "Cell editor envelope generation is unsupported");
     require_raw_constant(at(envelope, 1, path), "1", path);
-    const auto guid = uuid_atom(at(envelope, 2, path), path);
-    const auto* descriptor = model::metamodel::find_by_guid(guid.canonical);
+    const auto lookup_guid = [&](const LV& value) {
+        auto canonical = uuid_atom(value, path).canonical;
+        std::ranges::transform(canonical, canonical.begin(), [](char unit) {
+            return unit >= 'A' && unit <= 'F' ? static_cast<char>(unit + ('a' - 'A')) : unit;
+        });
+        return canonical;
+    };
+    const auto* descriptor = model::metamodel::find_by_guid(lookup_guid(at(envelope, 2, path)));
     if (!descriptor || std::ranges::find(model::metamodel::spreadsheet_cell_editor_kinds, descriptor->kind) ==
         model::metamodel::spreadsheet_cell_editor_kinds.end())
         fail("OOF1114", std::string(path), "named cell editor GUID", {}, "Cell editor type is unsupported");
@@ -6559,7 +6570,7 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
         require_arity(context, 2, path);
         require_arity(context.items[1], 2, path);
         auto& scalar = context.items[1].items[1];
-        if (uuid_atom(context.items[1].items[0], path).canonical != input_field_scalar_context_guid)
+        if (lookup_guid(context.items[1].items[0]) != input_field_scalar_context_guid)
             fail("OOF1114", std::string(path), "scalar InputField context", {}, "Legacy Cell editor context is unsupported");
         context.items[1].items[0] = raw(std::string(input_field_scalar_context_guid));
         upgrade_legacy_scalar_input_field_settings(scalar, child_path(child_path(child_path(path, 3), 1), 1));
@@ -7952,8 +7963,8 @@ std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, 
             if (first != chunk.starts_with("#base64:"))
                 fail("OOF1114", chunk_path, "one initial base64 picture marker", {}, "Button picture data is malformed");
             const auto encoded = std::string_view(chunk).substr(first ? 8 : 0);
-            if (encoded.empty() || encoded.size() > 64 || (index + 1 < chunks.items.size() && encoded.size() != 64))
-                fail("OOF1114", chunk_path, "canonical 64-character base64 chunk", {}, "Button picture data is malformed");
+            if (encoded.empty())
+                fail("OOF1114", chunk_path, "non-empty base64 picture chunk", {}, "Button picture data is malformed");
             base64.append(encoded);
         }
         picture.bytes = decode_base64(base64, child_path(path, 7));
@@ -7963,7 +7974,7 @@ std::optional<DecodedPictureDescriptor> decode_button_picture(const LV& source, 
     picture.transparent_y = transparent_y;
     picture.uuid = std::move(uuid);
     const auto format = picture_format_from_bytes(picture.bytes);
-    if (!format) fail("OOF1114", child_path(path, 7), "GIF, PNG, JPEG, BMP, or DIB ICO image bytes", "unknown signature", "Button picture format is unsupported");
+    if (!format) fail("OOF1114", child_path(path, 7), "GIF, PNG, JPEG, BMP, DIB ICO, or TIFF image bytes", "unknown signature", "Button picture format is unsupported");
     picture.format = *format;
     return picture;
 }
@@ -15803,6 +15814,8 @@ model::PropertySet decode_spreadsheet_print_settings(const LV& owner, std::strin
 LV canonical_spreadsheet_document(const model::SpreadsheetDocument& payload,
     std::span<const model::PictureAsset> assets, SpreadsheetSections* sections) {
     LV document_info = list_stream::parse(R"LS({8,1,12,{"ru","ru",1,1,"ru","Русский","Русский",1},{128,72},{0},0,{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},0,2,0,{0,0,00000000-0000-0000-0000-000000000000,0},0,0,0,0,0,0,0,0,0,{0},{0},{0},{0},"",{},{0,-1,-1,-1,-1,00000000-0000-0000-0000-000000000000},0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,2,{4,3,{-1},3},{4,3,{-3},3},0,0,0,"",0,{3,0,0,100,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0},{0},0,0,0,1,0,0,0})LS");
+    document_info.items[13] = raw(payload.template_mode ? "1" : "0");
+    document_info.items[14] = raw(std::to_string(static_cast<unsigned>(payload.step_direction) + 1));
     const auto& language = payload.language_settings;
     std::vector<LV> language_info{string_value(language.current_language), string_value(language.default_language),
         raw("1"), raw(std::to_string(language.languages.size()))};
@@ -16112,9 +16125,16 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     const auto document_version = integer_atom<unsigned>(document_info.items[2], child_path(document_path, 2));
     if (document_version > 12) fail("OOF1106", document_path, "Spreadsheet document 8.1.0 through 8.1.12", {},
         "Spreadsheet document version is unsupported");
-    require_raw_constant(document_info.items[14], "2", child_path(document_path, 14));
-    const auto row_count = integer_atom<std::uint32_t>(document_info.items[15], child_path(document_path, 15));
+    // The full header precedes rows in every supported 8.1 generation.
     model::SpreadsheetDocument payload;
+    payload.template_mode = bool_atom(document_info.items[13], child_path(document_path, 13));
+    const auto direction_path = child_path(document_path, 14);
+    const auto direction = integer_atom<unsigned>(document_info.items[14], direction_path);
+    if (direction == 0 || direction > model::metamodel::spreadsheet_step_directions.size())
+        fail("OOF1114", direction_path, "known SpreadsheetDocument StepDirection", std::to_string(direction),
+            "Spreadsheet StepDirection is unsupported");
+    payload.step_direction = static_cast<model::SpreadsheetDocumentStepDirection>(direction - 1);
+    const auto row_count = integer_atom<std::uint32_t>(document_info.items[15], child_path(document_path, 15));
     const auto& language_info = document_info.items[3];
     const auto language_path = child_path(document_path, 3);
     const auto language_count = integer_atom<std::uint32_t>(at(language_info, 3, language_path), language_path);
@@ -19973,7 +19993,7 @@ Result<std::vector<model::Page>> decode_page_table_with_pictures(
         for (const auto& page : pages) reserved_names.insert(page.name);
         for (std::size_t index = 0; index < pages.size(); ++index) {
             auto& page = pages[index];
-            if (names.insert(page.name).second) continue;
+            if (page.name.empty() || names.insert(page.name).second) continue;
             const auto name_path = child_path(child_path(path, index + 2), 6);
             if (mode == FormReadMode::strict)
                 fail("OOF1122", name_path, "unique Page Name within owner table", page.name,
@@ -20020,7 +20040,7 @@ Result<list_stream::ListValue> encode_page_table(const std::vector<model::Page>&
                 fail("OOF1122", child_path("$/Pages", index), "unique Page IDs",
                     std::to_string(page.id.value()), "Page table contains a duplicate ID");
             }
-            if (!names.insert(page.name).second) {
+            if (!page.name.empty() && !names.insert(page.name).second) {
                 fail("OOF1122", child_path("$/Pages", index), "unique Page Name within owner table",
                     page.name, "Page table contains a duplicate Name");
             }
@@ -20244,16 +20264,16 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
 
 }  // namespace
 
-Result<model::OrdinaryFormDocument> decode_document(
+static Result<model::OrdinaryFormDocument> decode_document_impl(
     const list_stream::ListValue& payload,
     std::string_view form_name,
     std::shared_ptr<const MetadataContext> metadata_context,
-    FormReadMode mode) {
+    FormReadMode mode, const model::OrdinaryFormDocument* authored) {
     Diagnostics warnings;
     Diagnostics control_errors;
     bool reconstruction_complete = true;
     auto decoded = capture_decode_failure<model::OrdinaryFormDocument>(
-        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context, mode] {
+        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context, mode, authored] {
         const auto report_draft_loss = [&](Diagnostic issue) {
             if (mode == FormReadMode::strict) throw DecodeFailure(std::move(issue));
             reconstruction_complete = false;
@@ -20737,6 +20757,11 @@ Result<model::OrdinaryFormDocument> decode_document(
             attribute.id = model::ObjectId{object_id};
             attribute.name = stored.name;
             attribute.type = stored.type;
+            if (const auto* declared = authored ? authored->find_attribute(attribute.id) : nullptr;
+                declared && attribute.type == declared->type) {
+                // Номинальные имена из XML нужны при проверке привязок. Тип уже сверили с потоком.
+                attribute.type = declared->type;
+            }
             if (stored.main) {
                 attribute.main.set(true);
             }
@@ -20952,6 +20977,40 @@ Result<model::OrdinaryFormDocument> decode_document(
                     }
                     const auto candidate_key = static_cast<std::int64_t>(candidate_id);
                     const auto link_it = links_by_control.find(candidate_key);
+                    const auto* source_control = authored ? authored->find_control(model::ObjectId{candidate_id}) : nullptr;
+                    const auto* source_path = source_control && source_control->data_path &&
+                        source_control->data_path->attribute() && !source_control->data_path->members.empty()
+                        ? &*source_control->data_path : nullptr;
+                    const auto* source_attribute = source_path ? authored->find_attribute(source_path->attribute().id()) : nullptr;
+                    std::optional<MetadataMemberDescriptor> standard_binding;
+                    if (source_attribute && !source_path->members.back().uuid) {
+                        const auto members = std::span(source_path->members);
+                        const auto* owner_type = members.size() == 1 ? &source_attribute->type
+                            : members[members.size() - 2].type ? &*members[members.size() - 2].type : nullptr;
+                        if (owner_type && std::ranges::all_of(members.first(members.size() - 1),
+                                [](const auto& member) { return member.uuid.has_value(); })) {
+                            if (auto standard = MetadataContext::resolve_standard_object_member(*owner_type, members.back())) {
+                                if (!*standard) throw DecodeFailure(standard->diagnostics().front());
+                                standard_binding = standard->take_value();
+                            }
+                        }
+                    }
+                    if (standard_binding) {
+                        if (link_it == links_by_control.end() || source_control->kind() != kind)
+                            fail("OOF1123", "$/2/3", "authored standard object binding and control kind", {},
+                                "The writer omitted or changed an authored standard object binding");
+                        const auto& link = *link_it->second;
+                        const auto& members = source_path->members;
+                        const auto stored = attributes_by_id.find(link.attribute_id.object_id);
+                        if (link.attribute_id.object_id != static_cast<std::int64_t>(source_attribute->id.value()) ||
+                            stored == attributes_by_id.end() || stored->second->type != source_attribute->type ||
+                            link.member_keys.size() != members.size() || link.member_keys.back() != standard_binding->key ||
+                            !std::ranges::equal(std::span(link.member_keys).first(members.size() - 1),
+                                std::span(members).first(members.size() - 1),
+                                [](const auto& key, const auto& member) { return key == MetadataMemberKey{*member.uuid}; }))
+                            fail("OOF1123", "$/2/3", "authored root, UUID members and standard field key", {},
+                                "The stored standard object binding differs from the authored binding");
+                    }
                     const bool choice_field_guid =
                         guid == model::metamodel::descriptor_for(model::ControlKind::choice_field).guid;
                     const bool radio_button_guid =
@@ -20997,8 +21056,13 @@ Result<model::OrdinaryFormDocument> decode_document(
                                 const auto& root = *attribute_it->second;
                                 ResolvedBinding target{root.name, root.type, model::DataPath{
                                     model::AttributeRef{model::ObjectId{static_cast<std::uint64_t>(root.id.object_id)}}, {}}};
-                                resolved_type = decode_binding_members(document, root.type, link.member_keys,
-                                    target.data_path, "$/2/3", true, stored_type ? &*stored_type : nullptr);
+                                if (standard_binding) {
+                                    target.data_path.members = source_path->members;
+                                    resolved_type = standard_binding->type;
+                                } else {
+                                    resolved_type = decode_binding_members(document, root.type, link.member_keys,
+                                        target.data_path, "$/2/3", true, stored_type ? &*stored_type : nullptr);
+                                }
                                 platform_path = platform_binding_context(root.type) != nullptr;
                                 return target;
                             }();
@@ -21810,6 +21874,19 @@ Result<model::OrdinaryFormDocument> decode_document(
         decoded.take_value(), std::move(warnings));
 }
 
+Result<model::OrdinaryFormDocument> decode_document(
+    const list_stream::ListValue& payload, std::string_view form_name,
+    std::shared_ptr<const MetadataContext> metadata_context, FormReadMode mode) {
+    return decode_document_impl(payload, form_name, std::move(metadata_context), mode, nullptr);
+}
+
+Result<model::OrdinaryFormDocument> decode_authored_document(
+    const list_stream::ListValue& payload, const model::OrdinaryFormDocument& authored) {
+    const auto& metadata = authored.metadata_context();
+    return decode_document_impl(payload, authored.form().name, metadata, FormReadMode::strict,
+        metadata ? nullptr : &authored);
+}
+
 Result<list_stream::ListValue> encode_document(
     const model::OrdinaryFormDocument& document) {
     if (!document.reconstruction_complete()) {
@@ -22549,7 +22626,7 @@ Result<list_stream::ListValue> encode_document(
             raw(auto_fill_check ? "1" : "0"),
         });
 
-        const auto decoded = decode_document(encoded, document.form().name, document.metadata_context());
+        const auto decoded = decode_authored_document(encoded, document);
         if (!decoded) {
             throw DecodeFailure(decoded.diagnostics().front());
         }

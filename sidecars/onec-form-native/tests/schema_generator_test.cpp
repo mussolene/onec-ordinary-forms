@@ -945,7 +945,7 @@ void test_document_package_types(
         "required");
     expect(
         enumeration_values(schema, "PictureFormatType") ==
-            std::vector<std::string>({"gif", "png", "jpeg", "bmp", "ico"}),
+            std::vector<std::string>({"gif", "png", "jpeg", "bmp", "ico", "tiff"}),
         "picture format domain drift");
     const auto assets =
         direct_children(sequence_for_type(schema, "PictureAssetsType"), "element");
@@ -1446,13 +1446,15 @@ void test_spreadsheet_document_schema(xmlNodePtr schema) {
         "named SpreadsheetDocument Cell type must exist");
     const auto cells = direct_children(sequence_for_type(schema, "SpreadsheetDocumentType"), "element");
     constexpr std::array print_parts{"LeftHeader", "CenterHeader", "RightHeader", "LeftFooter", "CenterFooter", "RightFooter"};
-    expect(cells.size() == 19 + print_parts.size(), "Spreadsheet Document must expose named sheet collections, print parts and view");
+    expect(cells.size() == 21 + print_parts.size(), "Spreadsheet Document must expose named sheet collections, options, print parts and view");
     for (std::size_t i = 0; i < print_parts.size(); ++i)
         expect_element_shape(cells.at(14 + i), print_parts[i], "SpreadsheetHeaderFooterPartType", "0", "");
-    expect_element_shape(cells.at(14 + print_parts.size()), "PrintSettings", "SpreadsheetPrintSettingsType", "0", "");
-    expect_element_shape(cells.at(15 + print_parts.size()), "PrintArea", "SpreadsheetSelectionType", "0", "");
-    expect_element_shape(cells.at(16 + print_parts.size()), "RepeatOnRowPrint", "SpreadsheetPrintRepeatRowsType", "0", "");
-    expect_element_shape(cells.at(17 + print_parts.size()), "RepeatOnColumnPrint", "SpreadsheetPrintRepeatColumnsType", "0", "");
+    expect_element_shape(cells.at(14 + print_parts.size()), "TemplateMode", "xs:boolean", "0", "");
+    expect_element_shape(cells.at(15 + print_parts.size()), "StepDirection", "SpreadsheetDocumentStepDirectionTypeValueType", "0", "");
+    expect_element_shape(cells.at(16 + print_parts.size()), "PrintSettings", "SpreadsheetPrintSettingsType", "0", "");
+    expect_element_shape(cells.at(17 + print_parts.size()), "PrintArea", "SpreadsheetSelectionType", "0", "");
+    expect_element_shape(cells.at(18 + print_parts.size()), "RepeatOnRowPrint", "SpreadsheetPrintRepeatRowsType", "0", "");
+    expect_element_shape(cells.at(19 + print_parts.size()), "RepeatOnColumnPrint", "SpreadsheetPrintRepeatColumnsType", "0", "");
     expect_element_shape(cells.back(), "DefaultView", "SpreadsheetDocumentViewType", "0", "");
     expect_element_shape(cells.at(0), "LanguageSettings", "SpreadsheetLanguageSettingsType", "0", "");
     expect_element_shape(cells.at(1), "DefaultFormat", "SpreadsheetDocumentFormatType", "0", "");

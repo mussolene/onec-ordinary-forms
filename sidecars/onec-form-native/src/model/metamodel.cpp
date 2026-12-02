@@ -17,6 +17,78 @@
 
 namespace oof::model::metamodel {
 
+namespace {
+
+constexpr TableSourceFieldDescriptor catalog_ref_field{"Ref", -8, u8"Ссылка"};
+
+}  // namespace
+
+std::span<const TableSourceFieldDescriptor> standard_binding_members(
+    std::optional<FormExtensionKind> extension) noexcept {
+    if (!extension) return {};
+    static constexpr TableSourceFieldDescriptor catalog[]{
+        catalog_list_fields[0], catalog_list_fields[1], catalog_list_fields[2], catalog_list_fields[3],
+        {"DeletionMark", -7, u8"ПометкаУдаления"}, catalog_ref_field,
+    };
+    static constexpr TableSourceFieldDescriptor exchange_plan[]{
+        {"Code", -2}, {"Description", -3}, {"SentNo", -9}, {"ReceivedNo", -10},
+    };
+    static constexpr TableSourceFieldDescriptor characteristic_type[]{
+        {"Parent", -6}, {"Code", -8}, {"Description", -9}, {"ValueType", -11},
+    };
+    static constexpr TableSourceFieldDescriptor calculation_type[]{
+        catalog_list_fields[0], catalog_list_fields[1],
+        {"ActionPeriodIsBasic", -4, u8"ПериодДействияБазовый"},
+        {"DeletionMark", -5, u8"ПометкаУдаления"}, {"Ref", -6, u8"Ссылка"},
+        {"Predefined", -8, u8"Предопределенный"}, {"PredefinedDataName", -11, u8"ИмяПредопределенныхДанных"},
+        {"BaseCalculationTypes", -10, u8"БазовыеВидыРасчета"},
+        {"DisplacingCalculationTypes", -20, u8"ВытесняющиеВидыРасчета"},
+        {"LeadingCalculationTypes", -30, u8"ВедущиеВидыРасчета"},
+    };
+    static constexpr TableSourceFieldDescriptor chart_of_accounts[]{
+        chart_of_accounts_fields[0], chart_of_accounts_fields[1], chart_of_accounts_fields[2], chart_of_accounts_fields[3],
+        {"Parent", -6, u8"Родитель"}, {"ExtDimensionTypes", -12, u8"ВидыСубконто"}, {"Order", -17, u8"Порядок"},
+    };
+    switch (*extension) {
+        case FormExtensionKind::catalog_item: return catalog;
+        case FormExtensionKind::document: return std::span(document_list_fields).first<2>();
+        case FormExtensionKind::business_process: return business_process_fields;
+        case FormExtensionKind::exchange_plan_node: return exchange_plan;
+        case FormExtensionKind::characteristic_item: return characteristic_type;
+        case FormExtensionKind::task: return task_list_fields;
+        case FormExtensionKind::information_register_record: return std::span(register_list_fields).first<1>();
+        case FormExtensionKind::calculation_type_item: return calculation_type;
+        case FormExtensionKind::chart_of_accounts_item: return chart_of_accounts;
+        default: return {};
+    }
+}
+
+std::span<const TableSourceFieldDescriptor> standard_object_fields(
+    std::string_view type_name, std::optional<std::string_view> category) noexcept {
+    static constexpr std::array catalog{catalog_list_fields[0], catalog_list_fields[1], catalog_ref_field};
+    static constexpr auto document = [] {
+        std::array fields{document_list_fields[0], document_list_fields[1]};
+        fields[1].leaf_term = TypeDomainTerm::date;
+        return fields;
+    }();
+    struct Profile {
+        std::string_view prefix;
+        std::string_view category;
+        std::span<const TableSourceFieldDescriptor> fields;
+    };
+    static constexpr std::array profiles{
+        Profile{"DocumentObject.", "Object", document},
+        Profile{"CatalogObject.", "Object", catalog},
+        Profile{"InformationRegisterRecordManager.", "RecordManager", std::span(register_list_fields).first<1>()},
+        Profile{"TaskObject.", "Object", task_list_fields},
+    };
+    const auto profile = std::ranges::find_if(profiles, [&](const auto& candidate) {
+        return (!category || candidate.category == *category) && type_name.size() > candidate.prefix.size() &&
+            type_name.starts_with(candidate.prefix);
+    });
+    return profile != profiles.end() ? profile->fields : std::span<const TableSourceFieldDescriptor>{};
+}
+
 TableRowKind table_row_kind(std::optional<TableSourceExtensionKind> source,
     const TypeDomainPatternValue* type, const ::oof::MetadataContext* metadata,
     std::optional<FormExtensionKind> main_extension, std::string_view main_member) {

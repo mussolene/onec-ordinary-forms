@@ -461,11 +461,16 @@ enum class ControlBorderType : std::uint8_t {
     rounded,
 };
 
+enum class BorderFamily : std::uint8_t { controls, group_box };
+
 struct BorderValue {
     BorderKind kind = BorderKind::absolute;
     ControlBorderType border_type = ControlBorderType::without_border;
     std::uint32_t width = 0;
     StyleReference style;
+    std::optional<BorderFamily> family;
+    bool override_type = false;
+    bool override_width = false;
 
     friend bool operator==(const BorderValue&, const BorderValue&) = default;
 };
@@ -595,6 +600,7 @@ enum class PictureFormat : std::uint8_t {
     jpeg,
     bmp,
     ico,
+    tiff,
 };
 
 struct PictureAsset {
@@ -1934,6 +1940,8 @@ struct SpreadsheetHeaderFooterPart final {
     std::optional<PropertyValue> text;
 };
 
+enum class SpreadsheetDocumentStepDirection { by_rows, by_columns, without_move };
+
 struct SpreadsheetDocument final {
     SpreadsheetViewSettings default_view;
     PropertySet print_settings;
@@ -1957,6 +1965,8 @@ struct SpreadsheetDocument final {
     std::optional<std::uint32_t> width;
     SpreadsheetLanguageSettings language_settings;
     std::array<SpreadsheetHeaderFooterPart, 6> header_footer_parts;
+    bool template_mode = false;
+    SpreadsheetDocumentStepDirection step_direction = SpreadsheetDocumentStepDirection::by_columns;
     [[nodiscard]] const PropertyEntry* inherited_cell_property(
         const SpreadsheetDocumentCell& cell, PropertyId id) const;
 };

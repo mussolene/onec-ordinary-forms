@@ -156,6 +156,9 @@ struct ControlGeometry {
     std::string_view form_name = "Form",
     std::shared_ptr<const MetadataContext> metadata_context = {},
     FormReadMode mode = FormReadMode::strict);
+// Verify a generated stream against the nominal types declared by its source model.
+[[nodiscard]] Result<model::OrdinaryFormDocument> decode_authored_document(
+    const list_stream::ListValue& payload, const model::OrdinaryFormDocument& authored);
 [[nodiscard]] Result<list_stream::ListValue> encode_document(
     const model::OrdinaryFormDocument& document);
 

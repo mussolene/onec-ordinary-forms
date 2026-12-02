@@ -6174,7 +6174,7 @@ void test_border_value_invariants() {
     value.width = 6;
     expect(validate(value).has(InvariantCode::invalid_property), "Border width 6 must fail model validation");
     value.width = 2; value.border_type = ControlBorderType::without_border;
-    expect(!validate(value).ok(), "WithoutBorder width above 1 must fail");
+    expect(validate(value).ok(), "WithoutBorder retains its independently stored width");
     value.border_type = ControlBorderType::rounded;
     expect(!validate(value).ok() && !validate(value, ControlKind::usual_group).ok(),
         "Rounded width 2 must fail for CommandBar and UsualGroup");
@@ -6200,7 +6200,7 @@ void test_border_value_invariants() {
     value.border_type = ControlBorderType::without_border; value.style = QualifiedName{};
     expect(!validate(value).ok(), "style Border must reject empty name");
     value.style = std::monostate{};
-    expect(!validate(value).ok(), "style Border must reject missing reference");
+    expect(validate(value).ok(), "style Border may have an empty source reference");
     value.style = CompositeIdValue{5, UuidValue{"12345678-1234-1234-1234-123456789abc"}, false};
     expect(validate(value).ok(), "composite style Border must validate");
     value.style = CompositeIdValue{0, UuidValue{"00000000-0000-0000-0000-000000000000"}, false};

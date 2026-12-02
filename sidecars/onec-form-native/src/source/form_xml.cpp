@@ -884,7 +884,7 @@ model::LineValue parse_line(xmlNodePtr node) {
 
 model::BorderValue parse_border(xmlNodePtr node) {
     static constexpr std::string_view allowed_attributes[] = {
-        "kind", "borderType", "width", "styleName", "styleObjectId", "styleUuid"};
+        "kind", "borderType", "width", "styleName", "styleObjectId", "styleUuid", "family", "overrideType", "overrideWidth"};
     std::set<std::string_view> seen;
     for (xmlAttrPtr attribute = node->properties; attribute != nullptr; attribute = attribute->next) {
         const std::string_view name(reinterpret_cast<const char*>(attribute->name));
@@ -904,9 +904,19 @@ model::BorderValue parse_border(xmlNodePtr node) {
         }
     }
     model::BorderValue value;
+    if (const auto family = optional_attribute(node, "family")) {
+        if (*family == "Controls") value.family = model::BorderFamily::controls;
+        else if (*family == "GroupBox") value.family = model::BorderFamily::group_box;
+        else fail("OOF2003", node, {}, "family", "Controls or GroupBox", *family, "Unknown Border family");
+    }
+    if (const auto flag = optional_attribute(node, "overrideType"))
+        value.override_type = parse_boolean(*flag, node, "overrideType");
+    if (const auto flag = optional_attribute(node, "overrideWidth"))
+        value.override_width = parse_boolean(*flag, node, "overrideWidth");
     const auto kind = required_attribute(node, "kind");
     if (kind == "absolute") {
-        if (seen.contains("styleName") || seen.contains("styleObjectId") || seen.contains("styleUuid")) {
+        if (seen.contains("styleName") || seen.contains("styleObjectId") || seen.contains("styleUuid") ||
+            seen.contains("overrideType") || seen.contains("overrideWidth")) {
             fail("OOF2003", node, {}, "Border", "absolute border without style attributes", "style",
                 "Absolute Border must not carry a style reference");
         }
@@ -1861,7 +1871,8 @@ model::PictureFormat parse_picture_format(std::string_view value, xmlNodePtr nod
     if (value == "jpeg") return model::PictureFormat::jpeg;
     if (value == "bmp") return model::PictureFormat::bmp;
     if (value == "ico") return model::PictureFormat::ico;
-    fail("OOF2003", node, {}, "format", "gif|png|jpeg|bmp|ico", std::string(value), "Unknown picture format");
+    if (value == "tiff") return model::PictureFormat::tiff;
+    fail("OOF2003", node, {}, "format", "gif|png|jpeg|bmp|ico|tiff", std::string(value), "Unknown picture format");
 }
 
 std::string_view picture_format_name(model::PictureFormat format) {
@@ -1871,6 +1882,7 @@ std::string_view picture_format_name(model::PictureFormat format) {
         case model::PictureFormat::jpeg: return "jpeg";
         case model::PictureFormat::bmp: return "bmp";
         case model::PictureFormat::ico: return "ico";
+        case model::PictureFormat::tiff: return "tiff";
     }
     return {};
 }
@@ -1909,6 +1921,7 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
             case model::PictureFormat::jpeg: return ext == "jpg" || ext == "jpeg";
             case model::PictureFormat::bmp: return ext == "bmp";
             case model::PictureFormat::ico: return ext == "ico";
+            case model::PictureFormat::tiff: return ext == "tiff" || ext == "tif";
         }
     }
     const bool page_picture = (parts.size() == 4 && parts[0] == "Panel" && parts[1] == "Pages") ||
@@ -1958,7 +1971,8 @@ bool valid_picture_path(std::string_view path, model::PictureFormat format) {
         return false;
     }
     const auto extension = file.substr(dot + 1);
-    return extension == picture_format_name(format) || (format == model::PictureFormat::jpeg && extension == "jpg");
+    return extension == picture_format_name(format) || (format == model::PictureFormat::jpeg && extension == "jpg") ||
+        (format == model::PictureFormat::tiff && extension == "tif");
 }
 
 model::ChartTrendline parse_chart_trendline(xmlNodePtr node, model::ObjectId id, std::string_view owner, XmlTypedValueContext& typed_budget) {
@@ -3255,13 +3269,40 @@ private:
                 item_name == "Cell" ? 9 : item_name == "Drawings" ? 10 : item_name == "Merge" ? 11 :
                 item_name == "VerticalUnmerge" ? 12 : item_name == "HorizontalUnmerge" ? 13 :
                 item_name == "NamedArea" || item_name == "NamedDrawing" ? 14 : part_name != part_names.end() ? 15 :
-                item_name == "PrintSettings" ? 16 : item_name == "PrintArea" ? 17 :
-                item_name == "RepeatOnRowPrint" ? 18 : item_name == "RepeatOnColumnPrint" ? 19 :
-                item_name == "DefaultView" ? 20 : 21;
-            const bool print_area = item_stage >= 17 && item_stage <= 19;
-            if (item_stage == 21 || item_stage < document_stage || (print_area && item_stage == document_stage))
+                item_name == "TemplateMode" ? 16 : item_name == "StepDirection" ? 17 :
+                item_name == "PrintSettings" ? 18 : item_name == "PrintArea" ? 19 :
+                item_name == "RepeatOnRowPrint" ? 20 : item_name == "RepeatOnColumnPrint" ? 21 :
+                item_name == "DefaultView" ? 22 : 23;
+            const bool sheet_option = item_stage == 16 || item_stage == 17;
+            const bool print_area = item_stage >= 19 && item_stage <= 21;
+            if (item_stage == 23 || item_stage < document_stage || ((sheet_option || print_area) && item_stage == document_stage))
                 fail("OOF2003", cell_node, id_text, item_name, "named Spreadsheet Document sequence", "unknown or out of order", "Invalid spreadsheet Document item");
             document_stage = item_stage;
+            if (item_name == "TemplateMode") {
+                if (cell_node->properties || !element_children(cell_node).empty())
+                    fail("OOF2003", cell_node, id_text, item_name, "boolean property", "attributes or children",
+                        "Unsupported TemplateMode content");
+                spreadsheet.template_mode = parse_boolean(node_text(cell_node), cell_node, item_name, id_text);
+                continue;
+            }
+            if (item_name == "StepDirection") {
+                for (auto* attribute = cell_node->properties; attribute; attribute = attribute->next) {
+                    const std::string_view name(reinterpret_cast<const char*>(attribute->name));
+                    if (attribute->ns != nullptr || (name != "type" && name != "member"))
+                        fail("OOF2003", cell_node, id_text, item_name, "typed enumeration", std::string(name),
+                            "Unsupported StepDirection attribute");
+                }
+                const auto type = required_attribute(cell_node, "type", id_text);
+                const auto member = required_attribute(cell_node, "member", id_text);
+                const auto direction = std::ranges::find(mm::spreadsheet_step_directions, member);
+                if (type != mm::spreadsheet_step_direction_type || direction == mm::spreadsheet_step_directions.end() ||
+                    !element_children(cell_node).empty() || !trim_ascii(node_text(cell_node)).empty())
+                    fail("OOF2003", cell_node, id_text, item_name, "known SpreadsheetDocumentStepDirectionType member",
+                        member, "Unsupported StepDirection value");
+                spreadsheet.step_direction = static_cast<model::SpreadsheetDocumentStepDirection>(
+                    direction - mm::spreadsheet_step_directions.begin());
+                continue;
+            }
             if (item_name == "PrintSettings") {
                 spreadsheet.print_settings = parse_spreadsheet_print(cell_node, id_text);
                 continue;
@@ -5166,6 +5207,7 @@ private:
             attributes.emplace_back("kind", "absolute");
             attributes.emplace_back("borderType", std::string(type->second));
             attributes.emplace_back("width", std::to_string(value.width));
+            if (value.family) attributes.emplace_back("family", *value.family == model::BorderFamily::group_box ? "GroupBox" : "Controls");
         } else {
             attributes.emplace_back("kind", "styleReference");
             if (value.border_type != model::ControlBorderType::without_border || value.width != 0) {
@@ -5174,6 +5216,8 @@ private:
                 attributes.emplace_back("borderType", std::string(type->second));
                 attributes.emplace_back("width", std::to_string(value.width));
             }
+            if (value.override_type) attributes.emplace_back("overrideType", "true");
+            if (value.override_width) attributes.emplace_back("overrideWidth", "true");
             append_style_attributes(attributes, value.style, object_id, name);
         }
         writer_.empty(name, attributes);
@@ -5283,7 +5327,8 @@ private:
                     attributes.emplace_back("typeName", entry.type_name->value);
             } else if (metadata_annotations_ == FormXmlMetadataAnnotations::include &&
                        entry.type_uuid && document_.metadata_context()) {
-                if (const auto* type = document_.metadata_context()->lookup_type(*entry.type_uuid); type && type->type_set)
+                if (const auto* type = document_.metadata_context()->lookup_type(*entry.type_uuid);
+                    type && (type->type_set || !model::metamodel::standard_object_fields(type->name, type->category).empty()))
                     attributes.emplace_back("typeName", type->name);
             }
             writer_.empty("Entry", attributes);
@@ -6933,7 +6978,8 @@ private:
             spreadsheet.drawings.empty() && !spreadsheet.last_drawing_id && spreadsheet.merges.empty() &&
             spreadsheet.vertical_unmerges.empty() && spreadsheet.horizontal_unmerges.empty() &&
             spreadsheet.named_items.empty() &&
-            !spreadsheet.height && !spreadsheet.width &&
+            !spreadsheet.height && !spreadsheet.width && !spreadsheet.template_mode &&
+            spreadsheet.step_direction == model::SpreadsheetDocumentStepDirection::by_columns &&
             spreadsheet.print_settings.empty() &&
             spreadsheet.default_view == model::SpreadsheetViewSettings{} &&
             spreadsheet.language_settings == model::SpreadsheetLanguageSettings{} &&
@@ -7143,6 +7189,11 @@ private:
             if (part.text) write_property(part_text, *part.text, id);
             if (part.format) write_format("Format", *part.format);
             writer_.close(name);
+        }
+        if (spreadsheet.template_mode) writer_.text("TemplateMode", "true");
+        if (spreadsheet.step_direction != model::SpreadsheetDocumentStepDirection::by_columns) {
+            writer_.empty("StepDirection", {{"type", std::string(mm::spreadsheet_step_direction_type)},
+                {"member", std::string(mm::spreadsheet_step_directions[static_cast<std::size_t>(spreadsheet.step_direction)])}});
         }
         write_spreadsheet_print(spreadsheet.print_settings);
         const auto& print = spreadsheet.print_layout;

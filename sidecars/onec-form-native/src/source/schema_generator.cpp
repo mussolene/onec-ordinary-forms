@@ -733,10 +733,19 @@ void append_value_types(std::string& output) {
     <xs:attribute name="width" type="xs:int" use="required"/>
     <xs:attribute name="gap" type="xs:boolean" use="required"/>
   </xs:complexType>
+  <xs:simpleType name="BorderFamilyType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Controls"/>
+      <xs:enumeration value="GroupBox"/>
+    </xs:restriction>
+  </xs:simpleType>
   <xs:complexType name="BorderValueType">
     <xs:attribute name="kind" type="BorderKindType" use="required"/>
     <xs:attribute name="borderType" type="ControlBorderTypeValueType" use="optional"/>
     <xs:attribute name="width" type="BorderWidthType" use="optional"/>
+    <xs:attribute name="family" type="BorderFamilyType" use="optional"/>
+    <xs:attribute name="overrideType" type="xs:boolean" use="optional"/>
+    <xs:attribute name="overrideWidth" type="xs:boolean" use="optional"/>
     <xs:attribute name="styleName" type="NonEmptyTokenType" use="optional"/>
     <xs:attribute name="styleObjectId" type="xs:long" use="optional"/>
     <xs:attribute name="styleUuid" type="UuidValueType" use="optional"/>
@@ -871,6 +880,8 @@ void append_value_types(std::string& output) {
         if (property.value_codec == ValueCodec::enumeration)
             append_chart_enum_type(output, property.enumeration_type, property.enumeration_members,
                 form_extension_enum_types);
+    append_chart_enum_type(output, model::metamodel::spreadsheet_step_direction_type,
+        model::metamodel::spreadsheet_step_directions, scale_enum_types);
     append_chart_enum_type(output, "TextDocumentEditorExtension",
         model::metamodel::text_document_editor_extensions, scale_enum_types);
     for (const auto fields : {model::metamodel::chart_scale_property_descriptors(), model::metamodel::chart_label_area_property_descriptors()})
@@ -1267,6 +1278,7 @@ void append_document_types(std::string& output) {
       <xs:enumeration value="jpeg"/>
       <xs:enumeration value="bmp"/>
       <xs:enumeration value="ico"/>
+      <xs:enumeration value="tiff"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -1637,7 +1649,9 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     for (const auto& part : model::metamodel::spreadsheet_header_footer_parts)
         output += "<xs:element name=\"" + std::string(part.name) +
             "\" type=\"SpreadsheetHeaderFooterPartType\" minOccurs=\"0\"/>";
-    output += R"XSD(<xs:element name="PrintSettings" type="SpreadsheetPrintSettingsType" minOccurs="0"/>
+    output += R"XSD(<xs:element name="TemplateMode" type="xs:boolean" minOccurs="0"/>
+    <xs:element name="StepDirection" type="SpreadsheetDocumentStepDirectionTypeValueType" minOccurs="0"/>
+    <xs:element name="PrintSettings" type="SpreadsheetPrintSettingsType" minOccurs="0"/>
     <xs:element name="PrintArea" type="SpreadsheetSelectionType" minOccurs="0"/>
     <xs:element name="RepeatOnRowPrint" type="SpreadsheetPrintRepeatRowsType" minOccurs="0"/>
     <xs:element name="RepeatOnColumnPrint" type="SpreadsheetPrintRepeatColumnsType" minOccurs="0"/>
