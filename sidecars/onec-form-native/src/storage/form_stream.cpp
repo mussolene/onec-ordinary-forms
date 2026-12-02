@@ -2707,7 +2707,7 @@ LV canonical_check_box_info(bool enabled, model::PropertyValue caption, model::P
     const model::FontValue* font = nullptr, const model::ColorValue* border_color = nullptr,
     bool transparent = false, std::int32_t title_location = 1,
     std::int32_t horizontal_align = 0, std::int32_t vertical_align = 1,
-    bool three_state = false) {
+    bool three_state = false, bool use_numeric_value = false) {
     return list({
         raw("1"),
         list({
@@ -2725,7 +2725,7 @@ LV canonical_check_box_info(bool enabled, model::PropertyValue caption, model::P
             }),
             raw("4"),
             raw(three_state ? "1" : "0"),
-            raw("0"),
+            raw(use_numeric_value ? "1" : "0"),
             raw("0"),
             raw("0"),
             raw("0"),
@@ -2823,14 +2823,14 @@ LV canonical_calendar_field_info(bool enabled, std::string_view begin_period = "
     return list({raw("1"), std::move(properties), zero_record});
 }
 
-LV canonical_text_document_field_info() {
+LV canonical_text_document_field_info(bool read_only = false) {
     auto base = parse_constant(
         "{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},"
         "{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},"
         "{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},"
         "{1,0},0,0,100,2,2,1,2,{4,4,{0},4}}");
     return list({std::move(base), raw("6"), raw("1"),
-        raw("00000000-0000-0000-0000-000000000000"), list({raw("0")}), raw("0"), raw("0")});
+        raw("00000000-0000-0000-0000-000000000000"), list({raw("0")}), raw(read_only ? "1" : "0"), raw("0")});
 }
 
 
@@ -3177,12 +3177,6 @@ bool is_single_string_type_domain(const model::TypeDomainPatternValue& value) {
     return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::string;
 }
 
-bool is_supported_input_numeric_type_domain(const model::TypeDomainPatternValue& value) {
-    if (!is_single_numeric_type_domain(value)) return false;
-    const auto& numeric = value.entries.front().numeric;
-    return numeric.length <= 64 && (numeric.length == 0 || numeric.precision <= numeric.length);
-}
-
 bool is_single_date_time_type_domain(const model::TypeDomainPatternValue& value) {
     model::TypeDomainEntry expected;
     expected.term = model::TypeDomainTerm::date;
@@ -3434,14 +3428,10 @@ auto* input_field_scalar_settings(Info& info) {
 constexpr std::array input_field_bound_names{"MinValue", "MaxValue"};
 using InputFieldBounds = std::array<std::optional<model::PropertyValue>, input_field_bound_names.size()>;
 
-InputFieldBounds read_input_field_bounds(const LV& info, const model::TypeDomainPatternValue& type,
-    bool list_choice, std::string_view path, bool retain_editor) {
+InputFieldBounds read_input_field_bounds(const LV& info, bool list_choice, std::string_view path, bool retain_editor) {
     InputFieldBounds bounds;
-    if (!is_supported_input_numeric_type_domain(type) || list_choice) return bounds;
     const auto* scalar = input_field_scalar_settings(info);
-    if (!scalar && retain_editor) return bounds;
-    if (!scalar)
-        fail("OOF1102", child_path(path, 3), "scalar InputField context", "absent", "InputField scalar context is absent");
+    if (!scalar || list_choice) return bounds;
     const auto& payload = info.items[2].items[0];
     const auto payload_path = child_path(child_path(path, 2), 0);
     for (std::size_t index = 0; index < bounds.size(); ++index) {
@@ -3449,11 +3439,9 @@ InputFieldBounds read_input_field_bounds(const LV& info, const model::TypeDomain
         try {
             const auto& primary = at(payload, 19 + index, payload_path);
             const auto& mirror = at(*scalar, 1 + index, child_path(path, 3));
-            auto value = decoded_typed_value(primary, bound_path);
-            if (!value || !decoded_typed_value(mirror, bound_path))
+            auto value = decoded_typed_value(mirror, bound_path);
+            if (!value || !decoded_typed_value(primary, bound_path))
                 fail("OOF1122", bound_path, "supported named InputField bound", {}, "Unsupported InputField bound value");
-            if (!same_list_value(primary, mirror))
-                fail("OOF1114", bound_path, "matching InputField bound copies", {}, "InputField bound copies differ");
             if (!std::holds_alternative<model::UndefinedValue>(*value)) bounds[index] = std::move(value);
         } catch (const DecodeFailure&) {
             if (!retain_editor) throw;
@@ -3464,19 +3452,66 @@ InputFieldBounds read_input_field_bounds(const LV& info, const model::TypeDomain
 }
 
 void write_input_field_bounds(LV& info, const model::PropertySet& properties,
-    const model::TypeDomainPatternValue& type, bool list_choice, std::string_view path) {
+    bool list_choice, std::string_view path) {
     for (std::size_t index = 0; index < input_field_bound_names.size(); ++index) {
         const auto name = input_field_bound_names[index];
         const auto* bound = properties.find(model::PropertyId::from_name(name));
         if (!bound) continue;
         const auto bound_path = std::string(path) + "/" + name;
         auto* scalar = input_field_scalar_settings(info);
-        if (!scalar || !is_supported_input_numeric_type_domain(type) || list_choice)
-            fail("OOF1122", bound_path, "numeric InputField with paired bounds", {},
+        if (!scalar || list_choice)
+            fail("OOF1122", bound_path, "scalar InputField with paired bounds", {},
                 "InputField bound is outside supported profile");
         auto value = encoded_typed_value(bound->value, bound_path);
         info.items[2].items[0].items[19 + index] = value;
         scalar->items[1 + index] = std::move(value);
+    }
+}
+
+void read_input_field_definition(const LV& info, const InputFieldBounds& bounds, const InputFieldFlagValues& flags,
+    bool composite_reference, std::string_view path, bool retain_editor,
+    std::optional<model::InputFieldExtensionKind> after, std::optional<model::ScalarControllerPlacement>& controller) {
+    const auto& payload = info.items[2].items[0];
+    const auto payload_path = child_path(child_path(path, 2), 0);
+    model::PropertySet settings;
+    for (std::size_t index = 0; index < bounds.size(); ++index) {
+        try {
+            const auto value = decoded_typed_value(payload.items[19 + index], child_path(payload_path, 19 + index));
+            if (value && *value != bounds[index].value_or(model::UndefinedValue{}))
+                settings.set_explicit(model::PropertyId::from_name(input_field_bound_names[index]), *value);
+        } catch (const DecodeFailure&) {
+            if (!retain_editor) throw;
+        }
+    }
+    if (!composite_reference) {
+        for (std::size_t index = 0; index < input_field_flag_mappings.size(); ++index) {
+            const auto& mapping = input_field_flag_mappings[index];
+            if (mapping.paired_slot == no_paired_slot) continue;
+            const auto value = bool_atom(input_field_flag_value(info, mapping), child_path(payload_path, mapping.slot));
+            if (value != flags[index])
+                settings.set_explicit(model::PropertyId::from_name(mapping.name), value);
+        }
+    }
+    if (!settings.empty()) {
+        if (!controller) controller.emplace(after);
+        controller->field_settings = std::move(settings);
+    }
+}
+
+void write_input_field_definition(LV& info, const std::optional<model::ScalarControllerPlacement>& controller,
+    std::string_view path) {
+    if (!controller || controller->field_settings.empty()) return;
+    const auto& settings = controller->field_settings;
+    auto& payload = info.items[2].items[0];
+    for (std::size_t index = 0; index < input_field_bound_names.size(); ++index) {
+        const auto name = input_field_bound_names[index];
+        if (const auto* setting = settings.find(model::PropertyId::from_name(name)))
+            payload.items[19 + index] = encoded_typed_value(setting->value, std::string(path) + "/FieldSettings/" + name);
+    }
+    for (const auto& mapping : input_field_flag_mappings) {
+        if (mapping.paired_slot == no_paired_slot) continue;
+        if (const auto* setting = settings.find(model::PropertyId::from_name(mapping.name)))
+            input_field_flag_value(info, mapping) = raw(std::get<bool>(setting->value) ? "1" : "0");
     }
 }
 
@@ -6041,6 +6076,8 @@ void read_embedded_check_box_options(LV& payload, model::PropertySet& named, std
     read_enum("VerticalAlign", 5, 1, vertical);
     if (bool_atom(payload.items[2], child_path(path, 2)))
         named.set_explicit(model::PropertyId::from_name("ThreeState"), true);
+    if (bool_atom(payload.items[3], child_path(path, 3)))
+        named.set_explicit(model::PropertyId::from_name("UseNumericValue"), true);
 }
 
 LV named_small_editor_info(model::ControlKind kind, const model::PropertySet& properties, std::string_view path) {
@@ -6066,7 +6103,7 @@ LV named_small_editor_info(model::ControlKind kind, const model::PropertySet& pr
         "VerticalAlign", 1, {{"Top", 0}, {"Center", 1}, {"Bottom", 2}});
     auto info = canonical_check_box_info(enabled, explicit_localized_text(properties, "Caption", path),
         tool_tip, &font, &border_color, transparent, title, horizontal, vertical,
-        explicit_bool(properties, "ThreeState", false));
+        explicit_bool(properties, "ThreeState", false), explicit_bool(properties, "UseNumericValue", false));
     encode_embedded_editor_appearance(info.items[1].items[0].items[0], kind, properties, path);
     return info;
 }
@@ -6500,7 +6537,8 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             control.extensions, catalog_owner_link,
             InputFieldOwner::table_column, item_type, control.scalar_controller);
         write_input_field_scroll_bars(info, control.properties);
-        write_input_field_bounds(info, control.properties, value_type, list_choice, path);
+        write_input_field_bounds(info, control.properties, list_choice, path);
+        write_input_field_definition(info, control.scalar_controller, path);
         if (control.default_string_length)
             info.items[2].items[0].items[input_field_length_slot] = raw(std::to_string(*control.default_string_length));
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
@@ -13825,6 +13863,7 @@ DecodedControl decode_check_box(
     const auto horizontal_align = integer_atom<std::int32_t>(properties.items[4], child_path(properties_path, 4));
     const auto vertical_align = integer_atom<std::int32_t>(properties.items[5], child_path(properties_path, 5));
     const bool three_state = bool_atom(info_payload.items[2], child_path(payload_path, 2));
+    const bool use_numeric_value = bool_atom(info_payload.items[3], child_path(payload_path, 3));
     if (title_location < 0 || title_location > 1)
         fail("OOF1114", child_path(properties_path, 3), "TitleLocation storage value 0 or 1",
             std::to_string(title_location), "CheckBox.TitleLocation storage value is unsupported");
@@ -13848,7 +13887,7 @@ DecodedControl decode_check_box(
     normalized_info.items[2] = list({raw("0")});
     report_unrepresented_fields(normalized_info,
         canonical_check_box_info(enabled, caption, tool_tip, &font, &border_color, false,
-            title_location, horizontal_align, vertical_align, three_state),
+            title_location, horizontal_align, vertical_align, three_state, use_numeric_value),
         info_path, "CheckBox", raw_id, warnings, reconstruction_complete);
 
     const auto geometry_path = child_path(path, 3);
@@ -13881,6 +13920,8 @@ DecodedControl decode_check_box(
     if (three_state) {
         control.properties().set_explicit(model::PropertyId::from_name("ThreeState"), true);
     }
+    if (use_numeric_value)
+        control.properties().set_explicit(model::PropertyId::from_name("UseNumericValue"), true);
     if (caption != model::PropertyValue{std::string{}})
         control.properties().set_explicit(model::PropertyId::from_name("Caption"), caption);
     control.position = std::move(decoded_geometry);
@@ -14008,7 +14049,8 @@ DecodedControl decode_text_document_field(
     auto& base = info.items[0];
     const auto base_path = child_path(info_path, 0);
     constexpr auto kind = model::ControlKind::text_document_field;
-    const auto defaults = canonical_text_document_field_info();
+    const bool read_only = bool_atom(info.items[5], child_path(info_path, 5));
+    const auto defaults = canonical_text_document_field_info(read_only);
     read_common_control_base(base, base_path, [&] {
         return defaults.items[0];
     }, {warnings, raw_id, "TextDocumentField", CommonControlBaseStatePolicy::strict_default_layouts});
@@ -14026,6 +14068,8 @@ DecodedControl decode_text_document_field(
     model::ControlNode control{model::ObjectId{raw_id}, name, model::TextDocumentFieldPayload{}};
     decode_control_metadata(metadata, child_path(path, 4), control);
     apply_common_control_base(control.properties(), common);
+    if (read_only)
+        control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), true);
     control.position = std::move(decoded_geometry);
     return {std::move(control), std::nullopt, std::nullopt, {}};
 }
@@ -15874,17 +15918,12 @@ DecodedControl decode_spreadsheet_document_field(
     // Load overwrites these runtime flags from the design owner; Save captures them into ViewSettings.
     for (const auto slot : {4U, 5U, 7U, 8U, 10U})
         normalized_info.items[14].items[slot] = expected_info.items[14].items[slot];
-    // MoxelLayouter saves its window rectangle separately from the form geometry.
-    // An uncreated window has zero bounds; otherwise the same Position owns both records.
-    bool empty_window = true, position_window = true;
+    // The form lays out the Moxel window from Position. Its cached device
+    // rectangle can come from a different display configuration.
     for (std::size_t i = 1; i <= 4; ++i) {
-        const auto coordinate = integer_atom<std::int64_t>(info.items[i], child_path(info_path, i));
-        empty_window = empty_window && coordinate == 0;
-        position_window = position_window && coordinate ==
-            integer_atom<std::int32_t>(at(record.items[3], i, path), path);
+        (void)integer_atom<std::int32_t>(info.items[i], child_path(info_path, i));
+        normalized_info.items[i] = expected_info.items[i];
     }
-    if (empty_window || position_window)
-        for (std::size_t i = 1; i <= 4; ++i) normalized_info.items[i] = expected_info.items[i];
     for (const auto slot : {8U, 9U, 10U, 15U, 16U, 17U, 25U, 26U, 27U})
         normalized_info.items.at(slot) = expected_info.items.at(slot);
     if (output_version == Version::v18) { normalized_info.items[31] = expected_info.items[31]; normalized_info.items[32] = expected_info.items[32]; }
@@ -16061,6 +16100,7 @@ DecodedControl decode_input_field(
             }
     });
     const bool scalar_pair_present = scalar_controller.has_value();
+    const auto scalar_after = scalar_pair_present ? scalar_controller->after : std::nullopt;
     if (list_choice_mode || (scalar_controller && model::input_field_type_has_scalar(control_type) &&
             (input_extensions.empty() || scalar_controller->after == model::default_scalar_controller_anchor(input_extensions))))
         scalar_controller.reset();
@@ -16114,17 +16154,27 @@ DecodedControl decode_input_field(
     const bool composite_reference = input_field_has_composite_reference(control_type, input_extensions,
         scalar_controller.has_value());
     const auto input_field_flags = decode_input_field_flags(info, info_path,
-        composite_reference && scalar_pair_present && !list_choice_mode ? InputFieldPairMode::scalar_definition :
+        scalar_pair_present && !list_choice_mode ? InputFieldPairMode::scalar_definition :
             scalar_pair_present ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only,
         retain_editor);
     const InputFieldTextValues text_values{tool_tip, format, mask};
     auto named_events = decode_control_event_collection(info.items[4], child_path(info_path, 4),
         model::ControlKind::input_field);
-    auto input_bounds = read_input_field_bounds(info, control_type, list_choice_mode, info_path, retain_editor);
+    auto input_bounds = read_input_field_bounds(info, list_choice_mode, info_path, retain_editor);
+    model::PropertySet bounds_properties;
+    for (std::size_t index = 0; index < input_bounds.size(); ++index) {
+        if (input_bounds[index])
+            bounds_properties.set_explicit(model::PropertyId::from_name(input_field_bound_names[index]), *input_bounds[index]);
+    }
+    if (scalar_pair_present && !list_choice_mode && !control_type.entries.empty())
+        read_input_field_definition(info, input_bounds, input_field_flags, composite_reference, info_path,
+            retain_editor, scalar_after, scalar_controller);
     bool normalize_inactive_reference = false;
     if (default_system_enum && input_extensions.empty()) {
-        const auto generated = canonical_input_field_info(control_type, enabled, read_only, input_field_flags,
-            text_values, layout_values, nullptr, nullptr, {}, {}, {}, InputFieldOwner::form, value_list_item_type).items[3];
+        auto expected = canonical_input_field_info(control_type, enabled, read_only, input_field_flags,
+            text_values, layout_values, nullptr, nullptr, {}, {}, {}, InputFieldOwner::form, value_list_item_type, scalar_controller);
+        write_input_field_bounds(expected, bounds_properties, list_choice_mode, info_path);
+        const auto& generated = expected.items[3];
         normalize_input_field_system_enum_contexts(info.items[3], generated);
         if (!retain_editor)
             require_exact(info.items[3], generated, child_path(info_path, 3),
@@ -16136,10 +16186,9 @@ DecodedControl decode_input_field(
              (!value_list_type || control_type.entries.size() > 1)) ||
             (!input_extensions.empty() && composite_reference)) {
             auto scalar_pair = canonical_input_field_scalar_pair(input_field_flags, mask);
-            if (is_supported_input_numeric_type_domain(control_type) && !list_choice_mode) {
-                scalar_pair.items[1].items[1] = payload.items[19];
-                scalar_pair.items[1].items[2] = payload.items[20];
-            }
+            for (std::size_t index = 0; index < input_bounds.size(); ++index)
+                if (input_bounds[index])
+                    scalar_pair.items[1].items[1 + index] = encoded_typed_value(*input_bounds[index], info_path);
             expected_contexts.push_back(std::move(scalar_pair));
         }
         for (const auto& extension : input_extensions)
@@ -16166,13 +16215,6 @@ DecodedControl decode_input_field(
     normalized_info.items[7] = raw("0");
     normalized_info.items[8] = list({raw("1"), raw("0")});
     normalized_info.items[4] = list({raw("0")});
-    if (auto* pair = input_field_scalar_settings(normalized_info)) {
-        for (std::size_t index = 0; index < input_bounds.size(); ++index) {
-            if (!input_bounds[index]) continue;
-            normalized_info.items[2].items[0].items[19 + index] = list({string_value("U")});
-            pair->items[1 + index] = list({string_value("U")});
-        }
-    }
     normalized_info.items[2].items[0].items[28] = canonical_button_picture();
     normalized_info.items[2].items[0].items[29] = canonical_button_picture();
     normalize_control_base_appearance(normalized_info.items[2].items[0].items[0], model::ControlKind::input_field,
@@ -16182,6 +16224,8 @@ DecodedControl decode_input_field(
     auto expected_info = canonical_input_field_info(control_type, enabled, read_only,
         input_field_flags, text_values, layout_values, &*common.font, &*common.border_color, shortcut,
         input_extensions, catalog_owner_link, InputFieldOwner::form, value_list_item_type, scalar_controller);
+    write_input_field_bounds(expected_info, bounds_properties, list_choice_mode, info_path);
+    write_input_field_definition(expected_info, scalar_controller, info_path);
     write_input_field_scroll_bars(expected_info, scroll_bars);
     auto& normalized_payload = normalized_info.items[2].items[0];
     const auto& expected_payload = expected_info.items[2].items[0];
@@ -16239,10 +16283,9 @@ DecodedControl decode_input_field(
     apply_common_control_base(control.properties(), common);
     if (type_link_item != 1)
         control.properties().set_explicit(model::PropertyId::from_name("TypeLinkItem"), type_link_item);
-    for (std::size_t index = 0; index < input_bounds.size(); ++index) {
-        if (input_bounds[index])
-            control.properties().set_explicit(model::PropertyId::from_name(input_field_bound_names[index]), std::move(*input_bounds[index]));
-    }
+    bounds_properties.for_each_explicit([&](const model::PropertyEntry& entry) {
+        control.properties().set_explicit(entry.id, entry.value);
+    });
     if (read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), true);
     if (shortcut != model::ShortcutValue{}) control.properties().set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
     if (!format.empty()) control.properties().set_explicit(model::PropertyId::from_name("Format"), format);
@@ -16529,6 +16572,7 @@ model::TableColumn decode_table_column(
                     read_input_field_reference_context(pair, guid, pair_path, true, document, column.control->links,
                         column.control->extensions, catalog_owner_link, providers, link_draft);
                 });
+            const auto scalar_after = input_field_scalar_pair ? column.control->scalar_controller->after : std::nullopt;
             const bool direct_scalar = model::input_field_type_has_scalar(editor_type);
             if (column.control->scalar_controller && (direct_scalar || editor_type.entries.empty()) &&
                 (column.control->extensions.empty() ||
@@ -16549,19 +16593,21 @@ model::TableColumn decode_table_column(
                 input_field_has_composite_reference(editor_type, column.control->extensions,
                     column.control->scalar_controller.has_value());
             const auto flags = decode_input_field_flags(editor_info, editor_path,
-                composite_reference && input_field_scalar_pair ? InputFieldPairMode::scalar_definition :
+                input_field_scalar_pair && !list_choice ? InputFieldPairMode::scalar_definition :
                     input_field_scalar_pair ? InputFieldPairMode::require_matching_pair : InputFieldPairMode::payload_only,
                 mode == FormReadMode::draft);
             if (input_field_scalar_pair && editor_info.items[3].items.size() == 2)
                 only_generated_scalar_context =
                     same_list_value(editor_info.items[3].items[1], canonical_input_field_scalar_pair(flags, {}));
             if (input_field_scalar_pair) {
-                auto bounds = read_input_field_bounds(editor_info, editor_type, list_choice, editor_path, true);
+                auto bounds = read_input_field_bounds(editor_info, list_choice, editor_path, true);
+                if (!list_choice && !editor_type.entries.empty())
+                    read_input_field_definition(editor_info, bounds, flags, composite_reference, editor_path,
+                        true, scalar_after, column.control->scalar_controller);
                 for (std::size_t index = 0; index < bounds.size(); ++index)
                     if (bounds[index])
                         column.control->properties.set_explicit(model::PropertyId::from_name(input_field_bound_names[index]),
                             std::move(*bounds[index]));
-                write_input_field_bounds(editor_info, column.control->properties, editor_type, list_choice, editor_path);
                 try {
                     auto mask = read_input_field_mask(editor_info, editor_type, list_choice, true, editor_path);
                     if (!mask.empty()) column.control->properties.set_explicit(model::PropertyId::from_name("Mask"), std::move(mask));
@@ -17709,7 +17755,7 @@ LV encode_check_box(
         fail("OOF1122", "$/CheckBox", "named CheckBox with optional resolved DataPath and plain Position", control.name,
             "CheckBox uses a storage concept outside the supported profile");
     }
-    require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "ButtonBackColor", "ButtonTextColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox");
+    require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "UseNumericValue", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "ButtonBackColor", "ButtonTextColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox");
     if (control.data_path) {
         const auto attribute = resolve_binding(document, *control.data_path);
         if (!attribute) {
@@ -17736,7 +17782,8 @@ LV encode_check_box(
         "VerticalAlign", 1, {{"Top", 0}, {"Center", 1}, {"Bottom", 2}});
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::check_box);
     auto check_info = canonical_check_box_info(enabled, caption, tool_tip, &font, &border_color, transparent,
-        title_location, horizontal_align, vertical_align, three_state);
+        title_location, horizontal_align, vertical_align, three_state,
+        explicit_bool(control.properties(), "UseNumericValue", false));
     encode_named_control_colors(check_info.items[1].items[0].items[0], model::ControlKind::check_box,
         control.properties(), "$/CheckBox");
     encode_named_control_border(check_info.items[1].items[0].items[0], model::ControlKind::check_box,
@@ -17931,9 +17978,9 @@ LV encode_text_document_field(const model::ControlNode& control, const GeometryC
         control.position.z_order.is_explicit() ||
         control.position.collapse.is_explicit() || !control.position.bindings.dimensions.empty())
         fail("OOF1122", "$/TextDocumentField", "named unbound TextDocumentField with plain Position", control.name, "TextDocumentField uses an unsupported storage concept");
-    require_allowed_properties(control.properties(), {"BorderColor", "Font", "Border"},
+    require_allowed_properties(control.properties(), {"BorderColor", "Font", "Border", "ReadOnly"},
         "$/TextDocumentField", control.kind());
-    auto info = canonical_text_document_field_info();
+    auto info = canonical_text_document_field_info(explicit_bool(control.properties(), "ReadOnly", false));
     write_named_control_base_appearance(info.items[0], control, "$/TextDocumentField");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::text_document_field);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
@@ -18233,7 +18280,8 @@ LV encode_input_field(
         InputFieldOwner::form, explicit_value_list_item_type(control.properties(), "$/InputField"), input.scalar_controller);
     write_input_field_scroll_bars(input_info, control.properties());
     write_input_field_type_link(input_info, links, control.properties(), &document, "$/InputField");
-    write_input_field_bounds(input_info, control.properties(), *effective_type, list_choice_mode, "$/InputField");
+    write_input_field_bounds(input_info, control.properties(), list_choice_mode, "$/InputField");
+    write_input_field_definition(input_info, input.scalar_controller, "$/InputField");
     if (const auto* length = control.properties().find(model::PropertyId::from_name("DefaultStringLength")))
         input_info.items[2].items[0].items[input_field_length_slot] =
             raw(std::to_string(std::get<std::int64_t>(length->value)));

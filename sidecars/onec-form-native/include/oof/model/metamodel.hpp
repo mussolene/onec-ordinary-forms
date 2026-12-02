@@ -397,6 +397,8 @@ struct InputFieldExtensionDescriptor {
     bool choice_form_only = false;
 };
 inline constexpr std::string_view scalar_input_field_controller_xml_name = "ScalarInputFieldController";
+inline constexpr std::array<std::string_view, 5> scalar_input_field_settings{
+    "MinValue", "MaxValue", "MultiLine", "PasswordMode", "ExtendedEdit"};
 inline constexpr std::string_view type_description_value_guid = "f5c65050-3bbb-11d5-b988-0050bae0a95d";
 inline constexpr std::string_view data_composition_field_value_guid = "913e8016-6e90-47a0-b2a0-4513f4edad61";
 inline constexpr std::string_view data_composition_appearance_fields_value_guid = "95a67d64-f655-4481-be98-d71154609507";
@@ -1373,10 +1375,10 @@ inline constexpr auto table_column_input_properties = [] {
     return names;
 }();
 
-inline constexpr std::array<std::string_view, 17> table_column_check_box_properties{
+inline constexpr std::array<std::string_view, 18> table_column_check_box_properties{
     "Enabled", "Transparent", "BorderColor", "Border", "HorizontalAlign", "VerticalAlign",
     "BackColor", "TextColor", "FieldBackColor", "FieldTextColor", "ButtonBackColor", "ButtonTextColor",
-    "TitleLocation", "ThreeState", "Caption", "ToolTip", "Font"};
+    "TitleLocation", "ThreeState", "UseNumericValue", "Caption", "ToolTip", "Font"};
 inline constexpr std::array<std::string_view, 22> table_column_choice_field_properties{
     "Enabled", "ReadOnly", "ChoiceButton", "OpenButton", "ClearButton", "SpinButton", "Transparent",
     "TextEdit", "BorderColor", "Border", "ChoiceListHeight", "ChoiceListWidth", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",

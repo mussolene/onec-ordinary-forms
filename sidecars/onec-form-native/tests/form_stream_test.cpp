@@ -18974,8 +18974,9 @@ void test_button_label_input_field_round_trip() {
     auto mismatched_paired_flag = default_flags_encoded.value();
     mismatched_paired_flag.items[1].items[2].items[2].items[3].items[2].items[2].items[0].items[26] =
         list_stream::ListValue::raw_atom("1");
-    expect_failure(form_stream::decode_document(mismatched_paired_flag, "Main"), "OOF1122",
-        "$/1/2/2/3/2/2/0/26", "mismatched paired InputField MultiLine flags must be rejected");
+    const auto independent_flag = form_stream::decode_document(mismatched_paired_flag, "Main");
+    expect(independent_flag.ok() && independent_flag.value().reconstruction_complete(),
+        "InputField must keep a separate field definition when controller MultiLine differs");
 
     auto malformed_paired_flag = default_flags_encoded.value();
     malformed_paired_flag.items[1].items[2].items[2].items[3].items[2].items[3] = list_stream::ListValue::raw_atom("0");
@@ -19329,16 +19330,16 @@ void test_shared_recursive_typed_values() {
     auto& scalar = editor.items[3].items[1].items[1];
     scalar.items[1] = list_stream::parse(R"VALUE({"U"})VALUE");
     scalar.items[3].atom = "1";
-    expect(!form_stream::decode_document(disagreements, "SharedValues"),
-        "strict reading must reject disagreeing editor copies");
-    const auto draft = form_stream::decode_document(disagreements, "SharedValues", {}, oof::FormReadMode::draft);
-    expect(draft && !draft.value().reconstruction_complete(), "draft must report both editor disagreements");
-    const auto* draft_field = draft.value().find_control(model::ObjectId{100});
-    expect(draft_field && draft_field->data_path && !draft_field->properties().contains(min) &&
-        draft_field->properties().find(max) && draft_field->properties().find(max)->value == values[0] &&
-        std::ranges::count_if(draft.diagnostics(), [](const auto& issue) {
-            return issue.code == "OOF1140" && issue.property == "InputField";
-        }) >= 2, "draft must retain the bound editor and its other bound while listing independent differences");
+    const auto independent = form_stream::decode_document(disagreements, "SharedValues");
+    expect(independent && independent.value().reconstruction_complete(),
+        "strict reading must preserve distinct controller and field settings");
+    const auto* field = independent.value().find_control(model::ObjectId{100});
+    expect(field && field->data_path && !field->properties().contains(min) &&
+        field->properties().find(max) && field->properties().find(max)->value == values[0],
+        "the controller sets the effective bounds while retaining the control binding");
+    const auto independent_rebuilt = form_stream::encode_document(independent.value());
+    expect(independent_rebuilt && list_stream::dump_compact(independent_rebuilt.value()) ==
+        list_stream::dump_compact(disagreements), "the independent recursive bound and flag must both rebuild");
 
     auto malformed = encoded.value();
     auto& record = malformed.items[1].items[2].items[2].items[1].items[2];
@@ -19404,7 +19405,24 @@ void test_input_field_typed_bounds() {
         expect(xml.ok() && source::parse_form_xml(xml.value()).ok(), "numeric input bounds XML must roundtrip");
         auto bad = encoded.value();
         bad.items[1].items[2].items[2].items[1].items[2].items[2].items[0].items[20] = list_stream::ListValue::list({list_stream::ListValue::string_atom("U")});
-        expect(!form_stream::decode_document(bad, "Bounds").ok(), "different bound copies must fail");
+        const auto definition = form_stream::decode_document(bad, "Bounds");
+        expect(definition.ok() && definition.value().reconstruction_complete() &&
+            definition.value().get_prop_val(owner, max).value == model::PropertyValue{model::DecimalValue{"25.5"}},
+            "The live scalar controller must own MaxValue when its field definition differs");
+        if (definition.ok()) {
+            const auto named = source::serialize_form_xml(definition.value());
+            expect(named.ok() && named.value().find("<FieldSettings>") != std::string::npos,
+                "The independently stored field definition must survive named XML");
+            if (named.ok()) {
+                const auto parsed = source::parse_form_xml(named.value());
+                expect(parsed.ok(), "The named field definition must parse");
+                if (parsed.ok()) {
+                    const auto rebuilt = form_stream::encode_document(parsed.value());
+                    expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(bad),
+                        "Independent field and controller bounds must rebuild their two original values");
+                }
+            }
+        }
         if (i == 0) {
             for (const auto token : {R"VALUE({"T",00000000-0000-0000-0000-000000000001})VALUE",
                     R"VALUE({"#",00000000-0000-0000-0000-000000000001,0})VALUE"}) {
@@ -33326,11 +33344,14 @@ void test_table_column_scalar_settings() {
     mask.items[3].items[1].items[1].items[4].atom = "9";
     replace_table_column_editor_info(encoded.value(), 1, mask);
     const auto draft = form_stream::decode_document(encoded.value(), "ColumnScalarProperties", {}, oof::FormReadMode::draft);
-    expect(draft && !draft.value().reconstruction_complete(), "conflicting settings must leave the form incomplete");
+    expect(draft && !draft.value().reconstruction_complete(), "the unverified mask conflict must leave the form incomplete");
     const auto named = source::serialize_form_xml(draft.value());
     expect(named && named.value().find("<MinValue>") != std::string::npos &&
-        named.value().find("<MaxValue>") == std::string::npos && named.value().find("<Mask>") == std::string::npos,
-        "matching bounds and editors must remain visible alongside diagnostics for conflicting copies");
+        named.value().find("<FieldSettings>") != std::string::npos &&
+        named.value().find("<Number>42.5</Number>") != std::string::npos &&
+        named.value().find("<Number>0</Number>") != std::string::npos &&
+        named.value().find("<Mask>") == std::string::npos,
+        "both named bound settings must survive an independent mask conflict");
     const auto& columns = std::get<model::TablePayload>(draft.value().find_control(model::ObjectId{3})->payload).columns;
     expect(columns.size() == 2 && columns[0].control && columns[1].control,
         "both editors must survive independent malformed settings");

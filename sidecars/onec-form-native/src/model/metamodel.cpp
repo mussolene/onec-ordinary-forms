@@ -1752,6 +1752,13 @@ void apply_proven_storage_overrides(
 
     auto& check_box = properties[static_cast<std::size_t>(ControlKind::check_box)];
     classify_property(check_box, "ThreeState", StorageCodec::control_info, DefaultKind::boolean, "false");
+    check_box.push_back(PropertyDescriptor{
+        PropertyId::from_name("UseNumericValue"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::check_box,
+        std::ranges::max_element(check_box, {}, &PropertyDescriptor::order)->order + 1,
+        "UseNumericValue", "UseNumericValue", u8"Числовое значение", u8"Булево",
+        ValueKind::boolean, ValueCodec::boolean, ApiAccess::unknown, VersionMask::platform_8_5,
+        PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "false"}});
     classify_property(
         check_box,
         "Caption",
@@ -1998,6 +2005,13 @@ void apply_proven_storage_overrides(
         selected_text->storage_codec = StorageCodec::none;
         selected_text->default_value = {DefaultKind::none, {}};
     }
+    text_document_field.push_back(PropertyDescriptor{
+        PropertyId::from_name("ReadOnly"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::text_document_field,
+        std::ranges::max_element(text_document_field, {}, &PropertyDescriptor::order)->order + 1,
+        "ReadOnly", "ReadOnly", u8"ТолькоПросмотр", u8"Булево",
+        ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write, VersionMask::platform_8_5,
+        PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "false"}});
 
     auto& input_field = properties[static_cast<std::size_t>(ControlKind::input_field)];
     const auto mask = std::ranges::find(input_field, "Mask", &PropertyDescriptor::api_name);

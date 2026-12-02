@@ -1758,6 +1758,16 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             output += "    <xs:element name=\"ChoiceByOwner\" type=\"DataPathType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         output += "  </xs:sequence></xs:complexType>\n";
     }
+    output +=
+        "  <xs:complexType name=\"ScalarInputFieldControllerType\"><xs:sequence>\n"
+        "    <xs:element name=\"FieldSettings\" minOccurs=\"0\"><xs:complexType><xs:sequence>\n";
+    for (const auto name : model::metamodel::scalar_input_field_settings) {
+        const auto* descriptor = metamodel.property(model::ControlKind::input_field, name);
+        if (!descriptor) throw std::logic_error("missing scalar controller field property descriptor");
+        append_property_element(output, *descriptor, "      ");
+    }
+    output += "    </xs:sequence></xs:complexType></xs:element>\n"
+        "  </xs:sequence></xs:complexType>\n";
     std::vector<EventDescriptor> column_editor_events;
     for (const auto kind : {model::ControlKind::input_field, model::ControlKind::choice_field, model::ControlKind::check_box}) {
         for (const auto& event : metamodel.events_for(kind)) {
@@ -1789,7 +1799,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             if (column || !extension.column_only) append_input_field_extension(extension);
         output += "        <xs:element";
         append_attribute(output, "name", model::metamodel::scalar_input_field_controller_xml_name);
-        output += "><xs:complexType/></xs:element>\n";
+        output += " type=\"ScalarInputFieldControllerType\"/>\n";
         output += "      </xs:choice>\n";
     };
     append_input_field_controllers(true);
@@ -1799,7 +1809,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         if (!descriptor) throw std::logic_error("missing InputField column editor descriptor");
         append_property_element(output, *descriptor, "      ");
     }
-    for (const auto name : {"TitleLocation", "ThreeState"}) {
+    for (const auto name : {"TitleLocation", "ThreeState", "UseNumericValue"}) {
         const auto* descriptor = metamodel.property(model::ControlKind::check_box, name);
         if (!descriptor) throw std::logic_error("missing CheckBox column editor descriptor");
         append_property_element(output, *descriptor, "      ");
@@ -2210,7 +2220,9 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
     output += "        <NamedConcept";
     append_attribute(output, "name", model::metamodel::scalar_input_field_controller_xml_name);
     append_attribute(output, "russianName", "Скалярный контроллер поля ввода");
-    output += "/>\n";
+    output += "><Properties>\n"
+        "          <Property name=\"FieldSettings\" russianName=\"Настройки поля ввода\"/>\n"
+        "        </Properties></NamedConcept>\n";
     for (const auto& extension : model::metamodel::table_source_extension_descriptors()) {
         output += "        <NamedConcept";
         append_attribute(output, "name", extension.xml_name);
@@ -2524,7 +2536,7 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         if (descriptor == nullptr) throw std::logic_error("missing InputField column editor descriptor");
         append_palette_properties(output, std::span{descriptor, 1}, "          ");
     }
-    for (const auto name : {"TitleLocation", "ThreeState"}) {
+    for (const auto name : {"TitleLocation", "ThreeState", "UseNumericValue"}) {
         const auto* descriptor = metamodel.property(model::ControlKind::check_box, name);
         if (!descriptor) throw std::logic_error("missing CheckBox column editor descriptor");
         append_palette_properties(output, std::span{descriptor, 1}, "          ");

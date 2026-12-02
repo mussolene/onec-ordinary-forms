@@ -1781,6 +1781,7 @@
     <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="UseNumericValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ThreeState" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="TitleLocation" type="IndicatorTitleLocationValueType" minOccurs="0" maxOccurs="1"/>
@@ -2608,6 +2609,15 @@
   <xs:complexType name="SystemEnumerationInputFieldControllerType"><xs:sequence>
     <xs:element name="AvailableValues" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
+  <xs:complexType name="ScalarInputFieldControllerType"><xs:sequence>
+    <xs:element name="FieldSettings" minOccurs="0"><xs:complexType><xs:sequence>
+      <xs:element name="MinValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MaxValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MultiLine" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="PasswordMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ExtendedEdit" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+    </xs:sequence></xs:complexType></xs:element>
+  </xs:sequence></xs:complexType>
   <xs:complexType name="TableColumnEditorEventsType">
     <xs:all>
       <xs:element name="AutoCompleteText" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
@@ -2650,7 +2660,7 @@
         <xs:element name="ColorInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="FontInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ReportBuilderFilterInputFieldExtension"><xs:complexType/></xs:element>
-        <xs:element name="ScalarInputFieldController"><xs:complexType/></xs:element>
+        <xs:element name="ScalarInputFieldController" type="ScalarInputFieldControllerType"/>
       </xs:choice>
       <xs:element name="Enabled" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReadOnly" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -2696,6 +2706,7 @@
       <xs:element name="MaxValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TitleLocation" type="IndicatorTitleLocationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ThreeState" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="UseNumericValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
@@ -3258,6 +3269,7 @@
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="UseNumericValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="CheckBoxEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -3362,7 +3374,7 @@
         <xs:element name="ColorInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="FontInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="ReportBuilderFilterInputFieldExtension"><xs:complexType/></xs:element>
-        <xs:element name="ScalarInputFieldController"><xs:complexType/></xs:element>
+        <xs:element name="ScalarInputFieldController" type="ScalarInputFieldControllerType"/>
       </xs:choice>
       <xs:element name="AutoContextMenu" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ModifiesData" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
@@ -3745,6 +3757,7 @@
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ReadOnly" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="TextDocumentFieldEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

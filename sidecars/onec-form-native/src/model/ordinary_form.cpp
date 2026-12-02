@@ -4595,12 +4595,18 @@ ValidationReport OrdinaryFormDocument::validate() const {
     const auto validate_scalar_controller = [&](ObjectId owner, const std::optional<ScalarControllerPlacement>& placement,
         const InputFieldExtensions& extensions, const std::optional<TypeDomainPatternValue>& type,
         const PropertySet& properties) {
+        if (!placement) return;
         const auto* list_choice = properties.find(PropertyId::from_name("ListChoiceMode"));
-        if (placement && (!type || !input_field_type_has_scalar(*type, metadata_context_.get(), true) ||
+        if (!type || !input_field_type_has_scalar(*type, metadata_context_.get(), true) ||
             (list_choice && list_choice->value == PropertyValue{true}) ||
-            (placement->after && !has_input_field_extension(extensions, *placement->after))))
+            (placement->after && !has_input_field_extension(extensions, *placement->after)))
             add_violation(report, InvariantCode::invalid_property, owner, {},
                 "Scalar controller requires a compatible ValueType and a valid placement");
+        validate_property_set(owner, placement->field_settings, [](PropertyId id) -> const metamodel::PropertyDescriptor* {
+            const auto* descriptor = metamodel::find_property(ControlKind::input_field, id);
+            return descriptor && std::ranges::find(metamodel::scalar_input_field_settings, descriptor->api_name) !=
+                metamodel::scalar_input_field_settings.end() ? descriptor : nullptr;
+        }, [](const auto&) { return true; });
     };
 
     validate_property_set(

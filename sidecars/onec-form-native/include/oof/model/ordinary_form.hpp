@@ -1275,6 +1275,7 @@ struct InputFieldExtension {
 using InputFieldExtensions = std::vector<InputFieldExtension>;
 struct ScalarControllerPlacement {
     std::optional<InputFieldExtensionKind> after;
+    PropertySet field_settings{};
     friend bool operator==(const ScalarControllerPlacement&, const ScalarControllerPlacement&) = default;
 };
 [[nodiscard]] inline bool has_input_field_extension(

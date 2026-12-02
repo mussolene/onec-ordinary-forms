@@ -2890,10 +2890,27 @@ private:
     void parse_scalar_controller(xmlNodePtr node, std::string_view owner,
         const model::InputFieldExtensions& extensions, std::optional<model::ScalarControllerPlacement>& placement) {
         require_typed_container(node, owner);
-        if (placement || !element_children(node).empty())
+        if (placement)
             fail("OOF2003", node, std::string(owner), std::string(mm::scalar_input_field_controller_xml_name),
-                "one empty scalar controller element", "duplicate or content", "Invalid scalar controller placement");
+                "one scalar controller element", "duplicate", "Invalid scalar controller placement");
         placement.emplace(extensions.empty() ? std::nullopt : std::optional{extensions.back().kind});
+        for (auto* child : element_children(node)) {
+            const auto name = node_name(child);
+            require_typed_container(child, owner);
+            if (name != "FieldSettings" || !placement->field_settings.empty())
+                fail("OOF2003", child, std::string(owner), name, "one FieldSettings element",
+                    name, "Invalid scalar controller field settings");
+            for (auto* setting : element_children(child)) {
+                const auto key = node_name(setting);
+                const auto* property = mm::find_property(model::ControlKind::input_field, key);
+                if (!property || std::ranges::find(mm::scalar_input_field_settings, key) == mm::scalar_input_field_settings.end() ||
+                    placement->field_settings.contains(property->id))
+                    fail("OOF2003", setting, std::string(owner), key, "one declared field setting",
+                        key, "Unknown or duplicate scalar controller field setting");
+                placement->field_settings.set_explicit(property->id,
+                    parse_property_value(setting, property->value_codec, owner, typed_budget_));
+            }
+        }
     }
 
     void parse_input_field_extension(xmlNodePtr node, const std::string& owner,
@@ -6538,16 +6555,31 @@ private:
         const std::optional<model::ScalarControllerPlacement>& placement,
         const std::optional<model::TypeDomainPatternValue>& type, std::string_view owner) {
         const bool write_scalar = placement && (!type || !model::input_field_type_has_scalar(*type) ||
-            placement->after != model::default_scalar_controller_anchor(extensions));
+            placement->after != model::default_scalar_controller_anchor(extensions) || !placement->field_settings.empty());
+        const auto write_scalar_controller = [&] {
+            if (placement->field_settings.empty()) {
+                writer_.empty(mm::scalar_input_field_controller_xml_name);
+                return;
+            }
+            writer_.open(mm::scalar_input_field_controller_xml_name);
+            writer_.open("FieldSettings");
+            for (const auto name : mm::scalar_input_field_settings) {
+                const auto* property = metamodel_.property(model::ControlKind::input_field, name);
+                if (const auto* setting = placement->field_settings.find(property->id))
+                    write_property(*property, setting->value, owner);
+            }
+            writer_.close("FieldSettings");
+            writer_.close(mm::scalar_input_field_controller_xml_name);
+        };
         if (write_scalar && !placement->after)
-            writer_.empty(mm::scalar_input_field_controller_xml_name);
+            write_scalar_controller();
         for (const auto& extension : extensions) {
             if (extension.kind == model::InputFieldExtensionKind::value_list && &extension == &extensions.front() &&
                 (!placement || placement->after != extension.kind))
                 continue;
             write_input_field_extension(extension, links, owner);
             if (write_scalar && placement->after == extension.kind)
-                writer_.empty(mm::scalar_input_field_controller_xml_name);
+                write_scalar_controller();
         }
     }
 
