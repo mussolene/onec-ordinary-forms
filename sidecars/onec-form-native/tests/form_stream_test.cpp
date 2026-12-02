@@ -4680,13 +4680,26 @@ void test_gantt_chart_named_storage_round_trip() {
     model::ControlNode auto_chart{model::ObjectId{2}, "Auto", model::GanttChartPayload{}};
     auto_chart.properties().set_explicit(model::PropertyId::from_name("FullIntervalBegin"), model::DateValue{"2027-01-01T00:00:00"});
     auto_chart.properties().set_explicit(model::PropertyId::from_name("FullIntervalEnd"), model::DateValue{"2027-03-01T00:00:00"});
+    auto_chart.properties().set_explicit(model::PropertyId::from_name("VisualBegin"), model::DateValue{"2027-02-01T00:00:00"});
+    auto_chart.properties().set_explicit(model::PropertyId::from_name("IntervalRepresentation"),
+        model::EnumerationValue{"GanttChartIntervalRepresentation", "Gradient"});
     auto_chart.position.left.set(8);
     auto_chart.position.top.set(8);
     auto_chart.position.width.set(200);
     auto_chart.position.height.set(100);
     auto_document.add_control(std::move(auto_chart));
-    expect_failure(form_stream::encode_document(auto_document), "OOF1122", "$/GanttChart/FullInterval",
-        "explicit bounds in automatic mode must not be silently omitted on decode");
+    const auto auto_bin = oof::save_form_bin(auto_document);
+    expect(auto_bin.ok(), "automatic Gantt interval must save stored full and visual dates");
+    const auto auto_loaded = oof::load_form_bin(auto_bin.value(), "GanttAutoBounds");
+    expect(auto_loaded && auto_loaded.value().reconstruction_complete(), "automatic Gantt interval must decode completely");
+    const auto* auto_control = auto_loaded.value().find_control(model::ObjectId{2});
+    expect(auto_control != nullptr, "automatic Gantt interval must retain its control");
+    for (const auto name : {"FullIntervalBegin", "FullIntervalEnd", "VisualBegin", "IntervalRepresentation"}) {
+        const auto id = model::PropertyId::from_name(name);
+        const auto* property = auto_control->properties().find(id);
+        expect(property && property->value == auto_document.find_control(model::ObjectId{2})->properties().find(id)->value,
+            std::string("automatic Gantt interval must keep the stored ") + name);
+    }
 }
 
 void test_multiple_top_level_buttons_round_trip() {
@@ -24739,12 +24752,6 @@ void test_embedded_chart_typed_variants_and_guards() {
         for (auto& child : value.items) if (auto* found = self(self, child, kind)) return found;
         return nullptr;
     };
-    const auto has_incomplete_warning = [](const auto& result) {
-        return result.ok() && !result.value().reconstruction_complete() &&
-            std::any_of(result.diagnostics().begin(), result.diagnostics().end(), [](const auto& diagnostic) {
-                return diagnostic.code == "OOF1140" && diagnostic.severity == oof::DiagnosticSeverity::warning;
-            });
-    };
     for (const auto kind : {model::ControlKind::gantt_chart, model::ControlKind::dendrogram}) {
         const std::string xml = kind == model::ControlKind::gantt_chart ?
             R"XML(<Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems><GanttChart id="2" name="Schedule"><Position><Height>80</Height><Width>120</Width></Position></GanttChart></ChildItems></Form>)XML" :
@@ -24783,16 +24790,19 @@ void test_embedded_chart_typed_variants_and_guards() {
             for (const auto index : {std::size_t{12}, std::size_t{13}, std::size_t{14}, std::size_t{15}, std::size_t{25}}) {
                 auto residual = encoded.value();
                 auto& info = find_record(find_record, residual, kind)->items[2];
-                if (index <= 14) info.items[index] = list_stream::ListValue::raw_atom("20270101000000");
-                else if (index == 15) info.items[index] = list_stream::ListValue::raw_atom("42");
+                if (index == 13) info.items[index] = list_stream::ListValue::raw_atom("20261102000000");
+                else if (index == 12 || index == 14) info.items[index] = list_stream::ListValue::raw_atom("20261002000000");
+                else if (index == 15) info.items[index] = list_stream::ListValue::raw_atom("3");
                 else info.items[index] = list_stream::parse("{4,0,{1644953},0}");
                 const auto projected = form_stream::decode_document(residual, "Main");
-                expect(has_incomplete_warning(projected), "valid unrepresented Gantt typed residual must warn");
+                expect(projected && projected.value().reconstruction_complete(), "named Gantt settings must read completely");
                 const auto projected_xml = source::serialize_form_xml(projected.value());
-                expect(projected_xml.ok(), "valid Gantt typed residual must allow named XML");
+                expect(projected_xml.ok(), "named Gantt settings must serialize");
                 const auto projected_document = source::parse_form_xml(projected_xml.value());
-                expect(projected_document.ok() && !form_stream::encode_document(projected_document.value()).ok(),
-                    "Неполная модель Gantt доступна для анализа, но не для сборки");
+                expect(projected_document.ok(), "named Gantt settings must parse");
+                auto rebuilt = form_stream::encode_document(projected_document.value());
+                expect(rebuilt && list_stream::dump_compact(find_record(find_record, rebuilt.value(), kind)->items[2].items[index]) ==
+                    list_stream::dump_compact(info.items[index]), "named Gantt settings must restore the exact value");
             }
             for (const auto index : {std::size_t{12}, std::size_t{13}, std::size_t{14}, std::size_t{15}, std::size_t{25}}) {
                 auto malformed = encoded.value();

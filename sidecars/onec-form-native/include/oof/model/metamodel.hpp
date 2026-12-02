@@ -199,6 +199,76 @@ struct DefaultValue {
     std::string_view canonical;
 };
 
+inline constexpr std::array<std::string_view, 8> gantt_time_units{
+    "Second", "Minute", "Hour", "Day", "Week", "Month", "Quarter", "Year"};
+inline constexpr std::array gantt_time_unit_codes{5, 10, 20, 30, 40, 50, 60, 70};
+inline constexpr std::array<std::string_view, 4> gantt_scale_keeping{"Fixed", "Period", "AllData", "Auto"};
+inline constexpr std::array<std::string_view, 4> gantt_interval_representation{
+    "Flat", "ThreeDimensional", "Rhomb", "Gradient"};
+inline constexpr std::array<std::string_view, 3> gantt_vertical_stretch{"None", "StretchRows", "StretchRowsAndData"};
+inline constexpr std::array<std::string_view, 2> gantt_value_text{"None", "Right"};
+inline constexpr std::array<std::string_view, 3> gantt_visibility{"Auto", "Show", "DontShow"};
+inline constexpr std::array<std::string_view, 4> gantt_time_scale_placements{"Top", "Bottom", "Left", "Right"};
+inline constexpr std::array<std::string_view, 4> gantt_time_scale_date_formats{
+    "MonthDay", "WeekDay", "MonthDayWeekDay", "WeekDayMonthDay"};
+
+struct GanttShellProperty {
+    std::string_view name;
+    std::u8string_view russian_name;
+    std::u8string_view russian_type;
+    std::size_t slot;
+    ValueKind kind;
+    ValueCodec codec;
+    DefaultValue default_value;
+    std::string_view enumeration_type{};
+    std::span<const std::string_view> members{};
+    bool designer_only = false;
+
+    [[nodiscard]] constexpr std::string_view identity() const {
+        return name == "Title" ? "GanttChart.Title" : name;
+    }
+
+    [[nodiscard]] PropertyId id() const { return PropertyId::from_name(identity()); }
+};
+
+inline constexpr std::array gantt_shell_properties{
+    GanttShellProperty{"ShowEmptyValues", u8"ОтображатьПустыеЗначения", u8"Булево", 6,
+        ValueKind::boolean, ValueCodec::boolean, {DefaultKind::boolean, "true"}},
+    GanttShellProperty{"ScaleKeeping", u8"ПоддержкаМасштаба", u8"ПоддержкаМасштабаДиаграммыГанта", 8,
+        ValueKind::enumeration, ValueCodec::enumeration, {DefaultKind::enumeration, "GanttChartScaleKeeping.AllData"},
+        "GanttChartScaleKeeping", gantt_scale_keeping},
+    GanttShellProperty{"IntervalRepresentation", u8"ОтображениеИнтервала", u8"ОтображениеИнтервалаДиаграммыГанта", 15,
+        ValueKind::enumeration, ValueCodec::enumeration, {DefaultKind::enumeration, "GanttChartIntervalRepresentation.Flat"},
+        "GanttChartIntervalRepresentation", gantt_interval_representation},
+    GanttShellProperty{"NoneVariantChars", u8"Число знаков без поддержки масштаба", u8"Число", 16,
+        ValueKind::number, ValueCodec::decimal, {DefaultKind::decimal, "3"}, {}, {}, true},
+    GanttShellProperty{"NoneVariantMeasure", u8"Единица без поддержки масштаба", u8"ТипЕдиницыШкалыВремени", 17,
+        ValueKind::enumeration, ValueCodec::enumeration, {DefaultKind::enumeration, "TimeScaleUnitType.Day"},
+        "TimeScaleUnitType", gantt_time_units, true},
+    GanttShellProperty{"VerticalStretch", u8"РастягиваниеПоВертикали", u8"РастягиваниеПоВертикалиДиаграммыГанта", 18,
+        ValueKind::enumeration, ValueCodec::enumeration, {DefaultKind::enumeration, "GanttChartVerticalStretch.None"},
+        "GanttChartVerticalStretch", gantt_vertical_stretch},
+    GanttShellProperty{"VerticalScroll", u8"ВертикальнаяПрокрутка", u8"Булево", 19,
+        ValueKind::boolean, ValueCodec::boolean, {DefaultKind::boolean, "true"}},
+    GanttShellProperty{"ValueTextRepresentation", u8"ОтображениеТекстаЗначения", u8"ОтображениеТекстаЗначенияДиаграммыГанта", 20,
+        ValueKind::enumeration, ValueCodec::enumeration, {DefaultKind::enumeration, "GanttChartValueTextRepresentation.None"},
+        "GanttChartValueTextRepresentation", gantt_value_text},
+    GanttShellProperty{"Title", u8"Заголовок", u8"Строка", 21,
+        ValueKind::string, ValueCodec::localized_text, {DefaultKind::string, ""}},
+    GanttShellProperty{"OutboundColor", u8"Цвет за пределами интервала", u8"Цвет", 22,
+        ValueKind::color, ValueCodec::color, {DefaultKind::color, "RGB(255,255,255)"}, {}, {}, true},
+    GanttShellProperty{"LinkLinesColor", u8"ЦветЛинийСвязей", u8"Цвет", 25,
+        ValueKind::color, ValueCodec::color, {DefaultKind::color, "RGB(85,85,85)"}},
+    GanttShellProperty{"LinkLines", u8"ЛинииСвязей", u8"Линия", 26,
+        ValueKind::object, ValueCodec::line, {DefaultKind::none, {}}},
+    GanttShellProperty{"ShowPointsText", u8"ОтображатьТекстТочек", u8"ОтображениеВДиаграммеГанта", 28,
+        ValueKind::enumeration, ValueCodec::enumeration, {DefaultKind::enumeration, "ShowInGanttChart.Auto"},
+        "ShowInGanttChart", gantt_visibility},
+    GanttShellProperty{"ShowData", u8"ОтображатьДанные", u8"ОтображениеВДиаграммеГанта", 29,
+        ValueKind::enumeration, ValueCodec::enumeration, {DefaultKind::enumeration, "ShowInGanttChart.Auto"},
+        "ShowInGanttChart", gantt_visibility},
+};
+
 enum class DescriptorOwner : std::uint8_t {
     form,
     control,

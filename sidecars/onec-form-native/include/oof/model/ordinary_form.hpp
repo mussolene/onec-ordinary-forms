@@ -1519,10 +1519,43 @@ struct GanttInterval {
     friend bool operator==(const GanttInterval&, const GanttInterval&) = default;
 };
 
+struct GanttTimeScaleLevel {
+    std::string unit;
+    std::uint32_t interval = 1;
+    bool show = true;
+    LineValue line;
+    ColorValue scale_color;
+    std::string day_format;
+    PropertyValue format{std::string{}};
+    ColorValue back_color;
+    ColorValue text_color;
+    bool show_periodical_labels = true;
+    friend bool operator==(const GanttTimeScaleLevel&, const GanttTimeScaleLevel&) = default;
+};
+
+struct GanttTimeScale {
+    std::string placement;
+    std::vector<GanttTimeScaleLevel> levels;
+    bool transparent = false;
+    ColorValue back_color;
+    ColorValue text_color;
+    std::int32_t current_level = 0;
+    friend bool operator==(const GanttTimeScale&, const GanttTimeScale&) = default;
+};
+
+struct GanttDimensionSettings {
+    bool auto_text = true;
+    bool use_values_reverse_behavior = false;
+    friend bool operator==(const GanttDimensionSettings&, const GanttDimensionSettings&) = default;
+};
+
 struct GanttChartPayload final : TypedControlPayload<ControlKind::gantt_chart> {
     std::vector<GanttSeries> series;
     std::vector<GanttPoint> points;
     std::vector<GanttInterval> intervals;
+    GanttDimensionSettings series_settings;
+    GanttDimensionSettings point_settings;
+    std::optional<GanttTimeScale> time_scale;
     // Агрегированный Chart сохраняется платформой через собственный Load/Save.
     // BackColor и события принадлежат интерфейсу владельца.
     std::optional<ChartPayload> chart;

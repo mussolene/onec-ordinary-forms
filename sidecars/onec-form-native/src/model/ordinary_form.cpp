@@ -767,16 +767,21 @@ std::optional<PropertyValue> materialize_default(
             return std::nullopt;
         case DefaultKind::color:
             if (value.canonical == "automatic") return PropertyValue{ColorValue{}};
-            if (value.canonical == "RGB(83,106,194)") {
+            if (value.canonical.starts_with("RGB(") && value.canonical.ends_with(')')) {
+                std::array<std::uint8_t, 3> components{};
+                std::size_t count = 0;
+                const auto rgb = value.canonical.substr(4, value.canonical.size() - 5);
+                for (const auto part : std::views::split(rgb, ',')) {
+                    if (count == components.size()) return std::nullopt;
+                    unsigned component = 0;
+                    const auto [end, error] = std::from_chars(part.begin(), part.end(), component);
+                    if (error != std::errc{} || end != part.end() || component > 255) return std::nullopt;
+                    components[count++] = static_cast<std::uint8_t>(component);
+                }
+                if (count != components.size()) return std::nullopt;
                 ColorValue color;
                 color.kind = ColorKind::absolute;
-                color.red = 83; color.green = 106; color.blue = 194;
-                return PropertyValue{color};
-            }
-            if (value.canonical == "RGB(169,169,169)") {
-                ColorValue color;
-                color.kind = ColorKind::absolute;
-                color.red = 169; color.green = 169; color.blue = 169;
+                color.red = components[0]; color.green = components[1]; color.blue = components[2];
                 return PropertyValue{color};
             }
             if (value.canonical == "StyleColors.ButtonTextColor" ||
@@ -5589,6 +5594,21 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const auto invalid_gantt = [&](std::string message) {
                 add_violation(report, InvariantCode::invalid_property, control.id, {}, std::move(message));
             };
+            if (gantt->time_scale) {
+                const auto& scale = *gantt->time_scale;
+                if (scale.levels.size() > max_chart_collection_items ||
+                    std::ranges::find(metamodel::gantt_time_scale_placements, scale.placement) ==
+                        metamodel::gantt_time_scale_placements.end())
+                    invalid_gantt("Gantt time scale has an invalid placement or too many levels");
+                for (const auto& level : scale.levels) {
+                    if (std::ranges::find(metamodel::gantt_time_units, level.unit) == metamodel::gantt_time_units.end() ||
+                        std::ranges::find(metamodel::gantt_time_scale_date_formats, level.day_format) ==
+                            metamodel::gantt_time_scale_date_formats.end() ||
+                        !property_value_matches(metamodel::PropertyDescriptor{.value_codec = metamodel::ValueCodec::localized_text}, level.format) ||
+                        !property_value_matches(metamodel::PropertyDescriptor{.value_codec = metamodel::ValueCodec::line}, level.line))
+                        invalid_gantt("Gantt time scale level has an invalid unit, date format, or line");
+                }
+            }
             std::unordered_set<std::uint64_t> series_ids;
             std::unordered_set<std::uint64_t> point_ids;
             for (const auto& item : gantt->series) {

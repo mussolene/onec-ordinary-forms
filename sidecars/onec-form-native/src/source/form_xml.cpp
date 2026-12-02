@@ -2969,6 +2969,40 @@ private:
         return chart;
     }
 
+    model::GanttTimeScale parse_gantt_time_scale(xmlNodePtr node, const std::string& owner) {
+        model::GanttTimeScale scale;
+        scale.placement = required_attribute(node, "placement", owner);
+        scale.transparent = parse_boolean(required_attribute(node, "transparent", owner), node, "transparent", owner);
+        scale.current_level = parse_integer<std::int32_t>(
+            required_attribute(node, "currentLevel", owner), node, "currentLevel", owner);
+        for (auto* child : element_children(node)) {
+            const auto name = node_name(child);
+            if (name == "BackColor") scale.back_color = parse_color(child);
+            else if (name == "TextColor") scale.text_color = parse_color(child);
+            else if (name == "Level") {
+                model::GanttTimeScaleLevel level;
+                level.unit = required_attribute(child, "unit", owner);
+                level.interval = parse_integer<std::uint32_t>(required_attribute(child, "interval", owner), child, "interval", owner);
+                level.show = parse_boolean(required_attribute(child, "show", owner), child, "show", owner);
+                level.day_format = required_attribute(child, "dayFormatRule", owner);
+                level.show_periodical_labels = parse_boolean(required_attribute(child, "showPeriodicalLabels", owner),
+                    child, "showPeriodicalLabels", owner);
+                for (auto* field : element_children(child)) {
+                    const auto key = node_name(field);
+                    if (key == "Line")
+                        level.line = std::get<model::LineValue>(parse_property_value(field, mm::ValueCodec::line, owner, typed_budget_));
+                    else if (key == "ScaleColor") level.scale_color = parse_color(field);
+                    else if (key == "Format") level.format = parse_property_value(field, mm::ValueCodec::localized_text, owner, typed_budget_);
+                    else if (key == "BackColor") level.back_color = parse_color(field);
+                    else if (key == "TextColor") level.text_color = parse_color(field);
+                    else fail("OOF2003", field, owner, key, "named Gantt level property", key, "Unknown Gantt level property");
+                }
+                scale.levels.push_back(std::move(level));
+            } else fail("OOF2003", child, owner, name, "named Gantt time-scale property", name, "Unknown Gantt time-scale property");
+        }
+        return scale;
+    }
+
     void parse_scalar_controller(xmlNodePtr node, std::string_view owner,
         const model::InputFieldExtensions& extensions, std::optional<model::ScalarControllerPlacement>& placement) {
         require_typed_container(node, owner);
@@ -3921,6 +3955,10 @@ private:
                 control.events.insert(control.events.end(), events.begin(), events.end());
             } else if (name == "ChildItems") {
                 control.children = parse_child_items(child);
+            } else if (name == "TimeScale" && descriptor->kind == model::ControlKind::gantt_chart) {
+                auto& scale = std::get<model::GanttChartPayload>(control.payload).time_scale;
+                if (scale) fail("OOF2003", child, id_text, name, "one TimeScale", "duplicate", "Duplicate Gantt time scale");
+                scale = parse_gantt_time_scale(child, id_text);
             } else if (descriptor->kind == model::ControlKind::gantt_chart &&
                        (name == "Series" || name == "Points" || name == "Intervals")) {
                 auto& gantt = std::get<model::GanttChartPayload>(control.payload);
@@ -3929,6 +3967,13 @@ private:
                         name == "Points" ? &gantt_points_seen : &gantt_intervals_seen;
                     if (*seen) fail("OOF2003", child, id_text, name, "one collection", "duplicate", "Gantt collection is duplicated");
                     *seen = true;
+                    if (name != "Intervals") {
+                        auto& settings = name == "Series" ? gantt.series_settings : gantt.point_settings;
+                        if (const auto text = optional_attribute(child, "autoText"))
+                            settings.auto_text = parse_boolean(*text, child, "autoText", id_text);
+                        if (const auto reverse = optional_attribute(child, "useValuesReverseBehavior"))
+                            settings.use_values_reverse_behavior = parse_boolean(*reverse, child, "useValuesReverseBehavior", id_text);
+                    }
                     if (name == "Series") {
                         for (xmlNodePtr item : element_children(child)) {
                             if (node_name(item) != "GanttSeries") fail("OOF2003", item, id_text, name, "GanttSeries", node_name(item), "Unexpected Series member");
@@ -6395,9 +6440,35 @@ private:
         writer_.close("Buttons");
     }
 
+    void write_gantt_scale(const model::GanttTimeScale& scale, const std::string& owner) {
+        writer_.open("TimeScale", {{"placement", scale.placement}, {"transparent", scale.transparent ? "true" : "false"},
+            {"currentLevel", std::to_string(scale.current_level)}});
+        for (const auto& level : scale.levels) {
+            writer_.open("Level", {{"unit", level.unit}, {"interval", std::to_string(level.interval)},
+                {"show", level.show ? "true" : "false"}, {"dayFormatRule", level.day_format},
+                {"showPeriodicalLabels", level.show_periodical_labels ? "true" : "false"}});
+            write_property(mm::PropertyDescriptor{.xml_name = "Line", .value_codec = mm::ValueCodec::line}, level.line, owner);
+            write_color("ScaleColor", level.scale_color, owner);
+            write_property(mm::PropertyDescriptor{.xml_name = "Format", .value_codec = mm::ValueCodec::localized_text}, level.format, owner);
+            write_color("BackColor", level.back_color, owner);
+            write_color("TextColor", level.text_color, owner);
+            writer_.close("Level");
+        }
+        write_color("BackColor", scale.back_color, owner);
+        write_color("TextColor", scale.text_color, owner);
+        writer_.close("TimeScale");
+    }
+
     void write_gantt_data(const model::GanttChartPayload& gantt) {
-        if (!gantt.series.empty()) {
-            writer_.open("Series");
+        const auto dimension_settings = [](const model::GanttDimensionSettings& settings) {
+            XmlAttributes attributes;
+            if (!settings.auto_text) attributes.emplace_back("autoText", "false");
+            if (settings.use_values_reverse_behavior) attributes.emplace_back("useValuesReverseBehavior", "true");
+            return attributes;
+        };
+        auto series_attributes = dimension_settings(gantt.series_settings);
+        if (!gantt.series.empty() || !series_attributes.empty()) {
+            writer_.open("Series", series_attributes);
             for (const auto& item : gantt.series) {
                 writer_.open("GanttSeries", {{"id", object_id_text(item.id)}});
                 writer_.text("Value", item.value);
@@ -6407,8 +6478,9 @@ private:
             }
             writer_.close("Series");
         }
-        if (!gantt.points.empty()) {
-            writer_.open("Points");
+        auto point_attributes = dimension_settings(gantt.point_settings);
+        if (!gantt.points.empty() || !point_attributes.empty()) {
+            writer_.open("Points", point_attributes);
             for (const auto& item : gantt.points) {
                 writer_.open("GanttPoint", {{"id", object_id_text(item.id)}});
                 writer_.text("Value", item.value);
@@ -7241,6 +7313,7 @@ private:
         }
         if (const auto* gantt = std::get_if<model::GanttChartPayload>(&control.payload)) {
             write_gantt_data(*gantt);
+            if (gantt->time_scale) write_gantt_scale(*gantt->time_scale, id);
         }
         if (const auto* chart = std::get_if<model::ChartPayload>(&control.payload)) write_chart_content(*chart, id);
         if (const auto* owned_chart = control.owned_chart(); owned_chart && *owned_chart) {

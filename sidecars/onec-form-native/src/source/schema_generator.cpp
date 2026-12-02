@@ -1645,7 +1645,36 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
 
 )XSD";
 
-    output += R"XSD(  <xs:complexType name="GanttSeriesType"><xs:sequence>
+    const auto gantt_enum = [&](std::string_view type, auto members) {
+        output += "  <xs:simpleType";
+        append_attribute(output, "name", type);
+        output += "><xs:restriction base=\"xs:string\">";
+        for (const auto member : members) {
+            output += "<xs:enumeration";
+            append_attribute(output, "value", member);
+            output += "/>";
+        }
+        output += "</xs:restriction></xs:simpleType>\n";
+    };
+    gantt_enum("GanttTimeScalePlacementType", model::metamodel::gantt_time_scale_placements);
+    gantt_enum("GanttTimeScaleUnitNameType", model::metamodel::gantt_time_units);
+    gantt_enum("GanttTimeScaleDateFormatType", model::metamodel::gantt_time_scale_date_formats);
+    output += R"XSD(  <xs:complexType name="GanttTimeScaleLevelType"><xs:sequence>
+    <xs:element name="Line" type="LineValueType"/><xs:element name="ScaleColor" type="ColorValueType"/>
+    <xs:element name="Format" type="LocalizedTextValueType" minOccurs="0"/>
+    <xs:element name="BackColor" type="ColorValueType"/><xs:element name="TextColor" type="ColorValueType"/>
+  </xs:sequence><xs:attribute name="unit" type="GanttTimeScaleUnitNameType" use="required"/>
+    <xs:attribute name="interval" type="xs:unsignedInt" use="required"/><xs:attribute name="show" type="xs:boolean" use="required"/>
+    <xs:attribute name="dayFormatRule" type="GanttTimeScaleDateFormatType" use="required"/>
+    <xs:attribute name="showPeriodicalLabels" type="xs:boolean" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="GanttTimeScaleType"><xs:sequence>
+    <xs:element name="Level" type="GanttTimeScaleLevelType" minOccurs="0" maxOccurs="unbounded"/>
+    <xs:element name="BackColor" type="ColorValueType"/><xs:element name="TextColor" type="ColorValueType"/>
+  </xs:sequence><xs:attribute name="placement" type="GanttTimeScalePlacementType" use="required"/>
+    <xs:attribute name="transparent" type="xs:boolean" use="required"/><xs:attribute name="currentLevel" type="xs:int" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="GanttSeriesType"><xs:sequence>
     <xs:element name="Value" type="xs:string"/><xs:element name="Text" type="xs:string"/><xs:element name="Color" type="ColorValueType" minOccurs="0"/>
   </xs:sequence><xs:attribute name="id" type="ObjectIdType" use="required"/></xs:complexType>
   <xs:element name="GanttSeries" type="GanttSeriesType"/>
@@ -1657,8 +1686,9 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     <xs:element name="StartDate" type="LocalDateValueType"/><xs:element name="EndDate" type="LocalDateValueType"/><xs:element name="Text" type="xs:string"/>
   </xs:sequence><xs:attribute name="pointRef" type="ObjectIdType" use="required"/><xs:attribute name="seriesRef" type="ObjectIdType" use="required"/></xs:complexType>
   <xs:element name="GanttInterval" type="GanttIntervalType"/>
-  <xs:complexType name="GanttSeriesCollectionType"><xs:sequence><xs:element ref="GanttSeries" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
-  <xs:complexType name="GanttPointCollectionType"><xs:sequence><xs:element ref="GanttPoint" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+  <xs:attributeGroup name="GanttDimensionSettings"><xs:attribute name="autoText" type="xs:boolean"/><xs:attribute name="useValuesReverseBehavior" type="xs:boolean"/></xs:attributeGroup>
+  <xs:complexType name="GanttSeriesCollectionType"><xs:sequence><xs:element ref="GanttSeries" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attributeGroup ref="GanttDimensionSettings"/></xs:complexType>
+  <xs:complexType name="GanttPointCollectionType"><xs:sequence><xs:element ref="GanttPoint" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attributeGroup ref="GanttDimensionSettings"/></xs:complexType>
   <xs:complexType name="GanttIntervalCollectionType"><xs:sequence><xs:element ref="GanttInterval" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
 
 )XSD";
@@ -2073,7 +2103,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             output +=
                 "      <xs:element name=\"Series\" type=\"GanttSeriesCollectionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
                 "      <xs:element name=\"Points\" type=\"GanttPointCollectionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
-                "      <xs:element name=\"Intervals\" type=\"GanttIntervalCollectionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
+                "      <xs:element name=\"Intervals\" type=\"GanttIntervalCollectionType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+                "      <xs:element name=\"TimeScale\" type=\"GanttTimeScaleType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n";
         }
 
         if (control.kind == model::ControlKind::gantt_chart || control.kind == model::ControlKind::dendrogram ||

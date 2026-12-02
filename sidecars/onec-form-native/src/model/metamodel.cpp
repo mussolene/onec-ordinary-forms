@@ -269,7 +269,8 @@ constexpr std::array usual_group_layouts{StorageRecordLayout{"7", 4}, StorageRec
 constexpr std::array html_document_field_layouts{StorageRecordLayout{"4", 6}, StorageRecordLayout{"5", 7}};
 constexpr std::array track_bar_layouts{StorageRecordLayout{"4", 9}, StorageRecordLayout{"5", 10}};
 constexpr std::array calendar_field_layouts{StorageRecordLayout{"7", 12}, StorageRecordLayout{"9", 14}};
-constexpr std::array gantt_chart_layouts{StorageRecordLayout{"17", 0}, StorageRecordLayout{"19", 0}};
+constexpr std::array gantt_chart_layouts{
+    StorageRecordLayout{"17", 0}, StorageRecordLayout{"18", 0}, StorageRecordLayout{"19", 0}};
 constexpr std::array table_layouts{
     StorageRecordLayout{"8", 24}, StorageRecordLayout{"10", 24}, StorageRecordLayout{"11", 24}, StorageRecordLayout{"12", 25},
     StorageRecordLayout{"14", 28}, StorageRecordLayout{"15", 28}, StorageRecordLayout{"17", 31},
@@ -1041,6 +1042,27 @@ void add_gantt_chart_data_properties(
         ValueKind::date_time, ValueCodec::date, ApiAccess::read_only,
         VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_readonly,
         StorageCodec::control_info, {DefaultKind::undefined, "undefined"}});
+    gantt.push_back({
+        PropertyId::from_name("VisualBegin"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::gantt_chart, 8,
+        "VisualBegin", "VisualBegin", u8"Начало видимой области", u8"Дата",
+        ValueKind::date_time, ValueCodec::date, ApiAccess::unknown,
+        VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable,
+        StorageCodec::control_info, {DefaultKind::undefined, "undefined"}});
+    gantt.back().designer_only = true;
+    for (const auto& field : gantt_shell_properties) {
+        gantt.push_back({
+            field.id(), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::gantt_chart, gantt.size(),
+            field.name, field.name, field.russian_name, field.russian_type,
+            field.kind, field.codec, field.designer_only ? ApiAccess::unknown : ApiAccess::read_write,
+            VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable,
+            StorageCodec::control_info, field.default_value});
+        auto& property = gantt.back();
+        property.enumeration_type = field.enumeration_type;
+        property.enumeration_members = field.members;
+        property.designer_only = field.designer_only;
+    }
 }
 
 void apply_proven_storage_overrides(

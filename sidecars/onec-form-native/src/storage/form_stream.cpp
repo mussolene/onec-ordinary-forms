@@ -10088,8 +10088,9 @@ LV gantt_dimension_table(const model::GanttChartPayload& data, bool points) {
         rows.push_back(list({raw("3"), gantt_default_dimension_value(first_id, last_id)}));
     }
     rows.push_back(gantt_palette(data, points));
-    rows.push_back(raw("1"));
-    rows.push_back(raw("0"));
+    const auto& settings = points ? data.point_settings : data.series_settings;
+    rows.push_back(raw(settings.auto_text ? "1" : "0"));
+    rows.push_back(raw(settings.use_values_reverse_behavior ? "1" : "0"));
     return list({raw(points ? "1" : "0"), list(std::move(rows))});
 }
 
@@ -10115,10 +10116,135 @@ LV gantt_next_table() {
         list({raw("4"), raw("3"), list({raw("-3")}), raw("3")}), raw("0")});
 }
 
-constexpr std::array<std::pair<std::string_view, std::int32_t>, 8> gantt_periodic_units{{
-    {"Second", 5}, {"Minute", 10}, {"Hour", 20}, {"Day", 30},
-    {"Week", 40}, {"Month", 50}, {"Quarter", 60}, {"Year", 70},
-}};
+model::EnumerationValue read_gantt_unit(const LV& atom, std::string_view path) {
+    using namespace model::metamodel;
+    const auto code = integer_atom<std::int32_t>(atom, path);
+    const auto found = std::ranges::find(gantt_time_unit_codes, code);
+    if (found == gantt_time_unit_codes.end())
+        fail("OOF1114", std::string(path), "known TimeScaleUnitType", std::to_string(code), "Invalid Gantt time unit");
+    const auto ordinal = static_cast<std::size_t>(found - gantt_time_unit_codes.begin());
+    return {"TimeScaleUnitType", std::string(gantt_time_units[ordinal])};
+}
+
+LV write_gantt_unit(const model::EnumerationValue& value, std::string_view path) {
+    using namespace model::metamodel;
+    const auto found = std::ranges::find(gantt_time_units, value.member);
+    if (value.type_name != "TimeScaleUnitType" || found == gantt_time_units.end())
+        fail("OOF1122", std::string(path), "known TimeScaleUnitType", value.member, "Invalid Gantt time unit");
+    const auto ordinal = static_cast<std::size_t>(found - gantt_time_units.begin());
+    return raw(std::to_string(gantt_time_unit_codes[ordinal]));
+}
+
+model::PropertyValue read_gantt_shell_property(const LV& atom, const model::metamodel::GanttShellProperty& field,
+    std::string_view path) {
+    using model::metamodel::ValueCodec;
+    switch (field.codec) {
+        case ValueCodec::boolean: return bool_atom(atom, path);
+        case ValueCodec::decimal: return model::DecimalValue{value_codec::canonical_platform_decimal(raw_atom(atom, path))};
+        case ValueCodec::localized_text: return decoded_localized_text(atom, path);
+        case ValueCodec::color: return decode_control_color(atom, path);
+        case ValueCodec::line: return value_codec::decode_line(list_stream::dump_compact(atom));
+        case ValueCodec::enumeration: {
+            if (field.enumeration_type == "TimeScaleUnitType") return read_gantt_unit(atom, path);
+            const auto code = integer_atom<std::uint32_t>(atom, path);
+            if (code >= field.members.size())
+                fail("OOF1114", std::string(path), std::string(field.enumeration_type), std::to_string(code), "Invalid Gantt enumeration");
+            return model::EnumerationValue{std::string(field.enumeration_type), std::string(field.members[code])};
+        }
+        default: throw std::logic_error("Unknown Gantt shell field codec");
+    }
+}
+
+LV write_gantt_shell_property(const model::PropertyValue& value, const model::metamodel::GanttShellProperty& field) {
+    using model::metamodel::ValueCodec;
+    const auto path = "$/GanttChart/" + std::string(field.name);
+    switch (field.codec) {
+        case ValueCodec::boolean: return raw(std::get<bool>(value) ? "1" : "0");
+        case ValueCodec::decimal:
+            if (const auto* integer = std::get_if<std::int64_t>(&value)) return raw(std::to_string(*integer));
+            return raw(value_codec::canonical_decimal(std::get<model::DecimalValue>(value).canonical));
+        case ValueCodec::localized_text: return encoded_localized_text(value, path);
+        case ValueCodec::color: return encode_control_color(std::get<model::ColorValue>(value), path);
+        case ValueCodec::line: return list_stream::parse(value_codec::encode_line(std::get<model::LineValue>(value)));
+        case ValueCodec::enumeration: {
+            const auto& member = std::get<model::EnumerationValue>(value);
+            if (field.enumeration_type == "TimeScaleUnitType") return write_gantt_unit(member, path);
+            const auto ordinal = std::ranges::find(field.members, member.member);
+            if (ordinal == field.members.end() || member.type_name != field.enumeration_type)
+                fail("OOF1122", path, std::string(field.enumeration_type), member.member, "Invalid Gantt enumeration");
+            return raw(std::to_string(ordinal - field.members.begin()));
+        }
+        default: throw std::logic_error("Unknown Gantt shell field codec");
+    }
+}
+
+model::GanttTimeScale decode_gantt_time_scale(const LV& value, const std::string& path) {
+    using namespace model::metamodel;
+    require_raw_constant(at(value, 0, path), "3", child_path(path, 0));
+    const auto count = integer_atom<std::uint32_t>(at(value, 2, path), child_path(path, 2));
+    if (count > model::max_chart_collection_items)
+        fail("OOF1114", path, "bounded time-scale level count", std::to_string(count), "Gantt time scale has too many levels");
+    require_arity(value, std::size_t(count) + 7, path);
+    const auto read_enum = [](const LV& atom, auto members, const std::string& property_path, std::uint32_t first = 0) {
+        const auto ordinal = integer_atom<std::uint32_t>(atom, property_path);
+        if (ordinal < first || ordinal - first >= members.size())
+            fail("OOF1114", property_path, "known enumeration", std::to_string(ordinal), "Invalid Gantt time-scale value");
+        return std::string(members[ordinal - first]);
+    };
+    model::GanttTimeScale result;
+    result.placement = read_enum(value.items[1], gantt_time_scale_placements, child_path(path, 1));
+    for (std::size_t i = 3; i < std::size_t(count) + 3; ++i) {
+        const auto& level = value.items[i];
+        const auto level_path = child_path(path, i);
+        require_arity(level, 12, level_path);
+        require_raw_constant(level.items[0], "8", child_path(level_path, 0));
+        result.levels.push_back({
+            read_gantt_unit(level.items[1], child_path(level_path, 1)).member,
+            integer_atom<std::uint32_t>(level.items[2], child_path(level_path, 2)),
+            bool_atom(level.items[3], child_path(level_path, 3)),
+            value_codec::decode_line(list_stream::dump_compact(level.items[4])),
+            decode_control_color(level.items[5], child_path(level_path, 5)),
+            read_enum(level.items[6], gantt_time_scale_date_formats, child_path(level_path, 6), 1),
+            decoded_localized_text(level.items[7], child_path(level_path, 7)),
+            decode_control_color(level.items[9], child_path(level_path, 9)),
+            decode_control_color(level.items[10], child_path(level_path, 10)),
+            bool_atom(level.items[11], child_path(level_path, 11)),
+        });
+    }
+    const auto tail = 3 + std::size_t(count);
+    result.transparent = bool_atom(value.items[tail], child_path(path, tail));
+    result.back_color = decode_control_color(value.items[tail + 1], child_path(path, tail + 1));
+    result.text_color = decode_control_color(value.items[tail + 2], child_path(path, tail + 2));
+    result.current_level = integer_atom<std::int32_t>(value.items[tail + 3], child_path(path, tail + 3));
+    return result;
+}
+
+LV encode_gantt_time_scale(const model::GanttTimeScale& scale) {
+    using namespace model::metamodel;
+    const auto write_enum = [](std::string_view member, auto members, std::string_view path, std::ptrdiff_t first = 0) {
+        const auto ordinal = std::ranges::find(members, member);
+        if (ordinal == members.end())
+            fail("OOF1122", std::string(path), "known enumeration", std::string(member), "Invalid Gantt time-scale value");
+        return raw(std::to_string(ordinal - members.begin() + first));
+    };
+    const std::string_view path = "$/GanttChart/TimeScale";
+    std::vector<LV> values{raw("3"), write_enum(scale.placement, gantt_time_scale_placements, path),
+        raw(std::to_string(scale.levels.size()))};
+    for (const auto& level : scale.levels)
+        values.push_back(list({
+            raw("8"), write_gantt_unit({"TimeScaleUnitType", level.unit}, path),
+            raw(std::to_string(level.interval)), raw(level.show ? "1" : "0"),
+            list_stream::parse(value_codec::encode_line(level.line)), encode_control_color(level.scale_color, path),
+            write_enum(level.day_format, gantt_time_scale_date_formats, path, 1), encoded_localized_text(level.format, path),
+            parse_constant("{0,{1,0,0}}"), encode_control_color(level.back_color, path),
+            encode_control_color(level.text_color, path), raw(level.show_periodical_labels ? "1" : "0"),
+        }));
+    values.push_back(raw(scale.transparent ? "1" : "0"));
+    values.push_back(encode_control_color(scale.back_color, path));
+    values.push_back(encode_control_color(scale.text_color, path));
+    values.push_back(raw(std::to_string(scale.current_level)));
+    return list(std::move(values));
+}
 
 LV encode_gantt_chart_info(const model::ControlNode& control) {
     const auto* data = std::get_if<model::GanttChartPayload>(&control.payload);
@@ -10165,7 +10291,7 @@ LV encode_gantt_chart_info(const model::ControlNode& control) {
             list({raw("0"), raw("1"), raw("0"), raw("0"), raw("0")}), raw("0")}));
     }
     items.push_back(raw("1"));
-    items.push_back(gantt_next_table());
+    items.push_back(data->time_scale ? encode_gantt_time_scale(*data->time_scale) : gantt_next_table());
     items.insert(items.end(), base.items.begin() + 8, base.items.end());
     LV info = list(std::move(items));
     const std::size_t shift = 2 * n + 2 * u;
@@ -10173,9 +10299,7 @@ LV encode_gantt_chart_info(const model::ControlNode& control) {
         const auto* value = std::get_if<model::EnumerationValue>(&entry->value);
         if (!value || value->type_name != "TimeScaleUnitType")
             fail("OOF1122", "$/GanttChart/PeriodicVariantUnit", "TimeScaleUnitType", "different type", "Invalid Gantt periodic unit");
-        const auto found = std::ranges::find_if(gantt_periodic_units, [&](const auto& item) { return item.first == value->member; });
-        if (found == gantt_periodic_units.end()) fail("OOF1122", "$/GanttChart/PeriodicVariantUnit", "known unit", value->member, "Unsupported Gantt periodic unit");
-        info.items.at(9 + shift) = raw(std::to_string(found->second));
+        info.items.at(9 + shift) = write_gantt_unit(*value, "$/GanttChart/PeriodicVariantUnit");
     }
     if (const auto* entry = control.properties().find(model::PropertyId::from_name("PeriodicVariantRepetition"))) {
         std::string canonical;
@@ -10199,13 +10323,10 @@ LV encode_gantt_chart_info(const model::ControlNode& control) {
         if (!value) fail("OOF1122", "$/GanttChart/AutoFullInterval", "Boolean", "different value", "Gantt AutoFullInterval is invalid");
         auto_full = *value;
     }
-    const bool has_begin = control.properties().find(model::PropertyId::from_name("FullIntervalBegin")) != nullptr;
-    const bool has_end = control.properties().find(model::PropertyId::from_name("FullIntervalEnd")) != nullptr;
-    if (auto_full && (has_begin || has_end))
-        fail("OOF1122", "$/GanttChart/FullInterval", "omitted explicit bounds when AutoFullInterval is true",
-            "explicit bounds", "Gantt storage cannot prove round-trip of explicit bounds in automatic mode");
     info.items.at(11 + shift) = raw(auto_full ? "1" : "0");
-    for (const auto [name, slot] : {std::pair<std::string_view, std::size_t>{"FullIntervalBegin", 12}, {"FullIntervalEnd", 13}}) {
+    for (const auto [name, slot] : {std::pair<std::string_view, std::size_t>{"FullIntervalBegin", 12},
+            {"FullIntervalEnd", 13}, {"VisualBegin", 14}}) {
+        if (slot == 14) info.items.at(slot + shift) = info.items.at(12 + shift);
         const auto* entry = control.properties().find(model::PropertyId::from_name(name));
         if (entry != nullptr) {
             const auto* date = std::get_if<model::DateValue>(&entry->value);
@@ -10213,11 +10334,9 @@ LV encode_gantt_chart_info(const model::ControlNode& control) {
             info.items.at(slot + shift) = raw(value_codec::date_to_platform(date->canonical));
         }
     }
-    if (const auto* entry = control.properties().find(model::PropertyId::from_name("FullIntervalBegin"))) {
-        const auto* date = std::get_if<model::DateValue>(&entry->value);
-        if (!date) fail("OOF1122", "$/GanttChart/FullIntervalBegin", "DateValue", "different value", "Gantt date property is invalid");
-        info.items.at(14 + shift) = raw(value_codec::date_to_platform(date->canonical));
-    }
+    for (const auto& field : model::metamodel::gantt_shell_properties)
+        if (const auto* entry = control.properties().find(field.id()))
+            info.items[field.slot + shift] = write_gantt_shell_property(entry->value, field);
     if (info.items.size() != 33 + shift)
         fail("OOF1114", "$/GanttChart/Info", "33 + 2*N + 2*U slots", std::to_string(info.items.size()), "Gantt cursor invariant failed");
     return info;
@@ -10388,8 +10507,9 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     const std::string info_path = child_path(path, 2);
     require_list(info, info_path);
     if (info.items.empty()) fail("OOF1103", info_path, "nonempty Gantt info", describe(info), "Gantt info record is truncated");
-    const bool legacy = read_control_property_generation(info, 0, descriptor, info_path) == "17";
-    const std::size_t layout_size = legacy ? 27 : 33;
+    const auto generation = read_control_property_generation(info, 0, descriptor, info_path);
+    const bool legacy = generation != "19";
+    const std::size_t layout_size = generation == "17" ? 27 : generation == "18" ? 31 : 33;
     if (info.items.size() < layout_size)
         fail("OOF1103", info_path, std::to_string(layout_size) + " Gantt info fields", describe(info), "Gantt info record is truncated");
     const auto interval_count = integer_atom<std::uint32_t>(info.items[4], child_path(info_path, 4));
@@ -10406,6 +10526,16 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     for (const auto& point : points) point_ids.insert(std::get<0>(point).value());
     for (const auto& item : series) series_ids.insert(std::get<0>(item).value());
     model::GanttChartPayload payload;
+    const auto read_dimension_settings = [&](std::size_t slot) {
+        const auto& rows = info.items[slot].items[1].items;
+        const auto path = child_path(child_path(info_path, slot), 1);
+        return model::GanttDimensionSettings{
+            bool_atom(rows[rows.size() - 2], child_path(path, rows.size() - 2)),
+            bool_atom(rows.back(), child_path(path, rows.size() - 1)),
+        };
+    };
+    payload.point_settings = read_dimension_settings(2);
+    payload.series_settings = read_dimension_settings(3);
     for (const auto& [item_id, value, text] : series) {
         payload.series.push_back({item_id, value, text, std::nullopt});
     }
@@ -10454,21 +10584,34 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
         reconstruction_complete, collection_items, model::ControlKind::gantt_chart, back_color);
     auto named_events = std::move(renderer.events);
     const auto unit_path = child_path(info_path, 9 + shift);
-    const auto unit_code = integer_atom<std::int32_t>(info.items[9 + shift], unit_path);
-    const auto unit = std::ranges::find_if(gantt_periodic_units, [&](const auto& item) { return item.second == unit_code; });
-    if (unit == gantt_periodic_units.end()) fail("OOF1114", unit_path, "known TimeScaleUnitType", std::to_string(unit_code), "Unsupported Gantt periodic unit");
-    if (unit->first != "Month") control.properties().set_explicit(model::PropertyId::from_name("PeriodicVariantUnit"), model::EnumerationValue{"TimeScaleUnitType", std::string(unit->first)});
+    auto unit = read_gantt_unit(info.items[9 + shift], unit_path);
+    if (unit.member != "Month") control.properties().set_explicit(model::PropertyId::from_name("PeriodicVariantUnit"), std::move(unit));
     const auto repetition_path = child_path(info_path, 10 + shift);
     const auto repetition = integer_atom<std::int32_t>(info.items[10 + shift], repetition_path);
     if (repetition < 1) fail("OOF1114", repetition_path, "positive int32", std::to_string(repetition), "Invalid Gantt periodic repetition");
     if (repetition != 1) control.properties().set_explicit(model::PropertyId::from_name("PeriodicVariantRepetition"), model::DecimalValue{std::to_string(repetition)});
     if (back_color != chart_back_color_default()) control.properties().set_explicit(model::PropertyId::from_name("BackColor"), back_color);
     if (!auto_full) control.properties().set_explicit(model::PropertyId::from_name("AutoFullInterval"), false);
-    if (!auto_full) {
-        control.properties().set_explicit(model::PropertyId::from_name("FullIntervalBegin"),
-            model::DateValue{value_codec::date_from_platform(raw_atom(info.items[12 + shift], child_path(info_path, 12 + shift)))});
-        control.properties().set_explicit(model::PropertyId::from_name("FullIntervalEnd"),
-            model::DateValue{value_codec::date_from_platform(raw_atom(info.items[13 + shift], child_path(info_path, 13 + shift)))});
+    const auto defaults = canonical_empty_gantt_info();
+    const auto scale_path = child_path(info_path, 7 + shift);
+    const auto& stored_scale = info.items[7 + shift];
+    auto scale = decode_gantt_time_scale(stored_scale, scale_path);
+    if (scale != decode_gantt_time_scale(defaults.items[7], scale_path))
+        std::get<model::GanttChartPayload>(control.payload).time_scale = std::move(scale);
+    for (const auto& [name, slot] : {std::pair<std::string_view, std::size_t>{"FullIntervalBegin", 12},
+            {"FullIntervalEnd", 13}, {"VisualBegin", 14}}) {
+        const auto value = raw_atom(info.items[slot + shift], child_path(info_path, slot + shift));
+        auto date = model::DateValue{value_codec::date_from_platform(value)};
+        const auto& default_date = slot == 14 ? info.items[12 + shift] : defaults.items[slot];
+        if ((slot != 14 && !auto_full) || default_date.atom != value)
+            control.properties().set_explicit(model::PropertyId::from_name(name), std::move(date));
+    }
+    for (const auto& field : model::metamodel::gantt_shell_properties) {
+        if (field.slot >= layout_size) continue;
+        const auto item_path = child_path(info_path, field.slot + shift);
+        auto value = read_gantt_shell_property(info.items[field.slot + shift], field, item_path);
+        if (value != read_gantt_shell_property(defaults.items[field.slot], field, item_path))
+            control.properties().set_explicit(field.id(), std::move(value));
     }
     std::get<model::GanttChartPayload>(control.payload).chart = std::move(renderer.payload);
     const LV expected = encode_gantt_chart_info(control);
@@ -10486,19 +10629,11 @@ DecodedControl decode_gantt_chart(const LV& record, std::string_view path,
     normalized.items[2] = expected.items[2];
     normalized.items[3] = expected.items[3];
     normalized.items[1] = expected.items[1];
-    for (const auto offset : {std::size_t{12}, std::size_t{13}, std::size_t{14}}) {
-        const auto index = offset + shift;
-        static_cast<void>(value_codec::date_from_platform(raw_atom(info.items[index], child_path(info_path, index))));
-        if (offset == 14 || auto_full) normalized.items[index] = expected.items[index];
-    }
-    static_cast<void>(integer_atom<std::uint32_t>(info.items[15 + shift], child_path(info_path, 15 + shift)));
-    static_cast<void>(decode_control_color(info.items[25 + shift], child_path(info_path, 25 + shift)));
-    normalized.items[15 + shift] = expected.items[15 + shift];
-    normalized.items[25 + shift] = expected.items[25 + shift];
-    for (const auto offset : {std::size_t{12}, std::size_t{13}, std::size_t{14}, std::size_t{15}, std::size_t{25}}) {
-        const auto index = offset + shift;
-        report_unrepresented_fields(info.items[index], normalized.items[index], child_path(info_path, index), "GanttChart", id, warnings, reconstruction_complete);
-    }
+    for (const auto& field : model::metamodel::gantt_shell_properties)
+        normalized.items[field.slot + shift] = expected.items[field.slot + shift];
+    normalized.items[7 + shift] = expected.items[7 + shift];
+    for (std::size_t i = 3; i + 4 < stored_scale.items.size(); ++i)
+        normalized.items[7 + shift].items[i].items[8] = stored_scale.items[i].items[8];
     report_unrepresented_fields(normalized, expected, info_path, "GanttChart", id, warnings, reconstruction_complete);
 
     const LV& metadata = record.items[4];
@@ -12118,7 +12253,7 @@ void normalize_legacy_chart_values(LV& actual, const LV& expected, const std::st
         return;
     }
     const bool full_font_shape = expected.items.size() >= 9 && actual.items.size() >= 8;
-    const bool style_font_shape = expected.items.size() >= 5 && actual.items.size() >= 5 &&
+    const bool style_font_shape = expected.items.size() >= 5 && actual.items.size() >= 4 &&
         expected.items[1].atom == actual.items[1].atom &&
         (actual.items[1].atom == "2" || actual.items[1].atom == "3");
     if (expected.items[0].atom == "8" && (actual.items[0].atom == "6" || actual.items[0].atom == "7") &&
@@ -13708,6 +13843,7 @@ DecodedChartInfo decode_chart_info(const LV& header, const LV& original_info, co
             } else {
                 try {
                     auto value = value_codec::decode_line(list_stream::dump_compact(at(info, index, info_path)));
+                    info.items[index] = list_stream::parse(value_codec::encode_line(value));
                     if (value != model::LineValue{}) area.*(descriptor.line) = std::move(value);
                 } catch (const std::exception& e) { fail("OOF1115", child_path(info_path, index), "valid line", e.what(), "Invalid Chart scale line"); }
             }
@@ -21938,8 +22074,10 @@ Result<list_stream::ListValue> encode_document(
                         control->position.collapse.is_explicit() || !control->position.bindings.dimensions.empty())
                         fail("OOF1122", child_path(path, ordinal), "childless GanttChart with basic Position", control->name,
                             "GanttChart uses an unsupported storage concept");
-                    require_allowed_properties(control->properties(), {"AutoFullInterval", "FullIntervalBegin", "FullIntervalEnd", "BackColor", "PeriodicVariantUnit", "PeriodicVariantRepetition"},
-                        child_path(path, ordinal) + "/GanttChart");
+                    std::vector<std::string_view> gantt_properties{"AutoFullInterval", "FullIntervalBegin",
+                        "FullIntervalEnd", "VisualBegin", "BackColor", "PeriodicVariantUnit", "PeriodicVariantRepetition"};
+                    for (const auto& field : model::metamodel::gantt_shell_properties) gantt_properties.push_back(field.identity());
+                    require_allowed_properties(control->properties(), gantt_properties, child_path(path, ordinal) + "/GanttChart");
                     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::gantt_chart);
                     auto gantt_info = encode_gantt_chart_info(*control);
                     if (!control->events.empty()) {

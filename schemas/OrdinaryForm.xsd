@@ -2079,6 +2079,24 @@
     <xs:element name="RepeatOnColumnPrint" type="SpreadsheetPrintRepeatColumnsType" minOccurs="0"/>
     <xs:element name="DefaultView" type="SpreadsheetDocumentViewType" minOccurs="0"/></xs:sequence><xs:attribute name="height" type="xs:unsignedInt"/><xs:attribute name="width" type="xs:unsignedInt"/></xs:complexType>
 
+  <xs:simpleType name="GanttTimeScalePlacementType"><xs:restriction base="xs:string"><xs:enumeration value="Top"/><xs:enumeration value="Bottom"/><xs:enumeration value="Left"/><xs:enumeration value="Right"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="GanttTimeScaleUnitNameType"><xs:restriction base="xs:string"><xs:enumeration value="Second"/><xs:enumeration value="Minute"/><xs:enumeration value="Hour"/><xs:enumeration value="Day"/><xs:enumeration value="Week"/><xs:enumeration value="Month"/><xs:enumeration value="Quarter"/><xs:enumeration value="Year"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="GanttTimeScaleDateFormatType"><xs:restriction base="xs:string"><xs:enumeration value="MonthDay"/><xs:enumeration value="WeekDay"/><xs:enumeration value="MonthDayWeekDay"/><xs:enumeration value="WeekDayMonthDay"/></xs:restriction></xs:simpleType>
+  <xs:complexType name="GanttTimeScaleLevelType"><xs:sequence>
+    <xs:element name="Line" type="LineValueType"/><xs:element name="ScaleColor" type="ColorValueType"/>
+    <xs:element name="Format" type="LocalizedTextValueType" minOccurs="0"/>
+    <xs:element name="BackColor" type="ColorValueType"/><xs:element name="TextColor" type="ColorValueType"/>
+  </xs:sequence><xs:attribute name="unit" type="GanttTimeScaleUnitNameType" use="required"/>
+    <xs:attribute name="interval" type="xs:unsignedInt" use="required"/><xs:attribute name="show" type="xs:boolean" use="required"/>
+    <xs:attribute name="dayFormatRule" type="GanttTimeScaleDateFormatType" use="required"/>
+    <xs:attribute name="showPeriodicalLabels" type="xs:boolean" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="GanttTimeScaleType"><xs:sequence>
+    <xs:element name="Level" type="GanttTimeScaleLevelType" minOccurs="0" maxOccurs="unbounded"/>
+    <xs:element name="BackColor" type="ColorValueType"/><xs:element name="TextColor" type="ColorValueType"/>
+  </xs:sequence><xs:attribute name="placement" type="GanttTimeScalePlacementType" use="required"/>
+    <xs:attribute name="transparent" type="xs:boolean" use="required"/><xs:attribute name="currentLevel" type="xs:int" use="required"/>
+  </xs:complexType>
   <xs:complexType name="GanttSeriesType"><xs:sequence>
     <xs:element name="Value" type="xs:string"/><xs:element name="Text" type="xs:string"/><xs:element name="Color" type="ColorValueType" minOccurs="0"/>
   </xs:sequence><xs:attribute name="id" type="ObjectIdType" use="required"/></xs:complexType>
@@ -2091,8 +2109,9 @@
     <xs:element name="StartDate" type="LocalDateValueType"/><xs:element name="EndDate" type="LocalDateValueType"/><xs:element name="Text" type="xs:string"/>
   </xs:sequence><xs:attribute name="pointRef" type="ObjectIdType" use="required"/><xs:attribute name="seriesRef" type="ObjectIdType" use="required"/></xs:complexType>
   <xs:element name="GanttInterval" type="GanttIntervalType"/>
-  <xs:complexType name="GanttSeriesCollectionType"><xs:sequence><xs:element ref="GanttSeries" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
-  <xs:complexType name="GanttPointCollectionType"><xs:sequence><xs:element ref="GanttPoint" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+  <xs:attributeGroup name="GanttDimensionSettings"><xs:attribute name="autoText" type="xs:boolean"/><xs:attribute name="useValuesReverseBehavior" type="xs:boolean"/></xs:attributeGroup>
+  <xs:complexType name="GanttSeriesCollectionType"><xs:sequence><xs:element ref="GanttSeries" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attributeGroup ref="GanttDimensionSettings"/></xs:complexType>
+  <xs:complexType name="GanttPointCollectionType"><xs:sequence><xs:element ref="GanttPoint" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attributeGroup ref="GanttDimensionSettings"/></xs:complexType>
   <xs:complexType name="GanttIntervalCollectionType"><xs:sequence><xs:element ref="GanttInterval" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
 
   <xs:complexType name="ControlChildItemsType">
@@ -3609,9 +3628,25 @@
       <xs:element name="AutoFullInterval" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FullIntervalBegin" type="DateValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FullIntervalEnd" type="DateValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="VisualBegin" type="DateValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ShowEmptyValues" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ScaleKeeping" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="IntervalRepresentation" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="NoneVariantChars" type="xs:decimal" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="NoneVariantMeasure" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="VerticalStretch" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="VerticalScroll" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ValueTextRepresentation" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Title" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="OutboundColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="LinkLinesColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="LinkLines" type="LineValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ShowPointsText" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ShowData" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Series" type="GanttSeriesCollectionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Points" type="GanttPointCollectionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Intervals" type="GanttIntervalCollectionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TimeScale" type="GanttTimeScaleType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Chart" type="OwnedChartType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="GanttChartEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>

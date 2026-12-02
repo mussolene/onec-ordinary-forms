@@ -1026,6 +1026,21 @@
               <Property name="AutoFullInterval" apiName="AutoFullInterval" russianName="АвтоОпределениеПолногоИнтервала" russianType="Булево" valueCodec="boolean"/>
               <Property name="FullIntervalBegin" apiName="FullIntervalBegin" russianName="НачалоПолногоИнтервала" russianType="Дата" valueCodec="date"/>
               <Property name="FullIntervalEnd" apiName="FullIntervalEnd" russianName="КонецПолногоИнтервала" russianType="Дата" valueCodec="date"/>
+              <Property name="VisualBegin" apiName="VisualBegin" russianName="Начало видимой области" russianType="Дата" designerOnly="true" valueCodec="date"/>
+              <Property name="ShowEmptyValues" apiName="ShowEmptyValues" russianName="ОтображатьПустыеЗначения" russianType="Булево" valueCodec="boolean"/>
+              <Property name="ScaleKeeping" apiName="ScaleKeeping" russianName="ПоддержкаМасштаба" russianType="ПоддержкаМасштабаДиаграммыГанта" valueCodec="enumeration"/>
+              <Property name="IntervalRepresentation" apiName="IntervalRepresentation" russianName="ОтображениеИнтервала" russianType="ОтображениеИнтервалаДиаграммыГанта" valueCodec="enumeration"/>
+              <Property name="NoneVariantChars" apiName="NoneVariantChars" russianName="Число знаков без поддержки масштаба" russianType="Число" designerOnly="true" valueCodec="decimal"/>
+              <Property name="NoneVariantMeasure" apiName="NoneVariantMeasure" russianName="Единица без поддержки масштаба" russianType="ТипЕдиницыШкалыВремени" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="VerticalStretch" apiName="VerticalStretch" russianName="РастягиваниеПоВертикали" russianType="РастягиваниеПоВертикалиДиаграммыГанта" valueCodec="enumeration"/>
+              <Property name="VerticalScroll" apiName="VerticalScroll" russianName="ВертикальнаяПрокрутка" russianType="Булево" valueCodec="boolean"/>
+              <Property name="ValueTextRepresentation" apiName="ValueTextRepresentation" russianName="ОтображениеТекстаЗначения" russianType="ОтображениеТекстаЗначенияДиаграммыГанта" valueCodec="enumeration"/>
+              <Property name="Title" apiName="Title" russianName="Заголовок" russianType="Строка" valueCodec="localized-text"/>
+              <Property name="OutboundColor" apiName="OutboundColor" russianName="Цвет за пределами интервала" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="LinkLinesColor" apiName="LinkLinesColor" russianName="ЦветЛинийСвязей" russianType="Цвет" valueCodec="color"/>
+              <Property name="LinkLines" apiName="LinkLines" russianName="ЛинииСвязей" russianType="Линия" valueCodec="line"/>
+              <Property name="ShowPointsText" apiName="ShowPointsText" russianName="ОтображатьТекстТочек" russianType="ОтображениеВДиаграммеГанта" valueCodec="enumeration"/>
+              <Property name="ShowData" apiName="ShowData" russianName="ОтображатьДанные" russianType="ОтображениеВДиаграммеГанта" valueCodec="enumeration"/>
             </Properties>
             <Events>
               <Event name="OnIntervalEditEnd" apiName="OnIntervalEditEnd" russianName="ПриОкончанииРедактированияИнтервала"/>
