@@ -5966,7 +5966,9 @@ private:
                 (member.uuid && !nonzero_uuid(member.uuid->canonical)))
                 serialization_fail({}, "Member", "member name or nonzero UUID", "invalid descriptor",
                     "Data path member identity is missing or malformed");
-            if (!member.uuid && !member.type) {
+            const bool omit_leaf_type = metadata_annotations_ == FormXmlMetadataAnnotations::omit &&
+                leaf_type_from_metadata && &member == &members.back();
+            if (!member.uuid && (!member.type || omit_leaf_type)) {
                 writer_.text("Member", member.name);
                 continue;
             }
@@ -5974,8 +5976,6 @@ private:
             if (member.uuid) member_attributes.emplace_back("uuid", canonical_uuid(member.uuid->canonical));
             if (!member.name.empty() && (!member.uuid || metadata_annotations_ == FormXmlMetadataAnnotations::include))
                 member_attributes.emplace_back("name", member.name);
-            const bool omit_leaf_type = metadata_annotations_ == FormXmlMetadataAnnotations::omit &&
-                leaf_type_from_metadata && member.uuid && &member == &members.back();
             if (member.type && !omit_leaf_type) {
                 writer_.open("Member", member_attributes);
                 write_type_domain("TypeDomain", *member.type, {});
@@ -5993,7 +5993,8 @@ private:
                 writer_.open(name, attributes);
                 const XmlAttributes column_attributes{{"name", path.column->name},
                     {"role", std::string(mm::table_column_data_role_names.at(static_cast<std::size_t>(path.column->role)))}};
-                if (path.column->type) {
+                if (path.column->type &&
+                    (metadata_annotations_ == FormXmlMetadataAnnotations::include || !leaf_type_from_metadata)) {
                     writer_.open("Column", column_attributes);
                     write_type_domain("TypeDomain", *path.column->type, {});
                     writer_.close("Column");

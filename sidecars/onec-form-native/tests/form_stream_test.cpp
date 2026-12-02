@@ -12964,8 +12964,14 @@ void test_radio_button_basic_observed_record_and_rejections() {
     data_path_document.add_attribute(model::Attribute{model::ObjectId{200}, "Pattern", string_type});
     auto* radio_with_data = const_cast<model::ControlNode*>(data_path_document.find_control(model::ObjectId{103}));
     radio_with_data->data_path = model::DataPath{model::AttributeRef{model::ObjectId{200}}, {}};
-    expect_failure(form_stream::encode_document(data_path_document), "OOF1122", "$/RadioButton/DataPath",
-        "RadioButton DataPath requires its matching ValueType");
+    radio_with_data->properties().set_explicit(model::PropertyId::from_name("SelectionValue"), std::string("selected"));
+    const auto radio_with_empty_domain = form_stream::encode_document(data_path_document);
+    expect(radio_with_empty_domain.ok(), "RadioButton must encode a link separately from its empty ValueType");
+    const auto decoded_link = form_stream::decode_document(radio_with_empty_domain.value(), "RadioButtonLink");
+    expect(decoded_link.ok() &&
+        decoded_link.value().find_control(model::ObjectId{103})->data_path == radio_with_data->data_path &&
+        !decoded_link.value().find_control(model::ObjectId{103})->extension_properties.contains(model::PropertyId::from_name("ValueType")),
+        "RadioButton must retain an empty ValueType and its DataPath");
 
     auto numeric_group = make_document();
     auto* numeric_head = const_cast<model::ControlNode*>(numeric_group.find_control(model::ObjectId{103}));
@@ -13043,8 +13049,14 @@ void test_radio_button_basic_observed_record_and_rejections() {
     numeric_entry.numeric.precision = 1;
     wrong_head->extension_properties.set_explicit(model::PropertyId::from_name("ValueType"),
         model::TypeDomainPatternValue{{numeric_entry}});
-    expect_failure(form_stream::encode_document(wrong_group_type), "OOF1122", "$/Form/ChildItems/6",
-        "RadioButton head ValueType must match its linked Attribute qualifiers");
+    const auto independent_domains = form_stream::encode_document(wrong_group_type);
+    expect(independent_domains.ok(), "RadioButton must retain qualifiers distinct from its linked Attribute");
+    const auto domain_readback = form_stream::decode_document(independent_domains.value(), "RadioIndependentDomains");
+    expect(domain_readback.ok() &&
+        domain_readback.value().find_control(model::ObjectId{103})->data_path == wrong_head->data_path &&
+        domain_readback.value().find_control(model::ObjectId{103})->extension_properties.find(model::PropertyId::from_name("ValueType"))->value ==
+            model::PropertyValue{model::TypeDomainPatternValue{{numeric_entry}}},
+        "RadioButton must decode its own qualifiers and the same DataPath");
 
     auto unsupported_default = default_encoded.value();
     auto& unsupported_data_header = unsupported_default.items[1].items[2].items[2].items[4].items[2].items[1];
@@ -14424,8 +14436,11 @@ void test_value_tree_tables_and_parent_change() {
     }
     expect(!form_stream::encode_document(make_document(model::TypeDomainTerm::value_table, true, false)),
         "Tree must be rejected for a ValueTable source");
-    expect(!form_stream::encode_document(make_document(model::TypeDomainTerm::value_table, false, true)),
-        "parent-change event must be rejected for a ValueTable source");
+    const auto flat_events = form_stream::encode_document(make_document(model::TypeDomainTerm::value_table, false, true));
+    expect(flat_events.ok(), "ValueTable must store a configured parent-change event");
+    const auto flat_readback = form_stream::decode_document(flat_events.value(), "FlatTableEvent");
+    expect(flat_readback.ok() && flat_readback.value().find_control(model::ObjectId{102})->events.size() == 1,
+        "ValueTable must restore the event through the common Table codec");
 }
 
 void test_table_named_events() {
@@ -14437,10 +14452,10 @@ void test_table_named_events() {
         std::pair{"AfterDeleteLine", 51U}, std::pair{"OnActivateColumn", 36U}, std::pair{"OnActivateRow", 35U},
         std::pair{"OnActivateCell", 37U}, std::pair{"OnRowOutput", 47U}, std::pair{"OnCheckChange", 45U},
         std::pair{"OnStartEdit", 43U}, std::pair{"OnEditEnd", 49U}, std::pair{"OnDataGet", 53U},
-        std::pair{"DragCheck", 901U},
+        std::pair{"DragCheck", 901U}, std::pair{"OnCurrentParentChange", 46U},
     };
     const auto make_document = [](std::span<const std::pair<const char*, unsigned int>> selected,
-                                  bool wrong_owner = false, bool unsupported = false) {
+                                  bool wrong_owner = false) {
         model::Form form;
         form.id = model::ObjectId{1}; form.name = "TableEvents";
         form.children = {model::ControlRef{model::ObjectId{3}}};
@@ -14468,7 +14483,7 @@ void test_table_named_events() {
         for (std::size_t i = 0; i < selected.size(); ++i) {
             const model::ObjectId id{100 + i};
             table.events.push_back(model::EventRef{id});
-            document.add_event(model::Event{id, unsupported ? "OnCurrentParentChange" : selected[i].first,
+            document.add_event(model::Event{id, selected[i].first,
                 std::string("Handle") + selected[i].first,
                 wrong_owner ? model::EventOwner{model::FormRef{model::ObjectId{1}}} :
                     model::EventOwner{model::ControlRef{model::ObjectId{3}}}});
@@ -14551,8 +14566,6 @@ void test_table_named_events() {
     duplicate_events.items.push_back(duplicate_events.items.at(1));
     expect(!form_stream::decode_document(duplicate, "DuplicateTableEvent"), "duplicate Table event ID must fail");
     expect(!form_stream::encode_document(make_document(std::span(events).first(1), true)), "foreign event owner must fail");
-    expect(!form_stream::encode_document(make_document(std::span(events).first(1), false, true)),
-        "OnCurrentParentChange must remain unsupported");
     auto neighbor = single.value();
     auto* record = find_record_with_guid(neighbor, model::metamodel::descriptor_for(model::ControlKind::table).guid);
     record->items.at(2).items.at(2).items.at(0).items.at(15) = list_stream::ListValue::raw_atom("99");
@@ -18030,8 +18043,8 @@ void test_track_bar_observed_record_and_named_round_trip() {
     constexpr std::string_view data_path_xml =
         R"OOF(<Form id="1" name="TrackBarForm" ordinaryFormVersion="2.1"><Attributes><Attribute id="3" name="Amount"><TypeDomain><Entry term="numeric" length="10" precision="2"/></TypeDomain></Attribute></Attributes><ChildItems><TrackBar id="4" name="P"><DataPath attributeId="3"/><Position/></TrackBar></ChildItems></Form>)OOF";
     const auto data_path = oof::source::parse_form_xml(data_path_xml);
-    expect(!data_path.ok(),
-        "TrackBar DataPath with unsupported fractional qualifiers must fail model validation");
+    expect(data_path.ok() && form_stream::encode_document(data_path.value()).ok(),
+        "TrackBar must preserve a DataPath with fractional numeric qualifiers");
 
     constexpr std::string_view mixed_xml =
         R"OOF(<Form id="1" name="TrackBarMixed" ordinaryFormVersion="2.1"><ChildItems><Button id="2" name="Run"><Position/><Caption>Run</Caption></Button><TrackBar id="4" name="Range"><Position/><MinValue>17</MinValue></TrackBar></ChildItems></Form>)OOF";
@@ -18612,12 +18625,12 @@ void test_calendar_track_bar_optional_data_path_links() {
 
     auto wrong_date = make_type(model::TypeDomainTerm::date);
     wrong_date.entries.front().date = model::DateQualifiers{true, false};
-    expect(!form_stream::encode_document(make_document(wrong_date, numeric_type, true)),
-        "CalendarField must reject a Date-only Attribute TypeDomain");
+    expect(form_stream::encode_document(make_document(wrong_date, numeric_type, true)).ok(),
+        "CalendarField must retain a Date-only Attribute TypeDomain");
     auto wrong_numeric = make_type(model::TypeDomainTerm::numeric);
     wrong_numeric.entries.front().numeric = model::NumericQualifiers{10, 2, true};
-    expect(!form_stream::encode_document(make_document(date_type, wrong_numeric, true)),
-        "TrackBar must reject Numeric attributes outside Numeric(10,0,nonnegative)");
+    expect(form_stream::encode_document(make_document(date_type, wrong_numeric, true)).ok(),
+        "TrackBar must retain differing numeric qualifiers on its linked Attribute");
 
     auto dangling = make_document(date_type, numeric_type, true, 99);
     expect(!form_stream::encode_document(dangling), "CalendarField must reject a dangling DataPath Attribute");
@@ -22363,8 +22376,10 @@ void test_two_input_fields_round_trip() {
     auto wrong_checkbox_target = mixed_encoded.value();
     wrong_checkbox_target.items[2].items[3].items[2].items[1].items[1].items[0] =
         list_stream::ListValue::raw_atom("1");
-    expect(!form_stream::decode_document(wrong_checkbox_target, "Mixed"),
-        "CheckBox linked to a non-Boolean Attribute must be rejected");
+    const auto checkbox_with_string = form_stream::decode_document(wrong_checkbox_target, "Mixed");
+    expect(checkbox_with_string.ok() && checkbox_with_string.value().reconstruction_complete() &&
+        checkbox_with_string.value().find_control(model::ObjectId{8})->data_path->attribute().id() == model::ObjectId{1},
+        "CheckBox must preserve a link to a String Attribute");
 
     const auto rejects_checkbox_model = [](model::TypeDomainPatternValue type,
                                            std::vector<model::DataPathMember> members = {},
@@ -22384,8 +22399,8 @@ void test_two_input_fields_round_trip() {
         invalid_document.add_control(std::move(invalid_checkbox));
         return !form_stream::encode_document(invalid_document);
     };
-    expect(rejects_checkbox_model(string64),
-        "CheckBox must reject a string attribute target");
+    expect(!rejects_checkbox_model(string64),
+        "CheckBox must write a link to a String Attribute");
     expect(rejects_checkbox_model(boolean_type, {"Nested"}),
         "CheckBox must reject nested DataPath members");
     expect(rejects_checkbox_model(boolean_type, {}, true),
@@ -33774,9 +33789,12 @@ void test_metadata_member_binding_shared_round_trip() {
             expect(!control->data_path->members.back().type &&
                 loaded.value().input_field_editor_type(*control) == paths[index].members.back().type,
                 "an editor domain must not become the unresolved metadata field type");
+        } else if (control->kind() == model::ControlKind::check_box && !paths[index].members.empty()) {
+            expect(!control->data_path->members.back().type,
+                "CheckBox must preserve the metadata field identity without inventing its type");
         } else if (index < 8 && !paths[index].members.empty())
             expect(control->data_path->members.back().type == paths[index].members.back().type,
-                "typed controls must recover their actual stored or invariant leaf type");
+                "named standard members must retain their resolved leaf type");
     }
     const auto stream = form_stream::encode_document(loaded.value());
     expect(stream.ok(), stream ? "" : stream.diagnostics().front().message);

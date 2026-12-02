@@ -2742,7 +2742,9 @@ struct Metamodel::Impl {
                 controls[index].picture_style_generations = control_picture_style_layouts;
             controls[index].data_path_leaf_type_from_metadata =
                 identity.kind == ControlKind::label_decoration || identity.kind == ControlKind::choice_field ||
-                identity.kind == ControlKind::input_field || identity.kind == ControlKind::progress_bar;
+                identity.kind == ControlKind::input_field || identity.kind == ControlKind::progress_bar ||
+                identity.kind == ControlKind::radio_button || identity.kind == ControlKind::check_box ||
+                identity.kind == ControlKind::track_bar || identity.kind == ControlKind::calendar_field;
         }
         if (!std::ranges::all_of(help_name_seen, [](bool seen) { return seen; })) {
             throw std::logic_error("ordinary-form help catalog does not cover all controls");

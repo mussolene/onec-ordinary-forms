@@ -2627,8 +2627,9 @@ void test_value_tree_table_xml_contract() {
     expect(value_table.value().set_prop_val(table, tree_id, false) == model::PropertyMutationStatus::unsupported_surface &&
         value_table.value().reset_prop_val(table, tree_id) == model::PropertyMutationStatus::unsupported_surface,
         "ValueTable must reject Tree mutation and reset");
-    expect(!source::parse_form_xml(xml("valueTable", "", action)).ok(),
-        "ValueTable must reject the parent-change action");
+    const auto value_table_action = source::parse_form_xml(xml("valueTable", "", action));
+    expect(value_table_action.ok() && value_table_action.value().find_event(model::ObjectId{4})->name == "OnCurrentParentChange",
+        "ValueTable must preserve the parent-change handler saved in Designer");
 }
 
 void test_table_column_visibility_and_empty_collections_xml() {

@@ -3211,13 +3211,6 @@ bool is_single_string_type_domain(const model::TypeDomainPatternValue& value) {
     return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::string;
 }
 
-bool is_single_date_time_type_domain(const model::TypeDomainPatternValue& value) {
-    model::TypeDomainEntry expected;
-    expected.term = model::TypeDomainTerm::date;
-    expected.date = model::DateQualifiers{true, true};
-    return value.entries.size() == 1 && value.entries.front() == expected;
-}
-
 bool is_supported_input_date_type_domain(const model::TypeDomainPatternValue& value) {
     return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::date &&
         (value.entries.front().date.date || value.entries.front().date.time);
@@ -3288,13 +3281,6 @@ model::TypeDomainPatternValue explicit_value_list_item_type(const model::Propert
         fail("OOF1122", std::string(path) + "/ValueListItemType", "nonempty type domain", {},
             "ValueListItemType requires a nonempty type domain");
     return *type;
-}
-
-bool is_single_track_bar_type_domain(const model::TypeDomainPatternValue& value) {
-    model::TypeDomainEntry expected;
-    expected.term = model::TypeDomainTerm::numeric;
-    expected.numeric = model::NumericQualifiers{10, 0, true};
-    return value.entries.size() == 1 && value.entries.front() == expected;
 }
 
 LV input_field_reference_pair(const model::InputFieldExtension& extension,
@@ -5377,10 +5363,6 @@ bool decimal_fits_numeric_qualifiers(
     return qualifiers.precision <= qualifiers.length &&
            integer_digits <= qualifiers.length - qualifiers.precision &&
            fraction.size() <= qualifiers.precision;
-}
-
-bool is_single_boolean_type_domain(const model::TypeDomainPatternValue& value) {
-    return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::boolean;
 }
 
 bool is_single_value_table_type_domain(const model::TypeDomainPatternValue& value) {
@@ -10875,7 +10857,6 @@ DecodedControl decode_splitter(
 DecodedControl decode_radio_button(
     const LV& record,
     std::string_view path,
-    const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(record, 6, path);
@@ -10892,10 +10873,6 @@ DecodedControl decode_radio_button(
     require_arity(info, 6, info_path);
     require_raw_constant(info.items[0], "4", child_path(info_path, 0));
     const auto value_type = type_domain(info.items[1], child_path(info_path, 1));
-    if (linked_attribute != nullptr && value_type != linked_attribute->required_type()) {
-        fail("OOF1122", child_path(info_path, 1), "ValueType matching linked Attribute", describe(info.items[1]),
-            "RadioButton ValueType differs from its linked Attribute type");
-    }
     auto& control_info = info.items[2];
     const auto control_info_path = child_path(info_path, 2);
     read_toggle_payload(control_info, control_info_path, model::ControlKind::radio_button);
@@ -10989,14 +10966,12 @@ DecodedControl decode_radio_button(
     if (!std::holds_alternative<model::UndefinedValue>(*selection_value))
         control.properties().set_explicit(model::PropertyId::from_name("SelectionValue"), *selection_value);
     if (!value_type.entries.empty()) control.extension_properties.set_explicit(model::PropertyId::from_name("ValueType"), value_type);
-    if (linked_attribute != nullptr) control.data_path = linked_attribute->data_path;
     control.position = std::move(decoded_geometry);
     return {std::move(control), std::nullopt, std::nullopt, {},
         std::move(named_events)};
 }
 
 void validate_radio_group(
-    const model::OrdinaryFormDocument& document,
     const std::vector<const model::ControlNode*>& group,
     std::string_view path) {
     if (group.empty()) return;
@@ -11010,17 +10985,13 @@ void validate_radio_group(
     const model::TypeDomainPatternValue* head_type = head_type_entry == nullptr ? nullptr :
         std::get_if<model::TypeDomainPatternValue>(&head_type_entry->value);
     const auto* head_selection = head_selection_entry ? &head_selection_entry->value : nullptr;
-    if (!head_type || head_type->entries.empty() || !head_selection)
-        fail("OOF1122", std::string(path), "head with bound ValueType and SelectionValue",
-            head.name, "RadioButton group head is missing its binding or selection value");
-    const auto attribute = resolve_binding(document, *head.data_path);
-    if (!attribute || attribute->required_type() != *head_type)
-        fail("OOF1122", std::string(path), "head Attribute matching ValueType",
-            head.name, "RadioButton group head ValueType and binding disagree");
+    if (!head_selection)
+        fail("OOF1122", std::string(path), "head with SelectionValue",
+            head.name, "RadioButton group head is missing its selection value");
 
     // A member can store its own type and DataPath. A numeric selection on an
     // unbound member is constrained by the effective type of the group.
-    const bool is_numeric = is_single_numeric_type_domain(*head_type);
+    const bool is_numeric = head_type && is_single_numeric_type_domain(*head_type);
     for (std::size_t index = 1; index < group.size(); ++index) {
         const auto& member = *group[index];
         if (member.data_path) continue;
@@ -11036,7 +11007,7 @@ void validate_radio_group(
 void validate_radio_groups(const model::OrdinaryFormDocument& document) {
     std::vector<const model::ControlNode*> group;
     const auto flush_group = [&](std::string_view path) {
-        validate_radio_group(document, group, path);
+        validate_radio_group(group, path);
         group.clear();
     };
     std::function<void(const std::vector<model::ChildItemRef>&, std::string_view)> visit;
@@ -11071,7 +11042,7 @@ void validate_radio_groups(const model::OrdinaryFormDocument& document) {
                         flush_group(child_path_text);
                         group.push_back(control);
                     } else if (group.empty()) {
-                        validate_radio_group(document, std::vector<const model::ControlNode*>{control}, child_path_text);
+                        validate_radio_group(std::vector<const model::ControlNode*>{control}, child_path_text);
                     } else {
                         group.push_back(control);
                     }
@@ -13812,7 +13783,6 @@ DecodedControl decode_progress_bar(
 DecodedControl decode_track_bar(
     const LV& record,
     std::string_view path,
-    const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(record, 6, path);
@@ -13878,10 +13848,6 @@ DecodedControl decode_track_bar(
         fail("OOF1122", child_path(payload_path, 8), "non-negative TrackBar MarkingStep", std::to_string(marking_step),
             "TrackBar MarkingStep below zero was not accepted by the platform runtime");
     }
-    if (linked_attribute != nullptr && !is_single_track_bar_type_domain(linked_attribute->required_type())) {
-        fail("OOF1122", "$/2/3", "single Numeric(10,0,nonnegative) Attribute for TrackBar",
-            linked_attribute->name, "TrackBar DataPath TypeDomain is unsupported");
-    }
 
     auto normalized_info = info;
     normalized_info.items[1].items[0] = properties;
@@ -13918,7 +13884,6 @@ DecodedControl decode_track_bar(
 
     model::ControlNode control{model::ObjectId{raw_id}, name, model::TrackBarPayload{}};
     decode_control_metadata(metadata, metadata_path, control);
-    if (linked_attribute != nullptr) control.data_path = linked_attribute->data_path;
     apply_common_control_base(control.properties(), common);
     if (max_value != 100) control.properties().set_explicit(
         model::PropertyId::from_name("MaxValue"), static_cast<std::int64_t>(max_value));
@@ -14046,7 +14011,6 @@ DecodedControl decode_list_box(
 DecodedControl decode_check_box(
     const LV& record,
     std::string_view path,
-    const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(record, 6, path);
@@ -14057,10 +14021,6 @@ DecodedControl decode_check_box(
         fail("OOF1122", child_path(path, 1), "positive int64 CheckBox ID", std::to_string(raw_id), "CheckBox ID is invalid");
     }
 
-    if (linked_attribute && !is_single_boolean_type_domain(linked_attribute->required_type())) {
-        fail("OOF1122", "$/2/3", "link to a single Boolean Attribute", linked_attribute->name,
-            "CheckBox DataPath must target a Boolean attribute");
-    }
     auto info = record.items[2];
     const auto info_path = child_path(path, 2);
     read_check_box_info(info, info_path);
@@ -14311,7 +14271,6 @@ DecodedControl decode_text_document_field(
 DecodedControl decode_calendar_field(
     const LV& record,
     std::string_view path,
-    const ResolvedBinding* linked_attribute,
     const GeometryContext& context,
     Diagnostics& warnings, bool& reconstruction_complete) {
     require_arity(record, 6, path);
@@ -14385,10 +14344,6 @@ DecodedControl decode_calendar_field(
     const bool calendar_navigation = bool_atom(properties.items[8], child_path(properties_path, 8));
     const bool enable_start_drag = bool_atom(properties.items[10], child_path(properties_path, 10));
     const bool enable_drag = bool_atom(properties.items[11], child_path(properties_path, 11));
-    if (linked_attribute != nullptr && !is_single_date_time_type_domain(linked_attribute->required_type())) {
-        fail("OOF1122", "$/2/3", "single DateTime Attribute for CalendarField",
-            linked_attribute->name, "CalendarField DataPath TypeDomain is unsupported");
-    }
     if (list_stream::dump_compact(profile_info) != list_stream::dump_compact(
             canonical_calendar_field_info(true, begin_atom, std::string{}, &font, &border_color,
                 end_atom, show_current_date, calendar_navigation, enable_start_drag, enable_drag)))
@@ -14410,7 +14365,6 @@ DecodedControl decode_calendar_field(
 
     model::ControlNode control{model::ObjectId{raw_id}, name, model::CalendarFieldPayload{}};
     decode_control_metadata(metadata, metadata_path, control);
-    if (linked_attribute != nullptr) control.data_path = linked_attribute->data_path;
     apply_common_control_base(control.properties(), common);
     if (selection_mode != 0) {
         constexpr std::array<std::string_view, 3> members{"Single", "Multiple", "Interval"};
@@ -17154,9 +17108,6 @@ DecodedControl decode_table(
         model::ControlKind::table);
     named_events.insert(named_events.end(), std::make_move_iterator(source_events.begin()),
         std::make_move_iterator(source_events.end()));
-    if (!tree_source && std::ranges::any_of(named_events, [](const auto& event) { return event.name == "OnCurrentParentChange"; }))
-        fail("OOF1122", child_path(info_path, 4), "ValueTree source for OnCurrentParentChange", "ValueTable",
-            "OnCurrentParentChange is unavailable for a ValueTable source");
     if (linked_attribute && stored_type != linked_attribute->required_type()) {
         fail("OOF1122", child_path(info_path, 1), "Table ValueType matching linked ValueTable Attribute",
             describe(info.items[1]), "Table DataPath and ValueType disagree");
@@ -17874,14 +17825,9 @@ LV encode_track_bar(
         fail("OOF1122", "$/TrackBar", "named TrackBar with optional resolved DataPath, no Events or storage children",
             control.name, "TrackBar uses a storage concept outside the supported profile");
     }
-    if (control.data_path) {
-        const auto attribute = resolve_binding(document, *control.data_path);
-        if (!attribute) fail("OOF1123", "$/TrackBar/DataPath", "existing linked Attribute",
+    if (control.data_path && !resolve_binding(document, *control.data_path))
+        fail("OOF1123", "$/TrackBar/DataPath", "existing linked Attribute",
             std::to_string(control.data_path->attribute().id().value()), "TrackBar DataPath does not resolve");
-        if (!is_single_track_bar_type_domain(attribute->required_type())) fail("OOF1122", "$/TrackBar/DataPath",
-            "single Numeric(10,0,nonnegative) Attribute", attribute->name,
-            "TrackBar DataPath must target the supported numeric domain");
-    }
     require_allowed_properties(
         control.properties(), {"Enabled", "ToolTip", "MaxValue", "MinValue", "Step", "LargeStep", "MarkingStep", "BorderColor", "TextColor", "BackColor",
             "ButtonBackColor", "Border", "Transparent", "MarkingAppearance", "Orientation"}, "$/TrackBar");
@@ -18012,17 +17958,9 @@ LV encode_check_box(
             "CheckBox uses a storage concept outside the supported profile");
     }
     require_allowed_properties(control.properties(), {"Enabled", "ThreeState", "UseNumericValue", "Caption", "ToolTip", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "ButtonBackColor", "ButtonTextColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/CheckBox");
-    if (control.data_path) {
-        const auto attribute = resolve_binding(document, *control.data_path);
-        if (!attribute) {
-            fail("OOF1123", "$/CheckBox/DataPath", "existing linked Attribute",
-                std::to_string(control.data_path->attribute().id().value()), "CheckBox DataPath does not resolve");
-        }
-        if (!is_single_boolean_type_domain(attribute->required_type())) {
-            fail("OOF1122", "$/CheckBox/DataPath", "linked Boolean Attribute", attribute->name,
-                "CheckBox DataPath must target a Boolean attribute");
-        }
-    }
+    if (control.data_path && !resolve_binding(document, *control.data_path))
+        fail("OOF1123", "$/CheckBox/DataPath", "existing linked Attribute",
+            std::to_string(control.data_path->attribute().id().value()), "CheckBox DataPath does not resolve");
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const bool three_state = explicit_bool(control.properties(), "ThreeState", false);
     const auto caption = explicit_localized_text(control.properties(), "Caption", "$/CheckBox");
@@ -18150,13 +18088,9 @@ LV encode_radio_button(
     std::optional<model::PropertyValue> selection_value;
     if (const auto* entry = control.properties().find(model::PropertyId::from_name("SelectionValue")))
         selection_value = entry->value;
-    if (control.data_path) {
-        const auto attribute = resolve_binding(document, *control.data_path);
-        if (!attribute || attribute->required_type() != value_type)
-            fail("OOF1122", "$/RadioButton/DataPath", "existing Attribute with matching ValueType",
-                std::to_string(control.data_path->attribute().id().value()),
-                "RadioButton DataPath does not resolve to an Attribute with the same type");
-    }
+    if (control.data_path && !resolve_binding(document, *control.data_path))
+        fail("OOF1123", "$/RadioButton/DataPath", "existing linked Attribute",
+            std::to_string(control.data_path->attribute().id().value()), "RadioButton DataPath does not resolve");
     const auto* numeric = selection_value ? std::get_if<model::DecimalValue>(&*selection_value) : nullptr;
     if (numeric && is_single_numeric_type_domain(value_type) &&
         !decimal_fits_numeric_qualifiers(numeric->canonical, value_type.entries.front().numeric))
@@ -18346,14 +18280,9 @@ LV encode_calendar_field(
         fail("OOF1122", "$/CalendarField", "named CalendarField with optional resolved DataPath and plain Position", control.name,
             "CalendarField uses a storage concept outside the supported profile");
     }
-    if (control.data_path) {
-        const auto attribute = resolve_binding(document, *control.data_path);
-        if (!attribute) fail("OOF1123", "$/CalendarField/DataPath", "existing linked Attribute",
+    if (control.data_path && !resolve_binding(document, *control.data_path))
+        fail("OOF1123", "$/CalendarField/DataPath", "existing linked Attribute",
             std::to_string(control.data_path->attribute().id().value()), "CalendarField DataPath does not resolve");
-        if (!is_single_date_time_type_domain(attribute->required_type())) fail("OOF1122", "$/CalendarField/DataPath",
-            "single DateTime Attribute", attribute->name,
-            "CalendarField DataPath must target a DateTime attribute");
-    }
     if (control.properties().find(model::PropertyId::from_name("CurrentDate")) != nullptr) {
         fail("OOF1122", "$/CalendarField/CurrentDate", "runtime-only property without persisted representation",
             "explicit value", "CalendarField CurrentDate is runtime-only and cannot be written to persisted Form.bin");
@@ -18620,14 +18549,6 @@ LV encode_table(
         std::ranges::find(source_properties, "Tree", &model::metamodel::PropertyDescriptor::api_name) == source_properties.end() &&
         control.properties().find(model::PropertyId::from_name("Tree")))
         fail("OOF1122", "$/Table/Tree", "hierarchical source", "other source", "Tree requires a hierarchical Table source");
-    if (!tree_source) {
-        for (const auto& reference : control.events) {
-            const auto* event = document.find_event(reference.id());
-            if (event && event->name == "OnCurrentParentChange")
-                fail("OOF1122", "$/Table/Events", "ValueTree source for OnCurrentParentChange", "ValueTable",
-                    "OnCurrentParentChange is unavailable for a ValueTable source");
-        }
-    }
     const bool tree_mode = tree_source ? explicit_bool(control.properties(), "Tree", true) : true;
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::table);
     const bool enable_period_setting = explicit_bool(control.properties(), "EnablePeriodSetting", true);
@@ -20419,22 +20340,16 @@ Result<model::OrdinaryFormDocument> decode_document(
                             if (!resolved.data_path.members.empty() || resolved.data_path.column) {
                                 for (const auto& member : resolved.data_path.members)
                                     if (!member.name.empty()) resolved.name += "." + member.name;
-                                resolved.type = std::move(stored_type);
-                                if (guid == checkbox_descriptor.guid || calendar_field_guid ||
-                                    track_bar_guid || guid == list_box_descriptor.guid) {
-                                    model::TypeDomainEntry entry;
-                                    if (guid == checkbox_descriptor.guid) entry.term = model::TypeDomainTerm::boolean;
-                                    else if (calendar_field_guid) {
-                                        entry.term = model::TypeDomainTerm::date;
-                                        entry.date = model::DateQualifiers{true, true};
-                                    } else if (track_bar_guid) {
-                                        entry.term = model::TypeDomainTerm::numeric;
-                                        entry.numeric = model::NumericQualifiers{10, 0, true};
-                                    } else entry.term = model::TypeDomainTerm::value_list;
+                                // RadioButton stores its own domain separately from the DataPath leaf.
+                                if (radio_button_guid) resolved.type.reset();
+                                else resolved.type = std::move(stored_type);
+                                if (guid == list_box_descriptor.guid) {
+                                    const model::TypeDomainEntry entry{.term = model::TypeDomainTerm::value_list};
                                     resolved.type = model::TypeDomainPatternValue{{entry}};
                                 }
                                 if (resolved_type) {
-                                    if (guid != input_descriptor.guid && resolved.type && *resolved.type != *resolved_type)
+                                    if ((kind == model::ControlKind::table || kind == model::ControlKind::list_box) &&
+                                        resolved.type && *resolved.type != *resolved_type)
                                         fail("OOF1123", "$/2/3", "member type matching metadata context", "type mismatch",
                                             "Stored control type disagrees with the supplied metadata descriptor");
                                     resolved.type = resolved_type;
@@ -20457,18 +20372,18 @@ Result<model::OrdinaryFormDocument> decode_document(
                     if (guid == label_descriptor.guid) {
                         child = decode_label(record, record_path, context, warnings, reconstruction_complete);
                     } else if (calendar_field_guid) {
-                        child = decode_calendar_field(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                        child = decode_calendar_field(record, record_path, context, warnings, reconstruction_complete);
                     } else if (track_bar_guid) {
-                        child = decode_track_bar(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                        child = decode_track_bar(record, record_path, context, warnings, reconstruction_complete);
                     } else if (choice_field_guid) {
                         child = decode_choice_field(record, record_path, context, warnings, reconstruction_complete);
                     } else if (radio_button_guid) {
-                        child = decode_radio_button(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                        child = decode_radio_button(record, record_path, context, warnings, reconstruction_complete);
                     } else if (guid == input_descriptor.guid) {
                         child = decode_input_field(record, record_path, linked_attribute, context, document, row_providers,
                             mode, warnings, reconstruction_complete);
                     } else if (guid == checkbox_descriptor.guid) {
-                        child = decode_check_box(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
+                        child = decode_check_box(record, record_path, context, warnings, reconstruction_complete);
                     } else if (guid == list_box_descriptor.guid) {
                         child = decode_list_box(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {

@@ -5513,26 +5513,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                 }
             }
-            const bool calendar_field = control.kind() == ControlKind::calendar_field;
-            const bool track_bar = control.kind() == ControlKind::track_bar;
-            if (calendar_field || track_bar) {
-                const auto invalid_data_path = [&](std::string reason) {
-                    add_violation(report, InvariantCode::invalid_property, control.id, {}, std::move(reason));
-                };
-                if (const auto type = resolve_data_path_type(*control.data_path); type) {
-                    TypeDomainEntry expected;
-                    expected.term = calendar_field ? TypeDomainTerm::date : TypeDomainTerm::numeric;
-                    if (calendar_field) expected.date = DateQualifiers{true, true};
-                    else expected.numeric = NumericQualifiers{10, 0, true};
-                    if (type->entries.size() != 1 || type->entries.front() != expected) {
-                        invalid_data_path(calendar_field ?
-                            "CalendarField DataPath must reference a single DateTime Attribute" :
-                            "TrackBar DataPath must reference a single Numeric(10,0,nonnegative) Attribute");
-                    }
-                } else {
-                    invalid_data_path("CalendarField or TrackBar DataPath type cannot be resolved");
-                }
-            }
         }
         if (const auto* gantt = std::get_if<GanttChartPayload>(&control.payload)) {
             const auto invalid_gantt = [&](std::string message) {
@@ -5698,14 +5678,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
             const auto change_row_order = PropertyId::from_name(detail::table_change_row_order);
             if (control.properties().find(change_row_order) && !metamodel::find_property(control, change_row_order))
                 invalid_table("ChangeRowOrder requires a Table source declaring the property");
-            if (!tree_source) {
-                for (const EventRef reference : control.events) {
-                    const Event* event = find_event(reference.id());
-                    if (event != nullptr && event->name == "OnCurrentParentChange") {
-                        invalid_table("Table OnCurrentParentChange requires a ValueTree DataPath");
-                    }
-                }
-            }
             const bool row_fields = source_descriptor && source_descriptor->column_layout == metamodel::TableSourceColumnLayout::row_fields;
             const auto standard_fields = metamodel::table_source_fields(table->source_extension,
                 metamodel::table_row_kind(*this, control));
