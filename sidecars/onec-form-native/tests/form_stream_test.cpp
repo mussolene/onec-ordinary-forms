@@ -31207,11 +31207,13 @@ void test_document_input_context_for_fields_and_columns() {
             <InputField id="2" name="Document"><DocumentInputFieldExtension/><ValueType>
                 <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
                 <Entry term="object" typeUuid="33333333-3333-3333-3333-333333333333"/>
+                <Entry term="string" length="47"/>
             </ValueType><Position/></InputField>
             <Table id="4" name="RowsTable"><DataPath attributeId="3"/><Position/><Columns>
                 <Column name="Document"><DataPath>Document</DataPath><Header><Item language="en">Document</Item></Header><Control type="InputField"><ValueType>
                     <Entry term="object" typeUuid="22222222-2222-2222-2222-222222222222"/>
                     <Entry term="object" typeUuid="33333333-3333-3333-3333-333333333333"/>
+                    <Entry term="numeric" length="12" precision="2"/>
                 </ValueType><DocumentInputFieldExtension/></Control></Column>
             </Columns></Table>
         </ChildItems>
@@ -31225,13 +31227,14 @@ void test_document_input_context_for_fields_and_columns() {
     const auto named = source::serialize_form_xml(decoded.value());
     const auto canonical = source::serialize_form_xml(parsed.value());
     expect(named.ok() && canonical.ok() && named.value() == canonical.value(),
-        "Two nominal document types must survive in both the field and the embedded editor");
+        "Nominal document types and independent scalar members must survive in both editor owners");
     auto incorrect = named.value();
-    const auto at = incorrect.find("<Entry term=\"object\"");
-    expect(at != std::string::npos, "Fixture must contain a named object type");
-    const auto end = incorrect.find("/>", at);
-    incorrect.replace(at, end + 2 - at, "<Entry term=\"string\"/>");
-    expect(!source::parse_form_xml(incorrect), "Document editor must reject a String member");
+    for (auto at = incorrect.find("<Entry term=\"object\""); at != std::string::npos;
+         at = incorrect.find("<Entry term=\"object\"", at)) {
+        const auto end = incorrect.find("/>", at);
+        incorrect.erase(at, end + 2 - at);
+    }
+    expect(!source::parse_form_xml(incorrect), "Document editor requires at least one nominal member");
 }
 
 void test_catalog_input_field_named_settings_batch() {
@@ -31305,6 +31308,45 @@ void test_catalog_input_field_named_settings_batch() {
         list_stream::ListValue::raw_atom("1"));
     expect(!form_stream::decode_document(unknown_tail, "CatalogInputs"),
         "Nested Catalog InputField context state must remain rejected");
+}
+
+void test_reference_input_conditions_for_fields_and_columns() {
+    const auto xml = R"XML(<Form id="1" name="ReferenceEditors" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+        <ChildItems>
+            <InputField id="3" name="Catalog"><CatalogInputFieldExtension/>
+                <ValueType><Entry term="object" typeUuid="33333333-3333-4333-8333-333333333333"/><Entry term="list"/></ValueType><Position/>
+            </InputField>
+            <InputField id="4" name="Enum"><EnumInputFieldExtension><QuickChoice>false</QuickChoice></EnumInputFieldExtension>
+                <ValueType><Entry term="object" typeUuid="44444444-4444-4444-8444-444444444444"/></ValueType><Position/>
+            </InputField>
+            <Table id="5" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+                <Column name="Account"><DataPath>Account</DataPath><Header/><Control type="InputField">
+                    <ValueType><Entry term="object" typeUuid="55555555-5555-4555-8555-555555555555"/></ValueType>
+                    <ChartOfAccountsInputFieldExtension><QuickChoice>true</QuickChoice></ChartOfAccountsInputFieldExtension>
+                </Control></Column>
+            </Columns></Table>
+        </ChildItems>
+    </Form>)XML";
+    const auto parsed = source::parse_form_xml(xml);
+    expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
+    auto encoded = form_stream::encode_document(parsed.value());
+    expect(encoded.ok(), encoded ? "" : encoded.diagnostics().front().message);
+    auto& contexts = encoded.value().items[1].items[2].items[2].items[1].items[2].items[3].items;
+    expect(contexts.size() == 3 && contexts.back().items.front().atom == "a504415c-1b3b-41b7-a083-4f5c51cc3e69",
+        "the list term must produce the empty controller derived by Designer");
+    const auto expected = source::serialize_form_xml(parsed.value());
+    for (const bool legacy : {false, true}) {
+        if (legacy) {
+            contexts.pop_back();
+            contexts.front().atom = "1";
+        }
+        const auto readback = form_stream::decode_document(encoded.value(), "ReferenceEditors");
+        expect(readback && readback.value().reconstruction_complete(), "reference editors must decode with either generated context");
+        const auto actual = source::serialize_form_xml(readback.value());
+        expect(actual && expected && actual.value() == expected.value(),
+            "both QuickChoice settings and the unqualified list term must survive strict binary readback");
+    }
 }
 
 void test_scalar_input_controller_placement() {
@@ -34205,6 +34247,7 @@ int main() {
         test_input_field_reference_extensions_round_trip_and_guards();
         test_catalog_input_field_named_settings_batch();
         test_document_input_context_for_fields_and_columns();
+        test_reference_input_conditions_for_fields_and_columns();
         test_scalar_input_controller_placement();
         test_shared_input_field_reference_controllers_round_trip();
         test_input_field_composite_reference_domains_round_trip_and_guards();

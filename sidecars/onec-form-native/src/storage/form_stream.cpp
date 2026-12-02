@@ -3270,6 +3270,36 @@ void read_input_field_contexts(Contexts& contexts, std::string_view path, Visito
     }
 }
 
+constexpr std::string_view input_field_list_term_context_guid = "a504415c-1b3b-41b7-a083-4f5c51cc3e69";
+
+bool has_input_field_list_term(const model::TypeDomainPatternValue& type) {
+    return std::ranges::find(type.entries, model::TypeDomainEntry{.term = model::TypeDomainTerm::list}) != type.entries.end();
+}
+
+template<typename Visitor>
+void read_typed_input_field_contexts(LV& contexts, const model::TypeDomainPatternValue& type,
+    bool list_choice, std::string_view path, Visitor visit) {
+    const bool expected = !list_choice && has_input_field_list_term(type);
+    bool found = false;
+    read_input_field_contexts(contexts, path, [&](LV& pair, const std::string& guid, const std::string& pair_path) {
+        if (guid != input_field_list_term_context_guid) {
+            visit(pair, guid, pair_path);
+            return;
+        }
+        if (!expected || found)
+            fail("OOF1122", std::string(pair_path), "one generated context for the unqualified list term", std::string(guid),
+                "InputField list term context is inapplicable or duplicated");
+        require_exact(pair.items[1], list({raw("0")}), child_path(pair_path, 1),
+            "InputField list term context has independent settings");
+        found = true;
+    });
+    if (expected && !found) {
+        // Designer regenerates the empty context from the type on saving older fields.
+        contexts.items.push_back(list({raw(std::string(input_field_list_term_context_guid)), list({raw("0")})}));
+        contexts.items[0] = raw(std::to_string(contexts.items.size() - 1));
+    }
+}
+
 bool is_single_numeric_type_domain(const model::TypeDomainPatternValue& value) {
     return value.entries.size() == 1 && value.entries.front().term == model::TypeDomainTerm::numeric;
 }
@@ -4211,6 +4241,8 @@ LV canonical_input_field_info(
         if (value_list_context && !explicit_value_list && owner == InputFieldOwner::form)
             contexts.push_back(value_list_input_field_context(value_list_item_type, "$/InputField/ValueListItemType"));
     }
+    if (!list_choice_mode && has_input_field_list_term(type))
+        contexts.push_back(list({raw(std::string(input_field_list_term_context_guid)), list({raw("0")})}));
     const auto anchor = model::default_scalar_controller_anchor(extensions);
     if (scalar_controller || (anchor && type.entries.size() > 1))
         place_input_field_scalar_controller(contexts, scalar_controller.value_or(model::ScalarControllerPlacement{anchor}));
@@ -16415,7 +16447,7 @@ DecodedControl decode_input_field(
     model::TypeDomainPatternValue value_list_item_type;
     bool system_enum_pair_present = false;
     bool default_type_description_present = false;
-    read_input_field_contexts(pairs, child_path(info_path, 3),
+    read_typed_input_field_contexts(pairs, control_type, list_choice_mode, child_path(info_path, 3),
         [&](LV& pair, const std::string& guid, const std::string& pair_path) {
             if (guid == input_field_scalar_context_guid) {
                 if (scalar_controller)
@@ -16547,6 +16579,8 @@ DecodedControl decode_input_field(
             expected_contexts.push_back(input_field_reference_pair(extension, catalog_owner_link, enum_guid));
         if (value_list_type && !list_choice_mode)
             expected_contexts.push_back(value_list_input_field_context(value_list_item_type, child_path(info_path, 3)));
+        if (!list_choice_mode && has_input_field_list_term(control_type))
+            expected_contexts.push_back(list({raw(std::string(input_field_list_term_context_guid)), list({raw("0")})}));
         if (list_choice_mode)
             expected_contexts.push_back(parse_constant("{763308b0-510d-4302-8689-9d9f2a562598,{0}}"));
         place_input_field_scalar_controller(expected_contexts, scalar_controller);
@@ -16877,7 +16911,7 @@ model::TableColumn decode_table_column(
             bool value_list_present = false;
             const bool value_list = input_type_has_term(editor_type, model::TypeDomainTerm::value_list);
             std::optional<LV> catalog_owner_link;
-            read_input_field_contexts(editor_info.items[3], paired_path,
+            read_typed_input_field_contexts(editor_info.items[3], editor_type, list_choice, paired_path,
                 [&](LV& pair, const std::string& guid, const std::string& pair_path) {
                     if (list_choice) {
                         require_arity(editor_info.items[3], 2, paired_path);

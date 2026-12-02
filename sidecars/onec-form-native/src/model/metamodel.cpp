@@ -4432,6 +4432,14 @@ std::span<const PropertyDescriptor> input_field_extension_property_descriptors(I
     const auto descriptor = std::ranges::find(input_field_extensions, kind, &InputFieldExtensionDescriptor::kind);
     if (descriptor == std::end(input_field_extensions)) return {};
     if (descriptor->selection_generation) return properties;
+    if (kind == InputFieldExtensionKind::enumeration) {
+        static const auto enum_properties = [] {
+            auto quick_choice = properties.front();
+            quick_choice.default_value.canonical = "true";
+            return std::array{quick_choice};
+        }();
+        return enum_properties;
+    }
     if (descriptor->quick_choice_storage_slot) return std::span{properties}.first(1);
     if (descriptor->choice_form_only) {
         static const auto choice_form = [] {

@@ -6,6 +6,7 @@
 #include <set>
 #include <span>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1763,11 +1764,14 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             ? std::string("ReferenceQuickChoiceInputFieldExtensionType")
             : std::string(extension.xml_name) + "Type";
     };
+    std::set<std::string> input_extension_schema_types;
     for (const auto& extension : model::metamodel::input_field_extensions) {
         const auto properties = model::metamodel::input_field_extension_property_descriptors(extension.kind);
         if (properties.empty()) continue;
+        const auto schema_type = input_extension_schema_type(extension);
+        if (!input_extension_schema_types.insert(schema_type).second) continue;
         output += "  <xs:complexType";
-        append_attribute(output, "name", input_extension_schema_type(extension));
+        append_attribute(output, "name", schema_type);
         output += "><xs:sequence>\n";
         for (const auto& property : properties)
             append_property_element(output, property, "    ", true);

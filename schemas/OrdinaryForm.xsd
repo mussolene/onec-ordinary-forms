@@ -2612,6 +2612,9 @@
     <xs:element name="ChoiceForm" type="UuidValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChoiceByOwner" type="DataPathType" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
+  <xs:complexType name="ReferenceQuickChoiceInputFieldExtensionType"><xs:sequence>
+    <xs:element name="QuickChoice" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+  </xs:sequence></xs:complexType>
   <xs:complexType name="ChartOfCharacteristicTypesInputFieldExtensionType"><xs:sequence>
     <xs:element name="QuickChoice" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChoiceFoldersAndItems" type="FoldersAndItemsUseValueType" minOccurs="0" maxOccurs="1"/>
@@ -2620,9 +2623,6 @@
   <xs:complexType name="TypeDescriptionInputFieldExtensionType"><xs:sequence>
     <xs:element name="EnableDomain" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="LikeTree" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
-  </xs:sequence></xs:complexType>
-  <xs:complexType name="ReferenceQuickChoiceInputFieldExtensionType"><xs:sequence>
-    <xs:element name="QuickChoice" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
   </xs:sequence></xs:complexType>
   <xs:complexType name="BusinessProcessInputFieldExtensionType"><xs:sequence>
     <xs:element name="ChoiceForm" type="UuidValueType" minOccurs="0" maxOccurs="1"/>
@@ -2661,9 +2661,9 @@
       <xs:element name="TypeLink" type="DataPathType" minOccurs="0" maxOccurs="1"/>
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="CatalogInputFieldExtension" type="CatalogInputFieldExtensionType"/>
-        <xs:element name="ChartOfAccountsInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="ChartOfAccountsInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="ChartOfCharacteristicTypesInputFieldExtension" type="ChartOfCharacteristicTypesInputFieldExtensionType"/>
-        <xs:element name="EnumInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="EnumInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="TypeDescriptionInputFieldExtension" type="TypeDescriptionInputFieldExtensionType"/>
         <xs:element name="DataCompositionFieldInputFieldExtension"><xs:complexType/></xs:element>
@@ -3384,9 +3384,9 @@
       <xs:element name="TypeLink" type="DataPathType" minOccurs="0" maxOccurs="1"/>
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="CatalogInputFieldExtension" type="CatalogInputFieldExtensionType"/>
-        <xs:element name="ChartOfAccountsInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="ChartOfAccountsInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="ChartOfCharacteristicTypesInputFieldExtension" type="ChartOfCharacteristicTypesInputFieldExtensionType"/>
-        <xs:element name="EnumInputFieldExtension"><xs:complexType/></xs:element>
+        <xs:element name="EnumInputFieldExtension" type="ReferenceQuickChoiceInputFieldExtensionType"/>
         <xs:element name="DocumentInputFieldExtension"><xs:complexType/></xs:element>
         <xs:element name="TypeDescriptionInputFieldExtension" type="TypeDescriptionInputFieldExtensionType"/>
         <xs:element name="DataExchangeEndpointInputFieldExtension"><xs:complexType/></xs:element>

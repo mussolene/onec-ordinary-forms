@@ -1482,7 +1482,8 @@ bool input_field_reference_type_compatible(
         }
     }
     auto editor_entries = type.entries | std::views::filter([allow_string_context](const auto& entry) {
-        return !allow_string_context || entry.term != TypeDomainTerm::value_list;
+        return entry != TypeDomainEntry{.term = TypeDomainTerm::list} &&
+            (!allow_string_context || entry.term != TypeDomainTerm::value_list);
     });
     if (extensions.empty()) {
         if (std::ranges::distance(editor_entries) > (allow_string_context ? 2 : 1)) return false;
@@ -1521,6 +1522,7 @@ bool input_field_reference_type_compatible(
     const auto match_entry = [&](const TypeDomainEntry& entry, const InputFieldExtensionDescriptor* family,
                                  std::string_view name) {
         if (allow_string_context && entry.term == TypeDomainTerm::value_list) return true;
+        if (entry == TypeDomainEntry{.term = TypeDomainTerm::list}) return true;
         if (family) {
             const auto index = static_cast<std::size_t>(family - families.data());
             if (!declared[index]) return false;
@@ -1541,7 +1543,6 @@ bool input_field_reference_type_compatible(
             }
             return false;
         }
-        if (extensions.size() == 1 && extensions.front().kind == InputFieldExtensionKind::document) return false;
         return entry.term == TypeDomainTerm::string || entry.term == TypeDomainTerm::boolean ||
             entry.term == TypeDomainTerm::numeric || entry.term == TypeDomainTerm::date;
     };
