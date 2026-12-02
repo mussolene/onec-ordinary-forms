@@ -4574,9 +4574,23 @@ void test_gantt_chart_named_storage_round_trip() {
         const auto default_cursor = 3 + 2 * dimensions;
         rows[default_cursor + 1].items[1].items[10] = list_stream::ListValue::raw_atom(std::string(word));
     };
-    const std::array<std::pair<std::size_t, std::string_view>, 2> default_words{{
+    const std::array<std::pair<std::size_t, std::string_view>, 2> sentinel_flags{{
         {2, "4294949825"}, {3, "4294902785"}}};
-    for (const auto& [table_slot, word] : default_words) {
+    auto stored_sentinel_flags = encoded.value();
+    for (const auto& [table_slot, word] : sentinel_flags)
+        mutate_gantt_default_word(stored_sentinel_flags, table_slot, word);
+    const auto decoded_sentinel_flags = form_stream::decode_document(stored_sentinel_flags, "GanttSentinelFlags");
+    expect(decoded_sentinel_flags.ok() && decoded_sentinel_flags.value().reconstruction_complete(),
+        "Inactive Gantt sentinel flags must not prevent a complete rebuild");
+    if (decoded_sentinel_flags.ok()) {
+        const auto rebuilt = form_stream::encode_document(decoded_sentinel_flags.value());
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+            "The named Gantt dimensions and intervals must rebuild with canonical sentinel flags");
+    }
+
+    const std::array<std::pair<std::size_t, std::string_view>, 4> unrepresented_words{{
+        {2, "4294901763"}, {2, "4294836225"}, {3, "4294901777"}, {3, "4294901889"}}};
+    for (const auto& [table_slot, word] : unrepresented_words) {
         auto unrepresented_default = encoded.value();
         mutate_gantt_default_word(unrepresented_default, table_slot, word);
         const auto partial = form_stream::decode_document(unrepresented_default, "GanttDefaultWord");
@@ -4593,6 +4607,15 @@ void test_gantt_chart_named_storage_round_trip() {
             expect(!rebuilt.ok(), "Непредставленное поле Gantt должно запрещать сборку");
         }
     }
+    auto unrepresented_active = encoded.value();
+    auto& active_rows = find_gantt_record(find_gantt_record, unrepresented_active)->items[2].items[2].items[1].items;
+    expect(active_rows[3].atom != "0", "Gantt active row fixture must precede the sentinel");
+    auto& active_word = active_rows[4].items[1].items[10];
+    active_word = list_stream::ListValue::raw_atom(std::to_string(std::stoul(active_word.atom) | 0x20));
+    const auto decoded_active_word = form_stream::decode_document(unrepresented_active, "GanttActiveWord");
+    expect(decoded_active_word.ok() && !decoded_active_word.value().reconstruction_complete(),
+        "The same bit in an active Gantt dimension must still require representation");
+
     auto nonnumeric_gantt_default = encoded.value();
     {
         auto unrepresented_settings = encoded.value();

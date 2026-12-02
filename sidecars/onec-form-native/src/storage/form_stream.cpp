@@ -10472,6 +10472,21 @@ void compare_gantt_dimension_table(const LV& actual, const LV& expected, bool le
         const LV& expected_entry = *expected_row.entry;
         LV comparable_actual = actual_entry;
         const auto& row_path = actual_it->second.path;
+        if (key == 0) {
+            // The sentinel has no public dimension properties. Designer Add
+            // takes the nesting level from the upper word and initializes a fresh row.
+            constexpr std::uint32_t unused_point_flags = 0xfff0;
+            constexpr std::uint32_t unused_series_flags = 0x6640;
+            auto& word = comparable_actual.items[1].items[10];
+            const auto unused_flags = actual.items[0].atom == "1" ? unused_point_flags : unused_series_flags;
+            if (!word.is_list && word.atom_kind == LV::AtomKind::raw) {
+                std::uint32_t value{};
+                const auto end = word.atom.data() + word.atom.size();
+                const auto parsed = std::from_chars(word.atom.data(), end, value);
+                if (parsed.ec == std::errc{} && parsed.ptr == end)
+                    word = raw(std::to_string(value & ~unused_flags));
+            }
+        }
         if (legacy) {
             comparable_actual.items[1].items[0] = expected_entry.items[1].items[0];
             if (actual.items[0].atom == "1") {
