@@ -1278,6 +1278,7 @@ using InputFieldExtensions = std::vector<InputFieldExtension>;
 struct ScalarControllerPlacement {
     std::optional<InputFieldExtensionKind> after;
     PropertySet field_settings{};
+    std::optional<NumericQualifiers> input_qualifiers{};
     friend bool operator==(const ScalarControllerPlacement&, const ScalarControllerPlacement&) = default;
 };
 [[nodiscard]] inline bool has_input_field_extension(
@@ -1301,6 +1302,8 @@ struct ScalarControllerPlacement {
 [[nodiscard]] bool input_field_has_default_system_enum(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] bool input_field_has_independent_text_length(const TypeDomainPatternValue& type) noexcept;
 [[nodiscard]] std::uint32_t input_field_default_text_length(const TypeDomainPatternValue& type) noexcept;
+[[nodiscard]] NumericQualifiers spreadsheet_cell_default_input_qualifiers(
+    const TypeDomainPatternValue& type, bool has_mask) noexcept;
 
 struct InputFieldPayload final : TypedControlPayload<ControlKind::input_field> {
     InputFieldExtensions extensions;
@@ -1635,11 +1638,13 @@ struct SpreadsheetDocumentCellControl final {
     PropertySet properties;
     std::vector<SpreadsheetCellEditorEvent> events;
     std::optional<ValueListValue> choices;
+    std::optional<ScalarControllerPlacement> scalar_controller{};
 
     friend bool operator==(const SpreadsheetDocumentCellControl& left,
                            const SpreadsheetDocumentCellControl& right) {
         if (left.kind != right.kind || left.properties.size() != right.properties.size() ||
-            left.events != right.events || left.choices != right.choices) return false;
+            left.events != right.events || left.choices != right.choices ||
+            left.scalar_controller != right.scalar_controller) return false;
         bool equal = true;
         left.properties.for_each_explicit([&](const PropertyEntry& entry) {
             const auto* other = right.properties.find(entry.id);

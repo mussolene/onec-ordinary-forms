@@ -20667,7 +20667,7 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
     std::get<model::SpreadsheetDocumentFieldPayload>(unsupported_field.payload).document.cells[0].control->kind = model::ControlKind::button;
     unsupported.add_control(std::move(unsupported_field));
     expect(!form_stream::encode_document(unsupported), "Model must reject unsupported Cell editor kinds before serialization");
-    for (int mutation = 0; mutation < 12; ++mutation) {
+    for (int mutation = 0; mutation < 13; ++mutation) {
         auto broken = fixture;
         auto& cell = broken.items[1].items[2].items[2].items[1].items[2].items[11].items[20];
         auto packet = list_stream::parse(captured[0]);
@@ -20678,6 +20678,7 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         if (mutation == 4) packet.items.push_back(list_stream::ListValue::raw_atom("0"));
         if (mutation == 8) packet.items[2] = list_stream::ListValue::raw_atom("00000000-0000-0000-0000-000000000000");
         if (mutation == 9) packet.items[3].items[0].items[1].items[1].items[1] = list_stream::ListValue::raw_atom("37");
+        if (mutation == 12) packet.items[3].items[0].items[2].items[0].items[29] = list_stream::ListValue::raw_atom("1");
         cell.items[3] = chunks_for_envelope(packet);
         if (mutation == 5) cell.items[3].items[0] = list_stream::ListValue::raw_atom("#base64:!!!!");
         if (mutation == 6) cell.items[0] = list_stream::ListValue::raw_atom("7");
@@ -20686,6 +20687,13 @@ R"CELL({2,1,381ed624-9217-4e63-85db-c4c3cb87daae,
         if (mutation == 11) cell.items[2] = list_stream::ListValue::raw_atom("2");
         const auto decoded = form_stream::decode_document(broken, "Cells");
         if (mutation == 3 || mutation == 9) {
+            expect(decoded && decoded.value().reconstruction_complete(), "Cell editor must preserve independent qualifiers and flags");
+            const auto named = source::serialize_form_xml(decoded.value());
+            const auto expected = mutation == 3 ? "<PasswordMode>true</PasswordMode>" :
+                "<InputQualifiers length=\"100\" precision=\"0\" nonNegative=\"false\"/>";
+            expect(named && named.value().find("<FieldSettings>") != std::string::npos &&
+                named.value().find(expected) != std::string::npos, "Cell editor setting must appear in FieldSettings");
+        } else if (mutation == 12) {
             expect(decoded && !decoded.value().reconstruction_complete() &&
                 std::ranges::any_of(decoded.diagnostics(), [](const auto& issue) {
                     return issue.code == "OOF1140" && issue.property == "Cell.InputField";

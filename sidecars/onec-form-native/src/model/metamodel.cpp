@@ -2559,8 +2559,7 @@ std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties(std::opti
                 if (editor == ControlKind::check_box &&
                     (name == "ThreeState" || name == "TitleLocation" || name == "Transparent" ||
                      name == "HorizontalAlign" || name == "VerticalAlign")) continue;
-                if (name != "ValueListItemType" && name != "TypeLinkItem" &&
-                    std::ranges::find(table_column_input_scalar_properties, name) == table_column_input_scalar_properties.end())
+                if (name != "ValueListItemType" && name != "TypeLinkItem")
                     append(name);
             }
             if (editor == ControlKind::input_field) append("ValueType");

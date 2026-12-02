@@ -1578,6 +1578,15 @@ std::uint32_t input_field_default_text_length(const TypeDomainPatternValue& type
     return 0;
 }
 
+NumericQualifiers spreadsheet_cell_default_input_qualifiers(const TypeDomainPatternValue& type, bool has_mask) noexcept {
+    if (type.entries.size() == 1 && type.entries.front().term == TypeDomainTerm::numeric) {
+        const auto qualifiers = type.entries.front().numeric;
+        if (qualifiers.length == 0) return {10, 0, qualifiers.non_negative};
+        return qualifiers;
+    }
+    return {has_mask ? 0U : input_field_default_text_length(type), 0, false};
+}
+
 InvariantError::InvariantError(ValidationReport report)
     : std::logic_error(
           "ordinary-form document violates " +
@@ -4598,12 +4607,13 @@ ValidationReport OrdinaryFormDocument::validate() const {
 
     const auto validate_scalar_controller = [&](ObjectId owner, const std::optional<ScalarControllerPlacement>& placement,
         const InputFieldExtensions& extensions, const std::optional<TypeDomainPatternValue>& type,
-        const PropertySet& properties) {
+        const PropertySet& properties, bool cell_editor = false) {
         if (!placement) return;
         const auto* list_choice = properties.find(PropertyId::from_name("ListChoiceMode"));
         if (!type || !input_field_type_has_scalar(*type, metadata_context_.get(), true) ||
             (list_choice && list_choice->value == PropertyValue{true}) ||
-            (placement->after && !has_input_field_extension(extensions, *placement->after)))
+            (placement->after && !has_input_field_extension(extensions, *placement->after)) ||
+            (placement->input_qualifiers && !cell_editor))
             add_violation(report, InvariantCode::invalid_property, owner, {},
                 "Scalar controller requires a compatible ValueType and a valid placement");
         validate_property_set(owner, placement->field_settings, [](PropertyId id) -> const metamodel::PropertyDescriptor* {
@@ -5372,6 +5382,18 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     const auto properties = metamodel::spreadsheet_cell_editor_properties(kind);
                     bool supported = cell.typed_value.has_value() && !properties.empty() &&
                         (!cell.control->choices || kind == ControlKind::choice_field);
+                    if (cell.control->scalar_controller) {
+                        const auto* editor_type = cell.control->properties.find(PropertyId::from_name("ValueType"));
+                        auto effective_type = cell.typed_value
+                            ? std::optional{cell.typed_value->type} : std::nullopt;
+                        if (editor_type) {
+                            if (const auto* domain = std::get_if<TypeDomainPatternValue>(&editor_type->value))
+                                effective_type = *domain;
+                        }
+                        supported = supported && kind == ControlKind::input_field;
+                        validate_scalar_controller(control.id, cell.control->scalar_controller, {},
+                            effective_type, cell.control->properties, true);
+                    }
                     cell.control->properties.for_each_explicit([&](const PropertyEntry& entry) {
                         const auto property = std::ranges::find(properties, entry.id, &metamodel::PropertyDescriptor::id);
                         if (property == properties.end() || !property_value_matches(*property, entry.value)) {

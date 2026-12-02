@@ -2913,14 +2913,23 @@ private:
             fail("OOF2003", node, std::string(owner), std::string(mm::scalar_input_field_controller_xml_name),
                 "one scalar controller element", "duplicate", "Invalid scalar controller placement");
         placement.emplace(extensions.empty() ? std::nullopt : std::optional{extensions.back().kind});
+        bool seen_field_settings = false;
         for (auto* child : element_children(node)) {
             const auto name = node_name(child);
             require_typed_container(child, owner);
-            if (name != "FieldSettings" || !placement->field_settings.empty())
+            if (name != "FieldSettings" || seen_field_settings)
                 fail("OOF2003", child, std::string(owner), name, "one FieldSettings element",
                     name, "Invalid scalar controller field settings");
+            seen_field_settings = true;
             for (auto* setting : element_children(child)) {
                 const auto key = node_name(setting);
+                if (key == "InputQualifiers" && !placement->input_qualifiers) {
+                    placement->input_qualifiers = model::NumericQualifiers{
+                        parse_integer<std::uint32_t>(required_attribute(setting, "length", owner), setting, "length"),
+                        parse_integer<std::uint32_t>(required_attribute(setting, "precision", owner), setting, "precision"),
+                        parse_boolean(required_attribute(setting, "nonNegative", owner), setting, "nonNegative")};
+                    continue;
+                }
                 const auto* property = mm::find_property(model::ControlKind::input_field, key);
                 if (!property || std::ranges::find(mm::scalar_input_field_settings, key) == mm::scalar_input_field_settings.end() ||
                     placement->field_settings.contains(property->id))
@@ -3454,6 +3463,11 @@ private:
                     const auto events = metamodel_.events_for(cell_control->kind);
                     for (auto* property_node : element_children(value_node)) {
                         const auto property_name = node_name(property_node);
+                        if (property_name == mm::scalar_input_field_controller_xml_name &&
+                            cell_control->kind == model::ControlKind::input_field) {
+                            parse_scalar_controller(property_node, id_text, {}, cell_control->scalar_controller);
+                            continue;
+                        }
                         if (property_name == "ChoiceList" && cell_control->kind == model::ControlKind::choice_field) {
                             auto value = parse_typed_value(property_node, id_text, typed_budget_);
                             auto& choices = std::get<model::ValueListValue>(value);
@@ -6590,11 +6604,15 @@ private:
 
     void write_input_field_extensions(const model::InputFieldExtensions& extensions, const model::InputFieldLinks& links,
         const std::optional<model::ScalarControllerPlacement>& placement,
-        const std::optional<model::TypeDomainPatternValue>& type, std::string_view owner) {
+        const std::optional<model::TypeDomainPatternValue>& type, std::string_view owner,
+        const std::optional<model::NumericQualifiers>& default_input_qualifiers = std::nullopt) {
+        const bool write_qualifiers = placement && placement->input_qualifiers &&
+            placement->input_qualifiers != default_input_qualifiers;
         const bool write_scalar = placement && (!type || !model::input_field_type_has_scalar(*type) ||
-            placement->after != model::default_scalar_controller_anchor(extensions) || !placement->field_settings.empty());
+            placement->after != model::default_scalar_controller_anchor(extensions) ||
+            !placement->field_settings.empty() || write_qualifiers);
         const auto write_scalar_controller = [&] {
-            if (placement->field_settings.empty()) {
+            if (placement->field_settings.empty() && !write_qualifiers) {
                 writer_.empty(mm::scalar_input_field_controller_xml_name);
                 return;
             }
@@ -6604,6 +6622,12 @@ private:
                 const auto* property = metamodel_.property(model::ControlKind::input_field, name);
                 if (const auto* setting = placement->field_settings.find(property->id))
                     write_property(*property, setting->value, owner);
+            }
+            if (write_qualifiers) {
+                const auto& qualifiers = *placement->input_qualifiers;
+                writer_.empty("InputQualifiers", {{"length", std::to_string(qualifiers.length)},
+                    {"precision", std::to_string(qualifiers.precision)},
+                    {"nonNegative", qualifiers.non_negative ? "true" : "false"}});
             }
             writer_.close("FieldSettings");
             writer_.close(mm::scalar_input_field_controller_xml_name);
@@ -6831,6 +6855,15 @@ private:
                     } else if (kind == model::ControlKind::input_field && property.api_name == "ReadOnly") {
                         writer_.text("ReadOnly", "false");
                     }
+                }
+                if (cell.control->scalar_controller) {
+                    const auto* editor_type = cell.control->properties.find(model::PropertyId::from_name("ValueType"));
+                    const auto& type = editor_type
+                        ? std::get<model::TypeDomainPatternValue>(editor_type->value) : cell.typed_value->type;
+                    const auto* mask = cell.control->properties.find(model::PropertyId::from_name("Mask"));
+                    const auto defaults = model::spreadsheet_cell_default_input_qualifiers(type,
+                        mask && !std::get<std::string>(mask->value).empty());
+                    write_input_field_extensions({}, {}, cell.control->scalar_controller, type, id, defaults);
                 }
                 if (cell.control->choices && *cell.control->choices != model::ValueListValue{}) {
                     writer_.open("ChoiceList");

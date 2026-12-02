@@ -1401,6 +1401,13 @@ void test_spreadsheet_document_cells_xml_round_trip() {
     cells[2].control->properties.set_explicit(model::PropertyId::from_name("Format"),
         model::LocalizedStringValue{{{"#", "ЧДЦ=2"}}});
     cells[2].control->events.push_back({"OnChange", "ИзменениеЯчейки", std::nullopt});
+    auto& numeric_editor = *cells[3].control;
+    numeric_editor.properties.set_explicit(model::PropertyId::from_name("MaxValue"), model::DecimalValue{"20"});
+    numeric_editor.scalar_controller.emplace();
+    numeric_editor.scalar_controller->field_settings.set_explicit(
+        model::PropertyId::from_name("MaxValue"), model::DecimalValue{"22"});
+    numeric_editor.scalar_controller->input_qualifiers = model::NumericQualifiers{70, 2, true};
+    cells[3].control->events.push_back({"OnChange", "ИзменениеЧисла", std::nullopt});
     document.add_control(std::move(field));
     const auto serialized = source::serialize_form_xml(document);
     expect(serialized.ok(), serialized.ok() ? "" : serialized.diagnostics().front().message);
@@ -1458,6 +1465,20 @@ void test_spreadsheet_document_cells_xml_round_trip() {
         restored->document.cells[7].typed_value &&
         restored->document.cells[7].typed_value->type.entries.front().numeric == model::NumericQualifiers{12, 4, false},
         "Spreadsheet Document must retain supported non-default String and Number qualifiers");
+    const auto& restored_number = restored->document.cells[3];
+    expect(restored_number.typed_value->type.entries.front().numeric == model::NumericQualifiers{15, 3, false} &&
+        restored_number.control->scalar_controller &&
+        restored_number.control->scalar_controller->input_qualifiers == model::NumericQualifiers{70, 2, true} &&
+        restored_number.control->scalar_controller->field_settings.find(model::PropertyId::from_name("MaxValue"))->value ==
+            model::PropertyValue{model::DecimalValue{"22"}},
+        "Cell numeric editor qualifiers and bounds must remain independent of the declared value type and live bounds");
+    const auto encoded = oof::save_form_bin(parsed.value());
+    expect(encoded.ok(), encoded.ok() ? "" : encoded.diagnostics().front().message);
+    auto reopened = oof::load_form_bin(encoded.value(), "Spreadsheet");
+    expect(reopened.ok(), reopened.ok() ? "" : reopened.diagnostics().front().message);
+    expect(source::verify_form_xml_readback(parsed.value(), reopened.value(),
+        source::FormXmlMetadataAnnotations::omit).ok(),
+        "Spreadsheet numeric editor must round-trip with the rest of the document and local events");
 
     const auto wrap_cells = [](std::string_view items) {
         return std::string("<Form id=\"1\" name=\"Spreadsheet\" ordinaryFormVersion=\"2.1\"><ChildItems><SpreadsheetDocumentField id=\"2\" name=\"Sheet\"><Position/><Document>") +

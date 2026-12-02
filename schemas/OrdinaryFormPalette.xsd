@@ -192,6 +192,7 @@
         <NamedConcept name="ReportBuilderFilterInputFieldExtension" russianName="Расширение ввода отбора построителя отчета"/>
         <NamedConcept name="ScalarInputFieldController" russianName="Скалярный контроллер поля ввода"><Properties>
           <Property name="FieldSettings" russianName="Настройки поля ввода"/>
+          <Property name="InputQualifiers" russianName="Параметры ввода"/>
         </Properties></NamedConcept>
         <NamedConcept name="DocumentListTableExtension" russianName="Расширение табличного поля списка документов"><Properties>
           <Property name="EnablePeriodSetting" apiName="EnablePeriodSetting" russianName="РазрешитьНастройкуПериода" russianType="Булево" valueCodec="boolean"/>
@@ -2254,6 +2255,9 @@
           <Property name="Picture" apiName="Picture" russianName="Картинка" russianType="Картинка" valueCodec="picture"/>
           <Property name="ChoiceButtonPicture" apiName="ChoiceButtonPicture" russianName="КартинкаКнопкиВыбора" russianType="Картинка" valueCodec="picture"/>
           <Property name="Shortcut" apiName="Shortcut" russianName="СочетаниеКлавиш" russianType="СочетаниеКлавиш" valueCodec="shortcut"/>
+          <Property name="Mask" apiName="Mask" russianName="Маска" russianType="Строка" valueCodec="string"/>
+          <Property name="MinValue" apiName="MinValue" russianName="МинимальноеЗначение" russianType="Произвольный" valueCodec="typed-value"/>
+          <Property name="MaxValue" apiName="MaxValue" russianName="МаксимальноеЗначение" russianType="Произвольный" valueCodec="typed-value"/>
           <Property name="ToolTip" apiName="ToolTip" russianName="Подсказка" russianType="Строка" valueCodec="localized-text"/>
           <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
           <Property name="ValueType" apiName="ValueType" russianName="ТипЗначения" russianType="ОписаниеТипов" valueCodec="type-domain"/>

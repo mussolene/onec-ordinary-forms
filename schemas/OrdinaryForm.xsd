@@ -1791,6 +1791,9 @@
     <xs:element name="Picture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ChoiceButtonPicture" type="PictureReferenceValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Shortcut" type="ShortcutValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="Mask" type="xs:string" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="MinValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="MaxValue" type="TypedValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ToolTip" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
@@ -1798,6 +1801,7 @@
     <xs:element name="Caption" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
     <xs:element name="ThreeState" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
     <xs:element name="TitleLocation" type="IndicatorTitleLocationValueType" minOccurs="0" maxOccurs="1"/>
+    <xs:element name="ScalarInputFieldController" type="ScalarInputFieldControllerType" minOccurs="0"/>
     <xs:element name="ChoiceList" minOccurs="0"><xs:complexType><xs:sequence><xs:element name="ValueList" type="ValueListValueType"/></xs:sequence></xs:complexType></xs:element>
     <xs:element name="Events" type="SpreadsheetCellEditorEventsType" minOccurs="0"/>
   </xs:sequence><xs:attribute name="type" type="SpreadsheetDocumentCellControlKindType" use="required"/></xs:complexType>
@@ -2631,6 +2635,7 @@
       <xs:element name="MultiLine" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="PasswordMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ExtendedEdit" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InputQualifiers" minOccurs="0"><xs:complexType><xs:attribute name="length" type="xs:unsignedInt" use="required"/><xs:attribute name="precision" type="xs:unsignedInt" use="required"/><xs:attribute name="nonNegative" type="xs:boolean" use="required"/></xs:complexType></xs:element>
     </xs:sequence></xs:complexType></xs:element>
   </xs:sequence></xs:complexType>
   <xs:complexType name="TableColumnEditorEventsType">

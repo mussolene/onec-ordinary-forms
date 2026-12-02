@@ -3759,32 +3759,32 @@ unsigned input_field_date_parts(const model::DateQualifiers& date) {
 
 void encode_input_field_type_settings(LV& payload, const model::TypeDomainPatternValue& type,
     InputFieldOwner owner, bool has_mask) {
-    unsigned length = has_mask ? 0U : model::input_field_default_text_length(type);
-    unsigned precision = 0;
-    bool non_negative = false;
+    const bool cell = owner == InputFieldOwner::spreadsheet_cell;
+    auto qualifiers = cell ? model::spreadsheet_cell_default_input_qualifiers(type, has_mask) :
+        model::NumericQualifiers{has_mask ? 0U : model::input_field_default_text_length(type), 0, false};
     unsigned mode = 0;
     unsigned date_parts = 0;
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         switch (entry.term) {
             case model::TypeDomainTerm::numeric:
-                length = entry.numeric.length;
-                if (length == 0 && owner == InputFieldOwner::spreadsheet_cell) length = 10;
-                precision = entry.numeric.length == 0 ? 0 : entry.numeric.precision;
-                non_negative = entry.numeric.non_negative;
-                mode = owner == InputFieldOwner::spreadsheet_cell ? 1 : 0;
+                if (!cell) {
+                    qualifiers = entry.numeric;
+                    if (qualifiers.length == 0) qualifiers.precision = 0;
+                }
+                mode = cell ? 1 : 0;
                 break;
             case model::TypeDomainTerm::date:
-                mode = owner == InputFieldOwner::spreadsheet_cell ? 2 : 0;
+                mode = cell ? 2 : 0;
                 date_parts = input_field_date_parts(entry.date);
                 break;
             default:
                 break;
         }
     }
-    payload.items[input_field_length_slot] = raw(std::to_string(length));
-    payload.items[input_field_precision_slot] = raw(std::to_string(precision));
-    payload.items[input_field_sign_slot] = raw(non_negative ? "1" : "0");
+    payload.items[input_field_length_slot] = raw(std::to_string(qualifiers.length));
+    payload.items[input_field_precision_slot] = raw(std::to_string(qualifiers.precision));
+    payload.items[input_field_sign_slot] = raw(qualifiers.non_negative ? "1" : "0");
     payload.items[input_field_mode_slot] = raw(std::to_string(mode));
     payload.items[input_field_date_parts_slot] = raw(std::to_string(date_parts));
 }
@@ -3805,11 +3805,13 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
         const auto& entry = type.entries.front();
         const auto term = entry.term;
         auto& mode = payload.items[input_field_mode_slot];
-        const bool qualifier = bool_atom(payload.items[input_field_sign_slot], child_path(payload_path, input_field_sign_slot));
-        if ((term == model::TypeDomainTerm::numeric && entry.numeric.non_negative &&
-                (owner == InputFieldOwner::spreadsheet_cell || same_list_value(mode, raw("0")))) ||
-            (entry.term == model::TypeDomainTerm::string && !entry.string.variable && qualifier))
-            payload.items[input_field_sign_slot] = canonical.items[input_field_sign_slot];
+        if (owner != InputFieldOwner::spreadsheet_cell) {
+            const bool qualifier = bool_atom(payload.items[input_field_sign_slot],
+                child_path(payload_path, input_field_sign_slot));
+            if ((term == model::TypeDomainTerm::numeric && entry.numeric.non_negative && same_list_value(mode, raw("0"))) ||
+                (term == model::TypeDomainTerm::string && !entry.string.variable && qualifier))
+                payload.items[input_field_sign_slot] = canonical.items[input_field_sign_slot];
+        }
         auto& date_parts = payload.items[input_field_date_parts_slot];
         auto& length = payload.items[input_field_length_slot];
         auto& precision = payload.items[input_field_precision_slot];
@@ -3876,9 +3878,6 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
                 mode = canonical.items[input_field_mode_slot];
             }
         }
-        if (owner == InputFieldOwner::spreadsheet_cell && term == model::TypeDomainTerm::numeric &&
-            entry.numeric.length == 0 && same_list_value(length, raw("0")))
-            length = canonical.items[input_field_length_slot];
     }
     if ((owner == InputFieldOwner::form && input_type_has_term(type, model::TypeDomainTerm::value_list)) ||
         model::input_field_has_default_system_enum(type)) {
@@ -6056,6 +6055,7 @@ TableColumnEditorPacket decode_table_column_editor_packet(
 // The Moxel envelope is distinct from the compressed Table Column packet.
 // Both delegate properties and actions to the InputField codecs.
 std::string_view read_editor_properties(LV& payload, model::ControlKind kind, std::string_view path);
+std::string explicit_string(const model::PropertySet& properties, std::string_view name, std::string_view default_value = {});
 
 bool spreadsheet_editor_flag_default(const InputFieldFlagMapping& mapping, model::TypeDomainTerm term) {
     return mapping.default_value && (mapping.name != "Wrap" ||
@@ -6150,12 +6150,25 @@ LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
     }
     const auto font = explicit_control_font(properties, std::string(path) + "/Font");
     const auto border_color = explicit_control_color(properties, "BorderColor");
+    const auto mask = explicit_string(properties, "Mask");
+    const bool list_choice = explicit_bool(properties, "ListChoiceMode", false);
+    if (!mask.empty() && (!is_single_string_type_domain(type) || list_choice))
+        fail("OOF1122", std::string(path) + "/Mask", "single-string InputField without ListChoiceMode", {},
+            "Cell editor Mask is unavailable for this editor");
     auto info = canonical_input_field_info(type,
         explicit_bool(properties, "Enabled", true), explicit_bool(properties, "ReadOnly", false), flags,
-        InputFieldTextValues{.tool_tip = explicit_localized_text(properties, "ToolTip", path), .format = {}},
+        InputFieldTextValues{.tool_tip = explicit_localized_text(properties, "ToolTip", path), .format = {}, .mask = mask},
         explicit_input_field_layout(properties, path), &font, &border_color,
         explicit_named_shortcut(properties, path), {}, {}, InputFieldOwner::spreadsheet_cell);
     auto& editor = info.items[2].items[0];
+    write_input_field_bounds(info, properties, list_choice, path);
+    write_input_field_definition(info, control.scalar_controller, path);
+    if (control.scalar_controller && control.scalar_controller->input_qualifiers) {
+        const auto& qualifiers = *control.scalar_controller->input_qualifiers;
+        editor.items[input_field_length_slot] = raw(std::to_string(qualifiers.length));
+        editor.items[input_field_precision_slot] = raw(std::to_string(qualifiers.precision));
+        editor.items[input_field_sign_slot] = raw(qualifiers.non_negative ? "1" : "0");
+    }
     if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
         editor.items[34] = encoded_localized_text(format->value, path);
     write_input_field_scroll_bars(info, properties);
@@ -6350,11 +6363,43 @@ model::SpreadsheetDocumentCellControl decoded_spreadsheet_cell_control(
     if (format != model::PropertyValue{std::string{}})
         control.properties.set_explicit(model::PropertyId::from_name("Format"), format);
     payload.items[34] = encoded_localized_text(format, path);
-    const auto flags = decode_input_field_flags(info, path, InputFieldPairMode::payload_only);
+    const bool list_choice = bool_atom(info.items[9], child_path(path, 9));
+    const auto* scalar = input_field_scalar_settings(info);
+    const bool has_scalar_definition = !list_choice && scalar && scalar->items.size() == 7;
+    const auto flags = decode_input_field_flags(info, path,
+        has_scalar_definition ? InputFieldPairMode::scalar_definition : InputFieldPairMode::payload_only, true);
     for (std::size_t i = 0; i < flags.size(); ++i) {
         const auto& mapping = input_field_flag_mappings[i];
         if (flags[i] != spreadsheet_editor_flag_default(mapping, editor_type.entries.front().term))
             control.properties.set_explicit(model::PropertyId::from_name(mapping.name), flags[i]);
+    }
+    if (has_scalar_definition) {
+        auto bounds = read_input_field_bounds(info, false, path, true);
+        read_input_field_definition(info, bounds, flags, false, path, true, {}, control.scalar_controller);
+        for (std::size_t index = 0; index < bounds.size(); ++index)
+            if (bounds[index])
+                control.properties.set_explicit(model::PropertyId::from_name(input_field_bound_names[index]),
+                    std::move(*bounds[index]));
+        try {
+            auto mask = read_input_field_mask(info, editor_type, false, true, path);
+            if (!mask.empty()) control.properties.set_explicit(model::PropertyId::from_name("Mask"), std::move(mask));
+        } catch (const DecodeFailure&) {
+            // The residual check reports both copies while keeping the editor.
+        }
+        try {
+            const auto payload_path = child_path(child_path(path, 2), 0);
+            const auto qualifiers = model::NumericQualifiers{
+                integer_atom<std::uint32_t>(payload.items[input_field_length_slot], child_path(payload_path, input_field_length_slot)),
+                integer_atom<std::uint32_t>(payload.items[input_field_precision_slot], child_path(payload_path, input_field_precision_slot)),
+                bool_atom(payload.items[input_field_sign_slot], child_path(payload_path, input_field_sign_slot))};
+            const bool has_mask = control.properties.contains(model::PropertyId::from_name("Mask"));
+            if (qualifiers != model::spreadsheet_cell_default_input_qualifiers(editor_type, has_mask)) {
+                if (!control.scalar_controller) control.scalar_controller.emplace();
+                control.scalar_controller->input_qualifiers = qualifiers;
+            }
+        } catch (const DecodeFailure&) {
+            // Differences in invalid qualifiers are reported with the rest of the owner.
+        }
     }
     for (auto& event : decode_control_event_collection(info.items[4], path, kind))
         control.events.push_back({std::move(event.name), std::move(event.handler), std::move(event.action_metadata)});
@@ -6464,11 +6509,6 @@ LV encode_table_column_editor_packet(const LV& info, model::ControlKind kind, st
     fields.insert(fields.end(), std::make_move_iterator(links.begin()), std::make_move_iterator(links.end()));
     return list(std::move(fields));
 }
-
-std::string explicit_string(
-    const model::PropertySet& properties,
-    std::string_view name,
-    std::string_view default_value = {});
 
 std::string_view read_editor_properties(LV& payload, model::ControlKind kind, std::string_view path) {
     require_list(payload, path);

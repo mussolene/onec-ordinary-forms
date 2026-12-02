@@ -1476,6 +1476,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
 )XSD";
     for (const auto& property : model::metamodel::spreadsheet_cell_editor_properties())
         append_property_element(output, property, "    ");
+    output += "    <xs:element name=\"ScalarInputFieldController\" type=\"ScalarInputFieldControllerType\" minOccurs=\"0\"/>\n";
     output += R"XSD(    <xs:element name="ChoiceList" minOccurs="0"><xs:complexType><xs:sequence><xs:element name="ValueList" type="ValueListValueType"/></xs:sequence></xs:complexType></xs:element>
     <xs:element name="Events" type="SpreadsheetCellEditorEventsType" minOccurs="0"/>
   </xs:sequence><xs:attribute name="type" type="SpreadsheetDocumentCellControlKindType" use="required"/></xs:complexType>
@@ -1782,7 +1783,12 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         if (!descriptor) throw std::logic_error("missing scalar controller field property descriptor");
         append_property_element(output, *descriptor, "      ");
     }
-    output += "    </xs:sequence></xs:complexType></xs:element>\n"
+    output += "      <xs:element name=\"InputQualifiers\" minOccurs=\"0\"><xs:complexType>"
+        "<xs:attribute name=\"length\" type=\"xs:unsignedInt\" use=\"required\"/>"
+        "<xs:attribute name=\"precision\" type=\"xs:unsignedInt\" use=\"required\"/>"
+        "<xs:attribute name=\"nonNegative\" type=\"xs:boolean\" use=\"required\"/>"
+        "</xs:complexType></xs:element>\n"
+        "    </xs:sequence></xs:complexType></xs:element>\n"
         "  </xs:sequence></xs:complexType>\n";
     std::vector<EventDescriptor> column_editor_events;
     for (const auto kind : {model::ControlKind::input_field, model::ControlKind::choice_field, model::ControlKind::check_box}) {
@@ -2244,6 +2250,7 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
     append_attribute(output, "russianName", "Скалярный контроллер поля ввода");
     output += "><Properties>\n"
         "          <Property name=\"FieldSettings\" russianName=\"Настройки поля ввода\"/>\n"
+        "          <Property name=\"InputQualifiers\" russianName=\"Параметры ввода\"/>\n"
         "        </Properties></NamedConcept>\n";
     for (const auto& extension : model::metamodel::table_source_extension_descriptors()) {
         output += "        <NamedConcept";
