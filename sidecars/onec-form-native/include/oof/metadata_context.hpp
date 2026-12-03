@@ -26,6 +26,7 @@ struct MetadataTypeDescriptor {
     std::string name;
     std::string category{};
     std::optional<model::TypeDomainPatternValue> type_set{};
+    std::vector<std::string> catalog_owners{};
 
     friend bool operator==(const MetadataTypeDescriptor&, const MetadataTypeDescriptor&) = default;
 };

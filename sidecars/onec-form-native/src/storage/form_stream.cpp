@@ -3238,6 +3238,8 @@ struct InputFieldLinkReadContext {
     std::string_view owner_kind;
     bool omitted = false;
     const std::unordered_set<std::uint64_t>* declared_tables = nullptr;
+    const std::unordered_set<std::uint64_t>* tables_for_owner_repair = nullptr;
+    std::optional<Diagnostic> owner_repair{};
 };
 
 void report_optional_input_field_link_failure(InputFieldLinkReadContext& draft, std::string_view property,
@@ -3364,11 +3366,44 @@ const LV* input_field_link_record(const LV& collection, std::string_view path) {
     return has_link ? &collection.items[2] : nullptr;
 }
 
+void repair_characteristic_owner(LV& record, std::string_view path,
+    const TableRowProviders& providers, InputFieldLinkReadContext& context) {
+    if (record.items.size() != 3 || !same_list_value(record.items[0], raw("0")) ||
+        !same_list_value(record.items[1], raw(std::string(input_type_link_data_source_guid)))) return;
+    auto& value = record.items[2];
+    if (value.items.size() != 6 || !same_list_value(value.items[0], raw("2")) ||
+        !same_list_value(value.items[1], raw("4"))) return;
+    const auto root = decode_link_data_path_root(value, path);
+    if (!root.is_null || root.object_id != form_controls_path_root) return;
+    const auto keys = decode_link_data_path_members(value, path);
+    const auto* old_owner = std::get_if<std::int64_t>(&keys[0]);
+    const auto* key = std::get_if<std::int64_t>(&keys[2]);
+    if (!old_owner || *old_owner <= 0 ||
+        context.tables_for_owner_repair->contains(static_cast<std::uint64_t>(*old_owner)) ||
+        keys[1] != MetadataMemberKey{table_current_data_member} || !key || *key < 0 ||
+        *key / 3 > UINT32_MAX || *key % 3 != static_cast<std::int64_t>(model::TableColumnDataRole::data_path))
+        return;
+    const auto table = providers.find(context.owner);
+    if (table == providers.end() || table->second.source || table->second.columns_cleared_on_load) return;
+    const auto& columns = table->second.columns;
+    const auto id = static_cast<std::uint32_t>(*key / 3);
+    const auto column = std::ranges::find(columns, id, &TableRowProvider::ColumnKey::id);
+    if (column == columns.end() || column->name != "Номенклатура" ||
+        std::ranges::count(columns, id, &TableRowProvider::ColumnKey::id) != 1 ||
+        std::ranges::count(columns, column->name, &TableRowProvider::ColumnKey::name) != 1) return;
+    value.items[3] = list({raw(std::to_string(context.owner))});
+    context.owner_repair = Diagnostic{"OOF1148", DiagnosticSeverity::warning, std::to_string(context.owner),
+        std::string(path), "TableColumn/ChoiceByOwner", "CurrentData.Номенклатура", std::to_string(*old_owner),
+        "Repaired the characteristic's ChoiceByOwner to the Номенклатура column of the same table."};
+}
+
 std::optional<model::DataPath> decode_input_field_link_collection(LV& collection,
     const model::OrdinaryFormDocument& document, std::string_view path, const TableRowProviders& providers,
     InputFieldLinkReadContext& draft, std::string_view property) {
     const auto* record = input_field_link_record(collection, path);
     if (!record) return std::nullopt;
+    if (draft.tables_for_owner_repair && property == "ChoiceByOwner")
+        repair_characteristic_owner(collection.items[2], child_path(path, 2), providers, draft);
     auto link = decode_input_field_link(*record, document, child_path(path, 2), providers, draft, property);
     if (!link) collection = list({raw("1"), raw("0")});
     return link;
@@ -18191,7 +18226,8 @@ model::TableColumn decode_table_column(
     std::vector<DecodedTableColumnEvent>& column_events, std::vector<DecodedTableColumnPicture>& column_pictures,
     const model::OrdinaryFormDocument& document,
     const TableRowProviders& providers, std::optional<model::TableSourceExtensionKind> source_extension,
-    model::metamodel::TableRowKind rows) {
+    model::metamodel::TableRowKind rows, FormReadRepair repair,
+    const std::unordered_set<std::uint64_t>& declared_tables) {
     require_arity(value, 2, path);
     const auto* source_descriptor = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
     const bool row_fields_column = source_descriptor && source_descriptor->column_layout == model::metamodel::TableSourceColumnLayout::row_fields;
@@ -18357,7 +18393,7 @@ model::TableColumn decode_table_column(
         if (editor_kind == model::ControlKind::input_field) {
             require_arity(editor_info, 10, editor_path);
             require_raw_constant(editor_info.items[0], "9", child_path(editor_path, 0));
-            if (mode == FormReadMode::draft && packet.items.size() > 2)
+            if ((mode == FormReadMode::draft || repair == FormReadRepair::choice_by_owner) && packet.items.size() > 2)
                 original_links = table_column_editor_link_records(editor_info, editor_kind, editor_path);
             const auto type_link_item = read_input_field_type_link(editor_info, column.control->links, document, editor_path,
                 providers, link_context);
@@ -18401,6 +18437,17 @@ model::TableColumn decode_table_column(
                 stored_type != column_type;
             // ValueTable and ValueTree seed the editor from the enclosing column on load.
             editor_type = metadata_column ? std::move(stored_type) : column_type;
+            if (repair == FormReadRepair::choice_by_owner && packet.items.size() > 2 &&
+                column.name == "ХарактеристикаНоменклатуры" && editor_type.entries.size() == 1) {
+                const auto& term = editor_type.entries.front();
+                const auto* metadata = document.metadata_context().get();
+                const auto* type = metadata && term.term == model::TypeDomainTerm::object && term.type_uuid
+                    ? metadata->lookup_type(*term.type_uuid) : nullptr;
+                if (type &&
+                    type->name == "CatalogRef.ХарактеристикиНоменклатуры" && type->category == "Ref" &&
+                    type->catalog_owners.size() == 1 && type->catalog_owners.front() == "Catalog.Номенклатура")
+                    link_context.tables_for_owner_repair = &declared_tables;
+            }
             editor_info.items[1] = encoded_type_domain(editor_type, type_path);
             if (column_type != editor_type) column.value_type = column_type;
             const auto paired_path = child_path(editor_path, 3);
@@ -18607,7 +18654,7 @@ model::TableColumn decode_table_column(
         if (default_system_enum && column.control->extensions.empty())
             normalize_input_field_system_enum_contexts(editor_info.items[3], canonical_editor.items[3]);
         if (packet.items.size() > 2) {
-            const auto links = link_context.omitted ? std::move(original_links)
+            const auto links = (link_context.omitted || link_context.owner_repair) ? std::move(original_links)
                 : table_column_editor_link_records(canonical_editor, editor_kind, editor_path);
             if (packet.items.size() != 2 + links.size())
                 fail("OOF1122", child_path(editor_path, 1), "matching editor link count", {},
@@ -18652,6 +18699,7 @@ model::TableColumn decode_table_column(
             normalize_editor_window_context(editor_info.items[1], canonical_editor.items[1], editor_kind);
         }
         report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
+        if (link_context.owner_repair) warnings.push_back(std::move(*link_context.owner_repair));
     }
     LV normalized = value;
     const LV canonical = canonical_table_column_record(column, path, tree_source, ordinal, &document,
@@ -18730,7 +18778,8 @@ DecodedControl decode_table(
     FormReadMode mode,
     Diagnostics& warnings,
     Diagnostics& control_errors,
-    bool& reconstruction_complete) {
+    bool& reconstruction_complete, FormReadRepair repair,
+    const std::unordered_set<std::uint64_t>& declared_tables) {
     const auto* metadata_context = document.metadata_context().get();
     require_arity(record, 6, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::table);
@@ -18871,7 +18920,7 @@ DecodedControl decode_table(
         auto read = capture_decode_failure<model::TableColumn>([&] {
             auto column = decode_table_column(stored_columns.items[index], column_path, raw_id,
                 mode, warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
-                document, providers, source_extension, rows);
+                document, providers, source_extension, rows, repair, declared_tables);
             if (column.name.empty())
                 fail("OOF1122", column_path, "non-empty Table Column name", {}, "Table Column name is blank");
             if (std::ranges::any_of(table.columns, [&](const auto& peer) {
@@ -21397,12 +21446,12 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
     const list_stream::ListValue& payload,
     std::string_view form_name,
     std::shared_ptr<const MetadataContext> metadata_context,
-    FormReadMode mode, const model::OrdinaryFormDocument* authored) {
+    FormReadMode mode, const model::OrdinaryFormDocument* authored, FormReadRepair repair = FormReadRepair::none) {
     Diagnostics warnings;
     Diagnostics control_errors;
     bool reconstruction_complete = true;
     auto decoded = capture_decode_failure<model::OrdinaryFormDocument>(
-        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context, mode, authored] {
+        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context, mode, authored, repair] {
         const auto report_draft_loss = [&](Diagnostic issue) {
             if (mode == FormReadMode::strict) throw DecodeFailure(std::move(issue));
             reconstruction_complete = false;
@@ -22295,7 +22344,7 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                         child = decode_list_box(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
                         child = decode_table(record, record_path, linked_attribute, context, document, row_providers, mode,
-                            warnings, control_errors, reconstruction_complete);
+                            warnings, control_errors, reconstruction_complete, repair, declared_table_ids);
                     } else {
                         child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
                     }
@@ -23161,8 +23210,8 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
 
 Result<model::OrdinaryFormDocument> decode_document(
     const list_stream::ListValue& payload, std::string_view form_name,
-    std::shared_ptr<const MetadataContext> metadata_context, FormReadMode mode) {
-    return decode_document_impl(payload, form_name, std::move(metadata_context), mode, nullptr);
+    std::shared_ptr<const MetadataContext> metadata_context, FormReadMode mode, FormReadRepair repair) {
+    return decode_document_impl(payload, form_name, std::move(metadata_context), mode, nullptr, repair);
 }
 
 Result<model::OrdinaryFormDocument> decode_authored_document(

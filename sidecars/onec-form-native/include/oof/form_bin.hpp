@@ -11,6 +11,7 @@
 namespace oof {
 
 enum class FormReadMode { strict, draft };
+enum class FormReadRepair { none, choice_by_owner };
 
 [[nodiscard]] Result<model::OrdinaryFormDocument> load_form_stream(
     std::span<const std::uint8_t> bytes,
@@ -31,7 +32,8 @@ enum class FormReadMode { strict, draft };
     std::span<const std::uint8_t> bytes,
     std::string_view form_name = "Form",
     std::shared_ptr<const MetadataContext> metadata_context = {},
-    FormReadMode mode = FormReadMode::strict);
+    FormReadMode mode = FormReadMode::strict,
+    FormReadRepair repair = FormReadRepair::none);
 
 [[nodiscard]] Result<std::vector<std::uint8_t>> save_form_bin(
     const model::OrdinaryFormDocument& document);

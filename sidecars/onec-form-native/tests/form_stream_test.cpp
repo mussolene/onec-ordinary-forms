@@ -4301,6 +4301,57 @@ void test_table_current_data_column_roles() {
         expect(std::ranges::find(draft_links.diagnostics(), property, &oof::Diagnostic::property) !=
             draft_links.diagnostics().end(), "draft must identify the specific lost link");
 
+    auto repair_xml = xml;
+    for (const auto& [from, to] : {std::pair{"Second\"", "Номенклатура\""},
+                                  std::pair{"Editor\"", "ХарактеристикаНоменклатуры\""}}) {
+        for (auto offset = repair_xml.find(from); offset != std::string::npos;
+             offset = repair_xml.find(from, offset + std::string_view(to).size()))
+            repair_xml.replace(offset, std::string_view(from).size(), to);
+    }
+    const auto repair_source = source::parse_form_xml(repair_xml);
+    expect(repair_source.ok(), "named repair fixture must parse");
+    const auto intact = form_stream::encode_document(repair_source.value());
+    expect(intact.ok(), "named repair fixture must encode");
+    auto stale = intact.value();
+    auto stale_editor = table_column_editor_info(stale, 2);
+    auto& stale_contexts = stale_editor.items.at(3).items;
+    auto stale_catalog = std::ranges::find_if(stale_contexts, [&](const auto& context) {
+        return context.is_list && context.items.front().atom == catalog->guid;
+    });
+    expect(stale_catalog != stale_contexts.end(), "repair fixture must have a catalog controller");
+    stale_catalog->items.at(1).items.at(4).items.at(2).items.at(2).items.at(3).items.at(0).atom = "999";
+    replace_table_column_editor_info(stale, 2, stale_editor);
+    auto* stale_table = find_record_with_guid(stale, model::metamodel::descriptor_for(model::ControlKind::table).guid);
+    auto& stale_mirror = stale_table->items.at(2).items.at(2).items.at(1).items.at(23).items.at(3)
+        .items.at(1).items.at(1).items.at(1).items.at(39).items.at(2).items.at(2).items.at(3).items.at(0);
+    stale_mirror.atom = "999";
+    const auto repair_context = [](std::string owner) {
+        return std::make_shared<const oof::MetadataContext>(oof::MetadataContext::create(
+            {{{"33333333-3333-4333-8333-333333333333"}, {"22222222-2222-4222-8222-222222222222"},
+              "CatalogRef.ХарактеристикиНоменклатуры", "Ref", {}, {std::move(owner)}}}, {}).take_value());
+    };
+    const auto indexed = repair_context("Catalog.Номенклатура");
+    constexpr auto strict = oof::FormReadMode::strict;
+    constexpr auto repair_owner = oof::FormReadRepair::choice_by_owner;
+    expect(!form_stream::decode_document(stale, "CurrentDataRoles", indexed),
+        "default strict decoding must reject the stale owner");
+    expect(!form_stream::decode_document(stale, "CurrentDataRoles", repair_context("Catalog.Other"), strict, repair_owner),
+        "repair must require the declared catalog owner");
+    const auto repaired = form_stream::decode_document(stale, "CurrentDataRoles", indexed, strict, repair_owner);
+    expect(repaired.ok() && repaired.value().reconstruction_complete(),
+        repaired ? "repair must retain the complete form" : repaired.diagnostics().front().message);
+    expect(std::ranges::count(repaired.diagnostics(), "OOF1148", &oof::Diagnostic::code) == 1,
+        "repair must report exactly one changed link");
+    const auto rebuilt = form_stream::encode_document(repaired.value());
+    expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(intact.value()),
+        "repair must restore both copies of the owner link and preserve the rest of the form");
+    const auto same = form_stream::decode_document(intact.value(), "CurrentDataRoles", indexed, strict, repair_owner);
+    expect(same.ok() && std::ranges::count(same.diagnostics(), "OOF1148", &oof::Diagnostic::code) == 0,
+        "a valid owner link must never be repaired");
+    stale_mirror.atom = "998";
+    expect(!form_stream::decode_document(stale, "CurrentDataRoles", indexed, strict, repair_owner),
+        "repair must reject disagreement between the stored copies of the owner link");
+
     auto compound = invalid_links;
     auto compound_editor = table_column_editor_info(compound, 2);
     auto& compound_contexts = compound_editor.items.at(3).items;

@@ -585,6 +585,11 @@ Result<MetadataContext> parse_metadata_context(std::span<const std::string> xml_
                 const bool ext_dimension = ext_dimension_owner &&
                     (category == "ExtDimensionTypes" || category == "ExtDimensionTypesRow");
                 MetadataTypeDescriptor entry{type_id, ext_dimension ? *ext_dimension_owner : owner_id, name, category};
+                if (category == "Ref" && element(owner, "Catalog", md_uri)) {
+                    for (const auto item : children(direct_child(direct_child(owner, "Properties", md_uri), "Owners", md_uri))) {
+                        if (element(item, "Item", xr_uri)) entry.catalog_owners.push_back(content(item));
+                    }
+                }
                 const auto [known, inserted] = generated.emplace(name, entry);
                 if (!inserted && known->second != entry)
                     fail("$/GeneratedType", "consistent shared generated type identity", name,
