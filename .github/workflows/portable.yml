@@ -76,7 +76,9 @@ jobs:
               ($_ -match "(?m)^Package: $dependency\r?$") -and ($_ -match "(?m)^Architecture: $env:OOF_TRIPLET\r?$") -and
               ($_ -match '(?m)^Version: ')
             } | Select-Object -First 1
-            if ($record -match '(?m)^Version: ([^\r\n]+)') { $manifest[$dependency] = $Matches[1] }
+            if ($dependency -eq 'libiconv' -and -not $record) { continue }
+            if ($record -notmatch '(?m)^Version: ([^\r\n]+)') { throw "Missing vcpkg version for $dependency" }
+            $manifest[$dependency] = $Matches[1]
             Copy-Item "$share/$dependency/copyright" "notices/$dependency.txt"
           }
           if ($IsLinux) {
