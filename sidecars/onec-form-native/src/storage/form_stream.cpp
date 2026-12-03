@@ -11640,17 +11640,11 @@ struct CommandBarDefaultAction {
 
 constexpr std::string_view absent_command_bar_action = "9d0a2e40-b978-11d4-84b6-008048da06df";
 
-CommandBarDefaultAction decode_command_bar_default_action(const LV& properties, std::string_view path,
-    bool selected) {
-    const auto owner = uuid_atom(at(properties, 10, path), child_path(path, 10)).canonical;
-    const auto id = integer_atom<std::uint64_t>(at(properties, 11, path), child_path(path, 11));
-    if (id == 0 || owner == null_uuid || owner == absent_command_bar_action) {
-        if (selected)
-            fail("OOF1122", std::string(path), "consistent default Action reference on selected CommandBar",
-                "inconsistent reference", "Unsupported DefaultButton context");
-        return {};
-    }
-    return {owner, id};
+CommandBarDefaultAction decode_command_bar_default_action(const LV& properties, std::string_view path) {
+    return {
+        uuid_atom(at(properties, 10, path), child_path(path, 10)).canonical,
+        integer_atom<std::uint64_t>(at(properties, 11, path), child_path(path, 11)),
+    };
 }
 
 DecodedControl decode_command_bar(const LV& record, std::string_view path, const GeometryContext& context, model::ObjectId form_id,
@@ -11713,9 +11707,14 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
             "CommandBar root collection owner is invalid");
     const auto root_group_id = integer_atom<std::uint64_t>(properties.items[9], child_path(properties_path, 9));
     const bool default_selected = raw_id == selected_owner_id;
-    const auto default_action = decode_command_bar_default_action(properties, properties_path, default_selected);
+    const auto default_action = decode_command_bar_default_action(properties, properties_path);
+    const bool has_action = default_action.id != 0 && default_action.owner != null_uuid &&
+        default_action.owner != absent_command_bar_action;
     auto menu = decode_button_menu(properties.items[7], child_path(properties_path, 7), name, warnings, reconstruction_complete, mode,
-        root_group_owner, root_group_id, default_action.id, default_action.owner, model::ObjectId{raw_id}, default_selected, secondary);
+        root_group_owner, root_group_id, has_action ? default_action.id : 0, default_action.owner,
+        model::ObjectId{raw_id}, default_selected && has_action, secondary);
+    if (default_selected && default_action.id == 0 && default_action.owner == absent_command_bar_action)
+        menu.stored_default_action = model::StoredDefaultAction{std::nullopt, {}, true};
 
     auto normalized = properties;
     normalized.items[0] = std::move(normalized_base);
@@ -21531,11 +21530,6 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
         append_storage_diagnostics(diagnostics, decode_attributes(at(payload, 2, "$")).diagnostics());
     });
     inspect([&] { (void)decode_form_events(at(payload, 4, "$"), "$/4"); });
-    const auto default_owner = capture_decode_failure<std::uint32_t>([&] {
-        const auto& header = at(at(payload, 1, "$"), 1, "$/1");
-        return integer_atom<std::uint32_t>(at(header, 2, "$/1/1"), "$/1/1/2");
-    });
-
     const auto inspect_controls = [&](const auto& visit, const LV& table, std::string_view path,
                                       const GeometryOwner& owner, bool in_spreadsheet) -> void {
         require_list(table, path);
@@ -21570,9 +21564,7 @@ void inspect_readable_sections(const LV& payload, Diagnostics& diagnostics) {
                     const auto properties_path = record_path + "/2/1";
                     const auto& properties = at(info, 1, record_path + "/2");
                     inspect([&] {
-                        const auto id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
-                        (void)decode_command_bar_default_action(properties, properties_path,
-                            default_owner && default_owner.value() == id);
+                        (void)decode_command_bar_default_action(properties, properties_path);
                     });
                     inspect([&] {
                         Diagnostics warnings;
@@ -23360,10 +23352,15 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 "Decoded storage does not satisfy the product object model");
         }
         validate_form_extension_context(document, "$/2/0");
-        if (default_selected_owner_id(document) != default_owner_id)
-            report_draft_loss({"OOF1114", DiagnosticSeverity::error, {}, "$/1/1/2", "DefaultButton",
+        if (default_selected_owner_id(document) != default_owner_id) {
+            const auto* owner = document.find_control(model::ObjectId{default_owner_id});
+            const bool unresolved_bar = owner && owner->kind() == model::ControlKind::command_bar;
+            report_draft_loss({unresolved_bar ? "OOF1122" : "OOF1114", DiagnosticSeverity::error,
+                owner ? std::to_string(default_owner_id) : std::string{}, "$/1/1/2", "DefaultButton",
                 "owner of the unique named DefaultButton", std::to_string(default_owner_id),
-                "Default action owner is dangling or inconsistent"});
+                unresolved_bar ? "Selected CommandBar has an unsupported default Action reference" :
+                    "Default action owner is dangling or inconsistent"});
+        }
         document.set_reconstruction_complete(reconstruction_complete);
         return document;
     });

@@ -3779,7 +3779,10 @@ PropertyMutationStatus OrdinaryFormDocument::set_prop_val(
                     control.extension_properties.unset(descriptor->id);
                 }
                 if (auto* bar = std::get_if<CommandBarPayload>(&control.payload)) {
-                    if (bar->stored_default_action) bar->stored_default_action->selected = false;
+                    if (bar->stored_default_action) {
+                        if (bar->stored_default_action->path.empty()) bar->stored_default_action.reset();
+                        else bar->stored_default_action->selected = false;
+                    }
                     const auto active = std::ranges::find(bar->buttons, true, &CommandBarButton::default_button);
                     if (active != bar->buttons.end()) {
                         bar->stored_default_action = StoredDefaultAction{std::nullopt, {active->name}, false};
@@ -5344,7 +5347,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         const auto source = std::ranges::find(command_bar->command_sources, *action->command_source, &CommandSource::id);
                         entries = source == command_bar->command_sources.end() ? nullptr : &source->buttons;
                     }
-                    bool resolved = false;
+                    bool resolved = action->path.empty() && action->selected && !action->command_source;
                     for (std::size_t index = 0; entries && index < action->path.size(); ++index) {
                         const bool last = index + 1 == action->path.size();
                         const auto kind = last ? CommandBarButtonKind::action : CommandBarButtonKind::submenu;
@@ -5358,7 +5361,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     }
                     if (!resolved)
                         add_violation(report, InvariantCode::invalid_property, control.id, {},
-                            "StoredDefaultAction must resolve to an Action in its named collection");
+                            "StoredDefaultAction must select its CommandBar alone or resolve to an Action in its named collection");
                     if (action->selected && ++default_button_count > 1)
                         add_violation(report, InvariantCode::invalid_property, control.id, {},
                             "the form may have only one selected default action");

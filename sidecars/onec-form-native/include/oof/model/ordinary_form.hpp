@@ -787,6 +787,7 @@ struct SubmenuGeneration {
 
 struct StoredDefaultAction {
     std::optional<ObjectId> command_source;
+    // An empty path with selected=true stores the form's owner selection alone.
     std::vector<std::string> path;
     bool selected = false;
 };

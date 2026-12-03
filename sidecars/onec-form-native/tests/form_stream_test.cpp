@@ -10544,8 +10544,46 @@ void test_command_bar_default_button_round_trip_and_guards() {
     payload->buttons.back().default_button = false;
     const auto cleared = form_stream::encode_document(changed_document());
     expect(cleared.ok() && cleared.value().items[1].items[1].items[2].atom == "4294967295", "clearing named default must clear the header reference");
-    auto orphan = cleared.value(); orphan.items[1].items[1].items[2] = list_stream::ListValue::raw_atom("4");
-    expect(!form_stream::decode_document(orphan, "OrphanOwner"), "a valid CommandBar ID without a selected Action must be rejected");
+    auto owner_only = cleared.value();
+    owner_only.items[1].items[1].items[2] = list_stream::ListValue::raw_atom("4");
+    const auto owner_document = form_stream::decode_document(owner_only, "DefaultOwner");
+    expect(owner_document.ok() && owner_document.value().reconstruction_complete(),
+        "Designer stores the selected owner independently of its local action");
+    const auto owner_xml = source::serialize_form_xml(owner_document.value());
+    expect(owner_xml.ok() && owner_xml.value().find("<StoredDefaultAction selected=\"true\"") != std::string::npos,
+        "owner selection without a local action must appear in named XML");
+    const auto parsed_owner = source::parse_form_xml(owner_xml.value());
+    expect(parsed_owner.ok(), "named XML must parse an owner-only selection");
+    const auto rebuilt_owner = form_stream::encode_document(parsed_owner.value());
+    expect(rebuilt_owner.ok() && list_stream::dump_compact(rebuilt_owner.value()) == list_stream::dump_compact(owner_only),
+        "XML-only rebuild must write the same form owner and the absent local action");
+    auto reassigned = parsed_owner.value();
+    auto reassigned_form = reassigned.form();
+    const model::ObjectId new_owner{6};
+    reassigned_form.children.emplace_back(model::ControlRef{new_owner});
+    reassigned.set_form(std::move(reassigned_form));
+    reassigned.add_control(model::ControlNode{new_owner, "Confirm", model::ButtonPayload{}});
+    expect(reassigned.set_prop_val({model::ObjectCategory::control, new_owner},
+        model::PropertyId::from_name("DefaultButton"), true) == model::PropertyMutationStatus::applied,
+        "selecting a Button must clear an actionless CommandBar selection");
+    const auto new_selection = form_stream::encode_document(reassigned);
+    expect(new_selection.ok() && new_selection.value().items[1].items[1].items[2].atom == "6",
+        "the form header must retain only the new default owner");
+
+    auto unknown_source = owner_only;
+    unknown_source.items[1].items[2].items[2].items[1].items[2].items[1].items[10].atom =
+        "3ffd4fb3-770c-4579-9cbe-44187ca9b300";
+    const auto strict = form_stream::decode_document(unknown_source, "UnsupportedActionSource");
+    expect(!strict.ok() && std::ranges::any_of(strict.diagnostics(), [](const auto& issue) {
+        return issue.code == "OOF1122" && issue.property == "DefaultButton" && issue.object_id == "4";
+    }), "an unresolved source must be diagnosed against its known CommandBar owner");
+    const auto draft = form_stream::decode_document(unknown_source, "UnsupportedActionSource", {}, oof::FormReadMode::draft);
+    expect(draft.ok() && !draft.value().reconstruction_complete(),
+        "an unresolved source must leave the named graph incomplete");
+    const auto* draft_bar = draft.value().find_control(model::ObjectId{4});
+    expect(draft_bar && std::get<model::CommandBarPayload>(draft_bar->payload).buttons.size() == 2,
+        "an unresolved selection must retain its CommandBar and menu items");
+    expect(!form_stream::encode_document(draft.value()).ok(), "the incomplete selection must block a strict rebuild");
 }
 
 void test_captured_command_bar_control_record_literal() {
