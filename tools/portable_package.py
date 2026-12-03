@@ -97,7 +97,7 @@ def smoke(binary, common, version):
             if sha256(common / item) != sha256(output.parent / item):
                 raise ValueError(f"Readback output differs from fixture: {item}")
     print(json.dumps({"version": actual_version, "formSha256": sha256(common / "Form.bin"),
-                      "outputs": {item: sha256(common / item) for item in OUTPUTS}}, ensure_ascii=False))
+                      "outputs": {item: sha256(common / item) for item in OUTPUTS}}))
 
 
 def package(binary, output, target, version, dependencies, licenses):
