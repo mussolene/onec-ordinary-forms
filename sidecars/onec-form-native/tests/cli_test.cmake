@@ -613,6 +613,43 @@ require_contains("${metadata_xml}" "name=\"Text\"" "named metadata path")
 run_cli(0 "independent metadata member dump" dump "${test_root}/metadata.bin" "${test_root}/metadata-independent/Form.xml" --json)
 file(READ "${test_root}/metadata-independent/Form.xml" independent_xml)
 require_contains("${independent_xml}" "33333333-3333-3333-3333-333333333333" "independent member identity")
+
+# The form's surrounding export contains the metadata of a different object.
+set(metadata_form_dir "CommonForms/Demo/Ext")
+file(WRITE "${metadata_root}/Configuration.xml" [=[<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><Configuration uuid="44444444-4444-4444-4444-444444444444"><Properties><Name>Demo</Name></Properties><ChildObjects><Catalog>Test</Catalog><CommonForm>Demo</CommonForm></ChildObjects></Configuration></MetaDataObject>]=])
+file(MAKE_DIRECTORY "${metadata_root}/${metadata_form_dir}")
+file(WRITE "${metadata_root}/CommonForms/Demo.xml" [=[<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><CommonForm uuid="55555555-5555-5555-5555-555555555555"><Properties><Name>Demo</Name></Properties></CommonForm></MetaDataObject>]=])
+configure_file("${test_root}/metadata.bin" "${metadata_root}/${metadata_form_dir}/Form.bin" COPYONLY)
+run_cli(0 "ordinary form finds the containing configuration" dump "${metadata_root}/${metadata_form_dir}/Form.bin"
+  "${test_root}/metadata-auto/Form.xml" --json)
+require_file_equals("${test_root}/metadata-auto/Form.xml" "${metadata_xml}" "automatic catalog metadata")
+
+set(metadata_tree_xml "${test_root}/metadata-tree-xml")
+set(metadata_tree_bin "${test_root}/metadata-tree-bin")
+run_cli(0 "directory dump finds its configuration" dump "${metadata_root}" "${metadata_tree_xml}" --json)
+require_file_equals("${metadata_tree_xml}/${metadata_form_dir}/Form.xml" "${metadata_xml}" "directory metadata read")
+string(REPLACE " uuid=\"33333333-3333-3333-3333-333333333333\"" "" metadata_named_only "${metadata_xml}")
+file(WRITE "${metadata_tree_xml}/${metadata_form_dir}/Form.xml" "${metadata_named_only}")
+run_cli(1 "single form build recognizes a configured member without its UUID" build
+  "${metadata_tree_xml}/${metadata_form_dir}/Form.xml" "${test_root}/metadata-auto.bin" --json)
+require_contains("${CLI_STDOUT}" "A configured member requires its UUID in the form" "automatic build metadata validation")
+file(WRITE "${metadata_tree_xml}/${metadata_form_dir}/Form.xml" "${metadata_xml}")
+run_cli(0 "single form build finds its configuration" build
+  "${metadata_tree_xml}/${metadata_form_dir}/Form.xml" "${test_root}/metadata-auto.bin" --json)
+run_cli(0 "directory build finds its configuration" build "${metadata_tree_xml}" "${metadata_tree_bin}" --json)
+run_cli(0 "read the automatically rebuilt binary" dump "${metadata_tree_bin}/${metadata_form_dir}/Form.bin"
+  "${test_root}/metadata-auto-readback/Form.xml" --metadata "${metadata_root}" --json)
+require_file_equals("${test_root}/metadata-auto-readback/Form.xml" "${metadata_xml}" "directory metadata round-trip")
+
+set(metadata_override "${test_root}/metadata-override")
+file(MAKE_DIRECTORY "${metadata_override}/Catalogs")
+string(REPLACE "<Name>Text</Name>" "<Name>Renamed</Name>" metadata_other_names "${metadata_catalog}")
+file(WRITE "${metadata_override}/Catalogs/Test.xml" "${metadata_other_names}")
+run_cli(0 "explicit metadata overrides the containing configuration" dump "${metadata_root}/${metadata_form_dir}/Form.bin"
+  "${test_root}/metadata-explicit/Form.xml" --metadata "${metadata_override}" --json)
+file(READ "${test_root}/metadata-explicit/Form.xml" metadata_explicit_xml)
+require_contains("${metadata_explicit_xml}" "name=\"Renamed\"" "explicit metadata name")
+
 run_cli(1 "metadata input cannot be overwritten" dump "${test_root}/metadata.bin" "${metadata_root}/Catalogs/Test.xml" --metadata "${metadata_root}" --json)
 require_file_equals("${metadata_root}/Catalogs/Test.xml" "${metadata_catalog}" "metadata input overwrite protection")
 file(CREATE_LINK "${metadata_root}/Catalogs/Test.xml" "${metadata_root}/Catalogs/Link.xml" SYMBOLIC)

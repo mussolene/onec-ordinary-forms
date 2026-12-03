@@ -553,13 +553,44 @@ std::vector<PendingWrite> picture_asset_writes(
     return writes;
 }
 
-std::shared_ptr<const oof::MetadataContext> load_metadata_context(int argc, char** argv, const std::filesystem::path& output) {
+bool is_form_location(const fs::path& relative) {
+    const auto extension = relative.parent_path();
+    const auto form = extension.parent_path();
+    const auto collection = form.parent_path().filename();
+    return extension.filename() == "Ext" && (collection == "Forms" || collection == "CommonForms");
+}
+
+std::optional<fs::path> configuration_root_for(const fs::path& input) {
+    const auto path = fs::absolute(input).lexically_normal();
+    std::error_code error;
+    auto root = path;
+    if (!fs::is_directory(path, error)) {
+        if ((path.filename() != "Form.bin" && path.filename() != "Form.xml") || !is_form_location(path))
+            return std::nullopt;
+        const auto form = path.parent_path().parent_path();
+        const auto collection = form.parent_path();
+        root = collection.parent_path();
+        auto descriptor = form;
+        if (collection.filename() == "Forms") {
+            descriptor = root;
+            root = root.parent_path().parent_path();
+        }
+        descriptor += ".xml";
+        if (!fs::is_regular_file(fs::symlink_status(descriptor, error))) return std::nullopt;
+    }
+    if (!root.empty() && fs::exists(fs::symlink_status(root / "Configuration.xml", error))) return root;
+    return std::nullopt;
+}
+
+std::shared_ptr<const oof::MetadataContext> load_metadata_context(int argc, char** argv,
+    const fs::path& input, const fs::path& output) {
     std::optional<std::filesystem::path> root;
     for (int index = 1; index < argc; ++index) {
         if (std::string_view(argv[index]) != "--metadata") continue;
         if (root || index + 1 >= argc) throw std::invalid_argument("Specify --metadata once with a directory");
         root = argv[++index];
     }
+    if (!root) root = configuration_root_for(input);
     if (!root) return {};
     if (std::filesystem::is_symlink(std::filesystem::symlink_status(*root)) ||
         !std::filesystem::is_directory(*root))
@@ -777,13 +808,6 @@ public:
     fs::path path;
 };
 
-bool is_form_location(const fs::path& relative) {
-    const auto extension = relative.parent_path();
-    const auto form = extension.parent_path();
-    const auto collection = form.parent_path().filename();
-    return extension.filename() == "Ext" && (collection == "Forms" || collection == "CommonForms");
-}
-
 bool is_ordinary_form_xml(std::string_view xml) {
     const std::unique_ptr<xmlDoc, decltype(&xmlFreeDoc)> document(xmlReadMemory(
         xml.data(), static_cast<int>(xml.size()), "Form.xml", nullptr,
@@ -984,7 +1008,7 @@ int main(int argc, char** argv) {
             const fs::path output(arguments[2]);
             const auto types = load_type_schema(argc, argv, output);
             const auto* schema = types ? &*types : nullptr;
-            auto metadata = load_metadata_context(argc, argv, output);
+            auto metadata = load_metadata_context(argc, argv, input, output);
             if (fs::is_directory(input)) return convert_tree(command, input, output, json, metadata, schema, draft);
             const auto result = command == "dump"
                 ? dump_form(input, output, std::move(metadata), schema, draft)
