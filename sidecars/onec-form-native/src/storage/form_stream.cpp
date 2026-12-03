@@ -2072,6 +2072,7 @@ constexpr std::array common_base_state_layouts{
     StateLayout{2},
 };
 constexpr std::array common_base_state_slots{16U, 17U, 18U, 19U};
+constexpr std::size_t common_base_legacy_interface_hint_slot = 14;
 
 bool button_inherits_client_window(const LV& base) {
     const auto [variant, os, theme, scale] = common_base_state_slots;
@@ -2106,6 +2107,11 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
     require_arity(base, layout->arity, path);
     const auto& state_slots = common_base_state_slots;
     if (current_version) {
+        // WinControl::Load replaces the legacy hint with the explicit variant.
+        // Save regenerates a false hint for Version8_2_OrdinaryApp.
+        if (same_list_value(base.items[state_slots[0]], raw("2")) &&
+            same_list_value(base.items[common_base_legacy_interface_hint_slot], raw("1")))
+            base.items[common_base_legacy_interface_hint_slot] = raw("0");
         normalize_common_base_value_encodings(base, path);
         if (read_context.state_policy == CommonControlBaseStatePolicy::preserve ||
             read_context.state_policy == CommonControlBaseStatePolicy::legacy_panel_defaults ||
@@ -4202,6 +4208,7 @@ constexpr std::size_t input_field_precision_slot = 15;
 constexpr std::size_t input_field_sign_slot = 16;
 constexpr std::size_t input_field_mode_slot = 22;
 constexpr std::size_t input_field_date_parts_slot = 30;
+constexpr std::array input_field_window_flag_mirror_slots{40U, 41U};
 constexpr std::size_t editor_interface_variant_slot = 43;
 
 void write_input_field_window_mirror(LV& payload) {
@@ -4312,6 +4319,14 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
     payload.items[12] = canonical.items[12];
     if (owner == InputFieldOwner::table_column)
         normalize_editor_window_context(payload, canonical, model::ControlKind::input_field, true);
+    if (owner == InputFieldOwner::form &&
+        same_list_value(payload.items[0].items[model::detail::control_base_interface_variant.slot], raw("2"))) {
+        // Designer regenerates these two FldEdit mirrors from the ordinary window context.
+        for (const auto slot : input_field_window_flag_mirror_slots) {
+            if (same_list_value(payload.items[slot], raw("1")))
+                payload.items[slot] = canonical.items[slot];
+        }
+    }
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         const auto term = entry.term;

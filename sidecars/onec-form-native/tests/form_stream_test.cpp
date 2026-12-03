@@ -21276,6 +21276,26 @@ void test_shared_client_os_info() {
     expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "standalone controls and the column editor must roundtrip named OS values");
 
+    auto stale_window = encoded.value();
+    auto& stale_input = stale_window.items[1].items[2].items[2].items[1].items[2].items[2].items[0];
+    stale_input.items[0].items[14].atom = "1";
+    stale_input.items[40].atom = "1";
+    stale_input.items[41].atom = "1";
+    auto stale_column = table_column_editor_info(stale_window, 0);
+    stale_column.items[2].items[0].items[0].items[14].atom = "1";
+    replace_table_column_editor_info(stale_window, 0, stale_column);
+    const auto fresh_window = form_stream::decode_document(stale_window, "OS");
+    expect(fresh_window && fresh_window.value().reconstruction_complete(),
+        "cached ordinary window flags must permit a strict read of the field and the embedded editor");
+    const auto fresh_window_xml = source::serialize_form_xml(fresh_window.value());
+    expect(fresh_window_xml && fresh_window_xml.value() == xml.value(),
+        "normalizing compatibility mirrors must preserve named window settings and both owners");
+
+    stale_input.items[0].items[16].atom = "64";
+    const auto unknown_variant = form_stream::decode_document(stale_window, "OS");
+    expect(unknown_variant && !unknown_variant.value().reconstruction_complete(),
+        "an explicit interface variant outside the named model must remain visible as an incomplete graph");
+
     auto inherited_column = encoded.value();
     auto editor_info = table_column_editor_info(inherited_column, 0);
     auto& column_base = editor_info.items[2].items[0].items[0];
