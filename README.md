@@ -101,4 +101,4 @@ oof build work/Form.xml output/Form.bin --draft --json
 
 CLI не исполняет BSL и предназначен для доверенного локального каталога. Не добавляйте частные EPF/ERF, дампы, лицензии, секреты и отчеты из `work/` или `scan-output/` в Git. Пределы ввода и правила путей описаны в [контракте](docs/ordinary-form-target-contract.md#границы-cli).
 
-Для интеграции и изменений кода: [разработка](docs/development.md), [архитектура](docs/architecture.md). Лицензия: [MIT](LICENSE).
+Дополнительно: [разработка](docs/development.md), [замер производительности](docs/development.md#замер-производительности), [архитектура](docs/architecture.md). Лицензия: [MIT](LICENSE).
