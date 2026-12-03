@@ -5159,7 +5159,7 @@ public:
         output_.append(name);
         append_attributes(attributes);
         output_.push_back('>');
-        if (!mixed_) output_.push_back('\n');
+        output_.push_back('\n');
         ++depth_;
     }
 
@@ -5169,7 +5169,7 @@ public:
         output_ += "</";
         output_.append(name);
         output_.push_back('>');
-        if (!mixed_) output_.push_back('\n');
+        output_.push_back('\n');
     }
 
     void empty(std::string_view name, const XmlAttributes& attributes = {}) {
@@ -5178,7 +5178,7 @@ public:
         output_.append(name);
         append_attributes(attributes);
         output_ += "/>";
-        if (!mixed_) output_.push_back('\n');
+        output_.push_back('\n');
     }
 
     void text(
@@ -5195,10 +5195,10 @@ public:
         output_ += "</";
         output_.append(name);
         output_.push_back('>');
-        if (!mixed_) output_.push_back('\n');
+        output_.push_back('\n');
     }
 
-    void open_mixed(std::string_view name, std::string_view value, const XmlAttributes& attributes) {
+    void open_with_text(std::string_view name, std::string_view value, const XmlAttributes& attributes) {
         indent();
         output_.push_back('<');
         output_.append(name);
@@ -5206,15 +5206,7 @@ public:
         output_.push_back('>');
         append_xml_escaped(output_, value, false);
         ++depth_;
-        mixed_ = true;
-    }
-
-    void close_mixed(std::string_view name) {
-        --depth_;
-        output_ += "</";
-        output_.append(name);
-        output_ += ">\n";
-        mixed_ = false;
+        inline_next_element_ = true;
     }
 
     [[nodiscard]] std::string take() {
@@ -5223,7 +5215,8 @@ public:
 
 private:
     void indent() {
-        if (!mixed_) output_.append(depth_ * 2, ' ');
+        // Whitespace before the first child would become part of the handler.
+        if (!std::exchange(inline_next_element_, false)) output_.append(depth_ * 2, ' ');
     }
 
     void append_attributes(const XmlAttributes& attributes) {
@@ -5238,7 +5231,7 @@ private:
 
     std::string output_;
     std::size_t depth_ = 0;
-    bool mixed_ = false;
+    bool inline_next_element_ = false;
 };
 
 [[noreturn]] void serialization_fail(
@@ -6353,13 +6346,13 @@ private:
                     "too many translations", "Event action exceeds the translation limit");
             }
         }
-        writer_.open_mixed(name, handler, attributes);
+        writer_.open_with_text(name, handler, attributes);
         writer_.open("Action", {{"name", action.name}});
         write_localized("Text", action.text, owner_id);
         write_localized("ToolTip", action.tooltip, owner_id);
         write_localized("Description", action.description, owner_id);
         writer_.close("Action");
-        writer_.close_mixed(name);
+        writer_.close(name);
     }
 
     void write_events(

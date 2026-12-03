@@ -4944,6 +4944,14 @@ void test_event_action_metadata_xml() {
         "control event metadata must parse");
     const auto serialized = source::serialize_form_xml(parsed.value());
     expect(serialized.ok(), "event action metadata must serialize");
+    expect(serialized.value().find(
+        "    <OnOpen id=\"3\">  Обработчик &amp; Ω  <Action name=\"Open\">\n"
+        "        <Text>\n"
+        "          <Item language=\"ru\">Заголовок</Item>\n"
+        "          <Item language=\"en\">Title</Item>\n"
+        "        </Text>\n") != std::string::npos &&
+        serialized.value().find("      </Action>\n    </OnOpen>\n") != std::string::npos,
+        "action metadata must be indented without inserting whitespace into the handler");
     const auto restored = source::parse_form_xml(serialized.value());
     expect(restored.ok(), "serialized event action metadata must parse");
     const auto* roundtrip = restored.value().find_event(model::ObjectId{3});
