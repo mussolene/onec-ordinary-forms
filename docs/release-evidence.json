@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "version": "1.0.0-rc.3",
-  "sourceDigest": "sha256:b2179877689cf17eea1dc69b0057e4b1a518f8403bfd8adb801bc9feb27f2a3f",
+  "sourceDigest": "sha256:78798c3217528f0681fcd88b0324195d59680ca0a91e7fc116d4642bd13306b3",
   "verification": {
     "descriptorCoverageComplete": false,
     "realCorpusComplete": false,
@@ -14,7 +14,8 @@
       "scope": "Designer reload after editing the form caption through oof. The native snapshots for 10 controls and the named XML agree apart from the caption edit. The BSL module matches byte for byte.",
       "getterRecordsPerVariant": 1186,
       "evidenceRefs": [
-        "ev_146db1abe04b4f9f936391f3e778872a"
+        "ev_146db1abe04b4f9f936391f3e778872a",
+        "ev_22a5a43fcde04fd684c6e384d712d7f9"
       ]
     },
     "corpus": {

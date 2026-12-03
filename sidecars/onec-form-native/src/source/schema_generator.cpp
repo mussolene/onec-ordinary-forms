@@ -628,7 +628,9 @@ void append_value_types(std::string& output) {
     </xs:attribute>
   </xs:complexType>
 
-  <xs:complexType name="CalendarDateSelectionModeValueType">
+)XSD";
+    // Keep each schema literal below MSVC's 16 KiB limit.
+    output += R"XSD(  <xs:complexType name="CalendarDateSelectionModeValueType">
     <xs:attribute name="type" type="NonEmptyTokenType" use="required" fixed="DateSelectionMode"/>
     <xs:attribute name="member" use="required">
       <xs:simpleType><xs:restriction base="xs:string">

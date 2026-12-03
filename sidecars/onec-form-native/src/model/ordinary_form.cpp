@@ -785,10 +785,11 @@ std::optional<PropertyValue> materialize_default(
                 std::size_t count = 0;
                 const auto rgb = value.canonical.substr(4, value.canonical.size() - 5);
                 for (const auto part : std::views::split(rgb, ',')) {
-                    if (count == components.size()) return std::nullopt;
+                    if (part.empty() || count == components.size()) return std::nullopt;
+                    const auto* const last = part.data() + part.size();
                     unsigned component = 0;
-                    const auto [end, error] = std::from_chars(part.begin(), part.end(), component);
-                    if (error != std::errc{} || end != part.end() || component > 255) return std::nullopt;
+                    const auto [end, error] = std::from_chars(part.data(), last, component);
+                    if (error != std::errc{} || end != last || component > 255) return std::nullopt;
                     components[count++] = static_cast<std::uint8_t>(component);
                 }
                 if (count != components.size()) return std::nullopt;
