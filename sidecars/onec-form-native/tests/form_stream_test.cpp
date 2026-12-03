@@ -19373,6 +19373,9 @@ void test_list_box_value_list_data_path_and_supported_properties() {
     expect(parsed.value().set_prop_val(owner, model::PropertyId::from_name("InitialListView"),
         model::EnumerationValue{"InitialListView", "End"}) == model::PropertyMutationStatus::applied,
         "ListBox initial view must be editable through the named object");
+    for (const auto name : {"Header", "VerticalLines"})
+        expect(parsed.value().set_prop_val(owner, model::PropertyId::from_name(name), true) ==
+            model::PropertyMutationStatus::applied, "ListBox Grid presentation must be editable");
     const auto unedited = form_stream::encode_document(parsed.value());
     expect(unedited.ok(), "ListBox default search mode must encode");
     expect(parsed.value().set_prop_val(owner, model::PropertyId::from_name("SearchByValue"), false) ==
@@ -19385,7 +19388,7 @@ void test_list_box_value_list_data_path_and_supported_properties() {
     expect((grid_flags(unedited.value()) ^ grid_flags(encoded.value())) == 0x2000,
         "SearchByValue alone must change only its own Grid setting");
     const auto decoded = form_stream::decode_document(encoded.value(), "ListBoxRoundTrip");
-    expect(decoded.ok(), "named ListBox with ValueList DataPath must decode");
+    expect(decoded && decoded.value().reconstruction_complete(), "named ListBox with ValueList DataPath must decode");
     const auto* control = decoded.value().find_control(model::ObjectId{7});
     expect(control && control->kind() == model::ControlKind::list_box && control->data_path &&
                control->data_path->attribute().id() == model::ObjectId{5},
@@ -19400,7 +19403,9 @@ void test_list_box_value_list_data_path_and_supported_properties() {
                property("ShowCheckBox") && std::get<bool>(property("ShowCheckBox")->value) &&
                property("ToolTip") && std::get<std::string>(property("ToolTip")->value) == "Список проверки" &&
                property("ReadOnly") && !std::get<bool>(property("ReadOnly")->value) &&
-               property("SearchByValue") && !std::get<bool>(property("SearchByValue")->value),
+               property("SearchByValue") && !std::get<bool>(property("SearchByValue")->value) &&
+               property("Header") && std::get<bool>(property("Header")->value) &&
+               !property("HorizontalLines") && property("VerticalLines") && std::get<bool>(property("VerticalLines")->value),
         "ListBox supported base and display properties must decode by their named descriptors");
     expect(control->position.top.value() == 12 && control->position.left.value() == 23 &&
                control->position.width.value() == 234 && control->position.height.value() == 45 &&
@@ -21292,6 +21297,22 @@ void test_shared_client_os_info() {
         "normalizing compatibility mirrors must preserve named window settings and both owners");
 
     stale_input.items[0].items[16].atom = "64";
+    const auto modern_variant = form_stream::decode_document(stale_window, "OS");
+    expect(modern_variant && modern_variant.value().reconstruction_complete(),
+        "the platform's Version8_5 interface variant must be reconstructed");
+    const auto modern_xml = source::serialize_form_xml(modern_variant.value());
+    expect(modern_xml && modern_xml.value().find("member=\"Version8_5\"") != std::string::npos,
+        "the explicit version must survive in named XML");
+    const auto modern_source = source::parse_form_xml(modern_xml.value());
+    expect(modern_source.ok(), "named Version8_5 interface must parse");
+    const auto modern_binary = form_stream::encode_document(modern_source.value());
+    expect(modern_binary.ok(), "named Version8_5 interface must build");
+    const auto& modern_input = modern_binary.value().items[1].items[2].items[2].items[1].items[2].items[2].items[0];
+    expect(modern_input.items[0].items[14].atom == "1" && modern_input.items[0].items[16].atom == "64" &&
+        modern_input.items[40].atom == "1" && modern_input.items[41].atom == "1" && modern_input.items[43].atom == "64",
+        "WinControl and the field editor must serialize the same interface state");
+
+    stale_input.items[0].items[16].atom = "128";
     const auto unknown_variant = form_stream::decode_document(stale_window, "OS");
     expect(unknown_variant && !unknown_variant.value().reconstruction_complete(),
         "an explicit interface variant outside the named model must remain visible as an incomplete graph");
@@ -21364,7 +21385,7 @@ void test_input_field_persists_client_window() {
         const auto decoded = form_stream::decode_document(stream, "InputActivation");
         expect(decoded && decoded.value().reconstruction_complete(), "the stored WinControl context must decode");
         const auto named = source::serialize_form_xml(decoded.value());
-        expect(named && named.value().find(legacy ? "member=\"Inherited\"" : "member=\"Version8_2\"") != std::string::npos &&
+        expect(named && named.value().find(legacy ? "member=\"Inherited\"" : "member=\"Version8_0\"") != std::string::npos &&
                 named.value().find("<InheritClientOSInfo>true</InheritClientOSInfo>") != std::string::npos,
             "the stored window variant and OS inheritance must appear in named XML");
 
@@ -22406,6 +22427,8 @@ void test_spreadsheet_document_field_serialization_versions() {
         auto& payload = std::get<model::SpreadsheetDocumentFieldPayload>(field.payload);
         payload.serialization_version = versions[index % versions.size()];
         const auto variant = index / versions.size();
+        if (payload.serialization_version == Version::v18 && variant % 2 == 1)
+            field.properties().set_explicit(model::PropertyId::from_name("UseEnlargedDisplayMetrics"), true);
         if (variant >= 2) field.position.visible.set(false);
         auto& print = payload.document.print_settings;
         const auto set_print = [&](std::string_view name, model::PropertyValue value) {
@@ -22598,10 +22621,12 @@ void test_spreadsheet_document_field_serialization_versions() {
             "Раннее поколение должно сохранять полный именованный граф после нормализации");
         if (version == std::string_view{"17"}) {
             historical[30] = list_stream::ListValue::raw_atom("1");
-            const auto draft = form_stream::decode_document(reference, "SheetGenerations");
-            expect(draft.ok() && !draft.value().reconstruction_complete() &&
-                draft.value().find_control(model::ObjectId{10 + index - 1}),
-                "Непредставленное состояние должно оставить поле и диагностику");
+            const auto enlarged = form_stream::decode_document(reference, "SheetGenerations");
+            expect(enlarged && enlarged.value().reconstruction_complete(),
+                "Экранные метрики поколения 17 должны читаться в строгом режиме");
+            const auto rebuilt = form_stream::encode_document(enlarged.value());
+            expect(rebuilt && rebuilt.value().items[1].items[2].items[2].items[index].items[2].items[30].atom == "1",
+                "Сборка текущего поколения должна сохранять увеличенные экранные метрики");
         }
     }
     for (const auto version : {"0", "10", "19", "14.5"}) {

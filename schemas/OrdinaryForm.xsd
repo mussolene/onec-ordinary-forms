@@ -3971,6 +3971,9 @@
       <xs:element name="FooterFont" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="InitialListView" type="NullableEnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="SearchByValue" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Header" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="HorizontalLines" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="VerticalLines" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ListBoxEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
@@ -4289,6 +4292,7 @@
       <xs:element name="Protection" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="SavePosition" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="SaveFixedPosition" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="UseEnlargedDisplayMetrics" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Output" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="SpreadsheetDocumentFieldEventsType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChildItems" type="ControlChildItemsType" minOccurs="0" maxOccurs="1"/>

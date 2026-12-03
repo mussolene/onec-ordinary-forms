@@ -3387,11 +3387,11 @@ void test_help_metamodel() {
         "general ActiveX coverage is excluded even when named WebBrowser properties are present");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 586,
+        coverage.control_property_occurrences == 590,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(
-        coverage.unique_control_property_names == 266,
+        coverage.unique_control_property_names == 267,
         "concrete properties include the verified Designer property names, actual count " +
             std::to_string(coverage.unique_control_property_names));
     const auto* search_by_value = find_property(ControlKind::list_box, "SearchByValue");

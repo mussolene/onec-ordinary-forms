@@ -1246,6 +1246,9 @@
               <Property name="FooterFont" apiName="FooterFont" russianName="ШрифтПодвала" russianType="Шрифт" designerOnly="true" valueCodec="font"/>
               <Property name="InitialListView" apiName="InitialListView" russianName="НачальноеОтображениеСписка" russianType="НачальноеОтображениеСписка" designerOnly="true" valueCodec="enumeration"/>
               <Property name="SearchByValue" apiName="SearchByValue" russianName="Поиск по значению" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
+              <Property name="Header" apiName="Header" russianName="Шапка" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
+              <Property name="HorizontalLines" apiName="HorizontalLines" russianName="ГоризонтальныеЛинии" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
+              <Property name="VerticalLines" apiName="VerticalLines" russianName="ВертикальныеЛинии" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
             </Properties>
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
@@ -1504,6 +1507,7 @@
               <Property name="Protection" apiName="Protection" russianName="Защита" russianType="Булево" authoringId="20" authoringDefault="false" valueCodec="boolean"/>
               <Property name="SavePosition" apiName="SavePosition" russianName="Сохранять позицию" russianType="Булево" designerOnly="true" authoringId="22" authoringDefault="false" valueCodec="boolean"/>
               <Property name="SaveFixedPosition" apiName="SaveFixedPosition" russianName="Сохранять позицию фиксации" russianType="Булево" designerOnly="true" authoringId="25" authoringDefault="true" valueCodec="boolean"/>
+              <Property name="UseEnlargedDisplayMetrics" apiName="UseEnlargedDisplayMetrics" russianName="Увеличенные экранные метрики" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="Output" apiName="Output" russianName="Вывод" russianType="ИспользованиеВывода" authoringId="31" authoringDefault="Auto" valueCodec="enumeration"/>
             </Properties>
             <Events>

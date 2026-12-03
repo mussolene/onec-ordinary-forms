@@ -1255,6 +1255,13 @@ void apply_proven_storage_overrides(
     classify_property(spreadsheet_properties, "Border", StorageCodec::control_info, DefaultKind::border, "StyleBorders.ControlBorder");
     classify_property(spreadsheet_properties, "ShowSelection", StorageCodec::control_info, DefaultKind::enumeration,
         "SpreadsheetDocumentSelectionShowModeType.WhenActive");
+    spreadsheet_properties.push_back(PropertyDescriptor{
+        PropertyId::from_name("UseEnlargedDisplayMetrics"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::spreadsheet_document_field, spreadsheet_properties.size(),
+        "UseEnlargedDisplayMetrics", "UseEnlargedDisplayMetrics", u8"Увеличенные экранные метрики", u8"Булево",
+        ValueKind::boolean, ValueCodec::boolean, ApiAccess::unknown, VersionMask::platform_8_5,
+        PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "false"}});
+    spreadsheet_properties.back().designer_only = true;
 
     auto& gantt_properties = properties[static_cast<std::size_t>(ControlKind::gantt_chart)];
     classify_property(gantt_properties, "PeriodicVariantUnit", StorageCodec::control_info, DefaultKind::enumeration, "TimeScaleUnitType.Month");
@@ -2205,6 +2212,12 @@ void apply_proven_storage_overrides(
         ValueKind::boolean, ValueCodec::boolean, ApiAccess::unknown, VersionMask::platform_8_5,
         PersistenceClass::persisted_editable, StorageCodec::control_info, {DefaultKind::boolean, "true"}});
     list_box.back().designer_only = true;
+    for (const auto name : {"Header", "HorizontalLines", "VerticalLines"}) {
+        auto& property = add_list_box_grid_property(name);
+        property.persistence = PersistenceClass::persisted_editable;
+        property.storage_codec = StorageCodec::control_info;
+        property.default_value = {DefaultKind::boolean, "false"};
+    }
     for (const auto name : {"AutoInsertNewRow", "Footer", "EnableStartDrag", "EnableDrag", "UseAlternationRowColor"})
         classify_property(table, name, StorageCodec::control_info, DefaultKind::boolean, "false");
     for (const auto name : {"Header", "ChangeSettingOfColumns", "ChangePositionOfColumns", "ChangeRowSet", "HorizontalLines", "VerticalLines"})

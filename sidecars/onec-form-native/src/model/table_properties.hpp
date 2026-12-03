@@ -64,6 +64,7 @@ struct ControlEnumSpec {
     int default_ordinal;
     std::string_view default_qualified;
     bool allows_undefined = false;
+    std::span<const int> wire_ordinals{};
 };
 
 inline constexpr std::array<std::string_view, 3> scroll_bar_use{"DontUse", "UseAlways", "AutoUse"};
@@ -76,8 +77,11 @@ inline constexpr std::array<std::string_view, 3> table_initial_tree_view{"NoExpa
 inline constexpr std::array<std::string_view, 3> table_output{"Auto", "Enable", "Disable"};
 inline constexpr std::array<std::string_view, 3> client_interface_variants{
     "Version8_0", "Version8_2", "Version8_2_OrdinaryApp"};
-inline constexpr std::array<std::string_view, 3> control_client_interface_variants{
-    "Inherited", "Version8_2", "Version8_2_OrdinaryApp"};
+inline constexpr std::array<std::string_view, 8> control_client_interface_variants{
+    "Inherited", "Version8_0", "Version8_2_OrdinaryApp", "Version8_2",
+    "TaxiCompact", "Taxi", "TaxiMobile", "Version8_5"};
+// The platform XDTO descriptor stores these names as individual interface flags.
+inline constexpr std::array control_client_interface_ordinals{0, 1, 2, 4, 8, 16, 32, 64};
 inline constexpr std::array<std::string_view, 3> client_interface_themes{
     "Unspecified", "Light", "Dark"};
 inline constexpr std::array<std::string_view, 3> client_interface_scales{
@@ -133,6 +137,6 @@ inline constexpr std::array<ControlEnumSpec, 2> picture_control_base_window_enum
 
 inline constexpr ControlEnumSpec control_base_interface_variant{
     "ClientInterfaceVariant", "ControlClientInterfaceVariant", control_client_interface_variants, 16, 2,
-    "ControlClientInterfaceVariant.Version8_2_OrdinaryApp"};
+    "ControlClientInterfaceVariant.Version8_2_OrdinaryApp", false, control_client_interface_ordinals};
 
 }  // namespace oof::model::detail

@@ -4094,15 +4094,18 @@ void read_control_enumeration(const LV& record, const model::detail::ControlEnum
     const auto slot_path = child_path(path, spec.slot);
     const auto ordinal = integer_atom<std::int64_t>(record.items.at(spec.slot), slot_path);
     const auto property = model::PropertyId::from_name(spec.property);
+    auto member_index = ordinal;
+    if (!spec.wire_ordinals.empty())
+        member_index = std::ranges::find(spec.wire_ordinals, ordinal) - spec.wire_ordinals.begin();
     if (spec.allows_undefined && (ordinal == -1 || ordinal == std::numeric_limits<std::uint32_t>::max())) {
         properties.set_explicit(property, model::UndefinedValue{});
-    } else if (ordinal < 0 || static_cast<std::uint64_t>(ordinal) >= spec.members.size()) {
+    } else if (member_index < 0 || static_cast<std::uint64_t>(member_index) >= spec.members.size()) {
         if (allow_unrepresented) return;
         fail("OOF1115", slot_path, "known " + std::string(owner) + " enumeration ordinal", std::to_string(ordinal),
             std::string(owner) + " enumeration ordinal is unsupported");
     } else if (ordinal != spec.default_ordinal) {
         properties.set_explicit(property, model::EnumerationValue{std::string(spec.type_name),
-            std::string(spec.members[static_cast<std::size_t>(ordinal)])});
+            std::string(spec.members[static_cast<std::size_t>(member_index)])});
     }
 }
 
@@ -4121,7 +4124,8 @@ LV write_control_enumeration(const model::PropertySet& properties, const model::
     if (member == spec.members.end())
         fail("OOF1122", path, "known " + std::string(owner) + " enumeration member", value->member,
             std::string(owner) + " enumeration member is unsupported");
-    return raw(std::to_string(std::distance(spec.members.begin(), member)));
+    const auto member_index = static_cast<std::size_t>(member - spec.members.begin());
+    return raw(std::to_string(spec.wire_ordinals.empty() ? static_cast<int>(member_index) : spec.wire_ordinals[member_index]));
 }
 
 bool explicit_bool(const model::PropertySet& properties, std::string_view name, bool default_value);
@@ -4130,8 +4134,11 @@ void write_client_window(LV& base, const model::PropertySet& properties, model::
     bool editable_variant) {
     using namespace model::detail;
     const auto owner = model::metamodel::descriptor_for(kind).public_name;
-    if (editable_variant)
+    if (editable_variant) {
         base.items[control_base_interface_variant.slot] = write_control_enumeration(properties, control_base_interface_variant, owner);
+        const auto variant = integer_atom<unsigned>(base.items[control_base_interface_variant.slot], "$/InputField/ClientInterfaceVariant");
+        base.items[common_base_legacy_interface_hint_slot] = raw((variant & 0xf8U) != 0 ? "1" : "0");
+    }
     const auto os = common_base_state_slots[1];
     const auto* entry = properties.find(model::PropertyId::from_name(client_os_info));
     if (explicit_bool(properties, inherit_client_os_info, false)) {
@@ -4170,7 +4177,17 @@ void read_client_window(LV& base, LV& expected, model::PropertySet& properties, 
             break;
         }
     };
-    if (editable_variant) read_enum(control_base_interface_variant);
+    if (editable_variant) {
+        read_control_enumeration(base, control_base_interface_variant, properties, path, owner, true);
+        const auto stored = integer_atom<std::int64_t>(base.items[variant], child_path(path, variant));
+        if (stored != 0 && std::ranges::find(control_client_interface_ordinals, stored) !=
+                control_client_interface_ordinals.end()) {
+            // WinControl::Load uses the explicit variant and Save regenerates the compatibility flag.
+            const auto hint_slot = common_base_legacy_interface_hint_slot;
+            (void)bool_atom(base.items[hint_slot], child_path(path, hint_slot));
+            base.items[hint_slot] = raw((stored & 0xf8) != 0 ? "1" : "0");
+        }
+    }
     else if ((kind == model::ControlKind::table || kind == model::ControlKind::list_box) &&
             (same_list_value(base.items[variant], raw("0")) || same_list_value(base.items[variant], raw("1"))))
         base.items[variant] = expected.items[variant]; // Grid loads the ordinary application variant.
@@ -4212,9 +4229,12 @@ constexpr std::array input_field_window_flag_mirror_slots{40U, 41U};
 constexpr std::size_t editor_interface_variant_slot = 43;
 
 void write_input_field_window_mirror(LV& payload) {
-    const auto variant = model::detail::control_base_interface_variant.slot;
-    payload.items[editor_interface_variant_slot] = same_list_value(payload.items[0].items[variant], raw("1"))
-        ? raw("1") : raw("2");
+    const auto slot = model::detail::control_base_interface_variant.slot;
+    const auto stored = integer_atom<unsigned>(payload.items[0].items[slot], "$/InputField/ClientInterfaceVariant");
+    const auto variant = stored == 0 ? 2U : stored;
+    payload.items[editor_interface_variant_slot] = raw(std::to_string(variant));
+    payload.items[input_field_window_flag_mirror_slots[0]] = raw((variant & 0xf8U) != 0 ? "1" : "0");
+    payload.items[input_field_window_flag_mirror_slots[1]] = raw((variant & 0x0fU) == 0 ? "1" : "0");
 }
 
 // A text editor can persist its input length independently of the declared type.
@@ -4319,14 +4339,11 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
     payload.items[12] = canonical.items[12];
     if (owner == InputFieldOwner::table_column)
         normalize_editor_window_context(payload, canonical, model::ControlKind::input_field, true);
-    if (owner == InputFieldOwner::form &&
-        same_list_value(payload.items[0].items[model::detail::control_base_interface_variant.slot], raw("2"))) {
-        // Designer regenerates these two FldEdit mirrors from the ordinary window context.
+    if (owner == InputFieldOwner::form)
         for (const auto slot : input_field_window_flag_mirror_slots) {
-            if (same_list_value(payload.items[slot], raw("1")))
-                payload.items[slot] = canonical.items[slot];
+            (void)bool_atom(payload.items[slot], child_path(payload_path, slot));
+            payload.items[slot] = canonical.items[slot];
         }
-    }
     if (type.entries.size() == 1) {
         const auto& entry = type.entries.front();
         const auto term = entry.term;
@@ -7534,13 +7551,14 @@ struct TableBooleanFlag {
     std::uint32_t mask;
     bool inverted = false;
 };
+constexpr std::uint32_t grid_header_flag = 0x1U;
 constexpr std::uint32_t table_tree_cell_appearance_flag = 0x20U;
 constexpr std::uint32_t table_tree_row_appearance_flag = 0x200U;
 constexpr auto table_tree_appearance_flags = table_tree_cell_appearance_flag | table_tree_row_appearance_flag;
 constexpr std::array table_boolean_flags{
     TableBooleanFlag{"AutoInsertNewRow", 0x8000U},
     TableBooleanFlag{"Footer", 0x2U},
-    TableBooleanFlag{"Header", 0x1U},
+    TableBooleanFlag{"Header", grid_header_flag},
     TableBooleanFlag{"EnableStartDrag", 0x4000U},
     TableBooleanFlag{"EnableDrag", 0x1000000U, true},
     TableBooleanFlag{"ChangeSettingOfColumns", 0x2000000U},
@@ -15299,6 +15317,10 @@ LV canonical_list_box_properties(bool enabled, model::PropertyValue tool_tip,
 constexpr std::uint32_t list_box_read_only_word = 100743712;
 constexpr std::uint32_t list_box_editable_bit = 0x400U;
 constexpr std::uint32_t list_box_search_by_value_bit = 0x2000U;
+constexpr std::array list_box_grid_line_slots{
+    TableBooleanSlot{"HorizontalLines", 33, false, 2, 1, 0x8U},
+    TableBooleanSlot{"VerticalLines", 34, false, 2, 1, 0x4U},
+};
 
 LV canonical_list_box_grid_properties() {
     return parse_constant(
@@ -15626,6 +15648,12 @@ DecodedControl decode_list_box(
         std::copy(stored_grid.items.begin() + 1, stored_grid.items.end(), grid.items.begin() + 1);
         // The native Load of generation 10 enables these two grid flags.
         if (generation == "10") flags |= 0x06000000U;
+        // Grid generations below 20 store the line settings in the packed word.
+        for (const auto& spec : list_box_grid_line_slots) {
+            grid.items[spec.slot] = raw(std::to_string(
+                (flags & spec.legacy_flag) != 0 ? spec.true_code : spec.false_code));
+            flags &= ~spec.legacy_flag;
+        }
     }
     model::PropertySet named_properties;
     read_client_window(base, canonical_info.items[1].items[0], named_properties, base_path, model::ControlKind::list_box, false);
@@ -15637,7 +15665,15 @@ DecodedControl decode_list_box(
     const bool read_only = (flags & list_box_editable_bit) == 0;
     if ((flags & list_box_search_by_value_bit) == 0)
         named_properties.set_explicit(model::PropertyId::from_name(model::detail::list_box_search_by_value), false);
-    grid.items[1] = raw(std::to_string((flags & ~list_box_editable_bit) | list_box_search_by_value_bit));
+    if ((flags & grid_header_flag) != 0)
+        named_properties.set_explicit(model::PropertyId::from_name("Header"), true);
+    grid.items[1] = raw(std::to_string((flags & ~(list_box_editable_bit | grid_header_flag)) | list_box_search_by_value_bit));
+    for (const auto& spec : list_box_grid_line_slots) {
+        if (same_list_value(grid.items[spec.slot], raw(std::to_string(spec.true_code)))) {
+            named_properties.set_explicit(model::PropertyId::from_name(spec.name), true);
+            grid.items[spec.slot] = default_grid.items[spec.slot];
+        }
+    }
     require_raw_constant(properties.items[2], "6", child_path(properties_path, 2));
     require_raw_constant(properties.items[3], "0", child_path(properties_path, 3));
     const bool show_picture = bool_atom(properties.items[4], child_path(properties_path, 4));
@@ -17963,7 +17999,14 @@ DecodedControl decode_spreadsheet_document_field(
     }
     for (const auto slot : {8U, 9U, 10U, 15U, 16U, 17U, 25U, 26U, 27U})
         normalized_info.items.at(slot) = expected_info.items.at(slot);
-    if (output_version == Version::v18) { normalized_info.items[31] = expected_info.items[31]; normalized_info.items[32] = expected_info.items[32]; }
+    if (output_version == Version::v18) {
+        // MoxelLayouter applies a 1.25 multiplier to display metrics in this mode.
+        if (bool_atom(info.items[30], child_path(info_path, 30)))
+            sheet_properties.set_explicit(model::PropertyId::from_name("UseEnlargedDisplayMetrics"), true);
+        normalized_info.items[30] = expected_info.items[30];
+        normalized_info.items[31] = expected_info.items[31];
+        normalized_info.items[32] = expected_info.items[32];
+    }
     auto& normalized = normalized_info.items.at(11).items;
     const auto& expected = expected_info.items.at(11).items;
     std::vector<LV> named_projection(normalized.begin(), normalized.begin() + 15);
@@ -18013,7 +18056,7 @@ LV encode_spreadsheet_document_field(
     require_allowed_properties(control.properties(), {"Enabled", "BorderColor", "Border", "ShowSelection",
         "VerticalScrollBar", "HorizontalScrollBar", "EnableStartDrag", "EnableDrag", "ReadOnly", "ShowGrid",
         "ShowHeaders", "ShowGroups", "BlackAndWhiteView", "Output", "Protection", "SavePosition",
-        "SaveFixedPosition"}, "$/SpreadsheetDocumentField");
+        "SaveFixedPosition", "UseEnlargedDisplayMetrics"}, "$/SpreadsheetDocumentField");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::spreadsheet_document_field);
     SpreadsheetSections sections;
     auto info = canonical_spreadsheet_field_info(std::get<model::SpreadsheetDocumentFieldPayload>(control.payload), false, document.assets(), &sections);
@@ -18039,10 +18082,15 @@ LV encode_spreadsheet_document_field(
         std::pair{"EnableStartDrag", 25U}, std::pair{"EnableDrag", 26U}}) {
         info.items.at(slot) = raw(explicit_bool(control.properties(), name, true) ? "1" : "0");
     }
+    const bool enlarged_metrics = explicit_bool(control.properties(), "UseEnlargedDisplayMetrics", false);
     if (std::get<model::SpreadsheetDocumentFieldPayload>(control.payload).serialization_version ==
         model::SpreadsheetDocumentFieldSerializationVersion::v18) {
+        info.items.at(30) = raw(enlarged_metrics ? "1" : "0");
         info.items.at(31) = info.items.at(15);
         info.items.at(32) = info.items.at(16);
+    } else if (enlarged_metrics) {
+        fail("OOF1122", "$/SpreadsheetDocumentField/UseEnlargedDisplayMetrics", "version 18",
+            {}, "This SpreadsheetDocumentField generation cannot store enlarged display metrics");
     }
     info.items.at(9) = encode_control_color(explicit_control_color(control.properties(), "BorderColor", "SpreadsheetDocumentField"), "$/SpreadsheetDocumentField/BorderColor");
     if (const auto* entry = control.properties().find(model::PropertyId::from_name("Border"))) {
@@ -19865,7 +19913,7 @@ LV encode_list_box(
         {"ShowPicture", "ShowCheckBox", "ReadOnly", "BorderColor", "FieldTextColor", "FieldBackColor", "Border",
             "HeaderBackColor", "HeaderTextColor", "FooterBackColor", "FooterTextColor", "SelectionBackColor",
             "SelectionTextColor", "AlternationRowBackColor", "HeaderFont", "FooterFont", "InitialListView",
-            model::detail::list_box_search_by_value,
+            model::detail::list_box_search_by_value, "Header", "HorizontalLines", "VerticalLines",
             "InheritClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"},
         "$/ListBox", control.kind());
     const auto attribute = control.data_path ? resolve_binding(document, *control.data_path) : std::nullopt;
@@ -19895,6 +19943,14 @@ LV encode_list_box(
         search_by_value);
     write_client_window(list_info.items[1].items[0], control.properties(), model::ControlKind::list_box, false);
     auto& grid = list_info.items[1].items[1];
+    if (explicit_bool(control.properties(), "Header", false)) {
+        const auto flags = integer_atom<std::uint32_t>(grid.items[1], "$/ListBox/Flags");
+        grid.items[1] = raw(std::to_string(flags | grid_header_flag));
+    }
+    for (const auto& spec : list_box_grid_line_slots) {
+        const bool enabled = explicit_bool(control.properties(), spec.name, spec.default_value);
+        grid.items[spec.slot] = raw(std::to_string(enabled ? spec.true_code : spec.false_code));
+    }
     write_grid_appearance(grid, control.properties(), "$/ListBox");
     const auto& initial_list_view = model::detail::grid_initial_list_view;
     grid.items[initial_list_view.slot] = write_control_enumeration(control.properties(), initial_list_view, "ListBox");
