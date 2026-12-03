@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -42,6 +43,15 @@ namespace fs = std::filesystem;
 constexpr std::string_view version = OOF_VERSION;
 constexpr std::uintmax_t max_input_bytes = 64U * 1024U * 1024U;
 
+fs::path utf8_path(std::string_view text) {
+    return fs::path(std::u8string(text.begin(), text.end()));
+}
+
+std::string path_text(const fs::path& path) {
+    const auto text = path.generic_u8string();
+    return {text.begin(), text.end()};
+}
+
 void print_usage(std::ostream& output) {
     output
         << "Usage: oof dump <Form.bin> <Form.xml> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
@@ -52,18 +62,16 @@ void print_usage(std::ostream& output) {
         << "       oof --version\n";
 }
 
-bool requests_json(int argc, char** argv) {
-    return std::any_of(argv + 1, argv + argc, [](const char* argument) {
-        return std::string_view(argument) == "--json";
-    });
+bool requests_json(std::span<const std::string_view> argv) {
+    return std::ranges::find(argv, "--json") != argv.end();
 }
 
-std::vector<std::string_view> positional_arguments(int argc, char** argv, bool& draft) {
+std::vector<std::string_view> positional_arguments(std::span<const std::string_view> argv, bool& draft) {
     std::vector<std::string_view> result;
-    for (int index = 1; index < argc; ++index) {
+    for (std::size_t index = 0; index < argv.size(); ++index) {
         const std::string_view argument = argv[index];
         if (argument == "--metadata" || argument == "--type-schema") {
-            if (++index >= argc || std::string_view(argv[index]).starts_with("--"))
+            if (++index >= argv.size() || argv[index].starts_with("--"))
                 throw std::invalid_argument(std::string(argument) + " requires an input path");
         } else if (argument == "--draft") {
             if (draft) throw std::invalid_argument("Specify --draft at most once");
@@ -181,7 +189,7 @@ void print_conversion_result(
         if (converted_forms) {
             std::cout << "Converted ordinary forms: " << *converted_forms;
             if (failed_forms) std::cout << ", failed: " << failed_forms;
-            std::cout << " [" << output.string() << "]\n";
+            std::cout << " [" << path_text(output) << "]\n";
         }
         for (const auto& item : diagnostics) {
             std::cerr << oof::to_string(item.severity) << ' ' << item.code << ": " << item.message;
@@ -193,7 +201,7 @@ void print_conversion_result(
     std::cout << "{\"ok\":" << (failed_forms ? "false" : "true") << ",\"command\":";
     print_json_string(std::cout, command);
     std::cout << ",\"output\":";
-    print_json_string(std::cout, output.string());
+    print_json_string(std::cout, path_text(output));
     if (converted_forms) std::cout << ",\"convertedForms\":" << *converted_forms;
     if (failed_forms) std::cout << ",\"failedForms\":" << failed_forms;
     std::cout << ",\"diagnostics\":[";
@@ -254,20 +262,20 @@ oof::Diagnostics cli_failure(
 std::vector<std::uint8_t> read_bytes(
     const std::filesystem::path& path, std::uintmax_t limit = max_input_bytes) {
     if (!std::filesystem::is_regular_file(path)) {
-        throw std::runtime_error("input must be a regular file: " + path.string());
+        throw std::runtime_error("input must be a regular file: " + path_text(path));
     }
     const auto size = std::filesystem::file_size(path);
     if (size > limit) {
-        throw std::runtime_error("input exceeds the 64 MiB file or remaining picture package limit: " + path.string());
+        throw std::runtime_error("input exceeds the 64 MiB file or remaining picture package limit: " + path_text(path));
     }
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        throw std::runtime_error("cannot open input file: " + path.string());
+        throw std::runtime_error("cannot open input file: " + path_text(path));
     }
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
     if (size != 0) file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
     if (!file || file.peek() != std::char_traits<char>::eof() || file.bad()) {
-        throw std::runtime_error("input changed or could not be read completely: " + path.string());
+        throw std::runtime_error("input changed or could not be read completely: " + path_text(path));
     }
     return bytes;
 }
@@ -282,18 +290,18 @@ void check_output_file(const std::filesystem::path& path) {
     const auto status = std::filesystem::symlink_status(path);
     if (std::filesystem::is_symlink(status) ||
         (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status))) {
-        throw std::runtime_error("output must be a regular file, not a symbolic link: " + path.string());
+        throw std::runtime_error("output must be a regular file, not a symbolic link: " + path_text(path));
     }
     if (std::filesystem::is_regular_file(status)) {
         const auto permissions = status.permissions();
         constexpr auto writable = std::filesystem::perms::owner_write |
             std::filesystem::perms::group_write | std::filesystem::perms::others_write;
         if ((permissions & writable) == std::filesystem::perms::none) {
-            throw std::runtime_error("output file is read-only: " + path.string());
+            throw std::runtime_error("output file is read-only: " + path_text(path));
         }
     }
     if (std::filesystem::is_regular_file(status) && std::filesystem::hard_link_count(path) != 1) {
-        throw std::runtime_error("output cannot replace a file with multiple hard links: " + path.string());
+        throw std::runtime_error("output cannot replace a file with multiple hard links: " + path_text(path));
     }
 }
 
@@ -307,7 +315,7 @@ std::filesystem::path package_root_for(const std::filesystem::path& xml_path) {
     auto root = xml_path;
     root.replace_extension();
     if (std::filesystem::is_symlink(std::filesystem::symlink_status(root))) {
-        throw std::runtime_error("source package directory cannot be a symbolic link: " + root.string());
+        throw std::runtime_error("source package directory cannot be a symbolic link: " + path_text(root));
     }
     return root;
 }
@@ -322,7 +330,7 @@ void reject_input_output_overlap(const std::filesystem::path& input, const std::
     const auto canonical_output = std::filesystem::weakly_canonical(output);
     if (canonical_input == canonical_output ||
         (std::filesystem::exists(output) && std::filesystem::equivalent(input, output))) {
-        throw std::runtime_error("output cannot overwrite an input file: " + output.string());
+        throw std::runtime_error("output cannot overwrite an input file: " + path_text(output));
     }
 }
 
@@ -362,7 +370,7 @@ std::filesystem::path write_staged_file(
         staged = parent / (".oof-" + std::string(role) + "-" + std::to_string(stamp) + "-" + std::to_string(id));
         descriptor = ::_wopen(staged.c_str(), _O_CREAT | _O_EXCL | _O_BINARY | _O_WRONLY, _S_IREAD | _S_IWRITE);
         if (descriptor >= 0) break;
-        if (errno != EEXIST) throw std::runtime_error("cannot create staged output file: " + staged.string() + ": " + std::strerror(errno));
+        if (errno != EEXIST) throw std::runtime_error("cannot create staged output file: " + path_text(staged) + ": " + std::strerror(errno));
     }
 #else
     for (unsigned attempt = 0; attempt < 128; ++attempt) {
@@ -376,7 +384,7 @@ std::filesystem::path write_staged_file(
         if (errno != EEXIST) throw std::runtime_error("cannot create staged output file: " + pattern + ": " + std::strerror(errno));
     }
 #endif
-    if (descriptor < 0) throw std::runtime_error("cannot allocate exclusive staged output beside: " + output.string());
+    if (descriptor < 0) throw std::runtime_error("cannot allocate exclusive staged output beside: " + path_text(output));
 
     try {
         std::size_t offset = 0;
@@ -388,7 +396,7 @@ std::filesystem::path write_staged_file(
             const auto written = ::write(descriptor, bytes.data() + offset, bytes.size() - offset);
 #endif
             if (written < 0 && errno == EINTR) continue;
-            if (written <= 0) throw std::runtime_error("cannot write staged output file: " + staged.string() + ": " + std::strerror(errno));
+            if (written <= 0) throw std::runtime_error("cannot write staged output file: " + path_text(staged) + ": " + std::strerror(errno));
             offset += static_cast<std::size_t>(written);
         }
 #ifdef _WIN32
@@ -397,7 +405,7 @@ std::filesystem::path write_staged_file(
         if (::close(descriptor) != 0) {
 #endif
             descriptor = -1;
-            throw std::runtime_error("cannot close staged output file: " + staged.string() + ": " + std::strerror(errno));
+            throw std::runtime_error("cannot close staged output file: " + path_text(staged) + ": " + std::strerror(errno));
         }
         descriptor = -1;
     } catch (...) {
@@ -421,7 +429,7 @@ void write_file_set(std::vector<PendingWrite> writes) {
         check_output_file(write.output);
         const auto normalized = std::filesystem::weakly_canonical(write.output);
         if (!outputs.insert(normalized).second) {
-            throw std::runtime_error("multiple package outputs resolve to the same file: " + write.output.string());
+            throw std::runtime_error("multiple package outputs resolve to the same file: " + path_text(write.output));
         }
     }
     const auto cleanup = [&writes](bool preserve_backups = false) {
@@ -430,12 +438,12 @@ void write_file_set(std::vector<PendingWrite> writes) {
             std::error_code error;
             if (!write.staged.empty()) {
                 std::filesystem::remove(write.staged, error);
-                if (error && failure.empty()) failure = "cannot remove staged file " + write.staged.string() + ": " + error.message();
+                if (error && failure.empty()) failure = "cannot remove staged file " + path_text(write.staged) + ": " + error.message();
             }
             if (!preserve_backups && !write.backup.empty()) {
                 error.clear();
                 std::filesystem::remove(write.backup, error);
-                if (error && failure.empty()) failure = "cannot remove backup file " + write.backup.string() + ": " + error.message();
+                if (error && failure.empty()) failure = "cannot remove backup file " + path_text(write.backup) + ": " + error.message();
             }
         }
         return failure;
@@ -497,7 +505,7 @@ std::filesystem::path checked_sidecar_path(
     std::string_view relative_path,
     bool must_exist) {
     const auto root = std::filesystem::canonical(package_root);
-    const auto candidate = root / std::filesystem::path(relative_path);
+    const auto candidate = root / utf8_path(relative_path);
     if (must_exist) {
         const auto resolved = std::filesystem::canonical(candidate);
         if (!path_is_within(root, resolved) || !std::filesystem::is_regular_file(resolved) ||
@@ -528,7 +536,7 @@ void load_picture_assets(oof::model::OrdinaryFormDocument& document, const std::
     if (document.assets().empty()) return;
     const auto root = package_root_for(xml_path);
     if (!std::filesystem::is_directory(root)) {
-        throw std::runtime_error("picture source package directory is missing: " + root.string());
+        throw std::runtime_error("picture source package directory is missing: " + path_text(root));
     }
     std::uintmax_t remaining = max_input_bytes;
     for (const auto& asset : document.assets()) {
@@ -582,13 +590,13 @@ std::optional<fs::path> configuration_root_for(const fs::path& input) {
     return std::nullopt;
 }
 
-std::shared_ptr<const oof::MetadataContext> load_metadata_context(int argc, char** argv,
+std::shared_ptr<const oof::MetadataContext> load_metadata_context(std::span<const std::string_view> argv,
     const fs::path& input, const fs::path& output) {
     std::optional<std::filesystem::path> root;
-    for (int index = 1; index < argc; ++index) {
-        if (std::string_view(argv[index]) != "--metadata") continue;
-        if (root || index + 1 >= argc) throw std::invalid_argument("Specify --metadata once with a directory");
-        root = argv[++index];
+    for (std::size_t index = 0; index < argv.size(); ++index) {
+        if (argv[index] != "--metadata") continue;
+        if (root || index + 1 >= argv.size()) throw std::invalid_argument("Specify --metadata once with a directory");
+        root = utf8_path(argv[++index]);
     }
     if (!root) root = configuration_root_for(input);
     if (!root) return {};
@@ -640,12 +648,12 @@ struct TypeSchemaInput {
 };
 
 std::optional<TypeSchemaInput> load_type_schema(
-    int argc, char** argv, const std::filesystem::path& output) {
+    std::span<const std::string_view> argv, const std::filesystem::path& output) {
     std::optional<std::filesystem::path> path;
-    for (int index = 1; index < argc; ++index) {
-        if (std::string_view(argv[index]) != "--type-schema") continue;
-        if (path || index + 1 >= argc) throw std::invalid_argument("Specify --type-schema once with a file");
-        path = argv[++index];
+    for (std::size_t index = 0; index < argv.size(); ++index) {
+        if (argv[index] != "--type-schema") continue;
+        if (path || index + 1 >= argv.size()) throw std::invalid_argument("Specify --type-schema once with a file");
+        path = utf8_path(argv[++index]);
     }
     if (!path) return std::nullopt;
     reject_input_output_overlap(*path, output);
@@ -683,8 +691,8 @@ oof::Result<void> dump_form(
     reject_input_output_overlap(input, root / "Module.bsl");
     if (types) reject_input_output_overlap(types->source, root / "Module.bsl");
     for (const auto& asset : loaded.value().assets()) {
-        reject_input_output_overlap(input, root / asset.relative_path);
-        if (types) reject_input_output_overlap(types->source, root / asset.relative_path);
+        reject_input_output_overlap(input, root / utf8_path(asset.relative_path));
+        if (types) reject_input_output_overlap(types->source, root / utf8_path(asset.relative_path));
     }
     check_output_file(output);
     std::filesystem::create_directories(root);
@@ -739,13 +747,13 @@ oof::Result<std::vector<fs::path>> build_form(
         load_picture_assets(parsed.value(), input, output, sidecars);
     } catch (const std::exception& error) {
         return BuildResult::failure(cli_failure(
-            "OOF0006", input.string(), "accessible picture assets inside source package", {}, error.what()));
+            "OOF0006", path_text(input), "accessible picture assets inside source package", {}, error.what()));
     }
     const auto module_path = module_path_for(input);
     if (!std::filesystem::exists(module_path)) {
         return BuildResult::failure(cli_failure(
             "OOF0005",
-            module_path.string(),
+            path_text(module_path),
             "existing Module.bsl sidecar (an empty file is allowed)",
             "missing file",
             "Build requires the module sidecar to avoid silently dropping module code"));
@@ -799,7 +807,7 @@ public:
 
     void publish(const fs::path& output) {
         if (fs::exists(fs::symlink_status(output))) {
-            throw std::runtime_error("output tree already exists: " + output.string());
+            throw std::runtime_error("output tree already exists: " + path_text(output));
         }
         fs::rename(path, output);
         path.clear();
@@ -822,9 +830,9 @@ void append_form_diagnostics(oof::Diagnostics& diagnostics, const oof::Diagnosti
                              const fs::path& relative) {
     for (auto item : form_diagnostics) {
         if (item.path.empty()) {
-            item.path = relative.generic_string();
+            item.path = path_text(relative);
         } else {
-            item.path = relative.generic_string() + ": " + item.path;
+            item.path = path_text(relative) + ": " + item.path;
         }
         diagnostics.push_back(std::move(item));
     }
@@ -840,11 +848,11 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
     const auto root = fs::canonical(input);
     const auto output_entry = output.has_filename() ? output : output.parent_path();
     if (fs::exists(fs::symlink_status(output_entry))) {
-        throw std::runtime_error("output tree already exists: " + output.string());
+        throw std::runtime_error("output tree already exists: " + path_text(output));
     }
     const auto target = fs::weakly_canonical(output_entry);
     if (!fs::is_directory(target.parent_path())) {
-        throw std::runtime_error("output tree parent must be an existing directory: " + target.parent_path().string());
+        throw std::runtime_error("output tree parent must be an existing directory: " + path_text(target.parent_path()));
     }
     for (auto ancestor = target.parent_path(); ; ancestor = ancestor.parent_path()) {
         if (fs::equivalent(root, ancestor)) {
@@ -868,7 +876,7 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
             files.push_back(relative);
         } else {
             throw std::runtime_error("input tree entry must be a directory or a regular file without links: " +
-                                     relative.generic_string());
+                                     path_text(relative));
         }
     }
     std::sort(files.begin(), files.end());
@@ -876,7 +884,7 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
     for (const auto& [relative, originally_empty] : directories) {
         if (!fs::create_directory(stage.path / relative)) {
             throw std::runtime_error("input directories collide in the output tree: " +
-                                     relative.generic_string());
+                                     path_text(relative));
         }
     }
     std::set<fs::path> consumed;
@@ -898,14 +906,14 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
                 throw std::runtime_error("source tree contains Form.bin; use oof dump before building the editable tree");
             }
             if (exporting && fs::exists(root / converted_path)) {
-                throw std::runtime_error("cannot export Form.bin when " + converted_path.generic_string() +
+                throw std::runtime_error("cannot export Form.bin when " + path_text(converted_path) +
                                          " is present beside it");
             }
             const auto xml = exporting ? std::string{} : read_text(source);
             if (!exporting && !is_ordinary_form_xml(xml)) continue;
             if (fs::exists(fs::symlink_status(destination))) {
                 throw std::runtime_error("converted form output collides with another form: " +
-                                         converted_path.generic_string());
+                                         path_text(converted_path));
             }
             if (exporting) {
                 const auto result = dump_form(source, destination, metadata, types, draft);
@@ -924,7 +932,7 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
                 for (const auto& sidecar : result.value()) consumed.insert(sidecar.lexically_relative(root));
             }
         } catch (const std::exception& error) {
-            const auto issues = cli_failure("OOF0004", relative.generic_string(), "convertible form", {}, error.what());
+            const auto issues = cli_failure("OOF0004", path_text(relative), "convertible form", {}, error.what());
             diagnostics.insert(diagnostics.end(), issues.begin(), issues.end());
             failed_forms.insert(form_dir);
             continue;
@@ -961,22 +969,20 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
     return failed_forms.empty() ? 0 : 1;
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
-    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+int run(std::span<const std::string_view> argv) {
+    if (argv.size() == 1 && argv[0] == "--version") {
         std::cout << "oof " << version << '\n';
         return 0;
     }
-    if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) {
+    if (argv.empty() || (argv.size() == 1 && argv[0] == "--help")) {
         print_usage(std::cout);
-        return argc == 1 ? 64 : 0;
+        return argv.empty() ? 64 : 0;
     }
 
-    const bool json = requests_json(argc, argv);
+    const bool json = requests_json(argv);
     try {
         bool draft = false;
-        const auto arguments = positional_arguments(argc, argv, draft);
+        const auto arguments = positional_arguments(argv, draft);
         if (arguments.empty()) {
             print_usage(std::cerr);
             return 64;
@@ -1004,11 +1010,11 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (command == "dump" || command == "build") {
-            const fs::path input(arguments[1]);
-            const fs::path output(arguments[2]);
-            const auto types = load_type_schema(argc, argv, output);
+            const auto input = utf8_path(arguments[1]);
+            const auto output = utf8_path(arguments[2]);
+            const auto types = load_type_schema(argv, output);
             const auto* schema = types ? &*types : nullptr;
-            auto metadata = load_metadata_context(argc, argv, input, output);
+            auto metadata = load_metadata_context(argv, input, output);
             if (fs::is_directory(input)) return convert_tree(command, input, output, json, metadata, schema, draft);
             const auto result = command == "dump"
                 ? dump_form(input, output, std::move(metadata), schema, draft)
@@ -1040,3 +1046,21 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+
+}  // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    std::vector<std::string> utf8_arguments;
+    utf8_arguments.reserve(static_cast<std::size_t>(argc - 1));
+    for (int index = 1; index < argc; ++index) {
+        const auto text = fs::path(argv[index]).u8string();
+        utf8_arguments.emplace_back(text.begin(), text.end());
+    }
+    return run(std::vector<std::string_view>(utf8_arguments.begin(), utf8_arguments.end()));
+}
+#else
+int main(int argc, char** argv) {
+    return run(std::vector<std::string_view>(argv + 1, argv + argc));
+}
+#endif

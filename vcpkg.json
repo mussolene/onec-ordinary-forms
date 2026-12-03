@@ -1,0 +1,9 @@
+{
+  "name": "onec-ordinary-forms",
+  "builtin-baseline": "aa51188912cc6622d21fef9663697914f94e2855",
+  "dependencies": ["icu", "libxml2", "zlib"],
+  "overrides": [
+    {"name": "icu", "version": "78.3", "port-version": 2},
+    {"name": "zlib", "version": "1.3.2", "port-version": 3}
+  ]
+}

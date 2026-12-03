@@ -1,0 +1,148 @@
+name: Portable CLI packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 2
+  VCPKG_MAX_CONCURRENCY: 2
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform.target }}
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - {runner: windows-2022, target: windows-x86_64, triplet: x64-windows-static, runtime: 'Windows system libraries; static MSVC runtime'}
+          - {runner: ubuntu-24.04, target: linux-x86_64, triplet: x64-linux, runtime: 'Static glibc and GCC runtime'}
+          - {runner: macos-26-intel, target: macos-x86_64, triplet: x64-osx, arch: x86_64, runtime: 'macOS 26+ system libraries'}
+          - {runner: macos-26, target: macos-arm64, triplet: arm64-osx, arch: arm64, runtime: 'macOS 26+ system libraries'}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Build with static libraries
+        id: build
+        shell: pwsh
+        env:
+          OOF_ARCH: ${{ matrix.platform.arch }}
+          OOF_TRIPLET: ${{ matrix.platform.triplet }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
+          $vcpkg = Join-Path $env:RUNNER_TEMP vcpkg
+          git clone --quiet --filter=blob:none https://github.com/microsoft/vcpkg.git $vcpkg
+          git -C $vcpkg checkout --quiet $manifest.'builtin-baseline'
+          if ($IsWindows) { & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics }
+          else { & "$vcpkg/bootstrap-vcpkg.sh" -disableMetrics }
+          $bin = Join-Path $env:RUNNER_TEMP oof-payload
+          $options = @()
+          if ($IsMacOS) {
+            $options += "-DCMAKE_OSX_ARCHITECTURES=$env:OOF_ARCH", '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0'
+          }
+          cmake -S . -B portable-build -DOOF_PORTABLE=ON -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" `
+            "-DVCPKG_TARGET_TRIPLET=$env:OOF_TRIPLET" `
+            "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$bin" "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=$bin" @options
+          cmake --build portable-build --config Release --target oof
+          $binary = Join-Path $bin $(if ($IsWindows) { 'oof.exe' } else { 'oof' })
+          $version = ((& $binary --version) -replace '^oof ', '').Trim()
+          "binary=$binary" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Package CLI and dependency notices
+        shell: pwsh
+        env:
+          OOF_BINARY: ${{ steps.build.outputs.binary }}
+          OOF_VERSION: ${{ steps.build.outputs.version }}
+          OOF_TARGET: ${{ matrix.platform.target }}
+          OOF_TRIPLET: ${{ matrix.platform.triplet }}
+          OOF_RUNTIME: ${{ matrix.platform.runtime }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $share = "portable-build/vcpkg_installed/$env:OOF_TRIPLET/share"
+          $manifest = @{runtime = $env:OOF_RUNTIME; linkage = 'static third-party libraries'}
+          $status = Get-Content portable-build/vcpkg_installed/vcpkg/status -Raw
+          New-Item -ItemType Directory notices | Out-Null
+          foreach ($dependency in 'libxml2', 'zlib', 'icu', 'libiconv') {
+            $record = ($status -split '\r?\n\r?\n') | Where-Object {
+              ($_ -match "(?m)^Package: $dependency\r?$") -and ($_ -match "(?m)^Architecture: $env:OOF_TRIPLET\r?$") -and
+              ($_ -match '(?m)^Version: ')
+            } | Select-Object -First 1
+            if ($record -match '(?m)^Version: ([^\r\n]+)') { $manifest[$dependency] = $Matches[1] }
+            Copy-Item "$share/$dependency/copyright" "notices/$dependency.txt"
+          }
+          if ($IsLinux) {
+            Copy-Item /usr/share/doc/libc6/copyright notices/glibc.txt
+            Copy-Item /usr/share/doc/libstdc++6/copyright notices/libstdc++.txt
+          }
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 dependencies.json
+          python tools/portable_package.py package $env:OOF_BINARY dist $env:OOF_TARGET $env:OOF_VERSION dependencies.json notices
+          if ($env:OOF_TARGET -eq 'linux-x86_64') {
+            python tools/portable_package.py fixture $env:OOF_BINARY portable-fixture
+          }
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: oof-${{ matrix.platform.target }}
+          path: dist/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: matrix.platform.target == 'linux-x86_64'
+        with:
+          name: portable-fixture
+          path: portable-fixture/
+          if-no-files-found: error
+
+  test:
+    name: Smoke test ${{ matrix.platform.target }}
+    needs: build
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - {runner: windows-2022, target: windows-x86_64}
+          - {runner: ubuntu-24.04, target: linux-x86_64}
+          - {runner: macos-26-intel, target: macos-x86_64}
+          - {runner: macos-26, target: macos-arm64}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: oof-${{ matrix.platform.target }}
+          path: dist
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: portable-fixture
+          path: portable-fixture
+
+      - name: Verify the archive without build dependencies
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $archive = Get-Item dist/*.zip
+          $sha256 = ((Get-Content "$($archive.FullName).sha256" -Raw) -split ' ')[0]
+          if ((Get-FileHash $archive.FullName -Algorithm SHA256).Hash -ne $sha256) { throw 'Archive SHA256 mismatch' }
+          if ($IsWindows) { Expand-Archive $archive.FullName unpacked }
+          else { unzip -q $archive.FullName -d unpacked }
+          $directory = Get-Item unpacked/*
+          $manifest = Get-Content "$directory/DEPENDENCIES.json" -Raw | ConvertFrom-Json
+          $binary = Join-Path $directory $(if ($IsWindows) { 'oof.exe' } else { 'oof' })
+          if ($IsMacOS) {
+            $dependencies = otool -L $binary | Select-Object -Skip 1
+            if ($dependencies | Where-Object { $_ -notmatch '^\s+(/usr/lib/|/System/Library/)' }) { throw 'Non-system Mach-O dependency' }
+          }
+          if ($IsLinux -and (readelf -l $binary | Select-String 'Requesting program interpreter')) { throw 'Expected a static ELF' }
+          python tools/portable_package.py smoke $binary portable-fixture $manifest.version
