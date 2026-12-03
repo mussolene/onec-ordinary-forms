@@ -2074,6 +2074,27 @@ constexpr std::array common_base_state_layouts{
 constexpr std::array common_base_state_slots{16U, 17U, 18U, 19U};
 constexpr std::size_t common_base_legacy_interface_hint_slot = 14;
 
+bool inherits_all_window_settings(const LV& base) {
+    return std::ranges::all_of(common_base_state_slots, [&](const auto slot) {
+        return same_list_value(base.items[slot], raw("0"));
+    });
+}
+
+// Owner records embed the same WinControl at different positions.
+template <typename Record>
+Record* locate_window_control_base(Record& record, model::ControlKind kind) {
+    const auto& layouts = model::detail::window_control_base_paths;
+    const auto layout = std::ranges::find(layouts, kind, &model::detail::WindowControlBasePath::kind);
+    if (layout == layouts.end()) return nullptr;
+    auto* base = &record;
+    for (const auto index : std::span(layout->indices).first(layout->depth)) {
+        if (!base->is_list || index >= base->items.size()) return nullptr;
+        base = &base->items[index];
+    }
+    return base->is_list && base->items.size() == 21 && same_list_value(base->items[0], raw("19"))
+        ? base : nullptr;
+}
+
 bool button_inherits_client_window(const LV& base) {
     const auto [variant, os, theme, scale] = common_base_state_slots;
     return same_list_value(base.items[variant], raw("2")) &&
@@ -2138,7 +2159,12 @@ void read_common_control_base(LV& base, std::string_view path, CurrentBaseFactor
             return true;
         });
         if (!supported_state) return;
+        const bool retained = inherits_all_window_settings(base) &&
+            std::ranges::any_of(model::detail::window_control_base_paths, [&](const auto& owner) {
+                return model::metamodel::descriptor_for(owner.kind).public_name == read_context.owner_name;
+            });
         for (const auto slot : state_slots) base.items[slot] = current.items[slot];
+        if (retained) return;
         read_context.diagnostics.push_back({"OOF1146", DiagnosticSeverity::info,
             std::to_string(read_context.owner_id), std::string(path), std::string(read_context.owner_name),
             "native-confirmed runtime serialization", "strict-export state",
@@ -19404,6 +19430,9 @@ void require_allowed_properties(
     for (const auto& descriptor : extension)
         allowed.insert(descriptor.id);
     if (common_base_kind) {
+        if (std::ranges::find(model::detail::window_control_base_paths, *common_base_kind,
+                &model::detail::WindowControlBasePath::kind) != model::detail::window_control_base_paths.end())
+            allowed.insert(model::PropertyId::from_name(model::detail::inherit_client_window_context));
         if (model::detail::has_named_client_os_info(*common_base_kind)) {
             allowed.insert(model::PropertyId::from_name(model::detail::client_os_info));
             for (const auto& spec : model::detail::control_window_theme_and_scale(*common_base_kind))
@@ -19839,7 +19868,8 @@ LV encode_track_bar(
             std::to_string(control.data_path->attribute().id().value()), "TrackBar DataPath does not resolve");
     require_allowed_properties(
         control.properties(), {"Enabled", "ToolTip", "MaxValue", "MinValue", "Step", "LargeStep", "MarkingStep", "BorderColor", "TextColor", "BackColor",
-            "ButtonBackColor", "Border", "Transparent", "MarkingAppearance", "Orientation"}, "$/TrackBar");
+            "ButtonBackColor", "Border", "Transparent", "MarkingAppearance", "Orientation",
+            model::detail::inherit_client_window_context}, "$/TrackBar");
     const bool enabled = explicit_bool(control.properties(), "Enabled", true);
     const auto tool_tip = explicit_localized_text(control.properties(), "ToolTip", "$/TrackBar");
     const auto border_color = explicit_control_color(control.properties(), "BorderColor", "TrackBar");
@@ -22620,6 +22650,11 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 } else {
                     fail("OOF1122", record_path, "supported leaf controls or Panel", guid, "Control payload is unsupported");
                 }
+                if (const auto* base = locate_window_control_base(record, child.control.kind());
+                    base && inherits_all_window_settings(*base)) {
+                    child.control.properties().set_explicit(
+                        model::PropertyId::from_name(model::detail::inherit_client_window_context), true);
+                }
                 const auto child_id = child.control.id.value();
                 if (child.control.kind() == model::ControlKind::spreadsheet_document_field) {
                     const auto ref = model::ControlRef{child.control.id};
@@ -23889,6 +23924,21 @@ Result<list_stream::ListValue> encode_document(
                 } else {
                     fail("OOF1122", std::string(path), "UsualGroup, Button, RadioButton, HTMLDocumentField, TextDocumentField, PictureDecoration, LabelDecoration, CalendarField, GanttChart, InputField, CheckBox, ChoiceField, ProgressBar, TrackBar, ListBox, or Panel", control->name,
                         "Control payload is unsupported");
+                }
+                if (explicit_bool(control->properties(), model::detail::inherit_client_window_context, false)) {
+                    auto* base = locate_window_control_base(record, control->kind());
+                    const auto& properties = control->properties();
+                    const auto specs = model::detail::control_window_theme_and_scale(control->kind());
+                    if (!base || properties.find(model::PropertyId::from_name(model::detail::client_os_info)) ||
+                        properties.find(model::PropertyId::from_name(model::detail::inherit_client_os_info)) ||
+                        std::ranges::any_of(specs, [&](const auto& spec) {
+                            return properties.find(model::PropertyId::from_name(spec.property)) != nullptr;
+                        })) {
+                        fail("OOF1122", child_path(path, ordinal) + "/InheritClientWindowContext",
+                            "an inherited context without individual window overrides", control->name,
+                            "Client window inheritance conflicts with the control settings");
+                    }
+                    for (const auto slot : common_base_state_slots) base->items[slot] = raw("0");
                 }
                 if (control->kind() == model::ControlKind::spreadsheet_document_field && !control->children.empty()) {
                     auto nested = encode_owner(control->children, GeometryOwner{model::ControlRef{control->id}}, false,

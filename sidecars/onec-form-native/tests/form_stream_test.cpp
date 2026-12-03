@@ -9985,17 +9985,16 @@ void test_command_bar_legacy8_and_base10_batch() {
         for (const auto slot : {16U, 17U, 18U, 19U})
             properties_at(strict_export).items[0].items[slot] = list_stream::ListValue::raw_atom("0");
         const auto strict_read = form_stream::decode_document(strict_export, "LegacyCommandBar");
-        expect(strict_read.ok() && strict_read.value().reconstruction_complete() &&
-                std::ranges::any_of(strict_read.diagnostics(), [](const auto& diagnostic) {
-                    return diagnostic.code == "OOF1146" && diagnostic.severity == oof::DiagnosticSeverity::info;
-                }), "Native-confirmed strict-export state must normalize with information and complete reconstruction");
+        expect(strict_read.ok() && strict_read.value().reconstruction_complete(),
+            "The inherited window context must decode completely with the command graph");
         const auto strict_xml = source::serialize_form_xml(strict_read.value());
-        expect(strict_xml.ok(), "Strict-export state must serialize as the named model");
+        expect(strict_xml && strict_xml.value().find("<InheritClientWindowContext>true") != std::string::npos,
+            "Strict-export state must serialize its inherited window context");
         const auto strict_parsed = source::parse_form_xml(strict_xml.value());
         expect(strict_parsed.ok(), "Strict-export named XML must parse");
         const auto strict_rebuilt = form_stream::encode_document(strict_parsed.value());
-        expect(strict_rebuilt.ok() && list_stream::dump_compact(strict_rebuilt.value()) == list_stream::dump_compact(current.value()),
-            "Strict-export state must rebuild the native-confirmed current serialization");
+        expect(strict_rebuilt.ok() && list_stream::dump_compact(strict_rebuilt.value()) == list_stream::dump_compact(strict_export),
+            "Strict-export state must rebuild the inherited context and command graph");
         for (const auto slot : {16U, 17U, 18U, 19U}) {
             for (const auto atom : {"1", "2", "-1", "00"}) {
                 auto invalid = strict_export; properties_at(invalid).items[0].items[slot] = list_stream::ListValue::raw_atom(atom);
@@ -16386,23 +16385,27 @@ void test_legacy_common_control_base10_batch() {
         for (const auto slot : {16U, 17U, 18U, 19U})
             base_for(zero_state, kind).items[slot] = list_stream::ListValue::raw_atom("0");
         if (supports_zero_state) {
-            const auto check_normalized_state = [&](const list_stream::ListValue& state, std::string_view label) {
+            const auto check_normalized_state = [&](const list_stream::ListValue& state, std::string_view label,
+                bool preserve_inheritance = false) {
                 const auto decoded_state = form_stream::decode_document(state, "LegacyCommonBase");
                 const auto context = name + " " + std::string(label);
                 expect(decoded_state.ok() && decoded_state.value().reconstruction_complete(),
                     context + " must decode completely");
                 expect(std::ranges::count_if(decoded_state.diagnostics(), [](const auto& diagnostic) {
                     return diagnostic.code == "OOF1146" && diagnostic.severity == oof::DiagnosticSeverity::info;
-                }) == 1, context + " must report exactly one normalization");
+                }) == (preserve_inheritance ? 0 : 1), context + " must report only actual normalization");
                 const auto state_xml = source::serialize_form_xml(decoded_state.value());
                 expect(state_xml.ok(), context + " must serialize as the named model");
+                expect((state_xml.value().find("<InheritClientWindowContext>true</InheritClientWindowContext>") !=
+                    std::string::npos) == preserve_inheritance, context + " must distinguish inherited window state");
                 const auto state_parsed = source::parse_form_xml(state_xml.value());
                 expect(state_parsed.ok(), context + " named XML must parse");
                 const auto state_rebuilt = form_stream::encode_document(state_parsed.value());
-                expect(state_rebuilt.ok() && list_stream::dump_compact(state_rebuilt.value()) == list_stream::dump_compact(current.value()),
-                    context + " must rebuild the native-confirmed constructor serialization");
+                const auto& expected = preserve_inheritance ? state : current.value();
+                expect(state_rebuilt.ok() && list_stream::dump_compact(state_rebuilt.value()) == list_stream::dump_compact(expected),
+                    context + " must rebuild the correct window context");
             };
-            check_normalized_state(zero_state, "native zero state");
+            check_normalized_state(zero_state, "native zero state", true);
             auto legacy15 = zero_state;
             auto& base15 = base_for(legacy15, kind);
             base15.items[0] = list_stream::ListValue::raw_atom("15");

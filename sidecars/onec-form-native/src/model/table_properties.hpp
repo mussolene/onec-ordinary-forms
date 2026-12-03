@@ -19,6 +19,29 @@ inline constexpr std::uint32_t table_default_grid_flags = 117643809U;
 inline constexpr std::string_view table_change_row_order = "ChangeRowOrder";
 inline constexpr std::string_view list_box_search_by_value = "SearchByValue";
 inline constexpr std::string_view inherit_client_os_info = "InheritClientOSInfo";
+inline constexpr std::string_view inherit_client_window_context = "InheritClientWindowContext";
+struct WindowControlBasePath {
+    ControlKind kind;
+    std::array<std::size_t, 4> indices;
+    std::size_t depth;
+};
+inline constexpr std::array window_control_base_paths{
+    WindowControlBasePath{ControlKind::command_bar, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::button, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::label_decoration, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::picture_decoration, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::check_box, {2, 1, 0, 0}, 4},
+    WindowControlBasePath{ControlKind::choice_field, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::radio_button, {2, 2, 0, 0}, 4},
+    WindowControlBasePath{ControlKind::usual_group, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::splitter, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::progress_bar, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::track_bar, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::calendar_field, {2, 1, 0}, 3},
+    WindowControlBasePath{ControlKind::text_document_field, {2, 0}, 2},
+    WindowControlBasePath{ControlKind::geographical_schema_field, {2}, 1},
+    WindowControlBasePath{ControlKind::graphical_schema_field, {2, 0}, 2},
+};
 inline constexpr std::string_view client_os_info = "ClientOSInfo";
 inline constexpr std::array<std::string_view, 7> client_os_info_members{
     "Windows", "Linux", "MacOS", "iOS", "Android", "WindowsRuntime", "Aurora"};

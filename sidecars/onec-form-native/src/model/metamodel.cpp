@@ -3197,6 +3197,18 @@ struct Metamodel::Impl {
         button_action_source.order = std::ranges::max_element(button_properties, {}, &PropertyDescriptor::order)->order + 1;
         button_properties.push_back(std::move(button_action_source));
 
+        for (const auto& layout : detail::window_control_base_paths) {
+            const auto name = detail::inherit_client_window_context;
+            auto& owner = properties[static_cast<std::size_t>(layout.kind)];
+            const auto order = std::ranges::max_element(owner, {}, &PropertyDescriptor::order)->order + 1;
+            owner.push_back(PropertyDescriptor{PropertyId::from_name(name), DescriptorOwner::control,
+                PropertySurface::control_payload, layout.kind, order, name, name,
+                u8"Наследовать настройки окна клиента", u8"Булево", ValueKind::boolean, ValueCodec::boolean,
+                ApiAccess::unknown, VersionMask::platform_8_5, PersistenceClass::persisted_editable,
+                StorageCodec::control_base, {DefaultKind::boolean, "false"}});
+            owner.back().designer_only = true;
+        }
+
         for (std::size_t index = 0; index < control_kind_count; ++index) {
             const auto& control = controls[index];
             for (auto& property : properties[index]) {
