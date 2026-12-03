@@ -71,12 +71,13 @@ jobs:
           $manifest = @{runtime = $env:OOF_RUNTIME; linkage = 'static third-party libraries'}
           $status = Get-Content portable-build/vcpkg_installed/vcpkg/status -Raw
           New-Item -ItemType Directory notices | Out-Null
-          foreach ($dependency in 'libxml2', 'zlib', 'icu', 'libiconv') {
+          $dependencies = @('libxml2', 'zlib', 'icu')
+          if ($IsWindows) { $dependencies += 'libiconv' }
+          foreach ($dependency in $dependencies) {
             $record = ($status -split '\r?\n\r?\n') | Where-Object {
               ($_ -match "(?m)^Package: $dependency\r?$") -and ($_ -match "(?m)^Architecture: $env:OOF_TRIPLET\r?$") -and
               ($_ -match '(?m)^Version: ')
             } | Select-Object -First 1
-            if ($dependency -eq 'libiconv' -and -not $record) { continue }
             if ($record -notmatch '(?m)^Version: ([^\r\n]+)') { throw "Missing vcpkg version for $dependency" }
             $manifest[$dependency] = $Matches[1]
             Copy-Item "$share/$dependency/copyright" "notices/$dependency.txt"
