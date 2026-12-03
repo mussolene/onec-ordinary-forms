@@ -44,7 +44,9 @@ jobs:
           else { & "$vcpkg/bootstrap-vcpkg.sh" -disableMetrics }
           $bin = Join-Path $env:RUNNER_TEMP oof-payload
           $options = @()
-          if ($IsMacOS) {
+          if ($IsWindows) {
+            $options += '-T', 'ClangCL'
+          } elseif ($IsMacOS) {
             $options += "-DCMAKE_OSX_ARCHITECTURES=$env:OOF_ARCH", '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0'
           }
           cmake -S . -B portable-build -DOOF_PORTABLE=ON -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release `
