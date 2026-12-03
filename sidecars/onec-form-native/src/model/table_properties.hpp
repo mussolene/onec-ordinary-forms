@@ -26,7 +26,8 @@ inline constexpr std::array<unsigned, client_os_info_members.size()> client_os_i
 
 inline constexpr std::array client_os_info_controls{
     ControlKind::input_field, ControlKind::label_decoration, ControlKind::picture_decoration,
-    ControlKind::check_box, ControlKind::choice_field, ControlKind::usual_group, ControlKind::table};
+    ControlKind::check_box, ControlKind::choice_field, ControlKind::usual_group, ControlKind::table,
+    ControlKind::radio_button, ControlKind::splitter, ControlKind::button, ControlKind::command_bar};
 
 [[nodiscard]] constexpr bool has_named_client_os_info(ControlKind kind) {
     return std::ranges::find(client_os_info_controls, kind) != client_os_info_controls.end();

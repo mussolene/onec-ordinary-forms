@@ -2923,14 +2923,15 @@ LV text_document_editor_chain(const TextDocumentEditorExtension& extension) {
     return list({raw("1"), raw(std::string(extension.next_guid))});
 }
 
-LV canonical_text_document_field_info(bool read_only, std::size_t editor_extension) {
+LV canonical_text_document_field_info(bool read_only, std::size_t editor_extension,
+    const model::UuidValue* registered_editor = nullptr) {
     auto base = parse_constant(
         "{19,1,{4,4,{0},4},{4,4,{0},4},{8,3,0,1,100},0,{4,4,{0},4},"
         "{4,4,{0},4},{4,4,{0},4},{4,3,{-7},3},{4,3,{-21},3},"
         "{3,0,{0},0,0,0,48312c09-257f-4b29-b280-284dd89efc1e},"
         "{1,0},0,0,100,2,2,1,2,{4,4,{0},4}}");
     const auto& extension = text_document_editor_extensions.at(editor_extension);
-    return list({std::move(base), raw("6"), raw("1"), raw(std::string(extension.guid)),
+    return list({std::move(base), raw("6"), raw("1"), raw(registered_editor ? registered_editor->canonical : std::string(extension.guid)),
         text_document_editor_chain(extension), raw(read_only ? "1" : "0"), raw("0")});
 }
 
@@ -3611,9 +3612,9 @@ enum class InputFieldScalarDomain { primitive, value_list, table_column };
 bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& value,
     InputFieldScalarDomain domain = InputFieldScalarDomain::primitive) {
     const model::TypeDomainEntry list_term{.term = model::TypeDomainTerm::list};
+    const bool has_scalar = model::input_field_type_has_scalar(value);
     const bool allow_list_term = domain == InputFieldScalarDomain::table_column &&
-        std::ranges::count(value.entries, list_term) == 1 &&
-        model::input_field_type_has_scalar(value);
+        std::ranges::count(value.entries, list_term) == 1 && has_scalar;
     return !value.entries.empty() && std::ranges::all_of(value.entries, [&](const auto& entry) {
         switch (entry.term) {
             case model::TypeDomainTerm::string:
@@ -3628,6 +3629,10 @@ bool is_scalar_input_field_type_domain(const model::TypeDomainPatternValue& valu
                 return domain != InputFieldScalarDomain::primitive && !allow_list_term;
             case model::TypeDomainTerm::list:
                 return allow_list_term && entry == list_term;
+            case model::TypeDomainTerm::object:
+            case model::TypeDomainTerm::reference:
+                // FldEdit stores the full domain independently of the scalar controller.
+                return domain != InputFieldScalarDomain::primitive && has_scalar && entry.type_uuid.has_value();
             default:
                 return false;
         }
@@ -4595,11 +4600,14 @@ LV canonical_input_field_info(
     if (explicit_value_list && (!value_list_context || system_enum_context))
         fail("OOF1122", "$/InputField", "ValueList controller in a compatible editor", "incompatible type",
             "ValueList controller placement is inapplicable to this ValueType");
-    if ((has_extensions && list_choice_mode) ||
-        (owner == InputFieldOwner::form && generic_reference && !plain_reference && !has_extensions &&
-         !list_choice_mode && !system_enum_context && !defined_type_value_list))
+    if (has_extensions && list_choice_mode)
         fail("OOF1122", "$/InputField", "one active reference extension or generic list-choice mode", "incompatible modes",
             "Reference extension is inapplicable in list-choice mode");
+    if (owner == InputFieldOwner::form && generic_reference && !plain_reference && !has_extensions &&
+        !list_choice_mode && !system_enum_context && !defined_type_value_list &&
+        !is_scalar_input_field_type_domain(type, InputFieldScalarDomain::value_list))
+        fail("OOF1122", "$/InputField", "scalar controller or reference extension", "missing controller",
+            "InputField cannot represent its ValueType with the available controllers");
     const bool data_composition_field = model::has_input_field_extension(extensions, model::InputFieldExtensionKind::data_composition_field);
     const bool composite_reference = input_field_has_composite_reference(type, extensions, scalar_controller.has_value());
     if (composite_reference && list_choice_mode) {
@@ -5528,6 +5536,14 @@ DecodedOwnerPages decode_owner_pages(
         fail("OOF1114", location_path, "PanelPictureLocation 1 through 5", std::to_string(location),
             "Panel picture location is unsupported");
     }
+    // Both page owners pass this dimension to TabsDraw as a square size.
+    const auto tab_size_index = location_index + 1;
+    const auto tab_size_path = child_path(owner_path, tab_size_index + incoming_end - 2);
+    const auto tab_size = integer_atom<std::int32_t>(normalized.items[tab_size_index], tab_size_path);
+    if (tab_size > 0 && !same_list_value(normalized.items[tab_size_index], expected_owner[tab_size_index])) {
+        decoded_panel.properties.set_explicit(model::PropertyId::from_name("TabSize"), tab_size);
+        expected_owner[tab_size_index] = normalized.items[tab_size_index];
+    }
     if (!panel && version <= 21) {
         for (const auto slot : {1U, 5U, 12U}) {
             auto& field = normalized.items[0].items[slot];
@@ -5778,10 +5794,10 @@ LV encode_owner_pages(
         canonical_root_panel_payload(width, height, pages, owner, separate, &document);
     if (panel) require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
         "FieldBackColor", "FieldTextColor", "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border",
-        "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation"}, path);
+        "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation", "TabSize"}, path);
     else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
         "FieldBackColor", "FieldTextColor", "Font", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea",
-        "Picture", "PictureSize", "ShowTabs", "PanelPictureLocation"}, path);
+        "Picture", "PictureSize", "ShowTabs", "PanelPictureLocation", "TabSize"}, path);
     if (const auto* picture = properties.find(model::PropertyId::from_name("Picture"))) {
         const auto* reference = std::get_if<model::PictureRef>(&picture->value);
         const auto picture_path = std::string(path) + "/Picture";
@@ -5816,6 +5832,10 @@ LV encode_owner_pages(
     const auto picture_location = explicit_enum_storage_value(properties, "Panel", "PanelPictureLocation", "PanelPictureLocation", 5,
         {{"Left", 1}, {"Top", 2}, {"Right", 3}, {"Bottom", 4}, {"Center", 5}});
     envelope.items[1].items[envelope.items[1].items.size() - 9] = raw(std::to_string(picture_location));
+    const auto tab_size = explicit_integer(properties, "TabSize", 64, path);
+    if (tab_size <= 0)
+        fail("OOF1122", std::string(path) + "/TabSize", "positive tab size", {}, "TabSize must be positive");
+    envelope.items[1].items[envelope.items[1].items.size() - 8] = raw(std::to_string(tab_size));
     if (const auto* entry = properties.find(model::PropertyId::from_name("ShowTabs"))) {
         const auto* value = std::get_if<model::EnumerationValue>(&entry->value);
         if (!value || value->type_name != "ShowTabs")
@@ -7142,12 +7162,14 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         encode_embedded_editor_appearance(info.items[2].items[0].items[0], control.kind, control.properties, path);
         write_input_field_type_link(info, control.links, control.properties, document, path, providers);
         if (!default_system_enum && !list_choice && !control.scalar_controller && control.extensions.empty() &&
-            (value_type.entries.empty() || ((value_type.entries.front().term == model::TypeDomainTerm::object ||
-              value_type.entries.front().term == model::TypeDomainTerm::reference) && value_type.entries.front().type_uuid)))
+            (value_type.entries.empty() || is_nominal_input_field_type_domain(value_type)))
             info.items[3] = list({raw("0")});
     } else if (control.kind == model::ControlKind::choice_field || control.kind == model::ControlKind::check_box) {
         require_allowed_properties(control.properties, model::metamodel::table_column_editor_property_names(control.kind), path);
         info = named_small_editor_info(control.kind, control.properties, path);
+        auto& payload = info.items[1].items[0];
+        auto& base = control.kind == model::ControlKind::check_box ? payload.items[0] : payload;
+        write_client_window(base, control.properties, control.kind, false);
     } else {
         fail("OOF1122", std::string(path), "InputField, ChoiceField, or CheckBox", "unsupported kind",
             "Table Column editor kind is unsupported");
@@ -11672,7 +11694,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
         return canonical_command_bar_base();
     }, {warnings, raw_id, "CommandBar", CommonControlBaseStatePolicy::strict_default_layouts});
     constexpr auto kind = model::ControlKind::command_bar;
-    const auto common = decode_common_control_base(base, base_path,
+    auto common = decode_common_control_base(base, base_path,
         CommonControlBaseCapabilities{true, true, kind, kind, kind});
     const bool auto_fill = bool_atom(properties.items[3], child_path(properties_path, 3));
     const auto orientation = integer_atom<std::int32_t>(properties.items[2], child_path(properties_path, 2));
@@ -11681,13 +11703,7 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
         fail("OOF1114", child_path(properties_path, 2), "Orientation code 0..2", std::to_string(orientation), "Unsupported Orientation");
     if (buttons_alignment < 0 || buttons_alignment > 2)
         fail("OOF1114", child_path(properties_path, 4), "ButtonsAlignment code 0..2", std::to_string(buttons_alignment), "Unsupported ButtonsAlignment");
-    const auto runtime_state = raw_atom(base.items[17], child_path(base_path, 17));
-    if (runtime_state != "1" && runtime_state != "2")
-        fail("OOF1114", child_path(base_path, 17), "observed CommandBar state 1 or 2, or native-confirmed strict-export state", runtime_state,
-            "CommandBar base record contains an unsupported state");
     auto normalized_base = base;
-    // Платформа при загрузке переводит наблюденное состояние создания 1 в 2.
-    normalized_base.items[17] = raw("2");
     normalized_base.items[12] = encoded_localized_text(common.tool_tip, child_path(base_path, 12));
     normalized_base.items[11] = encode_control_border(*common.border, child_path(base_path, 11), kind);
     normalize_control_base_appearance(normalized_base, kind, base_path);
@@ -11713,8 +11729,9 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     // the named action selection, not the transient source identity.
     normalized.items[10] = raw(std::string(absent_command_bar_action));
     normalized.items[11] = raw("0");
-    const auto expected = canonical_command_bar_properties(canonical_command_bar_base(common), {}, empty_document, raw_id,
+    auto expected = canonical_command_bar_properties(canonical_command_bar_base(common), {}, empty_document, raw_id,
         secondary, auto_fill, orientation, buttons_alignment);
+    read_client_window(normalized.items[0], expected.items[0], common.client_window, base_path, kind, false);
     report_unrepresented_fields(normalized, expected, properties_path, "CommandBar",
         raw_id, warnings, reconstruction_complete);
 
@@ -11872,7 +11889,7 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     read_common_control_base(base, base_path, [&] {
         return canonical_button_base(true);
     }, {warnings, raw_id, "Button", CommonControlBaseStatePolicy::button_inherited_window});
-    const auto common = decode_common_control_base(base, base_path, CommonControlBaseCapabilities{
+    auto common = decode_common_control_base(base, base_path, CommonControlBaseCapabilities{
         true, true, model::ControlKind::button, std::nullopt, model::ControlKind::button});
     const bool enabled = common.enabled;
     const auto& tool_tip = common.tool_tip;
@@ -11882,19 +11899,15 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     const auto& font = *common.font;
     const auto os = common_base_state_slots[1];
     const bool inherited_client_window = button_inherits_client_window(base);
-    const auto observed_os = integer_atom<std::int32_t>(base.items[os], child_path(base_path, os));
-    if (!inherited_client_window && observed_os != 1 && observed_os != 2)
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id, child_path(base_path, os), "Button");
-    const auto expected_base = canonical_button_base(enabled, tool_tip, &border_color, &button_text_color,
-        &button_back_color, &font, "$/Button", model::ControlKind::button, common.transparent);
     auto normalized_base = base;
-    normalized_base.items[os] = expected_base.items[os];
-    if (inherited_client_window)
+    if (inherited_client_window) {
+        const auto expected_base = canonical_button_base(enabled, tool_tip, &border_color, &button_text_color,
+            &button_back_color, &font, "$/Button", model::ControlKind::button, common.transparent);
+        normalized_base.items[os] = expected_base.items[os];
         for (const auto& spec : model::detail::control_base_window_enum_specs)
             normalized_base.items[spec.slot] = expected_base.items[spec.slot];
+    }
     normalize_control_base_appearance(normalized_base, model::ControlKind::button, base_path);
-    report_unrepresented_fields(normalized_base, expected_base, base_path, "Button",
-        raw_id, warnings, reconstruction_complete);
     const auto caption = decoded_localized_text(
         properties.items[2],
         child_path(properties_path, 2));
@@ -11946,10 +11959,13 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     if (control_state != 1 && control_state != 2)
         warn_incomplete_profile(warnings, reconstruction_complete, raw_id, properties_path, "Button");
     normalized_properties.items.back() = raw("1");
-    report_unrepresented_fields(normalized_properties,
-        canonical_button_properties(enabled, caption, horizontal_align, vertical_align, picture_location,
-            picture_size, menu_mode, multi_line, tool_tip, border_color, button_text_color,
-            button_back_color, font, shortcut, common.transparent),
+    auto expected = canonical_button_properties(enabled, caption, horizontal_align, vertical_align, picture_location,
+        picture_size, menu_mode, multi_line, tool_tip, border_color, button_text_color,
+        button_back_color, font, shortcut, common.transparent);
+    if (!inherited_client_window)
+        read_client_window(normalized_properties.items[0], expected.items[0], common.client_window,
+            base_path, model::ControlKind::button, false);
+    report_unrepresented_fields(normalized_properties, expected,
         properties_path, "Button", raw_id, warnings, reconstruction_complete);
 
     std::optional<DecodedControlEvent> click_handler;
@@ -12423,12 +12439,13 @@ DecodedControl decode_splitter(
     else fail("OOF1114", child_path(properties_path, 2), "Orientation Auto(2), Vertical(0), or Horizontal(1)",
         std::to_string(orientation_storage), "Splitter orientation value is unsupported");
 
-    const auto defaults = canonical_splitter_properties(orientation_storage);
+    auto defaults = canonical_splitter_properties(orientation_storage);
     read_common_control_base(base, base_path, [&] {
         return defaults.items[0];
     }, {warnings, raw_id, "Splitter", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(base, base_path, {true, true, kind, kind, kind});
+    auto common = decode_common_control_base(base, base_path, {true, true, kind, kind, kind});
     normalize_named_control_base(base, defaults.items[0], kind, common, base_path);
+    read_client_window(base, defaults.items[0], common.client_window, base_path, kind, false);
     report_unrepresented_fields(normalized_properties, defaults, properties_path, "Splitter", raw_id,
         warnings, reconstruction_complete);
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
@@ -12482,7 +12499,7 @@ DecodedControl decode_radio_button(
     read_common_control_base(base_properties, base_path, [] {
         return canonical_radio_button_info({}, std::nullopt, true, std::string{}, std::string{}).items[2].items[0].items[0];
     }, {warnings, raw_id, "RadioButton", CommonControlBaseStatePolicy::strict_default_layouts});
-    const auto common = decode_common_control_base(
+    auto common = decode_common_control_base(
         base_properties, base_path, CommonControlBaseCapabilities{true, true, model::ControlKind::radio_button,
             model::ControlKind::radio_button, model::ControlKind::radio_button});
     auto named_events = decode_control_event_collection(info.items[5], child_path(info_path, 5),
@@ -12514,6 +12531,8 @@ DecodedControl decode_radio_button(
         fail("OOF1122", selection_path, "SelectionValue within numeric ValueType qualifiers",
             numeric->canonical, "RadioButton SelectionValue does not fit its numeric ValueType");
     auto normalized_info = info;
+    auto canonical_info = canonical_radio_button_info(value_type, selection_value, enabled, caption, tool_tip,
+        &*common.font, &*common.border_color, false, title_location, horizontal_align, vertical_align);
     auto normalized_properties = properties;
     normalized_properties.items[1] = raw("7");
     auto normalized_base = base_properties;
@@ -12521,13 +12540,13 @@ DecodedControl decode_radio_button(
     normalized_base.items[5] = raw("0");
     normalize_control_base_appearance(normalized_base, model::ControlKind::radio_button, base_path);
     normalize_named_control_border(normalized_base, model::ControlKind::radio_button, base_path);
+    read_client_window(normalized_base, canonical_info.items[2].items[0].items[0], common.client_window,
+        base_path, model::ControlKind::radio_button, false);
     normalized_properties.items[0] = std::move(normalized_base);
     normalized_properties.items[2] = encoded_localized_text(caption, child_path(properties_path, 2));
     normalized_info.items[2].items[0] = std::move(normalized_properties);
     normalized_info.items[5] = list({raw("0")});
-    report_unrepresented_fields(normalized_info,
-        canonical_radio_button_info(value_type, selection_value, enabled, caption, tool_tip,
-            &*common.font, &*common.border_color, false, title_location, horizontal_align, vertical_align),
+    report_unrepresented_fields(normalized_info, canonical_info,
         info_path, "RadioButton", raw_id, warnings, reconstruction_complete);
 
     auto decoded_geometry = decode_geometry(record.items[3], child_path(path, 3), context);
@@ -15887,7 +15906,9 @@ DecodedControl decode_text_document_field(
     const auto editor = extension != text_document_editor_extensions.end() &&
         same_list_value(info.items[4], text_document_editor_chain(*extension))
         ? static_cast<std::size_t>(extension - text_document_editor_extensions.begin()) : 0;
-    const auto defaults = canonical_text_document_field_info(read_only, editor);
+    const bool registered_editor = extension == text_document_editor_extensions.end() &&
+        same_list_value(info.items[4], list({raw("0")}));
+    const auto defaults = canonical_text_document_field_info(read_only, editor, registered_editor ? &guid : nullptr);
     read_common_control_base(base, base_path, [&] {
         return defaults.items[0];
     }, {warnings, raw_id, "TextDocumentField", CommonControlBaseStatePolicy::strict_default_layouts});
@@ -15911,6 +15932,8 @@ DecodedControl decode_text_document_field(
         control.properties().set_explicit(model::PropertyId::from_name("EditorExtension"),
             model::EnumerationValue{"TextDocumentEditorExtension",
                 std::string(model::metamodel::text_document_editor_extensions[editor])});
+    if (registered_editor)
+        control.properties().set_explicit(model::PropertyId::from_name("EditorExtensionId"), guid);
     control.position = std::move(decoded_geometry);
     return {std::move(control), std::nullopt, std::nullopt, {}};
 }
@@ -18825,6 +18848,14 @@ model::TableColumn decode_table_column(
             }
             normalize_editor_window_context(editor_info.items[1], canonical_editor.items[1], editor_kind);
         }
+        if (editor_kind != model::ControlKind::input_field) {
+            auto& payload = editor_info.items[1].items[0];
+            auto& canonical_payload = canonical_editor.items[1].items[0];
+            const bool check_box = editor_kind == model::ControlKind::check_box;
+            read_client_window(check_box ? payload.items[0] : payload,
+                check_box ? canonical_payload.items[0] : canonical_payload, column.control->properties,
+                editor_path + "/base", editor_kind, false);
+        }
         report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
         if (link_context.owner_repair) warnings.push_back(std::move(*link_context.owner_repair));
     }
@@ -19399,15 +19430,9 @@ LV encode_button(
         border_color, button_text_color, button_back_color, font, shortcut,
         explicit_bool(control.properties(), "Transparent", false));
     auto& base = button_properties.items[0];
-    const auto os = common_base_state_slots[1];
-    bool window_settings_changed = explicit_bool(control.properties(), model::detail::inherit_client_os_info, false);
-    if (window_settings_changed) base.items[os] = raw("0");
-    for (const auto& spec : model::detail::control_base_window_enum_specs) {
-        auto value = write_control_enumeration(control.properties(), spec, "Button");
-        window_settings_changed |= !same_list_value(value, base.items[spec.slot]);
-        base.items[spec.slot] = std::move(value);
-    }
-    if (window_settings_changed && !button_inherits_client_window(base))
+    write_client_window(base, control.properties(), control.kind(), false);
+    if (explicit_bool(control.properties(), model::detail::inherit_client_os_info, false) &&
+        !button_inherits_client_window(base))
         fail("OOF1122", "$/Button", "inherit client OS with unspecified theme and scale", "different window settings",
             "Button client window settings are outside the confirmed storage combination");
     encode_named_control_colors(base, model::ControlKind::button, control.properties(), "$/Button");
@@ -19445,7 +19470,7 @@ LV encode_command_bar(const model::OrdinaryFormDocument& document, const model::
             control.name, "CommandBar uses a storage concept outside the supported profile");
     require_allowed_properties(control.properties(), {"Enabled", "ToolTip", "Secondary", "BorderColor", "ButtonTextColor",
         "BackColor", "Border", "AutoFill", "Transparent", "ButtonBackColor", "Orientation", "ButtonsAlignment", "Font",
-        "TextColor", "FieldBackColor", "FieldTextColor", "PictureColor"}, "$/CommandBar");
+        "TextColor", "FieldBackColor", "FieldTextColor", "PictureColor"}, "$/CommandBar", control.kind());
     const auto* payload = std::get_if<model::CommandBarPayload>(&control.payload);
     if (payload == nullptr) fail("OOF1122", "$/CommandBar", "CommandBarPayload", "different payload", "CommandBar payload is invalid");
     constexpr auto kind = model::ControlKind::command_bar;
@@ -19460,6 +19485,7 @@ LV encode_command_bar(const model::OrdinaryFormDocument& document, const model::
     common.transparent = explicit_bool(control.properties(), "Transparent", false);
     auto base = canonical_command_bar_base(common);
     encode_named_control_colors(base, kind, control.properties(), "$/CommandBar");
+    write_client_window(base, control.properties(), kind, false);
     const auto auto_fill = explicit_bool(control.properties(), "AutoFill", false);
     const auto orientation = explicit_enum_storage_value(control.properties(), "CommandBar", "Orientation", "Orientation", 2,
         {{"Auto", 2}, {"Horizontal", 1}, {"Vertical", 0}});
@@ -19581,6 +19607,7 @@ LV encode_splitter(const model::ControlNode& control, const GeometryContext& con
         "Orientation", 2, {{"Auto", 2}, {"Vertical", 0}, {"Horizontal", 1}});
     auto properties = canonical_splitter_properties(orientation);
     write_named_control_base_appearance(properties.items[0], control, "$/Splitter");
+    write_client_window(properties.items[0], control.properties(), control.kind(), false);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::splitter);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
         list({raw("0"), properties}), encode_geometry(control.position, context, IncomingAnchorLists{}),
@@ -19999,7 +20026,7 @@ LV encode_radio_button(
             "RadioButton uses a storage concept outside the supported basic profile");
     }
     require_allowed_properties(control.properties(),
-        {"Enabled", "Caption", "ToolTip", "SelectionValue", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/RadioButton");
+        {"Enabled", "Caption", "ToolTip", "SelectionValue", "Font", "BorderColor", "TextColor", "FieldTextColor", "BackColor", "FieldBackColor", "Border", "Transparent", "TitleLocation", "HorizontalAlign", "VerticalAlign"}, "$/RadioButton", control.kind());
     model::TypeDomainPatternValue value_type;
     if (const auto* entry = control.extension_properties.find(model::PropertyId::from_name("ValueType"))) {
         const auto* value = std::get_if<model::TypeDomainPatternValue>(&entry->value);
@@ -20048,6 +20075,7 @@ LV encode_radio_button(
         control.properties(), "$/RadioButton");
     encode_named_control_border(radio_info.items[2].items[0].items[0], model::ControlKind::radio_button,
         control.properties(), "$/RadioButton");
+    write_client_window(radio_info.items[2].items[0].items[0], control.properties(), control.kind(), false);
     radio_info.items[5] = encode_control_event_collection(document, control, "$/RadioButton/Events");
     return list({
         raw(std::string(descriptor.guid)),
@@ -20103,11 +20131,21 @@ LV encode_text_document_field(const model::ControlNode& control, const GeometryC
         control.position.z_order.is_explicit() ||
         control.position.collapse.is_explicit() || !control.position.bindings.dimensions.empty())
         fail("OOF1122", "$/TextDocumentField", "named unbound TextDocumentField with plain Position", control.name, "TextDocumentField uses an unsupported storage concept");
-    require_allowed_properties(control.properties(), {"BorderColor", "Font", "Border", "ReadOnly", "EditorExtension"},
+    require_allowed_properties(control.properties(), {"BorderColor", "Font", "Border", "ReadOnly", "EditorExtension", "EditorExtensionId"},
         "$/TextDocumentField", control.kind());
     const auto editor = explicit_enum_storage_value(control.properties(), "TextDocumentField", "EditorExtension",
         "TextDocumentEditorExtension", 0, {{"None", 0}, {"QueryLanguage", 1}, {"Module", 2}, {"DebuggableModule", 3}});
-    auto info = canonical_text_document_field_info(explicit_bool(control.properties(), "ReadOnly", false), editor);
+    const auto* editor_id = control.properties().find(model::PropertyId::from_name("EditorExtensionId"));
+    const model::UuidValue* registered_editor = nullptr;
+    if (editor_id) {
+        registered_editor = std::get_if<model::UuidValue>(&editor_id->value);
+        if (control.properties().contains(model::PropertyId::from_name("EditorExtension")) || !registered_editor ||
+            std::ranges::find(text_document_editor_extensions, registered_editor->canonical,
+                &TextDocumentEditorExtension::guid) != text_document_editor_extensions.end())
+            fail("OOF1122", "$/TextDocumentField/EditorExtensionId", "a registered editor identity outside the named extensions", {},
+                "EditorExtensionId must identify an editor independently of EditorExtension");
+    }
+    auto info = canonical_text_document_field_info(explicit_bool(control.properties(), "ReadOnly", false), editor, registered_editor);
     write_named_control_base_appearance(info.items[0], control, "$/TextDocumentField");
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::text_document_field);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),

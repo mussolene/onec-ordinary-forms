@@ -10023,9 +10023,9 @@ void test_command_bar_legacy8_and_base10_batch() {
     }
 }
 
-void test_command_bar_creation_state_and_strict_record_guards() {
+void test_command_bar_client_os_and_strict_record_guards() {
     for (const auto nonempty : {false, true}) {
-        model::Form form; form.id = model::ObjectId{1}; form.name = "CommandBarCreationState";
+        model::Form form; form.id = model::ObjectId{1}; form.name = "CommandBarClientOS";
         form.children = {model::ControlRef{model::ObjectId{4}}};
         model::OrdinaryFormDocument document(std::move(form));
         model::ControlNode bar{model::ObjectId{4}, "Tools", model::CommandBarPayload{}};
@@ -10038,30 +10038,33 @@ void test_command_bar_creation_state_and_strict_record_guards() {
         document.add_control(std::move(bar));
         const auto canonical = form_stream::encode_document(document);
         expect(canonical.ok(), "own CommandBar fixture must encode");
-        auto created = canonical.value();
+        auto windows = canonical.value();
         const auto base_at = [](auto& tree) -> auto& {
             return tree.items[1].items[2].items[2].items[1].items[2].items[1].items[0];
         };
-        base_at(created).items[17] = list_stream::ListValue::raw_atom("1");
-        const auto decoded = form_stream::decode_document(created, "CommandBarCreationState");
-        expect(decoded.ok(), "observed creation state must decode for empty and default-action menus");
+        base_at(windows).items[17] = list_stream::ListValue::raw_atom("1");
+        const auto decoded = form_stream::decode_document(windows, "CommandBarClientOS");
+        expect(decoded.ok() && decoded.value().reconstruction_complete(),
+            "Windows client OS must decode for empty and default-action menus");
         const auto xml = source::serialize_form_xml(decoded.value());
-        const auto canonical_document = form_stream::decode_document(canonical.value(), "CommandBarCreationState");
-        const auto canonical_xml = source::serialize_form_xml(canonical_document.value());
-        expect(xml.ok() && canonical_xml.ok() && xml.value() == canonical_xml.value(),
-            "creation state must not become a public property or alter named menu semantics");
+        expect(xml.ok() && xml.value().find(R"(<ClientOSInfo type="ClientOSInfo" member="Windows"/>)") != std::string::npos,
+            "CommandBar must expose Windows client OS in XML");
         const auto parsed = source::parse_form_xml(xml.value());
         expect(parsed.ok(), "named CommandBar XML must parse");
         const auto rebuilt = form_stream::encode_document(parsed.value());
-        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(canonical.value()),
-            "XML-only rebuild must derive canonical runtime state while retaining default action and tooltip");
-        for (const auto state : {"0", "3", "-1", "01"}) {
-            auto invalid = created; base_at(invalid).items[17] = list_stream::ListValue::raw_atom(state);
-            expect(!form_stream::decode_document(invalid, "UnknownCreationState"), "unproven internal states must reject");
+        expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(windows),
+            "XML-only rebuild must retain the Windows client OS, default action and tooltip");
+        for (const auto state : {"0", "7", "-1", "01"}) {
+            auto invalid = windows; base_at(invalid).items[17] = list_stream::ListValue::raw_atom(state);
+            const auto incomplete = form_stream::decode_document(invalid, "UnknownClientOS");
+            expect(!incomplete.ok() || (!incomplete.value().reconstruction_complete() &&
+                !form_stream::encode_document(incomplete.value()).ok()),
+                "unsupported client OS storage must not rebuild");
         }
-        auto quoted = created; base_at(quoted).items[17] = list_stream::ListValue::string_atom("1");
-        expect(!form_stream::decode_document(quoted, "QuotedCreationState"), "state must be a raw integer atom");
-        auto unrelated = created;
+        auto quoted = windows; base_at(quoted).items[17] = list_stream::ListValue::string_atom("1");
+        const auto incomplete = form_stream::decode_document(quoted, "QuotedClientOS");
+        expect(!incomplete.ok() || !incomplete.value().reconstruction_complete(), "client OS must be a raw integer atom");
+        auto unrelated = windows;
         auto& properties = unrelated.items[1].items[2].items[2].items[1].items[2].items[1].items;
         base_at(unrelated).items[16] = list_stream::ListValue::raw_atom("1");
         properties[12] = list_stream::ListValue::raw_atom("1");
@@ -15171,6 +15174,22 @@ void test_text_document_field_persisted_profile_and_rejections() {
     auto* text_doc_record = find_text_document_record(changed);
     expect(text_doc_record != nullptr, "encoded TextDocumentField record must be discoverable in the stream");
     if (text_doc_record == nullptr) return;
+
+    auto registered = encoded.value();
+    auto& registered_info = find_text_document_record(registered)->items[2].items;
+    registered_info[3] = list_stream::ListValue::raw_atom("ee720fa7-1f01-41a7-887a-b26f672dcf7d");
+    registered_info[4] = list_stream::parse("{0}");
+    const auto registered_document = form_stream::decode_document(registered, "TextDocumentForm");
+    expect(registered_document && registered_document.value().reconstruction_complete(),
+        "A standalone registered editor must preserve its identity");
+    const auto registered_xml = source::serialize_form_xml(registered_document.value());
+    expect(registered_xml && registered_xml.value().find("<EditorExtensionId>ee720fa7-1f01-41a7-887a-b26f672dcf7d</EditorExtensionId>") != std::string::npos,
+        "The registered editor identity must have a typed XML property");
+    const auto registered_source = source::parse_form_xml(registered_xml.value());
+    expect(registered_source.ok(), "The registered editor identity must parse from XML");
+    const auto registered_rebuilt = form_stream::encode_document(registered_source.value());
+    expect(registered_rebuilt && list_stream::dump_compact(registered_rebuilt.value()) == list_stream::dump_compact(registered),
+        "Registered editor identities must survive independent rebuilding");
 
     auto current_read_only = encoded.value();
     auto& current_info = find_text_document_record(current_read_only)->items[2].items;
@@ -21181,9 +21200,27 @@ void test_shared_client_os_info() {
               <ClientOSInfo type="ClientOSInfo" member="Windows"/>
               <ClientInterfaceTheme type="ClientInterfaceTheme" member="Unspecified"/>
               <ClientInterfaceScale type="ClientInterfaceScale" member="Unspecified"/>
+            </Control></Column>
+            <Column id="12" name="Flag"><DataPath>Flag</DataPath><Header/><Control type="CheckBox">
+              <ClientOSInfo type="ClientOSInfo" member="Windows"/>
+            </Control></Column>
+            <Column id="13" name="Choice"><DataPath>Choice</DataPath><Header/><Control type="ChoiceField">
+              <ClientOSInfo type="ClientOSInfo" member="Windows"/>
             </Control></Column></Columns>
             <ClientOSInfo type="ClientOSInfo" member="Linux"/>
           </Table>
+          <RadioButton id="14" name="Radio"><Position/><ClientOSInfo type="ClientOSInfo" member="Windows"/></RadioButton>
+          <Splitter id="15" name="Splitter"><Position/><ClientOSInfo type="ClientOSInfo" member="Windows"/></Splitter>
+          <Button id="16" name="Run"><Position/>
+            <ClientInterfaceTheme type="ClientInterfaceTheme" member="Unspecified"/>
+            <ClientInterfaceScale type="ClientInterfaceScale" member="Unspecified"/>
+            <ClientOSInfo type="ClientOSInfo" member="Windows"/>
+          </Button>
+          <CommandBar id="17" name="Menu"><Position/>
+            <ClientInterfaceTheme type="ClientInterfaceTheme" member="Unspecified"/>
+            <ClientInterfaceScale type="ClientInterfaceScale" member="Unspecified"/>
+            <ClientOSInfo type="ClientOSInfo" member="Windows"/>
+          </CommandBar>
         </ChildItems>
       </Form>)XML");
     expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
@@ -24654,6 +24691,7 @@ void test_root_panel_shared_layout_and_context_defaults() {
     form.panel.properties.set_explicit(PropertyId::from_name("UseOnlyVisibleArea"), false);
     form.panel.properties.set_explicit(PropertyId::from_name("ShowTabs"), EnumerationValue{"ShowTabs", "DontUse"});
     form.panel.properties.set_explicit(PropertyId::from_name("PanelPictureLocation"), EnumerationValue{"PanelPictureLocation", "Top"});
+    form.panel.properties.set_explicit(PropertyId::from_name("TabSize"), std::int64_t{80});
     BorderValue border;
     border.border_type = ControlBorderType::single;
     border.width = 1;
@@ -24696,7 +24734,8 @@ void test_root_panel_shared_layout_and_context_defaults() {
         xml.value().find("<SeparateByPage>false</SeparateByPage>") != std::string::npos &&
         xml.value().find("<UseOnlyVisibleArea>false</UseOnlyVisibleArea>") != std::string::npos &&
         xml.value().find("<ShowTabs type=\"ShowTabs\" member=\"DontUse\"/>") != std::string::npos &&
-        xml.value().find("<PanelPictureLocation type=\"PanelPictureLocation\" member=\"Top\"/>") != std::string::npos,
+        xml.value().find("<PanelPictureLocation type=\"PanelPictureLocation\" member=\"Top\"/>") != std::string::npos &&
+        xml.value().find("<TabSize>80</TabSize>") != std::string::npos,
         "Настройки корневой панели должны сохраняться независимо от числа страниц");
     const auto parsed = source::parse_form_xml(xml.value());
     expect(parsed.ok(), "Именованные флаги должны читаться без исходного BIN");
@@ -30948,9 +30987,10 @@ void test_legacy_panel_owner_generations() {
         auto unrepresented = old;
         auto& owner = unrepresented.items[1].items[2].items[2].items[1].items[2].items[1];
         const auto tail = tail_sizes[owner_version - 18];
-        owner.items[owner.items.size() - tail + 1] = list_stream::ListValue::raw_atom("63");
+        owner.items[owner.items.size() - tail + 1] = list_stream::ListValue::raw_atom("0");
         const auto partial = form_stream::decode_document(unrepresented, "LegacyPanelOwners");
-        expect(partial.ok() && !partial.value().reconstruction_complete(), "upgrading known Panel generations must not hide unknown provided values");
+        expect(partial.ok() && !partial.value().reconstruction_complete(),
+            "upgrading known Panel generations must not hide a nonpositive TabSize");
     }
     auto automatic_mirrors = current.value();
     for (auto& record : automatic_mirrors.items[1].items[2].items[2].items) if (record.is_list && record.items.size() == 6) {
@@ -33596,6 +33636,36 @@ void test_shared_input_field_reference_controllers_round_trip() {
 }
 
 void test_input_field_composite_reference_domains_round_trip_and_guards() {
+    const auto scalar_with_nominal = source::parse_form_xml(R"XML(
+      <Form id="1" name="MixedDomain" ordinaryFormVersion="2.1">
+        <Attributes><Attribute id="2" name="Rows"><TypeDomain><Entry term="valueTable"/></TypeDomain></Attribute></Attributes>
+        <ChildItems>
+          <InputField id="3" name="Input"><ValueType><Entry term="string"/>
+            <Entry term="object" typeUuid="e61ef7b8-f3e1-4f4b-8ac7-676e90524997"/>
+          </ValueType><Position/></InputField>
+          <Table id="4" name="Grid"><DataPath attributeId="2"/><Position/><Columns>
+            <Column id="5" name="Value"><DataPath>Value</DataPath><Header/><Control type="InputField">
+              <ValueType><Entry term="object" typeUuid="e61ef7b8-f3e1-4f4b-8ac7-676e90524997"/>
+                <Entry term="string" length="50"/>
+              </ValueType>
+            </Control></Column>
+          </Columns></Table>
+        </ChildItems>
+      </Form>)XML");
+    expect(scalar_with_nominal.ok(), "Both owners must accept a named scalar and nominal domain");
+    const auto mixed_stream = form_stream::encode_document(scalar_with_nominal.value());
+    expect(mixed_stream.ok(), "Both mixed domains must encode their native scalar controller");
+    const auto mixed_document = form_stream::decode_document(mixed_stream.value(), "MixedDomain");
+    expect(mixed_document && mixed_document.value().reconstruction_complete(),
+        "Reading the union must retain its nominal member and its scalar controller");
+    const auto mixed_xml = source::serialize_form_xml(mixed_document.value());
+    expect(mixed_xml.ok(), "The mixed domains must have an editable representation");
+    const auto mixed_source = source::parse_form_xml(mixed_xml.value());
+    expect(mixed_source.ok(), "The mixed domains must parse from XML independently");
+    const auto mixed_rebuilt = form_stream::encode_document(mixed_source.value());
+    expect(mixed_rebuilt && list_stream::dump_compact(mixed_rebuilt.value()) == list_stream::dump_compact(mixed_stream.value()),
+        "The mixed domains and their controllers must survive independent rebuilding");
+
     constexpr std::array string_entries{
         R"XML(<Entry term="string"/>)XML", R"XML(<Entry term="string" length="25"/>)XML",
         R"XML(<Entry term="string" length="25" variable="false"/>)XML",
@@ -36866,7 +36936,7 @@ int main() {
     test_standard_menu_action_default_context_and_control_source();
         test_save_restore_standard_actions_batch_aliases_and_guards();
         test_command_bar_legacy8_and_base10_batch();
-        test_command_bar_creation_state_and_strict_record_guards();
+        test_command_bar_client_os_and_strict_record_guards();
         test_command_bar_border_named_round_trip_and_guards();
         test_command_bar_colors_named_round_trip_and_guards();
         test_regular_button_default_selection_round_trip();

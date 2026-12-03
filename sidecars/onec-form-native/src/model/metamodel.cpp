@@ -2100,7 +2100,8 @@ void apply_proven_storage_overrides(
     }
     for (const auto kind : {ControlKind::table, ControlKind::button, ControlKind::input_field, ControlKind::list_box,
              ControlKind::label_decoration, ControlKind::picture_decoration, ControlKind::check_box,
-             ControlKind::choice_field, ControlKind::usual_group}) {
+             ControlKind::choice_field, ControlKind::usual_group, ControlKind::radio_button, ControlKind::splitter,
+             ControlKind::command_bar}) {
         auto& owner_properties = properties[static_cast<std::size_t>(kind)];
         auto order = std::ranges::max_element(owner_properties, {}, &PropertyDescriptor::order)->order + 1;
         for (const auto& [name, russian_name, members, default_value] : interface_properties) {
@@ -2277,6 +2278,16 @@ void apply_proven_storage_overrides(
         .default_value = {DefaultKind::enumeration, "TextDocumentEditorExtension.None"},
         .enumeration_type = "TextDocumentEditorExtension", .enumeration_members = text_document_editor_extensions,
         .designer_only = true});
+    text_document_field.push_back(PropertyDescriptor{
+        .id = PropertyId::from_name("EditorExtensionId"), .owner = DescriptorOwner::control,
+        .surface = PropertySurface::control_payload, .control_kind = ControlKind::text_document_field,
+        .order = std::ranges::max_element(text_document_field, {}, &PropertyDescriptor::order)->order + 1,
+        .xml_name = "EditorExtensionId", .api_name = "EditorExtensionId",
+        .russian_name = u8"Идентификатор расширения редактора", .platform_type = u8"УникальныйИдентификатор",
+        .value_kind = ValueKind::identifier, .value_codec = ValueCodec::uuid,
+        .api_access = ApiAccess::unknown, .version_mask = VersionMask::platform_8_5,
+        .persistence = PersistenceClass::persisted_editable, .storage_codec = StorageCodec::control_info,
+        .default_value = {DefaultKind::none, {}}, .designer_only = true});
 
     auto& input_field = properties[static_cast<std::size_t>(ControlKind::input_field)];
     const auto mask = std::ranges::find(input_field, "Mask", &PropertyDescriptor::api_name);
@@ -3089,6 +3100,16 @@ struct Metamodel::Impl {
         visible_area.designer_only = true;
         visible_area.authoring_id = 19;
         panel_properties.push_back(visible_area);
+        panel_properties.push_back(PropertyDescriptor{
+            .id = PropertyId::from_name("TabSize"), .owner = DescriptorOwner::control,
+            .surface = PropertySurface::control_payload, .control_kind = ControlKind::panel,
+            .order = visible_area.order + 1,
+            .xml_name = "TabSize", .api_name = "TabSize",
+            .russian_name = u8"Размер закладок", .platform_type = u8"Число",
+            .value_kind = ValueKind::number, .value_codec = ValueCodec::integer32,
+            .api_access = ApiAccess::unknown, .version_mask = VersionMask::platform_8_5,
+            .persistence = PersistenceClass::persisted_editable, .storage_codec = StorageCodec::control_info,
+            .default_value = {DefaultKind::integer, "64"}, .designer_only = true});
         control_extension_properties = make_control_extension_property_descriptors();
         panel_placement_properties = make_panel_placement_property_descriptors();
         form_properties = make_form_property_descriptors();
@@ -3193,7 +3214,8 @@ struct Metamodel::Impl {
             std::string_view{"SeparateByPage"}, std::string_view{"AutoLink"},
             std::string_view{"UseOnlyVisibleArea"}, std::string_view{"Picture"}, std::string_view{"PictureSize"},
             std::string_view{"Font"}, std::string_view{"Border"}, std::string_view{"FieldBackColor"},
-            std::string_view{"FieldTextColor"}, std::string_view{"ShowTabs"}, std::string_view{"PanelPictureLocation"}};
+            std::string_view{"FieldTextColor"}, std::string_view{"ShowTabs"}, std::string_view{"PanelPictureLocation"},
+            std::string_view{"TabSize"}};
         for (const auto& descriptor : panel_properties) {
             if (std::ranges::find(root_panel_names, descriptor.api_name) == root_panel_names.end())
                 continue;

@@ -1577,14 +1577,16 @@ inline constexpr auto table_column_input_properties = [] {
     return names;
 }();
 
-inline constexpr std::array<std::string_view, 18> table_column_check_box_properties{
+inline constexpr std::array<std::string_view, 21> table_column_check_box_properties{
     "Enabled", "Transparent", "BorderColor", "Border", "HorizontalAlign", "VerticalAlign",
     "BackColor", "TextColor", "FieldBackColor", "FieldTextColor", "ButtonBackColor", "ButtonTextColor",
-    "TitleLocation", "ThreeState", "UseNumericValue", "Caption", "ToolTip", "Font"};
-inline constexpr std::array<std::string_view, 22> table_column_choice_field_properties{
+    "TitleLocation", "ThreeState", "UseNumericValue", "Caption", "ToolTip", "Font",
+    "ClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"};
+inline constexpr std::array<std::string_view, 25> table_column_choice_field_properties{
     "Enabled", "ReadOnly", "ChoiceButton", "OpenButton", "ClearButton", "SpinButton", "Transparent",
     "TextEdit", "BorderColor", "Border", "ChoiceListHeight", "ChoiceListWidth", "BackColor", "TextColor", "FieldBackColor", "FieldTextColor",
-    "ButtonBackColor", "ButtonTextColor", "Picture", "ChoiceButtonPicture", "ToolTip", "Font"};
+    "ButtonBackColor", "ButtonTextColor", "Picture", "ChoiceButtonPicture", "ToolTip", "Font",
+    "ClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"};
 
 [[nodiscard]] constexpr std::span<const std::string_view> table_column_editor_property_names(ControlKind kind) noexcept {
     switch (kind) {

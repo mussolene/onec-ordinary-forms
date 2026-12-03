@@ -3366,7 +3366,7 @@ void test_help_metamodel() {
             root_auto_link->default_value.canonical == "true" &&
             nested_auto_link->default_value.canonical == "false",
         "AutoLink должен учитывать разные defaults корневой и вложенной Panel");
-    expect(registry.root_panel_properties().size() == 15 &&
+    expect(registry.root_panel_properties().size() == 16 &&
             registry.root_panel_property("Font") &&
             registry.root_panel_property("Border") &&
             registry.root_panel_property("FieldBackColor") &&
@@ -3378,6 +3378,7 @@ void test_help_metamodel() {
             registry.root_panel_property("ShowTabs") &&
             registry.root_panel_property("ShowTabs")->default_value.kind == DefaultKind::none &&
             registry.root_panel_property("PanelPictureLocation") &&
+            registry.root_panel_property("TabSize") &&
             !registry.root_panel_property("ScrollPageMode"),
         "Корневая Panel должна предоставлять только поддержанные общие свойства");
     const MetamodelCoverage& coverage = metamodel_coverage();
@@ -3386,12 +3387,13 @@ void test_help_metamodel() {
         "general ActiveX coverage is excluded even when named WebBrowser properties are present");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 574,
+        coverage.control_property_occurrences == 586,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(
-        coverage.unique_control_property_names == 264,
-        "concrete properties include the verified Designer property names");
+        coverage.unique_control_property_names == 266,
+        "concrete properties include the verified Designer property names, actual count " +
+            std::to_string(coverage.unique_control_property_names));
     const auto* search_by_value = find_property(ControlKind::list_box, "SearchByValue");
     expect(search_by_value && search_by_value->designer_only && search_by_value->value_codec == ValueCodec::boolean &&
             search_by_value->storage_codec == StorageCodec::control_info && search_by_value->default_value.canonical == "true",

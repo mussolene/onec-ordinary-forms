@@ -693,6 +693,7 @@
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
               <Property name="AutoLink" apiName="AutoLink" russianName="АвтоПравила" russianType="Булево" designerOnly="true" authoringId="16" authoringDefault="false" valueCodec="boolean"/>
               <Property name="UseOnlyVisibleArea" apiName="UseOnlyVisibleArea" russianName="Исп. только видимую область" russianType="Булево" designerOnly="true" authoringId="19" authoringDefault="true" valueCodec="boolean"/>
+              <Property name="TabSize" apiName="TabSize" russianName="Размер закладок" russianType="Число" designerOnly="true" valueCodec="integer32"/>
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
             </Properties>
@@ -720,6 +721,9 @@
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="PictureColor" apiName="PictureColor" russianName="Цвет картинки" russianType="Цвет" designerOnly="true" valueCodec="color"/>
+              <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientInterfaceScale" apiName="ClientInterfaceScale" russianName="МасштабИнтерфейсаКлиентскогоПриложения" russianType="МасштабИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientOSInfo" apiName="ClientOSInfo" russianName="Сведения об ОС клиента" russianType="Сведения об ОС клиента" designerOnly="true" valueCodec="enumeration"/>
             </Properties>
             <Events>
             </Events>
@@ -749,6 +753,7 @@
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
               <Property name="ClientInterfaceScale" apiName="ClientInterfaceScale" russianName="МасштабИнтерфейсаКлиентскогоПриложения" russianType="МасштабИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientOSInfo" apiName="ClientOSInfo" russianName="Сведения об ОС клиента" russianType="Сведения об ОС клиента" designerOnly="true" valueCodec="enumeration"/>
               <Property name="InheritClientOSInfo" apiName="InheritClientOSInfo" russianName="Наследовать сведения об ОС клиента" russianType="Булево" designerOnly="true" valueCodec="boolean"/>
               <Property name="ActionSource" apiName="ActionSource" russianName="ИсточникДействий" russianType="" valueCodec="action-source-reference"/>
             </Properties>
@@ -880,6 +885,9 @@
               <Property name="BackColor" apiName="BackColor" russianName="ЦветФона" russianType="Цвет" valueCodec="color"/>
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="ЦветФонаПоля" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientInterfaceScale" apiName="ClientInterfaceScale" russianName="МасштабИнтерфейсаКлиентскогоПриложения" russianType="МасштабИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientOSInfo" apiName="ClientOSInfo" russianName="Сведения об ОС клиента" russianType="Сведения об ОС клиента" designerOnly="true" valueCodec="enumeration"/>
             </Properties>
             <Events>
               <Event name="OnChange" apiName="OnChange" russianName="ПриИзменении"/>
@@ -990,6 +998,9 @@
               <Property name="FieldBackColor" apiName="FieldBackColor" russianName="Цвет фона поля" russianType="Цвет" designerOnly="true" authoringId="19" authoringDefault="automatic" valueCodec="color"/>
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" authoringId="20" authoringDefault="automatic" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" designerOnly="true" authoringId="25" authoringDefault="automatic" valueCodec="font"/>
+              <Property name="ClientInterfaceTheme" apiName="ClientInterfaceTheme" russianName="ТемаИнтерфейсаКлиентскогоПриложения" russianType="ТемаИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientInterfaceScale" apiName="ClientInterfaceScale" russianName="МасштабИнтерфейсаКлиентскогоПриложения" russianType="МасштабИнтерфейсаКлиентскогоПриложения" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="ClientOSInfo" apiName="ClientOSInfo" russianName="Сведения об ОС клиента" russianType="Сведения об ОС клиента" designerOnly="true" valueCodec="enumeration"/>
             </Properties>
             <Events>
             </Events>
@@ -1335,6 +1346,7 @@
               <Property name="FieldTextColor" apiName="FieldTextColor" russianName="Цвет текста поля" russianType="Цвет" designerOnly="true" valueCodec="color"/>
               <Property name="ReadOnly" apiName="ReadOnly" russianName="ТолькоПросмотр" russianType="Булево" valueCodec="boolean"/>
               <Property name="EditorExtension" apiName="EditorExtension" russianName="Расширение редактора" russianType="Расширение текстового редактора" designerOnly="true" valueCodec="enumeration"/>
+              <Property name="EditorExtensionId" apiName="EditorExtensionId" russianName="Идентификатор расширения редактора" russianType="УникальныйИдентификатор" designerOnly="true" valueCodec="uuid"/>
             </Properties>
             <Events>
             </Events>

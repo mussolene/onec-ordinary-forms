@@ -117,7 +117,7 @@ void test_label_pictures_roundtrip() {
     }
 }
 
-void test_button_base_state_normalization() {
+void test_button_client_window_round_trip() {
     constexpr std::string_view utf8_caption = "Проверка";
     for (const bool enabled : {false, true}) {
         const auto canonical_bytes = oof::save_form_bin(button_document(enabled, utf8_caption));
@@ -164,7 +164,12 @@ void test_button_base_state_normalization() {
         const auto xml_one = source::serialize_form_xml(from_state_one.value());
         const auto xml_two = source::serialize_form_xml(from_state_two.value());
         expect(xml_one.ok() && xml_two.ok(), "both decoded Button models must serialize as XML");
-        expect(xml_one.value() == xml_two.value(), "internal Button state must not affect the named model");
+        auto without_os = xml_one.value();
+        const std::string windows_line = R"(      <ClientOSInfo type="ClientOSInfo" member="Windows"/>)" "\n";
+        const auto os_start = without_os.find(windows_line);
+        expect(os_start != std::string::npos, "Button must expose Windows client OS in XML");
+        without_os.erase(os_start, windows_line.size());
+        expect(without_os == xml_two.value(), "only the client OS must differ between the named Button models");
         expect(xml_one.value().find(utf8_caption) != std::string::npos, "UTF-8 Button Caption must survive decode");
         const auto& decoded_control = from_state_one.value().collections().controls.front();
         const auto* explicit_enabled = decoded_control.properties().find(
@@ -177,22 +182,15 @@ void test_button_base_state_normalization() {
                 "explicit Enabled=false must survive decode");
         }
 
-        const auto canonicalized = oof::save_form_bin(from_state_one.value());
-        expect(canonicalized.ok(), "decoded Button must save through the primary writer");
-        const auto repeated = oof::save_form_bin(from_state_two.value());
-        expect(
-            repeated.ok() && repeated.value() == canonicalized.value(),
-            "both inputs must build the same stable canonical Form.bin");
-        const auto canonical_container = formbin::parse_container(canonicalized.value());
-        const auto canonical_form = std::find_if(
-            canonical_container.files.begin(), canonical_container.files.end(),
-            [](const auto& file) { return file.name == "form"; });
-        const std::string canonical_text(canonical_form->payload.begin() + 3, canonical_form->payload.end());
-        const auto canonical_payload = oof::storage::list_stream::parse(canonical_text);
-        expect(
-            canonical_payload.items[1].items[2].items[2].items[1]
-                .items[2].items[1].items[0].items[17].atom == "2",
-            "writer must emit the observed edited-control state 2");
+        auto parsed_windows = source::parse_form_xml(xml_one.value());
+        expect(parsed_windows.ok(), "named Button client OS must parse");
+        parsed_windows.value().set_module(from_state_one.value().module());
+        const auto windows_bytes = oof::save_form_bin(parsed_windows.value());
+        const auto default_bytes = oof::save_form_bin(from_state_two.value());
+        expect(windows_bytes.ok() && windows_bytes.value() == alter_button_record("1", false),
+            "XML-only rebuild must write the observed Windows client OS");
+        expect(default_bytes.ok() && default_bytes.value() == canonical_bytes.value(),
+            "implicit client OS must write the same platform default");
 
         const auto inherited_current = alter_button_record("0", false, "0", "0");
         for (const bool legacy : {false, true}) {
@@ -231,7 +229,7 @@ void test_button_base_state_normalization() {
                 std::ranges::any_of(unknown_window.diagnostics(), [](const auto& issue) { return issue.code == "OOF1140"; }),
             "unknown interface variant must keep inherited Button state incomplete");
 
-        for (const std::string_view unsupported_state : {"0", "3"}) {
+        for (const std::string_view unsupported_state : {"0", "7"}) {
             const auto partial = oof::load_form_bin(
                 alter_button_record(unsupported_state, false), "Main");
             expect(partial.ok() && !partial.value().reconstruction_complete() &&
@@ -742,7 +740,7 @@ int main() {
         test_related_information_register_action_round_trip();
         test_product_composition_roundtrip();
         test_label_pictures_roundtrip();
-        test_button_base_state_normalization();
+        test_button_client_window_round_trip();
         test_common_appearance_and_editor_qualifiers_round_trip();
         test_unknown_logical_file_is_rejected();
         test_form_and_module_streams_can_be_edited_independently();
