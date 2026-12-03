@@ -63,6 +63,14 @@ OOF_TRACE_STREAM(trace_identity_save, "_ZNK4core11CompositeID9serializeERNS_13Li
 OOF_TRACE_STREAM(trace_identity_load, "_ZN4core11CompositeID11deserializeERNS_12ListInStreamE", "CompositeID.Load.caller")
 OOF_TRACE_STREAM(trace_text_save, "_ZNK4core12LocalWString9serializeERNS_13ListOutStreamE", "LocalWString.Save.caller")
 OOF_TRACE_STREAM(trace_text_load, "_ZN4core12LocalWString11deserializeERNS_12ListInStreamE", "LocalWString.Load.caller")
+OOF_TRACE_STREAM(trace_picture_load, "_ZN4core12from_storageEPNS_21IInPersistenceStorageERNS_9V8PictureE", "Picture.Load.caller")
+OOF_TRACE_STREAM(trace_picture_save, "_ZN4core10to_storageEPNS_22IOutPersistenceStorageERKNS_9V8PictureE", "Picture.Save.caller")
+OOF_TRACE_STREAM(trace_color_load, "_ZN4core5Color11deserializeERNS_12ListInStreamE", "Color.Load.caller")
+OOF_TRACE_STREAM(trace_color_save, "_ZNK4core5Color9serializeERNS_13ListOutStreamE", "Color.Save.caller")
+OOF_TRACE_STREAM(trace_font_load, "_ZN4core4Font11deserializeERNS_12ListInStreamE", "Font.Load.caller")
+OOF_TRACE_STREAM(trace_font_save, "_ZNK4core4Font9serializeERNS_13ListOutStreamE", "Font.Save.caller")
+OOF_TRACE_STREAM(trace_border_load, "_ZN4core8V8Border11deserializeERNS_12ListInStreamE", "Border.Load.caller")
+OOF_TRACE_STREAM(trace_border_save, "_ZNK4core8V8Border9serializeERNS_13ListOutStreamE", "Border.Save.caller")
 
 #undef OOF_TRACE_STREAM
 #endif
