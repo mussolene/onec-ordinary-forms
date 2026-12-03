@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-rc.3",
-  "sourceDigest": "sha256:78798c3217528f0681fcd88b0324195d59680ca0a91e7fc116d4642bd13306b3",
+  "version": "1.0.0-rc.4",
+  "sourceDigest": "sha256:9ee79fe075e4c5f17bb68f129cac0971b939bde3a0134b5dc712ee19e54f038a",
   "verification": {
     "descriptorCoverageComplete": false,
     "realCorpusComplete": false,
@@ -11,19 +11,20 @@
       "nativeGetters": "PASS",
       "strictReload": "PASS",
       "platform": "8.5.1.1343 Linux",
-      "scope": "Designer reload after editing the form caption through oof. The native snapshots for 10 controls and the named XML agree apart from the caption edit. The BSL module matches byte for byte.",
-      "getterRecordsPerVariant": 1186,
+      "scope": "Designer reload before and after a caption edit in named XML. Native snapshots for ten controls and the rest of the named graph match. Module and resource bytes match.",
+      "getterRecordsPerVariant": 1378,
       "evidenceRefs": [
-        "ev_146db1abe04b4f9f936391f3e778872a",
-        "ev_22a5a43fcde04fd684c6e384d712d7f9"
+        "ev_5865efbb74d143cda0e14d11223228a1",
+        "ev_e3c231e89445464f968bba5633264e9b"
       ]
     },
     "corpus": {
-      "scope": "Regression sample of forms exported by Designer, compared with 1.0.0-rc.2. The full corpus was last verified for 1.0.0-rc.2.",
-      "sourceForms": 9,
-      "identicalRoundTrips": 6,
-      "identicalReadFailures": 3,
-      "regressions": 0
+      "scope": "Strict conversion on a focused corpus of ordinary forms, with separate regression coverage for platform-exported fixtures.",
+      "sourceForms": 99,
+      "identicalRoundTrips": 99,
+      "identicalReadFailures": 0,
+      "regressions": 0,
+      "referenceFixtures": 9
     }
   },
   "limitations": [
