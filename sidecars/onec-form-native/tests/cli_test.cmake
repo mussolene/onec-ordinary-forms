@@ -80,6 +80,39 @@ file(WRITE "${source_xml}" [=[
 ]=])
 file(WRITE "${module_file}" "${module_text}")
 
+set(browser_dir "${test_root}/web-browser")
+file(MAKE_DIRECTORY "${browser_dir}/Form")
+file(WRITE "${browser_dir}/Form/Module.bsl" "")
+set(browser_xml [=[
+<Form id="1" name="Main" ordinaryFormVersion="2.1">
+  <ChildItems>
+    <ActiveXControl name="Browser" id="2">
+      <Position/>
+      <CLSID>8856f961-340a-11d0-a96b-00c04fd705a2</CLSID>
+      <ExtentX>7938</ExtentX>
+      <ExtentY>3969</ExtentY>
+      <ViewMode>4</ViewMode>
+      <FolderView type="WebBrowserFolderView" member="LargeIcons"/>
+      <Silent>true</Silent>
+      <RegisterAsDropTarget>true</RegisterAsDropTarget>
+    </ActiveXControl>
+  </ChildItems>
+</Form>
+]=])
+file(WRITE "${browser_dir}/Form.xml" "${browser_xml}")
+run_cli(0 "assemble named WebBrowser properties" build "${browser_dir}/Form.xml" "${browser_dir}/Form.bin")
+run_cli(0 "read WebBrowser properties" dump "${browser_dir}/Form.bin" "${browser_dir}/reopened/Form.xml")
+file(READ "${browser_dir}/reopened/Form.xml" browser_reopened)
+foreach(property IN ITEMS "<ExtentX>7938</ExtentX>" "<ExtentY>3969</ExtentY>" "<ViewMode>4</ViewMode>"
+    "member=\"LargeIcons\"" "<Silent>true</Silent>" "<RegisterAsDropTarget>true</RegisterAsDropTarget>")
+  require_contains("${browser_reopened}" "${property}" "WebBrowser property round trip")
+endforeach()
+string(REPLACE "8856f961-340a-11d0-a96b-00c04fd705a2" "11111111-2222-4333-8444-555555555555"
+  other_active_x "${browser_xml}")
+file(WRITE "${browser_dir}/Form.xml" "${other_active_x}")
+run_cli(1 "reject unsupported ActiveX class" build "${browser_dir}/Form.xml" "${browser_dir}/unsupported.bin" --json)
+require_contains("${CLI_STDOUT}" "OOF1122" "unsupported ActiveX has a storage diagnostic")
+
 # Недоверенный пакет не должен читать модуль вне своего каталога.
 set(module_escape_root "${test_root}/module-escape/Form")
 file(MAKE_DIRECTORY "${module_escape_root}")
@@ -385,7 +418,7 @@ math(EXPR remaining_total "${remaining_properties}+${remaining_events}+${remaini
 if(NOT coverage_ok OR NOT coverage_version STREQUAL "8.5.1.1343" OR
    NOT catalog_controls EQUAL 26 OR NOT target_controls EQUAL 25 OR
    NOT excluded_count EQUAL 1 OR NOT excluded_control STREQUAL "ActiveXControl" OR
-   NOT catalog_properties EQUAL 566 OR NOT excluded_properties EQUAL 2 OR
+   NOT catalog_properties EQUAL 574 OR NOT excluded_properties EQUAL 10 OR
    NOT descriptor_complete STREQUAL "OFF" OR remaining_total LESS 1)
   message(FATAL_ERROR "coverage JSON has unexpected values: ${CLI_STDOUT}")
 endif()

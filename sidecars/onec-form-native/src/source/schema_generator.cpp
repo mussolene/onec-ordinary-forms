@@ -178,6 +178,8 @@ std::string_view xsd_type(const PropertyDescriptor& property) {
         return "ClientOSInfoValueType";
     if (property.control_kind == model::ControlKind::pivot_chart && property.api_name == "HorizontalScaleKeeping")
         return "PivotChartScaleKeepingValueType";
+    if (property.control_kind == model::ControlKind::active_x_control && property.api_name == "FolderView")
+        return "WebBrowserFolderViewValueType";
     if (property.control_kind == model::ControlKind::input_field && property.api_name == "TypeLinkItem")
         return "TypeLinkItemValueType";
     if (property.control_kind == model::ControlKind::chart && property.api_name == "SummarySeries") return "ChartSummarySeriesType";
@@ -1457,9 +1459,12 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
     append_value_types(output);
     const auto* client_os = metamodel.property(model::ControlKind::input_field, "ClientOSInfo");
     if (!client_os) throw std::logic_error("missing ClientOSInfo descriptor");
+    const auto* folder_view = metamodel.property(model::ControlKind::active_x_control, "FolderView");
+    if (!folder_view) throw std::logic_error("missing ActiveX FolderView descriptor");
     std::set<std::string_view> emitted_enumerations;
     append_chart_enum_type(output, client_os->enumeration_type, client_os->enumeration_members, emitted_enumerations);
     append_chart_enum_type(output, "PivotChartScaleKeeping", model::metamodel::pivot_chart_scale_keeping, emitted_enumerations);
+    append_chart_enum_type(output, folder_view->enumeration_type, folder_view->enumeration_members, emitted_enumerations);
     append_document_types(output);
     append_position_type(output, metamodel.panel_placement_properties());
 

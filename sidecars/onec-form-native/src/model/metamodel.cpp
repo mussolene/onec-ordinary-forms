@@ -374,6 +374,8 @@ constexpr std::array label_layouts{
     StorageRecordLayout{"7", 14}, StorageRecordLayout{"8", 15},
     StorageRecordLayout{"10", 17}, StorageRecordLayout{"11", 21},
 };
+constexpr std::array active_x_control_layouts{StorageRecordLayout{"3", 10}};
+constexpr std::array<std::string_view, 2> web_browser_folder_views{"Default", "LargeIcons"};
 
 constexpr std::array<std::span<const StorageRecordLayout>, control_kind_count> property_layouts_by_control = [] {
     std::array<std::span<const StorageRecordLayout>, control_kind_count> layouts{};
@@ -393,6 +395,7 @@ constexpr std::array<std::span<const StorageRecordLayout>, control_kind_count> p
     layouts[static_cast<std::size_t>(ControlKind::list_box)] = list_box_layouts;
     layouts[static_cast<std::size_t>(ControlKind::spreadsheet_document_field)] = spreadsheet_field_layouts;
     layouts[static_cast<std::size_t>(ControlKind::label_decoration)] = label_layouts;
+    layouts[static_cast<std::size_t>(ControlKind::active_x_control)] = active_x_control_layouts;
     return layouts;
 }();
 
@@ -1180,6 +1183,40 @@ void apply_proven_storage_overrides(
                 default_kind, default_value);
         }
     };
+
+    auto& active_x = properties[static_cast<std::size_t>(ControlKind::active_x_control)];
+    classify_property(active_x, "CLSID", StorageCodec::control_info, DefaultKind::none, {});
+    const auto active_x_state = std::ranges::find(active_x, "State", &PropertyDescriptor::api_name);
+    if (active_x_state == active_x.end()) throw std::logic_error("missing ActiveX State descriptor");
+    active_x_state->persistence = PersistenceClass::unsupported_by_platform;
+    for (const auto& [name, russian] : std::array{
+             std::pair{"ExtentX", u8"Горизонтальный размер"},
+             std::pair{"ExtentY", u8"Вертикальный размер"},
+             std::pair{"ViewMode", u8"Режим просмотра"}}) {
+        active_x.push_back({PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
+            name, name, russian, u8"Число", ValueKind::number, ValueCodec::integer32, ApiAccess::read_write,
+            VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable, StorageCodec::control_info,
+            {DefaultKind::integer, "0"}});
+    }
+    active_x.push_back({PropertyId::from_name("FolderView"), DescriptorOwner::control,
+        PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
+        "FolderView", "FolderView", u8"Представление папки", u8"РежимПросмотраПапки",
+        ValueKind::enumeration, ValueCodec::enumeration, ApiAccess::read_write,
+        VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable, StorageCodec::control_info,
+        {DefaultKind::enumeration, "WebBrowserFolderView.Default"}, "WebBrowserFolderView",
+        web_browser_folder_views});
+    for (const auto& [name, russian] : std::array{
+             std::pair{"Offline", u8"Автономный режим"},
+             std::pair{"Silent", u8"Без диалоговых окон"},
+             std::pair{"RegisterAsBrowser", u8"Регистрация окна браузера"},
+             std::pair{"RegisterAsDropTarget", u8"Регистрация получателя перетаскивания"}}) {
+        active_x.push_back({PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
+            name, name, russian, u8"Булево", ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write,
+            VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable, StorageCodec::control_info,
+            {DefaultKind::boolean, "false"}});
+    }
 
     auto& spreadsheet_properties = properties[static_cast<std::size_t>(ControlKind::spreadsheet_document_field)];
     // SpreadsheetDocumentField inherits the document API; these members are absent from its own help list.
@@ -2351,6 +2388,8 @@ void apply_proven_storage_overrides(
         .version_mask = VersionMask::platform_8_5,
         .persistence = PersistenceClass::persisted_editable,
         .storage_codec = StorageCodec::control_info,
+        // The editor type and mask determine the default at read time.
+        .default_value = {DefaultKind::none, {}},
         .designer_only = true,
     });
 
@@ -2961,8 +3000,7 @@ struct Metamodel::Impl {
                 identity.classification,
                 identity.child_policy,
                 identity.kind == ControlKind::chart || identity.kind == ControlKind::geographical_schema_field ? 4U : 3U,
-                identity.kind == ControlKind::active_x_control ? std::span<const StorageRecordLayout>{}
-                                                             : std::span<const StorageRecordLayout>{control_geometry_generations},
+                control_geometry_generations,
                 property_layouts_by_control[index],
             };
             if (identity.kind == ControlKind::panel)
@@ -3262,7 +3300,7 @@ struct Metamodel::Impl {
 
         coverage.control_count = controls.size();
         for (std::size_t index = 0; index < control_kind_count; ++index) {
-            // ActiveX remains in the help catalog, outside the declared product target.
+            // Поддержка Shell.Explorer.2 не определяет покрытие всего семейства ActiveX.
             const bool excluded = controls[index].kind == ControlKind::active_x_control;
             if (excluded) {
                 ++coverage.excluded_control_count;

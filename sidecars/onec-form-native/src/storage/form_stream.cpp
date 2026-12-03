@@ -12263,6 +12263,133 @@ DecodedControl decode_picture_decoration(
         std::move(named_events)};
 }
 
+constexpr std::string_view web_browser_clsid = "8856f961-340a-11d0-a96b-00c04fd705a2";
+constexpr std::array web_browser_flags{
+    "Offline", "Silent", "RegisterAsBrowser", "RegisterAsDropTarget",
+};
+
+std::vector<std::uint8_t> web_browser_state(const model::PropertySet& properties) {
+    constexpr auto path = "$/ActiveXControl";
+    // IPersistStreamInit header followed by the empty Unicode Shell Link.
+    constexpr std::size_t link = 19;
+    std::array<std::uint32_t, 39> words{};
+    words[0] = 76;
+    words[9] = 76;
+    words[link] = 76;
+    // CLSID_ShellLink, IsUnicode and SW_SHOWNORMAL in the Shell Link header.
+    words[link + 1] = 0x00021401;
+    words[link + 3] = 0x000000c0;
+    words[link + 4] = 0x46000000;
+    words[link + 5] = 0x80;
+    words[link + 15] = 1;
+    words[1] = std::bit_cast<std::uint32_t>(explicit_integer(properties, "ExtentX", 0, path));
+    words[2] = std::bit_cast<std::uint32_t>(explicit_integer(properties, "ExtentY", 0, path));
+    words[3] = std::bit_cast<std::uint32_t>(explicit_integer(properties, "ViewMode", 0, path));
+    if (explicit_enum_storage_value(properties, "ActiveXControl", "FolderView", "WebBrowserFolderView", 0,
+            {{"Default", 0}, {"LargeIcons", 1}}) == 1) {
+        words[12] = 1;
+        // VID_LargeIcons in Windows GUID byte order.
+        words[13] = 0x0057d0e0;
+        words[14] = 0x11cf3573;
+        words[15] = 0x000869ae;
+        words[16] = 0x62122e2b;
+    }
+    for (std::size_t i = 0; i < web_browser_flags.size(); ++i)
+        if (explicit_bool(properties, web_browser_flags[i], false)) words[17] |= std::uint32_t{1} << i;
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(words.size() * sizeof(std::uint32_t));
+    for (const auto word : words)
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            bytes.push_back(static_cast<std::uint8_t>(word >> shift));
+    return bytes;
+}
+
+LV web_browser_control_info(const model::PropertySet& properties) {
+    return list({raw("3"), raw(std::string(web_browser_clsid)), list({raw("0")}), raw("2"),
+        list({raw("#base64:" + encode_base64(web_browser_state(properties)))}),
+        raw("0"), raw("0"), raw("0"), list({raw("#base64:")}), list({raw("0")})});
+}
+
+DecodedControl decode_active_x_control(const LV& record, std::string_view path, const GeometryContext& context) {
+    require_arity(record, 6, path);
+    const auto id = integer_atom<std::uint64_t>(record.items[1], child_path(path, 1));
+    const auto info_path = child_path(path, 2);
+    const auto& info = record.items[2];
+    require_arity(info, 10, info_path);
+    if (uuid_atom(info.items[1], child_path(info_path, 1)).canonical != web_browser_clsid)
+        fail("OOF1122", info_path, "Shell.Explorer.2", {}, "The ActiveX class is unsupported");
+    const auto state_path = child_path(info_path, 4);
+    const auto& packet = info.items[4];
+    require_list(packet, state_path);
+    std::string base64;
+    for (std::size_t i = 0; i < packet.items.size(); ++i) {
+        const auto chunk = raw_atom(packet.items[i], state_path);
+        const bool marker = chunk.starts_with("#base64:");
+        if (marker != (i == 0)) fail("OOF1114", state_path, "one ActiveX state marker", {}, "Invalid ActiveX state");
+        for (const char c : std::string_view(chunk).substr(marker ? 8 : 0)) {
+            if (c != '\r' && c != '\n' && c != ' ' && c != '\t') base64 += c;
+            if (base64.size() > 208)
+                fail("OOF1122", state_path, "156-byte WebBrowser state", {}, "WebBrowser state format is unsupported");
+        }
+    }
+    if (base64.size() != 208)
+        fail("OOF1122", state_path, "156-byte WebBrowser state", {}, "WebBrowser state format is unsupported");
+    const auto state = decode_base64(base64, state_path);
+    if (state.size() != 156)
+        fail("OOF1122", state_path, "156-byte WebBrowser state", {}, "WebBrowser state format is unsupported");
+    const auto word = [&](std::size_t offset) {
+        std::uint32_t value = 0;
+        for (std::size_t byte = 0; byte < 4; ++byte)
+            value |= static_cast<std::uint32_t>(state[offset + byte]) << (8 * byte);
+        return value;
+    };
+    const auto metadata_path = child_path(path, 4);
+    const auto& metadata = record.items[4];
+    auto name = string_atom(at(metadata, 1, metadata_path), child_path(metadata_path, 1));
+    model::ControlNode control{model::ObjectId{id}, std::move(name), model::ActiveXControlPayload{}};
+    auto& properties = control.properties();
+    properties.set_explicit(model::PropertyId::from_name("CLSID"), model::UuidValue{std::string(web_browser_clsid)});
+    constexpr std::array integer_properties{"ExtentX", "ExtentY", "ViewMode"};
+    for (std::size_t i = 0; i < integer_properties.size(); ++i) {
+        const auto value = std::bit_cast<std::int32_t>(word(4 * (i + 1)));
+        if (value) properties.set_explicit(model::PropertyId::from_name(integer_properties[i]), std::int64_t{value});
+    }
+    if (word(48) == 1)
+        properties.set_explicit(model::PropertyId::from_name("FolderView"),
+            model::EnumerationValue{"WebBrowserFolderView", "LargeIcons"});
+    const auto flags = word(68);
+    for (std::size_t i = 0; i < web_browser_flags.size(); ++i)
+        if (flags & (std::uint32_t{1} << i))
+            properties.set_explicit(model::PropertyId::from_name(web_browser_flags[i]), true);
+    if (state != web_browser_state(properties))
+        fail("OOF1122", state_path, "fully named WebBrowser state", {}, "WebBrowser state contains unsupported values");
+    auto normalized = info;
+    const auto canonical = web_browser_control_info(properties);
+    normalized.items[4] = canonical.items[4];
+    require_exact(normalized, canonical, info_path, "ActiveX settings outside the named profile are unsupported");
+    require_exact(record.items[5], list({raw("0")}), child_path(path, 5), "ActiveX cannot contain storage children");
+    decode_control_metadata(metadata, metadata_path, control);
+    control.position = decode_geometry(record.items[3], child_path(path, 3), context);
+    return {std::move(control), std::nullopt, std::nullopt, {}};
+}
+
+LV encode_active_x_control(const model::ControlNode& control, const GeometryContext& context) {
+    constexpr auto path = "$/ActiveXControl";
+    const auto& properties = control.properties();
+    const auto* clsid = properties.find(model::PropertyId::from_name("CLSID"));
+    const auto* type = clsid ? std::get_if<model::UuidValue>(&clsid->value) : nullptr;
+    if (!type || type->canonical != web_browser_clsid || control.data_path || !control.events.empty() ||
+        !control.children.empty())
+        fail("OOF1122", path, "Shell.Explorer.2 with named settings", {}, "ActiveX model is outside the supported profile");
+    require_allowed_properties(properties,
+        {"CLSID", "ExtentX", "ExtentY", "ViewMode", "FolderView", "Offline", "Silent",
+         "RegisterAsBrowser", "RegisterAsDropTarget"}, path);
+    const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::active_x_control);
+    return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
+        web_browser_control_info(properties), encode_geometry(control.position, context, IncomingAnchorLists{}),
+        encode_control_metadata(control, path), list({raw("0")})});
+}
+
 DecodedControl decode_splitter(
     const LV& record,
     std::string_view path,
@@ -18226,8 +18353,7 @@ model::TableColumn decode_table_column(
     std::vector<DecodedTableColumnEvent>& column_events, std::vector<DecodedTableColumnPicture>& column_pictures,
     const model::OrdinaryFormDocument& document,
     const TableRowProviders& providers, std::optional<model::TableSourceExtensionKind> source_extension,
-    model::metamodel::TableRowKind rows, FormReadRepair repair,
-    const std::unordered_set<std::uint64_t>& declared_tables) {
+    model::metamodel::TableRowKind rows, const std::unordered_set<std::uint64_t>* source_tables) {
     require_arity(value, 2, path);
     const auto* source_descriptor = source_extension ? model::metamodel::find_table_source_extension(*source_extension) : nullptr;
     const bool row_fields_column = source_descriptor && source_descriptor->column_layout == model::metamodel::TableSourceColumnLayout::row_fields;
@@ -18393,7 +18519,10 @@ model::TableColumn decode_table_column(
         if (editor_kind == model::ControlKind::input_field) {
             require_arity(editor_info, 10, editor_path);
             require_raw_constant(editor_info.items[0], "9", child_path(editor_path, 0));
-            if ((mode == FormReadMode::draft || repair == FormReadRepair::choice_by_owner) && packet.items.size() > 2)
+            const auto* metadata = document.metadata_context().get();
+            const bool can_repair_owner = source_tables && metadata && packet.items.size() > 2 &&
+                column.name == "ХарактеристикаНоменклатуры";
+            if ((mode == FormReadMode::draft && packet.items.size() > 2) || can_repair_owner)
                 original_links = table_column_editor_link_records(editor_info, editor_kind, editor_path);
             const auto type_link_item = read_input_field_type_link(editor_info, column.control->links, document, editor_path,
                 providers, link_context);
@@ -18437,16 +18566,14 @@ model::TableColumn decode_table_column(
                 stored_type != column_type;
             // ValueTable and ValueTree seed the editor from the enclosing column on load.
             editor_type = metadata_column ? std::move(stored_type) : column_type;
-            if (repair == FormReadRepair::choice_by_owner && packet.items.size() > 2 &&
-                column.name == "ХарактеристикаНоменклатуры" && editor_type.entries.size() == 1) {
+            if (can_repair_owner && editor_type.entries.size() == 1) {
                 const auto& term = editor_type.entries.front();
-                const auto* metadata = document.metadata_context().get();
-                const auto* type = metadata && term.term == model::TypeDomainTerm::object && term.type_uuid
+                const auto* type = term.term == model::TypeDomainTerm::object && term.type_uuid
                     ? metadata->lookup_type(*term.type_uuid) : nullptr;
                 if (type &&
                     type->name == "CatalogRef.ХарактеристикиНоменклатуры" && type->category == "Ref" &&
                     type->catalog_owners.size() == 1 && type->catalog_owners.front() == "Catalog.Номенклатура")
-                    link_context.tables_for_owner_repair = &declared_tables;
+                    link_context.tables_for_owner_repair = source_tables;
             }
             editor_info.items[1] = encoded_type_domain(editor_type, type_path);
             if (column_type != editor_type) column.value_type = column_type;
@@ -18778,8 +18905,7 @@ DecodedControl decode_table(
     FormReadMode mode,
     Diagnostics& warnings,
     Diagnostics& control_errors,
-    bool& reconstruction_complete, FormReadRepair repair,
-    const std::unordered_set<std::uint64_t>& declared_tables) {
+    bool& reconstruction_complete, const std::unordered_set<std::uint64_t>* source_tables) {
     const auto* metadata_context = document.metadata_context().get();
     require_arity(record, 6, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::table);
@@ -18920,7 +19046,7 @@ DecodedControl decode_table(
         auto read = capture_decode_failure<model::TableColumn>([&] {
             auto column = decode_table_column(stored_columns.items[index], column_path, raw_id,
                 mode, warnings, reconstruction_complete, tree_source, index - 1, column_events, column_pictures,
-                document, providers, source_extension, rows, repair, declared_tables);
+                document, providers, source_extension, rows, source_tables);
             if (column.name.empty())
                 fail("OOF1122", column_path, "non-empty Table Column name", {}, "Table Column name is blank");
             if (std::ranges::any_of(table.columns, [&](const auto& peer) {
@@ -21446,12 +21572,15 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
     const list_stream::ListValue& payload,
     std::string_view form_name,
     std::shared_ptr<const MetadataContext> metadata_context,
-    FormReadMode mode, const model::OrdinaryFormDocument* authored, FormReadRepair repair = FormReadRepair::none) {
+    FormReadMode mode, const model::OrdinaryFormDocument* authored_document) {
+    const auto* authored = metadata_context ? nullptr : authored_document;
+    const bool normalize_source_links = authored_document == nullptr;
     Diagnostics warnings;
     Diagnostics control_errors;
     bool reconstruction_complete = true;
     auto decoded = capture_decode_failure<model::OrdinaryFormDocument>(
-        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context, mode, authored, repair] {
+        [&payload, form_name, &warnings, &control_errors, &reconstruction_complete, &metadata_context, mode, authored,
+            normalize_source_links] {
         const auto report_draft_loss = [&](Diagnostic issue) {
             if (mode == FormReadMode::strict) throw DecodeFailure(std::move(issue));
             reconstruction_complete = false;
@@ -22130,6 +22259,8 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 else if (guid == picture_descriptor.guid) child = decode_picture_decoration(record, record_path, context, warnings, reconstruction_complete);
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::splitter).guid)
                     child = decode_splitter(record, record_path, context, warnings, reconstruction_complete);
+                else if (guid == model::metamodel::descriptor_for(model::ControlKind::active_x_control).guid)
+                    child = decode_active_x_control(record, record_path, context);
                 else if (guid == dendrogram_descriptor.guid) {
                     const auto candidate_id = integer_atom<std::uint64_t>(at(record, 1, record_path),
                         child_path(record_path, 1));
@@ -22344,7 +22475,8 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                         child = decode_list_box(record, record_path, linked_attribute, context, warnings, reconstruction_complete);
                     } else if (guid == model::metamodel::descriptor_for(model::ControlKind::table).guid) {
                         child = decode_table(record, record_path, linked_attribute, context, document, row_providers, mode,
-                            warnings, control_errors, reconstruction_complete, repair, declared_table_ids);
+                            warnings, control_errors, reconstruction_complete,
+                            normalize_source_links ? &declared_table_ids : nullptr);
                     } else {
                         child = decode_progress_bar(record, record_path, context, linked_attribute, warnings, reconstruction_complete);
                     }
@@ -23210,15 +23342,14 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
 
 Result<model::OrdinaryFormDocument> decode_document(
     const list_stream::ListValue& payload, std::string_view form_name,
-    std::shared_ptr<const MetadataContext> metadata_context, FormReadMode mode, FormReadRepair repair) {
-    return decode_document_impl(payload, form_name, std::move(metadata_context), mode, nullptr, repair);
+    std::shared_ptr<const MetadataContext> metadata_context, FormReadMode mode) {
+    return decode_document_impl(payload, form_name, std::move(metadata_context), mode, nullptr);
 }
 
 Result<model::OrdinaryFormDocument> decode_authored_document(
     const list_stream::ListValue& payload, const model::OrdinaryFormDocument& authored) {
     const auto& metadata = authored.metadata_context();
-    return decode_document_impl(payload, authored.form().name, metadata, FormReadMode::strict,
-        metadata ? nullptr : &authored);
+    return decode_document_impl(payload, authored.form().name, metadata, FormReadMode::strict, &authored);
 }
 
 Result<list_stream::ListValue> encode_document(
@@ -23603,6 +23734,8 @@ Result<list_stream::ListValue> encode_document(
                     record = encode_picture_decoration(*control, document, context);
                 } else if (control->kind() == model::ControlKind::splitter) {
                     record = encode_splitter(*control, context);
+                } else if (control->kind() == model::ControlKind::active_x_control) {
+                    record = encode_active_x_control(*control, context);
                 } else if (control->kind() == model::ControlKind::label_decoration) {
                     record = encode_label(document, *control, context);
                 } else if (control->kind() == model::ControlKind::calendar_field) {

@@ -4331,25 +4331,25 @@ void test_table_current_data_column_roles() {
               "CatalogRef.ХарактеристикиНоменклатуры", "Ref", {}, {std::move(owner)}}}, {}).take_value());
     };
     const auto indexed = repair_context("Catalog.Номенклатура");
-    constexpr auto strict = oof::FormReadMode::strict;
-    constexpr auto repair_owner = oof::FormReadRepair::choice_by_owner;
-    expect(!form_stream::decode_document(stale, "CurrentDataRoles", indexed),
-        "default strict decoding must reject the stale owner");
-    expect(!form_stream::decode_document(stale, "CurrentDataRoles", repair_context("Catalog.Other"), strict, repair_owner),
+    expect(!form_stream::decode_document(stale, "CurrentDataRoles"),
+        "repair must require metadata");
+    expect(!form_stream::decode_document(stale, "CurrentDataRoles", repair_context("Catalog.Other")),
         "repair must require the declared catalog owner");
-    const auto repaired = form_stream::decode_document(stale, "CurrentDataRoles", indexed, strict, repair_owner);
+    const auto repaired = form_stream::decode_document(stale, "CurrentDataRoles", indexed);
     expect(repaired.ok() && repaired.value().reconstruction_complete(),
         repaired ? "repair must retain the complete form" : repaired.diagnostics().front().message);
     expect(std::ranges::count(repaired.diagnostics(), "OOF1148", &oof::Diagnostic::code) == 1,
         "repair must report exactly one changed link");
+    expect(!form_stream::decode_authored_document(stale, repaired.value()),
+        "authored stream verification must reject the stale owner even with matching metadata");
     const auto rebuilt = form_stream::encode_document(repaired.value());
     expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(intact.value()),
         "repair must restore both copies of the owner link and preserve the rest of the form");
-    const auto same = form_stream::decode_document(intact.value(), "CurrentDataRoles", indexed, strict, repair_owner);
+    const auto same = form_stream::decode_document(intact.value(), "CurrentDataRoles", indexed);
     expect(same.ok() && std::ranges::count(same.diagnostics(), "OOF1148", &oof::Diagnostic::code) == 0,
         "a valid owner link must never be repaired");
     stale_mirror.atom = "998";
-    expect(!form_stream::decode_document(stale, "CurrentDataRoles", indexed, strict, repair_owner),
+    expect(!form_stream::decode_document(stale, "CurrentDataRoles", indexed),
         "repair must reject disagreement between the stored copies of the owner link");
 
     auto compound = invalid_links;

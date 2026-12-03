@@ -44,10 +44,6 @@ void test_descriptors() {
     const auto descriptors = control_descriptors();
     expect(descriptors.size() == 26, "metamodel must contain exactly 26 descriptors");
     for (const auto& control : descriptors) {
-        if (control.kind == ControlKind::active_x_control) {
-            expect(control.geometry_generations.empty(), "ActiveX geometry must not imply a verified record generation");
-            continue;
-        }
         expect(control.geometry_generations.data() == control_geometry_generations.data() &&
             control.geometry_generations.size() == 1 && control.geometry_generations.front().version == "8",
             "ordinary controls must share the typed geometry record descriptor");
@@ -3386,15 +3382,15 @@ void test_help_metamodel() {
         "Корневая Panel должна предоставлять только поддержанные общие свойства");
     const MetamodelCoverage& coverage = metamodel_coverage();
     expect(coverage.target_platform_version == "8.5.1.1343" && coverage.target_control_count == 25 &&
-               coverage.excluded_control_count == 1 && coverage.excluded_control_property_occurrences == 2,
-        "coverage target must explicitly exclude ActiveX without changing the help catalog");
+               coverage.excluded_control_count == 1 && coverage.excluded_control_property_occurrences == 10,
+        "general ActiveX coverage is excluded even when named WebBrowser properties are present");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 566,
+        coverage.control_property_occurrences == 574,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(
-        coverage.unique_control_property_names == 256,
+        coverage.unique_control_property_names == 264,
         "concrete properties include the verified Designer property names");
     const auto* search_by_value = find_property(ControlKind::list_box, "SearchByValue");
     expect(search_by_value && search_by_value->designer_only && search_by_value->value_codec == ValueCodec::boolean &&

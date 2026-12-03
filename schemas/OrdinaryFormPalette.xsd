@@ -1539,7 +1539,15 @@
           <Control name="ActiveXControl" apiName="ActiveXControl" russianName="ЭлементУправленияActiveX" children="none">
             <Properties>
               <Property name="CLSID" apiName="CLSID" russianName="CLSID" russianType="Идентификатор" valueCodec="uuid"/>
-              <Property name="State" apiName="State" russianName="Состояние" russianType="ДвоичныеДанные" valueCodec="unclassified"/>
+              <Property name="State" apiName="State" russianName="Состояние" russianType="ДвоичныеДанные" available="false" valueCodec="unclassified"/>
+              <Property name="ExtentX" apiName="ExtentX" russianName="Горизонтальный размер" russianType="Число" valueCodec="integer32"/>
+              <Property name="ExtentY" apiName="ExtentY" russianName="Вертикальный размер" russianType="Число" valueCodec="integer32"/>
+              <Property name="ViewMode" apiName="ViewMode" russianName="Режим просмотра" russianType="Число" valueCodec="integer32"/>
+              <Property name="FolderView" apiName="FolderView" russianName="Представление папки" russianType="РежимПросмотраПапки" valueCodec="enumeration"/>
+              <Property name="Offline" apiName="Offline" russianName="Автономный режим" russianType="Булево" valueCodec="boolean"/>
+              <Property name="Silent" apiName="Silent" russianName="Без диалоговых окон" russianType="Булево" valueCodec="boolean"/>
+              <Property name="RegisterAsBrowser" apiName="RegisterAsBrowser" russianName="Регистрация окна браузера" russianType="Булево" valueCodec="boolean"/>
+              <Property name="RegisterAsDropTarget" apiName="RegisterAsDropTarget" russianName="Регистрация получателя перетаскивания" russianType="Булево" valueCodec="boolean"/>
             </Properties>
             <Events>
             </Events>

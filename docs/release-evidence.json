@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-rc.1",
-  "sourceDigest": "sha256:08f8bdfda354ad94bfad22250307bc11cbdda8cdea878966bf6f25be7044397a",
+  "version": "1.0.0-rc.2",
+  "sourceDigest": "sha256:f8908eb4f5195830f0b7af20881cbcbbc3303a73a07b91db65a1536e1d6d6beb",
   "verification": {
     "descriptorCoverageComplete": false,
-    "realCorpusComplete": false,
+    "realCorpusComplete": true,
     "native": {
       "strictDesigner": "PASS",
       "xmlBinRoundTrip": "PASS",
       "nativeGetters": "PASS",
       "strictReload": "PASS",
-      "platform": "8.5.1.1343",
-      "scope": "Table properties generations10/24,11/24,12/25,14/28,15/28,19/34,23/39 and common bases10/13,16/18,19/21; current column editors retained",
+      "platform": "8.5.1.1343 Linux and 8.3.27.1859 Windows",
+      "scope": "Table properties generations10/24,11/24,12/25,14/28,15/28,19/34,23/39 and common bases10/13,16/18,19/21; current column editors retained; Shell.Explorer.2 Silent on the original Alfa-Auto form in an isolated external processor",
       "formsPerBatch": 14,
       "gettersPerBatch": 490,
       "finalCliRoundTrips": 42,
@@ -20,8 +20,15 @@
       "evidenceRefs": [
         "ev_52d015d7bd604b4d8d5a31d4155aa1b9",
         "ev_c81d23db4e544050af26b45d9f88897d",
-        "ev_8f54c48b117c4f5a8e811296479fe322"
+        "ev_8f54c48b117c4f5a8e811296479fe322",
+        "ev_95ff3ab2d07747cd9eda1578a68edc77"
       ]
+    },
+    "corpus": {
+      "sourceForms": 17638,
+      "strictRoundTripsWithMetadata": 17638,
+      "strictReadbackWithoutMetadata": 17616,
+      "regressions": 0
     }
   },
   "limitations": [

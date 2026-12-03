@@ -44,9 +44,9 @@ constexpr std::uintmax_t max_input_bytes = 64U * 1024U * 1024U;
 
 void print_usage(std::ostream& output) {
     output
-        << "Usage: oof dump <Form.bin> <Form.xml> [--draft] [--repair-choice-by-owner] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
+        << "Usage: oof dump <Form.bin> <Form.xml> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
         << "       oof build <Form.xml> <Form.bin> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>] (requires <XML-stem>/Module.bsl)\n"
-        << "       oof dump <platform-tree> <new-source-tree> [--draft] [--repair-choice-by-owner] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
+        << "       oof dump <platform-tree> <new-source-tree> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
         << "       oof build <source-tree> <new-platform-tree> [--draft] [--json] [--type-schema <types.xsd>] [--metadata <configuration-root>]\n"
         << "       oof --coverage [--json]\n"
         << "       oof --version\n";
@@ -58,7 +58,7 @@ bool requests_json(int argc, char** argv) {
     });
 }
 
-std::vector<std::string_view> positional_arguments(int argc, char** argv, bool& draft, oof::FormReadRepair& repair) {
+std::vector<std::string_view> positional_arguments(int argc, char** argv, bool& draft) {
     std::vector<std::string_view> result;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument = argv[index];
@@ -68,10 +68,6 @@ std::vector<std::string_view> positional_arguments(int argc, char** argv, bool& 
         } else if (argument == "--draft") {
             if (draft) throw std::invalid_argument("Specify --draft at most once");
             draft = true;
-        } else if (argument == "--repair-choice-by-owner") {
-            if (repair != oof::FormReadRepair::none)
-                throw std::invalid_argument("Specify --repair-choice-by-owner at most once");
-            repair = oof::FormReadRepair::choice_by_owner;
         } else if (argument != "--json") {
             result.push_back(argument);
         }
@@ -666,9 +662,9 @@ oof::Result<void> dump_form(
     const std::filesystem::path& output,
     std::shared_ptr<const oof::MetadataContext> metadata_context,
     const TypeSchemaInput* types,
-    bool draft, oof::FormReadRepair repair) {
+    bool draft) {
     const auto loaded = oof::load_form_bin(read_bytes(input), "Form", std::move(metadata_context),
-        draft ? oof::FormReadMode::draft : oof::FormReadMode::strict, repair);
+        draft ? oof::FormReadMode::draft : oof::FormReadMode::strict);
     if (!loaded) {
         return oof::Result<void>::failure(loaded.diagnostics());
     }
@@ -836,7 +832,7 @@ void append_form_diagnostics(oof::Diagnostics& diagnostics, const oof::Diagnosti
 
 int convert_tree(std::string_view command, const fs::path& input, const fs::path& output,
                  bool json, const std::shared_ptr<const oof::MetadataContext>& metadata,
-                 const TypeSchemaInput* types, bool draft, oof::FormReadRepair repair) {
+                 const TypeSchemaInput* types, bool draft) {
     const auto input_entry = input.has_filename() ? input : input.parent_path();
     if (fs::is_symlink(fs::symlink_status(input_entry))) {
         throw std::runtime_error("input tree cannot be a symbolic link");
@@ -912,7 +908,7 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
                                          converted_path.generic_string());
             }
             if (exporting) {
-                const auto result = dump_form(source, destination, metadata, types, draft, repair);
+                const auto result = dump_form(source, destination, metadata, types, draft);
                 append_form_diagnostics(diagnostics, result.diagnostics(), relative);
                 if (!result) {
                     failed_forms.insert(form_dir);
@@ -980,15 +976,12 @@ int main(int argc, char** argv) {
     const bool json = requests_json(argc, argv);
     try {
         bool draft = false;
-        auto repair = oof::FormReadRepair::none;
-        const auto arguments = positional_arguments(argc, argv, draft, repair);
+        const auto arguments = positional_arguments(argc, argv, draft);
         if (arguments.empty()) {
             print_usage(std::cerr);
             return 64;
         }
         const std::string_view command = arguments[0];
-        if (repair != oof::FormReadRepair::none && command != "dump")
-            throw std::invalid_argument("--repair-choice-by-owner is available only for dump");
         if ((command == "dump" || command == "build") && arguments.size() != 3) {
             print_diagnostics(
                 cli_failure(
@@ -1016,11 +1009,9 @@ int main(int argc, char** argv) {
             const auto types = load_type_schema(argc, argv, output);
             const auto* schema = types ? &*types : nullptr;
             auto metadata = load_metadata_context(argc, argv, input, output);
-            if (repair != oof::FormReadRepair::none && !metadata)
-                throw std::invalid_argument("--repair-choice-by-owner requires configuration metadata");
-            if (fs::is_directory(input)) return convert_tree(command, input, output, json, metadata, schema, draft, repair);
+            if (fs::is_directory(input)) return convert_tree(command, input, output, json, metadata, schema, draft);
             const auto result = command == "dump"
-                ? dump_form(input, output, std::move(metadata), schema, draft, repair)
+                ? dump_form(input, output, std::move(metadata), schema, draft)
                 : [&] {
                     const auto built = build_form(input, output, read_text(input), std::move(metadata), schema, draft);
                     return built ? oof::Result<void>::success(built.diagnostics())

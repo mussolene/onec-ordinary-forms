@@ -95,7 +95,7 @@ static Result<model::OrdinaryFormDocument> load_form_stream_impl(
     std::span<const std::uint8_t> bytes,
     std::string_view form_name,
     std::shared_ptr<const MetadataContext> metadata_context,
-    FormReadMode mode, const model::OrdinaryFormDocument* authored, FormReadRepair repair = FormReadRepair::none) {
+    FormReadMode mode, const model::OrdinaryFormDocument* authored) {
     try {
         storage::list_stream::ListValue payload;
         try {
@@ -106,7 +106,7 @@ static Result<model::OrdinaryFormDocument> load_form_stream_impl(
         }
         storage::list_stream::normalize_guid_atoms(payload);
         if (authored) return storage::form_stream::decode_authored_document(payload, *authored);
-        return storage::form_stream::decode_document(payload, form_name, std::move(metadata_context), mode, repair);
+        return storage::form_stream::decode_document(payload, form_name, std::move(metadata_context), mode);
     } catch (const std::exception& error) {
         return Result<model::OrdinaryFormDocument>::failure({diagnostic(
             "OOF1200",
@@ -137,7 +137,7 @@ Result<model::OrdinaryFormDocument> load_form_bin(
     std::span<const std::uint8_t> bytes,
     std::string_view form_name,
     std::shared_ptr<const MetadataContext> metadata_context,
-    FormReadMode mode, FormReadRepair repair) {
+    FormReadMode mode) {
     try {
         const storage::formbin::OneCContainer container =
             storage::formbin::parse_container({bytes.begin(), bytes.end()});
@@ -183,8 +183,7 @@ Result<model::OrdinaryFormDocument> load_form_bin(
         if (!module) diagnostics.insert(diagnostics.end(), module.diagnostics().begin(), module.diagnostics().end());
         if (form_file == nullptr) return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
 
-        auto decoded = load_form_stream_impl(form_file->payload, form_name, std::move(metadata_context), mode, nullptr,
-            repair);
+        auto decoded = load_form_stream(form_file->payload, form_name, std::move(metadata_context), mode);
         if (!decoded || !diagnostics.empty()) {
             diagnostics.insert(diagnostics.end(), decoded.diagnostics().begin(), decoded.diagnostics().end());
             return Result<model::OrdinaryFormDocument>::failure(std::move(diagnostics));
