@@ -7,7 +7,9 @@
 
 ## Быстрый старт
 
-Готовый `oof` для Linux x86-64 лежит в [архивах выпусков](https://github.com/mussolene/onec-ordinary-forms/releases). Распакуйте архив и выполните `export PATH="$PWD:$PATH"` из его каталога. В архиве есть пример для команд ниже.
+[Скачайте архив выпуска](https://github.com/mussolene/onec-ordinary-forms/releases) `oof-<версия>-<платформа>.zip` для Windows x64, Linux x64, macOS Intel или macOS Apple Silicon. Для обеих сборок Mac нужна macOS 26 или новее. Распакуйте архив и проверьте запуск командой `./oof --version` в Linux и macOS или `.\oof.exe --version` в PowerShell. Зависимости уже включены в сборки.
+
+Чтобы вызывать `oof` по имени, добавьте каталог с исполняемым файлом в `PATH`. Пример ниже находится в `examples/fixtures/minimal/` в исходниках и в полном архиве `onec-ordinary-forms-<версия>-linux-x86_64.tar.gz`.
 
 Для сборки из исходников нужны компилятор C++20, CMake 3.20+, libxml2 2.14.6+, zlib и ICU 60+. Выполните команды из корня репозитория.
 Если зависимости установлены через Homebrew, добавьте к первой команде `-DCMAKE_PREFIX_PATH="$(brew --prefix)/opt/libxml2;$(brew --prefix)/opt/icu4c"`.

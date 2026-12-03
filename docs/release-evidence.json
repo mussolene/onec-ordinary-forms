@@ -1,33 +1,27 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-rc.2",
-  "sourceDigest": "sha256:f8908eb4f5195830f0b7af20881cbcbbc3303a73a07b91db65a1536e1d6d6beb",
+  "version": "1.0.0-rc.3",
+  "sourceDigest": "sha256:b2179877689cf17eea1dc69b0057e4b1a518f8403bfd8adb801bc9feb27f2a3f",
   "verification": {
     "descriptorCoverageComplete": false,
-    "realCorpusComplete": true,
+    "realCorpusComplete": false,
     "native": {
       "strictDesigner": "PASS",
       "xmlBinRoundTrip": "PASS",
       "nativeGetters": "PASS",
       "strictReload": "PASS",
-      "platform": "8.5.1.1343 Linux and 8.3.27.1859 Windows",
-      "scope": "Table properties generations10/24,11/24,12/25,14/28,15/28,19/34,23/39 and common bases10/13,16/18,19/21; current column editors retained; Shell.Explorer.2 Silent on the original Alfa-Auto form in an isolated external processor",
-      "formsPerBatch": 14,
-      "gettersPerBatch": 490,
-      "finalCliRoundTrips": 42,
-      "wholeRuntimeComparisons": 14,
-      "allowedSnapshotNormalization": "Documented platform serialization counter only",
+      "platform": "8.5.1.1343 Linux",
+      "scope": "Designer reload after editing the form caption through oof. The native snapshots for 10 controls and the named XML agree apart from the caption edit. The BSL module matches byte for byte.",
+      "getterRecordsPerVariant": 1186,
       "evidenceRefs": [
-        "ev_52d015d7bd604b4d8d5a31d4155aa1b9",
-        "ev_c81d23db4e544050af26b45d9f88897d",
-        "ev_8f54c48b117c4f5a8e811296479fe322",
-        "ev_95ff3ab2d07747cd9eda1578a68edc77"
+        "ev_146db1abe04b4f9f936391f3e778872a"
       ]
     },
     "corpus": {
-      "sourceForms": 17638,
-      "strictRoundTripsWithMetadata": 17638,
-      "strictReadbackWithoutMetadata": 17616,
+      "scope": "Regression sample of forms exported by Designer, compared with 1.0.0-rc.2. The full corpus was last verified for 1.0.0-rc.2.",
+      "sourceForms": 9,
+      "identicalRoundTrips": 6,
+      "identicalReadFailures": 3,
       "regressions": 0
     }
   },
