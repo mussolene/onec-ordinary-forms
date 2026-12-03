@@ -38,7 +38,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
           $vcpkg = Join-Path $env:RUNNER_TEMP vcpkg
-          git clone --quiet --filter=blob:none https://github.com/microsoft/vcpkg.git $vcpkg
+          git clone --quiet https://github.com/microsoft/vcpkg.git $vcpkg
           git -C $vcpkg checkout --quiet $manifest.'builtin-baseline'
           if ($IsWindows) { & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics }
           else { & "$vcpkg/bootstrap-vcpkg.sh" -disableMetrics }
