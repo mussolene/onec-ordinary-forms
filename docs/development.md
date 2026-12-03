@@ -133,6 +133,8 @@ Workflow [Portable CLI packages](../.github/workflows/portable.yml) собира
 
 Для воспроизводимой сборки из исходников используйте `-DOOF_PORTABLE=ON`, toolchain vcpkg и статический triplet из матрицы workflow. Для генератора Visual Studio в Windows укажите `-T ClangCL`. Версии портов заданы в [vcpkg.json](../vcpkg.json). Workflow проверяет архивы на отдельных от сборки машинах с одним и тем же синтетическим `Form.bin`.
 
+Чтобы повторить проверку готовых архивов, укажите ID запуска сборки с основной ветки в параметре `artifacts_run_id`.
+
 Проверяемый вызов сохраняет интерфейс интеграции:
 
 ```sh

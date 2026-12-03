@@ -36,7 +36,7 @@ def invoke(binary, *args):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("DYLD_", "LD_", "ICU_", "VCPKG_"))}
     if os.name == "nt":
-        root = Path(env["SystemRoot"])
+        root = Path(os.environ["SystemRoot"])
         env["PATH"] = os.pathsep.join(map(str, (root / "System32", root)))
     else:
         env["PATH"] = "/usr/bin:/bin"

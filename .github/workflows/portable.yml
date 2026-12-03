@@ -2,6 +2,11 @@ name: Portable CLI packages
 
 on:
   workflow_dispatch:
+    inputs:
+      artifacts_run_id:
+        description: Recheck ZIPs from a previous build on the default branch
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -12,6 +17,7 @@ env:
 
 jobs:
   build:
+    if: inputs.artifacts_run_id == ''
     name: Build ${{ matrix.platform.target }}
     runs-on: ${{ matrix.platform.runner }}
     strategy:
@@ -110,6 +116,10 @@ jobs:
   test:
     name: Smoke test ${{ matrix.platform.target }}
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.artifacts_run_id != '')) }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false
@@ -124,17 +134,43 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Identify the archive source commit
+        id: source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OOF_BUILD_RUN: ${{ inputs.artifacts_run_id }}
+          OOF_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $commit = $env:GITHUB_SHA
+          if ($env:OOF_BUILD_RUN) {
+            if ($env:OOF_BUILD_RUN -notmatch '^[1-9][0-9]*$') { throw 'Expected a numeric build run ID' }
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:OOF_BUILD_RUN" | ConvertFrom-Json
+            if ($run.path -ne '.github/workflows/portable.yml' -or $run.event -ne 'workflow_dispatch' -or
+                $run.head_branch -ne $env:OOF_DEFAULT_BRANCH -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) {
+              throw 'Expected a Portable CLI packages run on the default branch of this repository'
+            }
+            $commit = $run.head_sha
+          }
+          "commit=$commit" >> $env:GITHUB_OUTPUT
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: oof-${{ matrix.platform.target }}
           path: dist
+          github-token: ${{ inputs.artifacts_run_id && github.token || '' }}
+          run-id: ${{ inputs.artifacts_run_id || github.run_id }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: portable-fixture
           path: portable-fixture
+          github-token: ${{ inputs.artifacts_run_id && github.token || '' }}
+          run-id: ${{ inputs.artifacts_run_id || github.run_id }}
 
       - name: Verify the archive without build dependencies
         shell: pwsh
+        env:
+          OOF_SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $archive = Get-Item dist/*.zip
@@ -144,6 +180,7 @@ jobs:
           else { unzip -q $archive.FullName -d unpacked }
           $directory = Get-Item unpacked/*
           $manifest = Get-Content "$directory/DEPENDENCIES.json" -Raw | ConvertFrom-Json
+          if ($manifest.sourceCommit -ne $env:OOF_SOURCE_COMMIT) { throw 'Archive source commit mismatch' }
           $binary = Join-Path $directory $(if ($IsWindows) { 'oof.exe' } else { 'oof' })
           if ($IsMacOS) {
             $dependencies = otool -L $binary | Select-Object -Skip 1
