@@ -16557,11 +16557,16 @@ void test_legacy_common_control_base10_batch() {
     for (const auto slot : {16U, 17U, 18U, 19U})
         root_zero.items[1].items[2].items[1].items[1].items[0].items[slot] = list_stream::ListValue::raw_atom("0");
     const auto root_zero_decoded = form_stream::decode_document(root_zero, "LegacyRootCommonBase");
-    expect(!root_zero_decoded.ok() || !root_zero_decoded.value().reconstruction_complete(),
-        "unconfirmed root zero state must not decode as complete");
-    expect(std::ranges::none_of(root_zero_decoded.diagnostics(), [](const auto& diagnostic) {
-        return diagnostic.code == "OOF1146";
-    }), "unconfirmed root zero state must not report normalization");
+    expect(root_zero_decoded && root_zero_decoded.value().reconstruction_complete(),
+        "Designer fills the root panel's all-zero window context");
+    const auto root_zero_rebuilt = form_stream::encode_document(root_zero_decoded.value());
+    expect(root_zero_rebuilt && list_stream::dump_compact(root_zero_rebuilt.value()) ==
+            list_stream::dump_compact(root_current.value()),
+        "the inherited window context must rebuild without changing the root panel's other properties");
+    root_zero.items[1].items[2].items[1].items[1].items[0].items[19] = list_stream::ListValue::raw_atom("2");
+    const auto root_partial_window = form_stream::decode_document(root_zero, "LegacyRootCommonBase");
+    expect(!root_partial_window || !root_partial_window.value().reconstruction_complete(),
+        "mixed root window settings must not be assigned the all-zero default");
     std::string form_xml = "<Form id=\"1\" name=\"LegacyFormState\" ordinaryFormVersion=\"2.1\"><ChildItems>";
     for (unsigned id = 2; id < 14; ++id)
         form_xml += "<Button id=\"" + std::to_string(id) + "\" name=\"Button" +
@@ -21204,6 +21209,20 @@ void test_input_field_tooltip_and_format_round_trip() {
     const auto combined = expect_round_trip(TextProperties{tool_tip_text, format_text, true},
         "both InputField strings and Boolean flags must preserve exact storage");
 
+    auto without_default_controller = format_only;
+    without_default_controller.items[1].items[2].items[2].items[1].items[2].items[3] = list_stream::parse("{0}");
+    const auto restored_controller = form_stream::decode_document(without_default_controller, "InputStrings");
+    expect(restored_controller && restored_controller.value().reconstruction_complete(),
+        "Designer regenerates the empty scalar controller from the stored editor type");
+    const auto controller_roundtrip = form_stream::encode_document(restored_controller.value());
+    expect(controller_roundtrip && list_stream::dump_compact(controller_roundtrip.value()) ==
+            list_stream::dump_compact(format_only),
+        "the regenerated controller must match the canonical storage");
+    auto without_custom_controller = combined;
+    without_custom_controller.items[1].items[2].items[2].items[1].items[2].items[3] = list_stream::parse("{0}");
+    expect(!form_stream::decode_document(without_custom_controller, "InputStrings"),
+        "a missing controller with custom paired flags must still be diagnosed");
+
     const auto set_localized_record = [](list_stream::ListValue& encoded, bool tool_tip, list_stream::ListValue value) {
         auto& payload = encoded.items[1].items[2].items[2].items[1].items[2].items[2].items[0];
         if (tool_tip) payload.items[0].items[12] = std::move(value);
@@ -21231,27 +21250,27 @@ void test_input_field_tooltip_and_format_round_trip() {
         set_localized_record(malformed, tool_tip, list_stream::ListValue::raw_atom("malformed"));
         expect_failure(form_stream::decode_document(malformed, "InputStrings"), "OOF1108", property_path,
             std::string("malformed InputField ") + property_name + " localization must be rejected");
-        auto multilingual = combined;
-        set_localized_record(multilingual, tool_tip, list_stream::parse(value_codec::encode_localized_string(
-            model::LocalizedStringValue{{{"ru", "Текст"}, {"en", "Text"}}})));
-        const auto multilingual_decoded = form_stream::decode_document(multilingual, "InputStrings");
-        if (tool_tip) {
-            const model::LocalizedStringValue translations{{{"ru", "Текст"}, {"en", "Text"}}};
-            expect(multilingual_decoded.ok(), "multilingual InputField ToolTip must decode");
-            const auto* input = multilingual_decoded.value().find_control(model::ObjectId{2});
-            const auto* localized_tool_tip = input == nullptr ? nullptr :
-                input->properties().find(model::PropertyId::from_name("ToolTip"));
-            expect(localized_tool_tip &&
-                       std::get<model::LocalizedStringValue>(localized_tool_tip->value) == translations,
-                "multilingual InputField ToolTip must preserve both language values");
-            const auto multilingual_reencoded = form_stream::encode_document(multilingual_decoded.value());
-            expect(multilingual_reencoded.ok() &&
-                       list_stream::dump_compact(multilingual_reencoded.value()) ==
-                           list_stream::dump_compact(multilingual),
-                "multilingual InputField ToolTip must re-encode without loss");
-        } else {
-            expect_failure(multilingual_decoded, "OOF1115", property_path,
-                "multilingual InputField Format must remain unsupported");
+        for (const auto& translations : {
+                model::LocalizedStringValue{{{"ru", "Текст"}, {"en", "Text"}}},
+                model::LocalizedStringValue{{{"#", "Default"}}}}) {
+            auto multilingual = combined;
+            set_localized_record(multilingual, tool_tip, list_stream::parse(
+                value_codec::encode_localized_string(translations)));
+            const auto decoded = form_stream::decode_document(multilingual, "InputStrings");
+            expect(decoded.ok(), "localized InputField property must decode");
+            const auto xml = source::serialize_form_xml(decoded.value());
+            expect(xml.ok(), "localized InputField property must serialize as named XML");
+            const auto parsed = source::parse_form_xml(xml.value());
+            expect(parsed.ok(), "localized InputField XML must parse");
+            const auto* input = parsed.value().find_control(model::ObjectId{2});
+            const auto* property = input == nullptr ? nullptr :
+                input->properties().find(model::PropertyId::from_name(property_name));
+            expect(property && property->value == model::PropertyValue{translations},
+                "InputField must preserve the default text and the translations through XML");
+            const auto rebuilt = form_stream::encode_document(parsed.value());
+            expect(rebuilt.ok() && list_stream::dump_compact(rebuilt.value()) ==
+                       list_stream::dump_compact(multilingual),
+                "localized InputField property must re-encode without loss");
         }
     }
 }
@@ -21266,7 +21285,8 @@ void test_shared_client_os_info() {
         </Attributes>
         <ChildItems>
           <InputField id="4" name="Input"><DataPath attributeId="2"/><Position/><ClientOSInfo type="ClientOSInfo" member="Windows"/></InputField>
-          <LabelDecoration id="5" name="Label"><Position/><ClientOSInfo type="ClientOSInfo" member="MacOS"/></LabelDecoration>
+          <LabelDecoration id="5" name="Label"><Position/><Format><DefaultText>Label format</DefaultText></Format>
+            <ClientOSInfo type="ClientOSInfo" member="MacOS"/></LabelDecoration>
           <PictureDecoration id="6" name="Picture"><Position/>
             <ClientInterfaceTheme type="ClientInterfaceTheme" member="Dark"/>
             <ClientWindowTheme type="ClientInterfaceTheme" member="Unspecified"/>
@@ -21279,6 +21299,7 @@ void test_shared_client_os_info() {
           <Table id="10" name="Grid"><DataPath attributeId="3"/><Position/>
             <Columns><Column id="11" name="Text"><DataPath>Text</DataPath><Header/><Control type="InputField">
               <ValueType><Entry term="string" length="50"/></ValueType>
+              <Format><DefaultText>Column format</DefaultText><Item language="en">Column</Item></Format>
               <ClientOSInfo type="ClientOSInfo" member="Windows"/>
               <ClientInterfaceTheme type="ClientInterfaceTheme" member="Unspecified"/>
               <ClientInterfaceScale type="ClientInterfaceScale" member="Unspecified"/>
@@ -21314,11 +21335,25 @@ void test_shared_client_os_info() {
     expect(xml && xml.value().find("<ClientWindowTheme type=\"ClientInterfaceTheme\" member=\"Unspecified\"") != std::string::npos &&
            xml.value().find("<ClientInterfaceTheme type=\"ClientInterfaceTheme\" member=\"Dark\"") != std::string::npos,
         "PictureStyle and WinControl retain independent theme values");
+    expect(xml.value().find("<DefaultText>Label format</DefaultText>") != std::string::npos &&
+           xml.value().find("<DefaultText>Column format</DefaultText>") != std::string::npos &&
+           xml.value().find("<Item language=\"en\">Column</Item>") != std::string::npos,
+        "labels and column editors retain localized Format through their shared codec");
     const auto from_xml = source::parse_form_xml(xml.value());
     expect(from_xml.ok(), "all named WinControl values must parse");
     const auto rebuilt = form_stream::encode_document(from_xml.value());
     expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
         "standalone controls and the column editor must roundtrip named OS values");
+
+    auto inherited_picture = encoded.value();
+    auto& label_style = inherited_picture.items[1].items[2].items[2].items[2].items[2].items[1].items[12];
+    for (const auto slot : {6U, 9U, 10U}) label_style.items[slot] = list_stream::ListValue::raw_atom("0");
+    const auto inherited = form_stream::decode_document(inherited_picture, "OS");
+    expect(inherited && inherited.value().reconstruction_complete(),
+        "Designer fills the theme and scale of a label's uninitialized empty picture style");
+    const auto inherited_xml = source::serialize_form_xml(inherited.value());
+    expect(inherited_xml && inherited_xml.value() == xml.value(),
+        "the empty inherited picture style must rebuild without a public override");
 
     auto stale_window = encoded.value();
     auto& stale_input = stale_window.items[1].items[2].items[2].items[1].items[2].items[2].items[0];
@@ -30045,6 +30080,19 @@ void test_chart_summary_series_color_roundtrip_and_guards() {
     }
     const auto parsed = source::parse_form_xml(make_xml(false, true));
     const auto encoded = form_stream::encode_document(parsed.value());
+    auto legacy_caption = encoded.value();
+    auto& caption = find_chart_record(legacy_caption)->items[3].items[8].items[2];
+    caption.items[0] = list_stream::ListValue::string_atom("#");
+    const auto restored_caption = form_stream::decode_document(legacy_caption, "Main");
+    expect(restored_caption && restored_caption.value().reconstruction_complete(),
+        "the neutral implicit SummarySeries caption must load like the localized native default");
+    const auto rebuilt_caption = form_stream::encode_document(restored_caption.value());
+    expect(rebuilt_caption && list_stream::dump_compact(rebuilt_caption.value()) ==
+            list_stream::dump_compact(encoded.value()),
+        "an implicit SummarySeries caption must be rebuilt from the native default");
+    caption.items[1] = list_stream::ListValue::string_atom("Different text");
+    expect(!form_stream::decode_document(legacy_caption, "Main"),
+        "an unrelated implicit SummarySeries caption must still be diagnosed");
     auto mismatch = encoded.value();
     auto* record = find_chart_record(mismatch);
     expect(record != nullptr, "SummarySeries mismatch fixture must expose Chart");

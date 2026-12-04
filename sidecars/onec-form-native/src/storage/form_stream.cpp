@@ -1218,6 +1218,15 @@ void normalize_picture_style_mode(LV& style, PictureStyleOwner owner) {
         !is_empty_picture_descriptor(style.items[3]) || !is_empty_picture_descriptor(style.items[4])) return;
     auto& mode = style.items[picture_style_client_interface_variant];
     if (owner == PictureStyleOwner::label) {
+        // Designer fills theme and scale when reopening the empty, uninitialized picture style.
+        if (picture_style_version(style) == 10 && style.items.size() == 11 &&
+            is_empty_picture_descriptor(style.items[2]) && same_list_value(style.items[5], raw("100")) &&
+            std::ranges::all_of(std::span(style.items).subspan(picture_style_client_interface_variant), [](const auto& value) {
+                return same_list_value(value, raw("0"));
+            })) {
+            style.items[9] = raw("1");
+            style.items[10] = raw("2");
+        }
         // Designer saves both previous modes as 2 for a label with no alternate pictures.
         if (same_list_value(mode, raw("0")) || same_list_value(mode, raw("1"))) mode = raw("2");
     } else if (owner == PictureStyleOwner::container && is_empty_picture_descriptor(style.items[2]) &&
@@ -4025,7 +4034,7 @@ std::string read_input_field_mask(const LV& info, const model::TypeDomainPattern
 
 struct InputFieldTextValues {
     model::PropertyValue tool_tip{std::string{}};
-    std::string format;
+    model::PropertyValue format{std::string{}};
     std::string mask{};
 };
 
@@ -4721,7 +4730,7 @@ LV canonical_input_field_info(
         "$/InputField");
     value.items[2].items[0].items[13] = raw(read_only ? "1" : "0");
     value.items[2].items[0].items[33] = encode_named_shortcut(shortcut, "$/InputField/Shortcut");
-    value.items[2].items[0].items[34] = encoded_localized(text_values.format);
+    value.items[2].items[0].items[34] = encoded_localized_text(text_values.format, "$/InputField/Format");
     value.items[2].items[0].items[17] = raw(std::to_string(layout_values.horizontal_align));
     value.items[2].items[0].items[18] = raw(std::to_string(layout_values.vertical_align));
     value.items[2].items[0].items[31] = raw(std::to_string(layout_values.choice_list_height));
@@ -5556,9 +5565,15 @@ DecodedOwnerPages decode_owner_pages(
                 same_list_value(color->items[1], raw("3")) && color->items[2].is_list &&
                 color->items[2].items.size() == 2 && same_list_value(color->items[2].items[0], raw("0"));
         });
+    const bool inherited_root_window = !panel && stored_base.is_list && stored_base.items.size() == 21 &&
+        same_list_value(stored_base.items[0], raw("19")) && inherits_all_window_settings(stored_base);
     read_common_control_base(normalized.items[0], owner_base_path, [&] {
         return expected_owner[0];
     }, {warnings, owner_id, panel ? "Panel" : "Form", CommonControlBaseStatePolicy::legacy_panel_defaults});
+    if (inherited_root_window) {
+        // On load the root inherits the form's window context, which Designer writes on save.
+        for (const auto slot : common_base_state_slots) normalized.items[0].items[slot] = expected_owner[0].items[slot];
+    }
     if (version < 22) {
         // Before generation 22 the independent background mirror is absent.
         normalized.items[normalized.items.size() - 6] = normalized.items[0].items[2];
@@ -6774,7 +6789,8 @@ LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
             "Cell editor Mask is unavailable for this editor");
     auto info = canonical_input_field_info(type,
         explicit_bool(properties, "Enabled", true), explicit_bool(properties, "ReadOnly", false), flags,
-        InputFieldTextValues{.tool_tip = explicit_localized_text(properties, "ToolTip", path), .format = {}, .mask = mask},
+        InputFieldTextValues{explicit_localized_text(properties, "ToolTip", path),
+            explicit_localized_text(properties, "Format", path), mask},
         explicit_input_field_layout(properties, path), &font, &border_color,
         explicit_named_shortcut(properties, path), {}, {}, InputFieldOwner::spreadsheet_cell);
     auto& editor = info.items[2].items[0];
@@ -6782,8 +6798,6 @@ LV spreadsheet_input_field_info(const model::TypeDomainPatternValue& type,
     write_input_field_definition(info, control.scalar_controller, path);
     if (control.scalar_controller && control.scalar_controller->input_qualifiers)
         write_input_field_qualifiers(editor, *control.scalar_controller->input_qualifiers);
-    if (const auto* format = properties.find(model::PropertyId::from_name("Format")))
-        editor.items[34] = encoded_localized_text(format->value, path);
     write_input_field_scroll_bars(info, properties);
     encode_embedded_editor_appearance(editor.items[0], model::ControlKind::input_field, properties, path);
     return info;
@@ -7198,7 +7212,7 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
         const auto layout = explicit_input_field_layout(control.properties, path);
         const InputFieldTextValues text{
             explicit_localized_text(control.properties, "ToolTip", path),
-            explicit_string(control.properties, "Format"),
+            explicit_localized_text(control.properties, "Format", path),
             explicit_string(control.properties, "Mask")};
         if (!text.mask.empty() && (!is_single_string_type_domain(value_type) || list_choice))
             fail("OOF1122", std::string(path) + "/Mask", "single-string InputField without ListChoiceMode", {},
@@ -12903,7 +12917,7 @@ DecodedControl decode_label(
         fail("OOF1114", child_path(properties_path, 9), "ScrollingText storage value 0 through 5",
             std::to_string(scrolling_text), "LabelDecoration.ScrollingText storage value is unsupported");
     const bool hyperlink = bool_atom(properties.items[5], child_path(properties_path, 5));
-    const auto format = decoded_single_language_text(properties.items[10], child_path(properties_path, 10));
+    const auto format = decoded_localized_text(properties.items[10], child_path(properties_path, 10));
     const auto picture_path = child_path(properties_path, 12);
     const auto& picture_slot = properties.items[12];
     require_arity(picture_slot, 11, picture_path);
@@ -12938,7 +12952,7 @@ DecodedControl decode_label(
     normalized_properties.items[12].items[1] = raw("0");
     normalize_picture_style_mode(normalized_properties.items[12], PictureStyleOwner::label);
     normalized_properties.items[12].items[2] = canonical_button_picture();
-    normalized_properties.items[10] = encoded_localized(format);
+    normalized_properties.items[10] = encoded_localized_text(format, child_path(properties_path, 10));
     normalized_properties.items[11] = raw("1");
     normalized_properties.items[13] = raw("4");
     auto canonical_common = common;
@@ -12951,7 +12965,7 @@ DecodedControl decode_label(
     canonical_properties.items.at(4) = raw(std::to_string(vertical_align));
     canonical_properties.items.at(6) = raw(mark_negatives ? "1" : "0");
     canonical_properties.items.at(9) = raw(std::to_string(scrolling_text));
-    canonical_properties.items.at(10) = encoded_localized(format);
+    canonical_properties.items.at(10) = normalized_properties.items[10];
     read_client_window(normalized_properties.items[0], canonical_properties.items[0], common.client_window,
         base_properties_path, model::ControlKind::label_decoration, false);
     report_unrepresented_fields(normalized_properties, canonical_properties, properties_path, "LabelDecoration", raw_id, warnings, reconstruction_complete);
@@ -12998,7 +13012,7 @@ DecodedControl decode_label(
             model::EnumerationValue{"ScrollingTextMode", members.at(static_cast<std::size_t>(scrolling_text))});
     }
     if (hyperlink) control.properties().set_explicit(model::PropertyId::from_name("Hyperlink"), true);
-    if (!format.empty()) control.properties().set_explicit(model::PropertyId::from_name("Format"), format);
+    if (format != model::PropertyValue{std::string{}}) control.properties().set_explicit(model::PropertyId::from_name("Format"), format);
     if (shortcut != model::ShortcutValue{}) control.properties().set_explicit(
         model::PropertyId::from_name("Shortcut"), shortcut);
     if (picture_location != 1) {
@@ -14783,11 +14797,20 @@ DecodedChartInfo decode_chart_info(const LV& header, const LV& original_info, co
         payload.summary_series.marker = summary_marker;
         payload.summary_series.color = summary_color;
         const auto summary_offset = std::size_t{5} + series_size * 11;
-        const auto summary_text = decoded_localized_text(at(info, summary_offset + 3, info_path), child_path(info_path, summary_offset + 3));
         const bool explicit_summary_text = bool_atom(at(info, summary_offset + 4, info_path), child_path(info_path, summary_offset + 4));
-        if (explicit_summary_text) payload.summary_series.text = summary_text;
-        else require_exact(at(info, summary_offset + 3, info_path), canonical_chart_series_defaults()[3],
-            child_path(info_path, summary_offset + 3), "Implicit SummarySeries Text must match the native default");
+        auto& summary_text = info.items[summary_offset + 3];
+        const auto summary_text_path = child_path(info_path, summary_offset + 3);
+        if (explicit_summary_text) {
+            payload.summary_series.text = decoded_localized_text(summary_text, summary_text_path);
+        } else {
+            auto default_text = canonical_chart_series_defaults()[3];
+            auto neutral_text = default_text;
+            neutral_text.items[2].items[0] = string_value("#");
+            // Designer writes the current localized resource when the caption is implicit.
+            if (same_list_value(summary_text, neutral_text)) summary_text = default_text;
+            require_exact(summary_text, default_text, summary_text_path,
+                "Implicit SummarySeries Text must match the native default");
+        }
         const auto summary_value = decoded_typed_value(at(info, summary_offset + 9, info_path), child_path(info_path, summary_offset + 9));
         if (!summary_value) fail("OOF1122", child_path(info_path, summary_offset + 9), "supported SummarySeries Value", "unsupported", "SummarySeries Value type is unsupported");
         payload.summary_series.value = *summary_value;
@@ -18294,8 +18317,7 @@ DecodedControl decode_input_field(
     const auto& tool_tip = common.tool_tip;
     const bool read_only = bool_atom(payload.items[13], child_path(payload_path, 13));
     const auto shortcut = decode_named_shortcut(payload.items[33], child_path(payload_path, 33));
-    const std::string format = decoded_single_language_text(
-        payload.items[34], child_path(payload_path, 34));
+    const auto format = decoded_localized_text(payload.items[34], child_path(payload_path, 34));
     const auto layout_values = decode_input_field_layout(payload, payload_path);
     model::PropertySet named_properties;
     read_input_field_scroll_bars(payload, named_properties, payload_path);
@@ -18353,6 +18375,12 @@ DecodedControl decode_input_field(
         place_input_field_scalar_controller(expected_contexts, scalar_controller);
         expected_contexts[0] = raw(std::to_string(expected_contexts.size() - 1));
         const auto expected = list(std::move(expected_contexts));
+        if ((is_single_string_type_domain(control_type) || is_supported_input_date_type_domain(control_type)) &&
+            same_list_value(info.items[3], list({raw("0")})) && expected.items.size() == 2 &&
+            same_list_value(expected.items[1], canonical_input_field_scalar_pair({}, {}))) {
+            // Designer restores the default scalar controller from the stored editor type.
+            info.items[3] = expected;
+        }
         if (!retain_editor)
             require_exact(info.items[3], expected, child_path(info_path, 3),
                 "InputField contexts must exactly match their named type, flags, mask, and active mode");
@@ -18450,7 +18478,7 @@ DecodedControl decode_input_field(
     });
     if (read_only) control.properties().set_explicit(model::PropertyId::from_name("ReadOnly"), true);
     if (shortcut != model::ShortcutValue{}) control.properties().set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
-    if (!format.empty()) control.properties().set_explicit(model::PropertyId::from_name("Format"), format);
+    if (format != model::PropertyValue{std::string{}}) control.properties().set_explicit(model::PropertyId::from_name("Format"), format);
     if (!mask.empty()) control.properties().set_explicit(model::PropertyId::from_name("Mask"), mask);
     if (default_string_length)
         control.properties().set_explicit(model::PropertyId::from_name("DefaultStringLength"),
@@ -18682,10 +18710,10 @@ model::TableColumn decode_table_column(
                 return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
             }, {warnings, table_id, "TableColumn.InputField", CommonControlBaseStatePolicy::strict_default_layouts, true});
             decode_embedded_editor_base(base, editor_kind, column.control->properties, base_path);
-            const auto format = decoded_single_language_text(payload.items[34], child_path(payload_path, 34));
-            if (!format.empty())
+            const auto format = decoded_localized_text(payload.items[34], child_path(payload_path, 34));
+            if (format != model::PropertyValue{std::string{}})
                 column.control->properties.set_explicit(model::PropertyId::from_name("Format"), format);
-            payload.items[34] = encoded_localized(format);
+            payload.items[34] = encoded_localized_text(format, child_path(payload_path, 34));
             const auto shortcut = decode_named_shortcut(payload.items[33], child_path(payload_path, 33));
             if (shortcut != model::ShortcutValue{})
                 column.control->properties.set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
@@ -19786,7 +19814,8 @@ LV encode_label(const model::OrdinaryFormDocument& document, const model::Contro
     label_properties.items[12].items[2] = std::move(encoded_picture);
     label_properties.items[11] = raw(std::to_string(picture_location));
     label_properties.items[13] = raw(std::to_string(picture_size));
-    label_properties.items[10] = encoded_localized(explicit_string(control.properties(), "Format"));
+    label_properties.items[10] = encoded_localized_text(
+        explicit_localized_text(control.properties(), "Format", "$/LabelDecoration"), "$/LabelDecoration/Format");
     label_properties.items.at(4) = raw(std::to_string(explicit_enum_storage_value(control.properties(),
         "LabelDecoration", "VerticalAlign", "VerticalAlign", 1, {{"Top", 0}, {"Center", 1}, {"Bottom", 2}})));
     label_properties.items.at(6) = raw(explicit_bool(control.properties(), "MarkNegatives", false) ? "1" : "0");
@@ -20582,7 +20611,7 @@ LV encode_input_field(
     const bool read_only = explicit_bool(control.properties(), "ReadOnly", false);
     const InputFieldTextValues text_values{
         explicit_localized_text(control.properties(), "ToolTip", "$/InputField"),
-        explicit_string(control.properties(), "Format"),
+        explicit_localized_text(control.properties(), "Format", "$/InputField"),
         explicit_string(control.properties(), "Mask"),
     };
     if (!text_values.mask.empty() && (!is_single_string_type_domain(*effective_type) ||

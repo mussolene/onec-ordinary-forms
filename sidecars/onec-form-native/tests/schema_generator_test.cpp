@@ -1359,7 +1359,7 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
         {"BorderColor", "ColorValueType"}, {"Border", "BorderValueType"}, {"HorizontalAlign", "EnumerationValueType"},
         {"VerticalAlign", "EnumerationValueType"}, {"ChoiceListHeight", "xs:int"},
         {"ChoiceListWidth", "xs:int"}, {"IncompleteChoiceMode", "InputIncompleteChoiceModeValueType"},
-        {"Format", "xs:string"}, {"BackColor", "ColorValueType"}, {"TextColor", "ColorValueType"},
+        {"Format", "LocalizedTextValueType"}, {"BackColor", "ColorValueType"}, {"TextColor", "ColorValueType"},
         {"FieldBackColor", "ColorValueType"}, {"FieldTextColor", "ColorValueType"},
         {"ButtonBackColor", "ColorValueType"}, {"ButtonTextColor", "ColorValueType"},
         {"HorizontalScrollBar", "EnumerationValueType"}, {"VerticalScrollBar", "EnumerationValueType"},

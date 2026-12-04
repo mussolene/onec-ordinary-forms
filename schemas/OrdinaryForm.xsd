@@ -2848,7 +2848,7 @@
       <xs:element name="ChoiceListHeight" type="xs:int" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ChoiceListWidth" type="xs:int" minOccurs="0" maxOccurs="1"/>
       <xs:element name="IncompleteChoiceMode" type="InputIncompleteChoiceModeValueType" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="Format" type="xs:string" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Format" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldBackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
@@ -3722,7 +3722,7 @@
       <xs:element name="PasswordMode" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Shortcut" type="ShortcutValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ReadOnly" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="Format" type="xs:string" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Format" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ButtonTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="FieldTextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
@@ -4341,7 +4341,7 @@
       <xs:element name="PictureSize" type="EnumerationValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Border" type="BorderValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Shortcut" type="ShortcutValueType" minOccurs="0" maxOccurs="1"/>
-      <xs:element name="Format" type="xs:string" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Format" type="LocalizedTextValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BorderColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TextColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>

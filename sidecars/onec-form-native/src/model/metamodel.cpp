@@ -1890,6 +1890,7 @@ void apply_proven_storage_overrides(
     std::ranges::find(label_decoration, "Picture", &PropertyDescriptor::api_name)->api_access = ApiAccess::read_write;
     classify_property(label_decoration, "Picture", StorageCodec::picture_record, DefaultKind::none, "");
     classify_property(label_decoration, "Format", StorageCodec::control_info, DefaultKind::string, "");
+    std::ranges::find(label_decoration, "Format", &PropertyDescriptor::api_name)->value_codec = ValueCodec::localized_text;
     for (const auto name : {"LabelPictureLocation", "PictureSize"}) {
         auto property = std::ranges::find(label_decoration, name, &PropertyDescriptor::api_name);
         if (property == label_decoration.end()) throw std::logic_error("missing Label picture property");
@@ -2342,6 +2343,7 @@ void apply_proven_storage_overrides(
     classify_property(input_field, "ListChoiceMode", StorageCodec::control_info, DefaultKind::boolean, "false");
     classify_property(input_field, "Shortcut", StorageCodec::control_info, DefaultKind::shortcut, "None");
     classify_property(input_field, "Format", StorageCodec::control_info, DefaultKind::string, "");
+    std::ranges::find(input_field, "Format", &PropertyDescriptor::api_name)->value_codec = ValueCodec::localized_text;
     classify_property(input_field, "ReadOnly", StorageCodec::control_info, DefaultKind::boolean, "false");
     classify_property(input_field, "HorizontalAlign", StorageCodec::control_info, DefaultKind::enumeration, "Auto");
     classify_property(input_field, "VerticalAlign", StorageCodec::control_info, DefaultKind::enumeration, "Top");
@@ -2841,10 +2843,8 @@ std::span<const PropertyDescriptor> spreadsheet_cell_editor_properties(std::opti
             const auto append = [&](std::string_view name) {
                 const auto* property = find_property(editor, name);
                 if (!property) throw std::logic_error("missing cell editor property descriptor");
-                auto named = *property;
-                if (name == "Format") named.value_codec = ValueCodec::localized_text;
-                result[index].push_back(named);
-                if (std::ranges::find(all, name, &PropertyDescriptor::api_name) == all.end()) all.push_back(named);
+                result[index].push_back(*property);
+                if (std::ranges::find(all, name, &PropertyDescriptor::api_name) == all.end()) all.push_back(*property);
             };
             for (const auto name : table_column_editor_property_names(editor)) {
                 if (editor == ControlKind::check_box &&
