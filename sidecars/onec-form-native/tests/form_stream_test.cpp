@@ -5936,11 +5936,14 @@ void test_foreign_menu_command_references() {
           </Buttons></CommandBarButton>
         </Buttons></CommandBar></ChildItems>
       </Form>)XML";
-    const auto identity = source_xml.find("<CommandIdentity ");
-    const auto identity_size = source_xml.find("/>", identity) + 2 - identity;
-    for (const bool target_present : {true, false}) {
+    for (const auto* uuid : {"08e722b1-ef16-4802-ba45-b57de012ae57", "80000000-0000-0002-0000-000000000000",
+            "80000000-0000-0002-0000-000000000001"}) for (const bool target_present : {true, false}) {
         auto xml = source_xml;
-        if (!target_present) xml.erase(identity, identity_size);
+        const auto identity = xml.find("<CommandIdentity ");
+        if (!target_present) xml.erase(identity, xml.find("/>", identity) + 2 - identity);
+        constexpr std::string_view original = "08e722b1-ef16-4802-ba45-b57de012ae57";
+        for (auto pos = xml.find(original); pos != std::string::npos; pos = xml.find(original, pos + original.size()))
+            xml.replace(pos, original.size(), uuid);
         const auto parsed = source::parse_form_xml(xml);
         expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
         const auto stored = form_stream::encode_document(parsed.value());
@@ -5951,7 +5954,7 @@ void test_foreign_menu_command_references() {
         const auto& referrer = menu.buttons.front();
         const auto& target = menu.buttons.back().buttons.back();
         expect(referrer.menu_reference && referrer.menu_reference->object_id == 21 &&
-            referrer.menu_reference->uuid.canonical == "08e722b1-ef16-4802-ba45-b57de012ae57" &&
+            referrer.menu_reference->uuid.canonical == uuid &&
             referrer.tooltip && referrer.explanation && referrer.picture && !referrer.action,
             "the foreign identity and action metadata must survive without substituting a handler");
         expect(target.command_identity.has_value() == target_present &&

@@ -8933,7 +8933,7 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
                       const model::OrdinaryFormDocument& document, std::uint64_t control_id,
                       std::string_view root_marker, std::uint64_t root_group_id, const model::CommandBarButtonsState& state,
                       const model::CommandBarPayload* bar, EncodedMenuIdentity* stored_default, MenuContextIndex* contexts) {
-    const auto owner = menu_identity(control_id | 0x8000000000000000ULL, 0);
+    auto owner = menu_identity(control_id | 0x8000000000000000ULL, 0);
     const auto source_namespace = command_source_namespace(control_id);
     struct Item { const model::CommandBarButton* entry; std::uint64_t id; std::string action_id; };
     std::vector<Item> items;
@@ -8957,10 +8957,6 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
             const auto id = items.size() + 1;
             ids.emplace(&entry, id);
             items.push_back({&entry, id, menu_identity(control_id, id)});
-            if (const auto& identity = entry.command_identity; identity && identity->uuid.canonical == owner)
-                fail("OOF1123", "$/Buttons/CommandIdentity", "command identity outside the generated menu owner", {},
-                    "Command identity conflicts with the generated menu owner");
-            if (stored_default && entry.default_button) store_default(entry);
             collect(entry.buttons, depth + 1);
         }
     };
@@ -8987,6 +8983,24 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
             source_identities.emplace(source.id, identity);
         }
         for (const auto& [id, source] : sources) collect(source->buttons, 0);
+    }
+    // Choose the command namespace after collecting entries from all the menu's sources.
+    // The source and submenu collection namespaces use suffixes 1 and 2.
+    std::unordered_set<std::string_view> reserved_namespaces;
+    for (const auto& item : items) {
+        if (const auto& identity = item.entry->command_identity)
+            reserved_namespaces.insert(identity->uuid.canonical);
+        if (const auto& reference = item.entry->menu_reference)
+            reserved_namespaces.insert(reference->uuid.canonical);
+    }
+    const auto namespace_owner = control_id | 0x8000000000000000ULL;
+    std::uint64_t suffix = 3;
+    while (reserved_namespaces.contains(owner))
+        owner = menu_identity(namespace_owner, suffix++);
+    if (stored_default)
+        for (const auto& item : items)
+            if (item.entry->default_button) store_default(*item.entry);
+    if (bar) {
         if (const auto& selection = bar->stored_default_action; selection && stored_default) {
             const auto* collection = selection->command_source ? &sources.at(*selection->command_source)->buttons : &entries;
             for (std::size_t index = 0; index < selection->path.size(); ++index) {
@@ -9151,10 +9165,9 @@ LV encode_button_menu(const std::vector<model::CommandBarButton>& entries,
         } else if (entry.missing_local_command) {
             action = list({raw("1"), raw(owner), raw(std::to_string(missing_commands.at(*entry.missing_local_command)))});
         } else if (const auto& reference = entry.menu_reference) {
-            if (reference->uuid.canonical == owner ||
-                (reference->uuid.canonical == standard_menu_default_context_marker &&
-                    reference->object_id == std::numeric_limits<std::int32_t>::max()))
-                fail("OOF1123", "$/Buttons/MenuReference", "reference outside the generated menu owner and unassigned action", {},
+            if (reference->uuid.canonical == standard_menu_default_context_marker &&
+                reference->object_id == std::numeric_limits<std::int32_t>::max())
+                fail("OOF1123", "$/Buttons/MenuReference", "reference outside the unassigned action", {},
                     "Menu reference uses a reserved command identity");
             action = list({raw("1"), raw(reference->uuid.canonical), raw(std::to_string(reference->object_id))});
         } else if (entry.type == model::CommandBarButtonKind::submenu) {
