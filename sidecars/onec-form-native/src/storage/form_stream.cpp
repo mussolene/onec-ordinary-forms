@@ -9432,7 +9432,8 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             "Legacy CommandBar collection count is unsupported");
     std::unordered_map<std::string, const LV*> groups;
     std::unordered_set<std::uint64_t> occupied_local_ids;
-    std::unordered_set<std::string> foreign_action_targets;
+    std::unordered_set<std::string> referenced_action_keys;
+    std::unordered_set<std::uint64_t> local_action_ids;
     std::unordered_map<std::string, std::uint64_t> local_submenus;
     struct ActionCollectionPath {
         std::optional<model::ObjectId> source;
@@ -9472,18 +9473,22 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                     try {
                         const auto marker = uuid_atom(ref.items[1], path).canonical;
                         const auto target = integer_atom<std::uint32_t>(ref.items[2], path);
-                        if (marker != owner && marker != null_uuid && target > 0 &&
+                        if (marker != null_uuid && target > 0 &&
                             target <= static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) &&
                             !(marker == standard_menu_default_context_marker &&
                                 target == static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())))
-                            foreign_action_targets.insert(menu_group_key(marker, target));
+                            referenced_action_keys.insert(menu_group_key(marker, target));
                     } catch (const DecodeFailure&) {
                         // The action reader below reports malformed targets in its strict or draft mode.
                     }
                 }
             }
-            if (props.is_list && props.items.size() > 7 && uuid_atom(props.items[6], path).canonical == owner)
-                occupied_local_ids.insert(integer_atom<std::uint64_t>(props.items[7], path));
+            if (props.is_list && props.items.size() > 7 && uuid_atom(props.items[6], path).canonical == owner) {
+                const auto item_id = integer_atom<std::uint64_t>(props.items[7], path);
+                occupied_local_ids.insert(item_id);
+                if (props.items.size() > 9 && same_list_value(props.items[9], raw("0")))
+                    local_action_ids.insert(item_id);
+            }
         }
         const auto& footer = group.items.back();
         require_list(footer, path);
@@ -9729,9 +9734,9 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             if (id == 0 || (item_owner == owner && id > max_id) ||
                 id > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) || !entry_ids.insert(item_key).second)
                 fail("OOF1114", std::string(path), "positive unique item ID within maximum", std::to_string(id), "Menu identity is invalid");
-            if (foreign_action_targets.contains(item_key)) {
+            if (referenced_action_keys.contains(item_key)) {
                 if (entry.type != model::CommandBarButtonKind::action)
-                    fail("OOF1114", std::string(path), "foreign Action target", entry.name,
+                    fail("OOF1114", std::string(path), "Action target", entry.name,
                         "A command reference targets a menu item without a command identity");
                 entry.command_identity = model::CompositeIdValue{static_cast<std::int64_t>(id), model::UuidValue{item_owner}, false};
             }
@@ -9808,7 +9813,8 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                                 !occupied_local_ids.contains(local_id)) {
                                 const auto missing = missing_commands.try_emplace(local_id, missing_commands.size() + 1).first;
                                 entry.missing_local_command = "MissingCommand" + std::to_string(missing->second);
-                            } else if (foreign_action_targets.contains(menu_group_key(marker, local_id))) {
+                            } else if (const auto key = menu_group_key(marker, local_id);
+                                referenced_action_keys.contains(key) && (marker != owner || local_action_ids.contains(local_id))) {
                                 entry.menu_reference = model::CompositeIdValue{local_id, model::UuidValue{marker}, false};
                             } else if (marker != standard_menu_default_context_marker ||
                                 local_id != static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {

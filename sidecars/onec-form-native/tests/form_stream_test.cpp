@@ -5914,8 +5914,14 @@ void test_missing_local_menu_commands() {
     auto& menu_record = bar->items.at(2).items.at(1).items.at(7);
     auto& missing_reference = menu_record.items.at(5).items.at(4);
     missing_reference.items.at(2).atom = "1";
-    expect(!form_stream::decode_document(encoded.value(), "MissingActions"),
-        "a target that exists within the menu must not be interpreted as missing");
+    const auto present = form_stream::decode_document(encoded.value(), "MissingActions");
+    expect(present && present.value().reconstruction_complete(), "an existing local target must decode");
+    const auto& present_menu = std::get<model::CommandBarPayload>(present.value().find_control(model::ObjectId{2})->payload);
+    const auto& present_target = present_menu.buttons.front();
+    const auto& referrer = present_menu.command_sources.front().buttons.at(1);
+    expect(!referrer.missing_local_command && referrer.menu_reference &&
+        referrer.menu_reference == present_target.command_identity,
+        "a target that exists within the menu must retain its pair instead of being marked missing");
 }
 
 void test_foreign_menu_command_references() {
@@ -5962,6 +5968,33 @@ void test_foreign_menu_command_references() {
             target.action->handler == "Run", "a named target in another collection must retain its identity and handler");
         expect(source::verify_form_xml_readback(parsed.value(), loaded.value(), source::FormXmlMetadataAnnotations::include).ok(),
             "both cases must preserve named XML");
+        if (target_present && uuid == original) {
+            auto local = stored.value();
+            const auto bar_guid = model::metamodel::descriptor_for(model::ControlKind::command_bar).guid;
+            auto* bar = find_record_with_guid(local, bar_guid);
+            expect(bar != nullptr, "the menu owner must exist in the fixture");
+            auto& menu_info = bar->items[2].items[1].items[7].items;
+            const auto owner = menu_info[1].atom;
+            menu_info[2] = list_stream::ListValue::raw_atom("21");
+            auto stream = list_stream::dump_compact(local);
+            for (auto pos = stream.find(original); pos != std::string::npos;
+                    pos = stream.find(original, pos + original.size()))
+                stream.replace(pos, original.size(), owner);
+            const auto local_document = form_stream::decode_document(list_stream::parse(stream), "MenuReference");
+            expect(local_document && local_document.value().reconstruction_complete(),
+                "a populated local command identity must resolve across menu collections");
+            const auto named = source::serialize_form_xml(local_document.value());
+            expect(named.ok(), "the resolved local pair must be expressible in XML");
+            const auto reparsed = source::parse_form_xml(named.value());
+            expect(reparsed.ok(), "the named local reference and target must parse");
+            const auto rebuilt = form_stream::encode_document(reparsed.value());
+            expect(rebuilt.ok(), "a referenced pair must survive allocation of a new local menu namespace");
+            const auto reloaded = form_stream::decode_document(rebuilt.value(), "MenuReference");
+            expect(reloaded && reloaded.value().reconstruction_complete() &&
+                source::verify_form_xml_readback(local_document.value(), reloaded.value(),
+                    source::FormXmlMetadataAnnotations::include).ok(),
+                "the local source and rebuilt document must have the same named command graph");
+        }
     }
 
     auto invalid = source_xml;
