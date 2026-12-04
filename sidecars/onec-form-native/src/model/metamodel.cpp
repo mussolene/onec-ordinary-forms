@@ -3240,7 +3240,7 @@ struct Metamodel::Impl {
             std::string_view{"UseOnlyVisibleArea"}, std::string_view{"Picture"}, std::string_view{"PictureSize"},
             std::string_view{"Font"}, std::string_view{"Border"}, std::string_view{"FieldBackColor"},
             std::string_view{"FieldTextColor"}, std::string_view{"ShowTabs"}, std::string_view{"PanelPictureLocation"},
-            std::string_view{"TabSize"}};
+            std::string_view{"TabSize"}, std::string_view{"Enabled"}, std::string_view{"ToolTip"}};
         for (const auto& descriptor : panel_properties) {
             if (std::ranges::find(root_panel_names, descriptor.api_name) == root_panel_names.end())
                 continue;

@@ -5486,7 +5486,9 @@ void test_shared_action_metadata_policies_and_rejections() {
                 case 5: action.items[2].items.pop_back(); break;
                 case 6: action.items[2].items.push_back(list_stream::ListValue::raw_atom("0")); break;
             }
-            expect(!form_stream::decode_document(bad, "Actions"), "tag, handler and arity guards must apply to all action owners");
+            const auto checked = form_stream::decode_document(bad, "Actions");
+            expect(checked.ok() == (owner == 2 && variation == 1),
+                "only a menu entry accepts an empty handler; all action owners validate tags and arity");
         }
     }
     const auto decoded = form_stream::decode_document(encoded.value(), "Actions");
@@ -5741,15 +5743,19 @@ void test_menu_action_values_and_optional_overrides_round_trip() {
     model::CommandBarButton absent_overrides;
     absent_overrides.name = "AbsentOverrides";
     absent_overrides.action = model::CommandBarAction{
-        "AnotherHandler",
+        "",
         "",
         model::LocalizedStringValue{{{"ru", "Second text"}}},
         model::LocalizedStringValue{{{"en", "Second tooltip"}}},
         model::LocalizedStringValue{{{"ru", "Second description"}, {"en", "Second description EN"}}},
     };
     absent_overrides.explanation = std::string{};
+    model::CommandBarButton separator;
+    separator.name = "Separator";
+    separator.type = model::CommandBarButtonKind::separator;
+    separator.clear_picture = true;
 
-    std::get<model::ButtonPayload>(button.payload).buttons = {explicit_empty, absent_overrides};
+    std::get<model::ButtonPayload>(button.payload).buttons = {explicit_empty, absent_overrides, separator};
     document.add_control(std::move(button));
 
     const auto encoded = form_stream::encode_document(document);
@@ -5759,8 +5765,7 @@ void test_menu_action_values_and_optional_overrides_round_trip() {
     expect(decoded.ok(), "independent menu Action metadata and optional overrides must decode");
     const auto* decoded_button = decoded.value().find_control(model::ObjectId{2});
     const auto* payload = decoded_button ? std::get_if<model::ButtonPayload>(&decoded_button->payload) : nullptr;
-    expect(payload && payload->buttons.size() == 2, "both menu actions must be restored");
-    if (!payload || payload->buttons.size() != 2) return;
+    expect(payload && payload->buttons.size() == 3, "the menu actions and separator must be restored");
     expect(payload->buttons[0].action == explicit_empty.action &&
         payload->buttons[0].text == std::optional<model::PropertyValue>{std::string{""}} &&
         payload->buttons[0].tooltip == std::optional<model::PropertyValue>{std::string{""}} &&
@@ -5770,8 +5775,16 @@ void test_menu_action_values_and_optional_overrides_round_trip() {
         !payload->buttons[1].text && !payload->buttons[1].tooltip &&
         payload->buttons[1].explanation == std::optional<model::PropertyValue>{std::string{""}},
         "absent button Text and ToolTip must differ from explicit empty Explanation");
-    expect(payload->buttons == std::vector<model::CommandBarButton>{explicit_empty, absent_overrides},
-        "handler, independent Action name/localizations, and override presence must round-trip exactly");
+    expect(payload->buttons == std::vector<model::CommandBarButton>{explicit_empty, absent_overrides, separator},
+        "empty handler and explicit empty picture must retain their independent menu records");
+    const auto xml = source::serialize_form_xml(decoded.value());
+    expect(xml && xml.value().find("handler=\"\"") != std::string::npos &&
+        xml.value().find("<Picture/>") != std::string::npos, "XML must represent both explicit empty values");
+    const auto from_xml = source::parse_form_xml(xml.value());
+    expect(from_xml.ok(), "named empty menu values must parse");
+    const auto rebuilt = form_stream::encode_document(from_xml.value());
+    expect(rebuilt && list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
+        "named empty menu values must rebuild their original records");
 }
 
 void test_unnamed_secondary_command_bars() {
@@ -16525,7 +16538,8 @@ void test_legacy_common_control_base10_batch() {
             name + " modern unknown suffix must remain PARTIAL");
     }
     const auto root_document = source::parse_form_xml(R"XML(<Form id="1" name="LegacyRootCommonBase" ordinaryFormVersion="2.1">
-      <Panel><AutoTabOrder>false</AutoTabOrder><BorderColor kind="absolute" red="17" green="83" blue="201"/>
+      <Panel><AutoTabOrder>false</AutoTabOrder><Enabled>false</Enabled><ToolTip><DefaultText>Root panel</DefaultText></ToolTip>
+        <BorderColor kind="absolute" red="17" green="83" blue="201"/>
         <TextColor kind="absolute" red="44" green="55" blue="66"/><BackColor kind="absolute" red="77" green="88" blue="99"/>
         <Font kind="absolute" faceName="DejaVu Sans" height="19" bold="true"/>
         <FieldBackColor kind="absolute" red="23" green="45" blue="67"/>
@@ -20490,6 +20504,19 @@ void test_input_field_date_type_domain_round_trip() {
         "Date-only InputField payload slot 14 must be zero");
     expect(input_payload.items[4].atom == "0" && input_payload.items[7].atom == "1",
         "Date-only InputField must preserve the observed Wrap=false and ChoiceButton=true flags");
+    const auto date_and_time = form_stream::encode_document(make_document(
+        make_type(model::TypeDomainTerm::date, {true, true})));
+    expect(date_and_time.ok(), "Date and time InputField must encode");
+    auto inactive_length = date_and_time.value();
+    auto& inactive_payload = inactive_length.items[1].items[2].items[2].items[1].items[2].items[2].items[0];
+    inactive_payload.items[14] = list_stream::ListValue::raw_atom("255");
+    inactive_payload.items[30] = list_stream::ListValue::raw_atom("0");
+    const auto inactive_decoded = form_stream::decode_document(inactive_length, "DateInput");
+    expect(inactive_decoded && inactive_decoded.value().reconstruction_complete(),
+        "Date and time must accept the inactive constructor text length");
+    const auto inactive_rebuilt = form_stream::encode_document(inactive_decoded.value());
+    expect(inactive_rebuilt && list_stream::dump_compact(inactive_rebuilt.value()) ==
+        list_stream::dump_compact(date_and_time.value()), "inactive text length must rebuild from the Date domain");
     auto nonzero_date_payload = encoded.value();
     nonzero_date_payload.items[1].items[2].items[2].items[1]
         .items[2].items[2].items[0].items[14] = list_stream::ListValue::raw_atom("1");
@@ -23284,6 +23311,21 @@ void test_spreadsheet_document_field_round_trip() {
         std::get<model::DateValue>(restored->document.cells[6].typed_value->value).canonical == "2026-10-04T12:30:45",
         "SpreadsheetDocumentField must preserve typed String, Number, Boolean, and Date values and qualifiers");
     const auto& document_info = encoded.value().items.at(1).items.at(2).items.at(2).items.at(1).items.at(2).items.at(11);
+    auto neutral_locale = encoded.value();
+    auto& neutral_field = neutral_locale.items[1].items[2].items[2].items[1].items[2];
+    auto& language_info = neutral_field.items[11].items[3];
+    language_info = list_stream::parse(R"LS({"#","#",0,1,"#","Default","Default",1})LS");
+    neutral_field.items[14].items[21] = list_stream::ListValue::string_atom("#");
+    const auto localized_sheet = form_stream::decode_document(neutral_locale, "Main");
+    expect(localized_sheet && localized_sheet.value().reconstruction_complete(),
+        "the neutral SpreadsheetDocument locale must resolve like Designer's default locale");
+    const auto localized_rebuilt = form_stream::encode_document(localized_sheet.value());
+    expect(localized_rebuilt && list_stream::dump_compact(localized_rebuilt.value()) ==
+        list_stream::dump_compact(encoded.value()), "resolving the neutral locale must preserve the whole document");
+    language_info.items[6] = list_stream::ListValue::string_atom("Custom description");
+    const auto custom_locale = form_stream::decode_document(neutral_locale, "Main");
+    expect(!custom_locale || !custom_locale.value().reconstruction_complete(),
+        "a custom locale entry with a nondefault alias must still be diagnosed");
     expect(list_stream::dump_compact(document_info.items.at(32)) ==
             list_stream::dump_compact(list_stream::parse(R"LS({2,1,{"S","Unicode Привет 世界"}})LS")) &&
         list_stream::dump_compact(document_info.items.at(34)) ==

@@ -1495,7 +1495,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
   <xs:complexType name="SubmenuGenerationType"><xs:attribute name="context" type="SubmenuGenerationContextType" use="required"/><xs:attribute name="sourceId" type="ObjectIdType"/><xs:attribute name="contextGroup" type="StandardCommandGroupType"/><xs:attribute name="targetGroup" type="StandardCommandGroupType"/><xs:attribute name="automaticContext" type="xs:boolean" default="true"/><xs:attribute name="standardContext" type="xs:boolean" default="false"/></xs:complexType>
   <xs:complexType name="CommandSourcesType"><xs:sequence><xs:element name="CommandSource" type="CommandSourceType" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
   <xs:complexType name="StoredDefaultActionType"><xs:sequence><xs:element name="Button" type="CommandBarButtonReferenceType" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="sourceId" type="ObjectIdType"/><xs:attribute name="selected" type="xs:boolean" use="required"/></xs:complexType>
-  <xs:simpleType name="CommandBarActionHandlerType"><xs:restriction base="xs:string"><xs:minLength value="1"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="CommandBarActionHandlerType"><xs:restriction base="xs:string"/></xs:simpleType>
   <xs:complexType name="CommandActionPresentationType"><xs:sequence>
     <xs:element name="Text" type="LocalizedStringValueType"/><xs:element name="ToolTip" type="LocalizedStringValueType"/><xs:element name="Description" type="LocalizedStringValueType"/>
   </xs:sequence><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>

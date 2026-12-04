@@ -5210,14 +5210,11 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (action_count > 1) invalid("Action menu item cannot combine action values");
                     if (item.missing_local_command && item.missing_local_command->empty())
                         invalid("MissingLocalCommand requires a local name");
-                    if (const auto& action = item.action) {
-                        if (const auto& target = action->related_information_register) {
-                            if (!action->handler.empty() || !canonical_nonzero_uuid(target->reference_type.canonical) ||
-                                !canonical_nonzero_uuid(target->dimension.canonical))
-                                invalid("RelatedInformationRegisterAction requires a reference type and dimension UUID");
-                        } else if (action->handler.empty()) {
-                            invalid("Action menu item requires a handler");
-                        }
+                    if (item.action && item.action->related_information_register) {
+                        const auto& target = *item.action->related_information_register;
+                        if (!item.action->handler.empty() || !canonical_nonzero_uuid(target.reference_type.canonical) ||
+                            !canonical_nonzero_uuid(target.dimension.canonical))
+                            invalid("RelatedInformationRegisterAction requires a reference type and dimension UUID");
                     }
                     if (item.type != CommandBarButtonKind::action && action_count != 0)
                         invalid("only Action menu items may have an action value");
@@ -5291,7 +5288,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                     if (item.type == CommandBarButtonKind::separator &&
                         (item.changes_data ||
                          item.representation != ButtonRepresentation::automatic || item.shortcut != ShortcutValue{} ||
-                         item.picture || item.clear_picture || item.action || item.standard_action))
+                         item.picture || item.action || item.standard_action))
                         invalid("Separator contains unsupported action or display properties");
                     if (metamodel::find_shortcut_key(item.shortcut.key) == nullptr) invalid("button menu Shortcut has unsupported key");
                     if (item.picture && item.clear_picture) invalid("Picture cannot be both cleared and assigned");

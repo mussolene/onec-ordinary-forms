@@ -4430,10 +4430,11 @@ void normalize_input_field_runtime_state(LV& info, const LV& expected,
             date_parts = canonical.items[input_field_date_parts_slot];
         if ((column_scalar || text_editor) && term != model::TypeDomainTerm::numeric)
             payload.items[input_field_sign_slot] = canonical.items[input_field_sign_slot];
-        // Reference activation clears the Edit constructor length of 255.
-        // The column's separate length is still gathered by its owning column record.
-        if (text_editor && reference_editor && owner == InputFieldOwner::form &&
-            same_list_value(length, raw("255")))
+        // The Edit constructor length can remain in the inactive text setting.
+        // Column editors gather their separate length from the owning column record.
+        if (owner == InputFieldOwner::form && same_list_value(length, raw("255")) &&
+            ((text_editor && reference_editor) ||
+             (date_editor && same_list_value(mode, raw("0")) && same_list_value(date_parts, raw("0")))))
             length = canonical.items[input_field_length_slot];
         if (owner != InputFieldOwner::spreadsheet_cell &&
             (term == model::TypeDomainTerm::numeric || term == model::TypeDomainTerm::date)) {
@@ -5737,15 +5738,21 @@ DecodedOwnerPages decode_owner_pages(
             expected_base.items[11] = owner_base.items[11];
         }
     }
+    auto common_capabilities = CommonControlBaseCapabilities{};
     if (panel) {
-        const auto common = decode_common_control_base(normalized.items[0], base_path,
-            CommonControlBaseCapabilities{false, false, {}, model::ControlKind::panel, model::ControlKind::panel});
-        apply_common_control_base(decoded_panel.properties, common);
+        common_capabilities.named_border_control = model::ControlKind::panel;
+        common_capabilities.named_transparent_control = model::ControlKind::panel;
+    }
+    const auto common = decode_common_control_base(owner_base, base_path, common_capabilities);
+    apply_common_control_base(decoded_panel.properties, common);
+    owner_base.items[control_base_tool_tip.slot] = encoded_localized_text(common.tool_tip, base_path + "/ToolTip");
+    for (const auto slot : {control_base_enabled.slot, control_base_tool_tip.slot})
+        expected_base.items[slot] = owner_base.items[slot];
+    if (panel) {
         require_arity(picture_wrapper, 11, picture_path);
         expected.items[1].items[2].items[2] = picture_wrapper.items[2];
         panel_picture = picture_wrapper.items[2];
-        for (const auto slot : {1U, 5U, 11U, 12U})
-            expected.items[1].items[0].items[slot] = normalized.items[0].items[slot];
+        for (const auto slot : {5U, 11U}) expected_base.items[slot] = owner_base.items[slot];
     }
     const auto font_path = child_path(base_path, 4);
     const auto font = decode_control_font(normalized.items[0].items[4], font_path);
@@ -5869,7 +5876,7 @@ LV encode_owner_pages(
         "FieldBackColor", "FieldTextColor", "Enabled", "ToolTip", "Font", "Transparent", "ShowTabs", "Border",
         "SeparateByPage", "AutoLink", "UseOnlyVisibleArea", "ScrollPageMode", "Picture", "PictureSize", "PanelPictureLocation", "TabSize"}, path);
     else require_allowed_properties(properties, {"AutoTabOrder", "BorderColor", "TextColor", "BackColor",
-        "FieldBackColor", "FieldTextColor", "Font", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea",
+        "FieldBackColor", "FieldTextColor", "Enabled", "ToolTip", "Font", "Border", "SeparateByPage", "AutoLink", "UseOnlyVisibleArea",
         "Picture", "PictureSize", "ShowTabs", "PanelPictureLocation", "TabSize"}, path);
     if (const auto* picture = properties.find(model::PropertyId::from_name("Picture"))) {
         const auto* reference = std::get_if<model::PictureRef>(&picture->value);
@@ -5890,17 +5897,17 @@ LV encode_owner_pages(
                 "Panel picture size is unsupported");
         envelope.items[1].items[8].items[1] = raw(std::to_string(member - panel_picture_size_members.begin()));
     }
+    CommonControlBaseFields common;
+    common.enabled = explicit_bool(properties, "Enabled", true);
+    common.tool_tip = explicit_localized_text(properties, "ToolTip", path);
     if (panel) {
-        CommonControlBaseFields common;
-        common.enabled = explicit_bool(properties, "Enabled", true);
-        common.tool_tip = explicit_localized_text(properties, "ToolTip", "$/Panel");
         common.named_transparent_control = model::ControlKind::panel;
         common.transparent = explicit_bool(properties, "Transparent", false);
-        encode_common_control_base(envelope.items[1].items[0], common, "$/Panel");
-        if (scroll) {
-            envelope.items[1].items[9] = raw("13");
-            envelope.items[1].items[14] = raw("1");
-        }
+    }
+    encode_common_control_base(envelope.items[1].items[0], common, path);
+    if (scroll) {
+        envelope.items[1].items[9] = raw("13");
+        envelope.items[1].items[14] = raw("1");
     }
     const auto picture_location = explicit_enum_storage_value(properties, "Panel", "PanelPictureLocation", "PanelPictureLocation", 5,
         {{"Left", 1}, {"Top", 2}, {"Right", 3}, {"Bottom", 4}, {"Center", 5}});
@@ -6022,9 +6029,11 @@ LV encode_action(std::string_view handler, std::string_view path) {
 }
 
 LV encode_menu_action(const model::CommandBarAction& action, std::string_view path);
-model::CommandBarAction decode_menu_action(const LV& payload, std::string_view path);
+model::CommandBarAction decode_menu_action(const LV& payload, std::string_view path, bool allow_empty_handler = false);
 
 LV encode_event_action(const model::Event& event, std::string_view path) {
+    if (event.handler.empty())
+        fail("OOF1122", std::string(path), "non-empty Action handler", "empty", "Action handler cannot be empty");
     model::CommandBarAction action;
     action.handler = event.handler;
     if (event.action_metadata) {
@@ -6213,8 +6222,6 @@ LV encode_action_metadata(const model::CommandBarAction& action, std::string_vie
 }
 
 LV encode_menu_action(const model::CommandBarAction& action, std::string_view path) {
-    if (action.handler.empty())
-        fail("OOF1122", std::string(path), "non-empty Action handler", "empty", "Action handler cannot be empty");
     return list({raw("3"), string_value(action.handler), encode_action_metadata(action, path)});
 }
 
@@ -6259,11 +6266,11 @@ model::CommandBarAction decode_action_metadata(const LV& metadata, std::string_v
     return action;
 }
 
-model::CommandBarAction decode_menu_action(const LV& payload, std::string_view path) {
+model::CommandBarAction decode_menu_action(const LV& payload, std::string_view path, bool allow_empty_handler) {
     require_arity(payload, 3, path);
     require_raw_constant(payload.items[0], "3", child_path(path, 0));
     auto handler = string_atom(payload.items[1], child_path(path, 1));
-    if (handler.empty())
+    if (!allow_empty_handler && handler.empty())
         fail("OOF1115", child_path(path, 1), "non-empty Action handler", "empty", "Action handler cannot be empty");
     auto action = decode_action_metadata(payload.items[2], child_path(path, 2));
     action.handler = std::move(handler);
@@ -9837,7 +9844,7 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                             }
                         } else {
                             require_raw_constant(action.items[3], menu_action_guid, child_path(action_path, 3));
-                            entry.action = decode_menu_action(action.items[4], child_path(action_path, 4));
+                            entry.action = decode_menu_action(action.items[4], child_path(action_path, 4), true);
                         }
                     } catch (const DecodeFailure& error) {
                         if (mode == FormReadMode::strict) throw;
@@ -9988,12 +9995,11 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
             }
             if (mode == FormReadMode::draft && entry.type == model::CommandBarButtonKind::separator &&
                 (entry.changes_data || entry.shortcut != model::ShortcutValue{} ||
-                    entry.picture || entry.clear_picture || entry.action || entry.standard_action)) {
+                    entry.picture || entry.action || entry.standard_action)) {
                 warn_incomplete_profile(warnings, reconstruction_complete, id, path, "Separator");
                 entry.changes_data = false;
                 entry.shortcut = {};
                 entry.picture.reset();
-                entry.clear_picture = false;
                 entry.action.reset();
                 entry.standard_action.reset();
                 decoded.assets.resize(saved_assets);
@@ -17384,6 +17390,7 @@ struct DecodedSpreadsheetDocument final {
     std::vector<model::PictureAsset> assets;
     LV normalized;
     SpreadsheetSections sections;
+    bool restored_design_locale;
 };
 
 DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const std::string& document_path,
@@ -17420,14 +17427,19 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     const auto design_alias = integer_atom<std::int32_t>(language_info.items[2], language_path);
     const bool use_design_alias = language_info.items.size() > language_end &&
         bool_atom(language_info.items[language_end], language_path);
-    // XDTO omits this process-local setting. A nondefault explicit value cannot be rebuilt from public XML.
-    if (use_design_alias && design_alias != 1)
-        warn_incomplete_profile(warnings, reconstruction_complete, raw_id,
-            child_path(language_path, 2), "SpreadsheetDocumentField");
     language.languages.clear();
     for (std::size_t i = 4; i < language_end; i += 3)
         language.languages.push_back({string_atom(language_info.items[i], language_path),
             string_atom(language_info.items[i + 1], language_path), string_atom(language_info.items[i + 2], language_path)});
+    // Designer replaces the neutral constructor locale with the document's default design locale.
+    static const auto neutral_locale = parse_constant(R"LS({"#","#",0,1,"#","Default","Default",1})LS");
+    const bool restored_design_locale = same_list_value(language_info, neutral_locale);
+    if (restored_design_locale) {
+        language = model::SpreadsheetLanguageSettings{};
+    } else if (use_design_alias && design_alias != 1) {
+        warn_incomplete_profile(warnings, reconstruction_complete, raw_id,
+            child_path(language_path, 2), "SpreadsheetDocumentField");
+    }
     value_codec::SpreadsheetFormatResources resources;
     std::vector<model::PictureAsset> format_assets;
     const auto& embedded = at(document_info, 5, document_path);
@@ -17921,7 +17933,7 @@ DecodedSpreadsheetDocument decode_spreadsheet_document(LV document_info, const s
     if (height != derived_height) payload.height = height;
     if (width != derived_width) payload.width = width;
     return {std::move(payload), std::move(format_assets), std::move(document_info),
-        {formats_start, print_settings_start, pictures_end, view_flag_slot, masks_end}};
+        {formats_start, print_settings_start, pictures_end, view_flag_slot, masks_end}, restored_design_locale};
 }
 
 DecodedControl decode_spreadsheet_document_field(
@@ -17969,7 +17981,9 @@ DecodedControl decode_spreadsheet_document_field(
     payload.document = std::move(document.value);
     const auto [formats_start, print_settings_start, pictures_end, view_flag, masks_end] = document.sections;
     const auto view_path = child_path(info_path, 14);
-    const auto view_info = normalize_spreadsheet_view(at(info, 14, info_path), view_path);
+    auto view_info = normalize_spreadsheet_view(at(info, 14, info_path), view_path);
+    if (document.restored_design_locale && same_list_value(view_info.items[21], string_value("#")))
+        view_info.items[21] = string_value(payload.document.language_settings.current_language);
     const auto area_count = integer_atom<std::uint32_t>(view_info.items.at(23), child_path(view_path, 23));
     const bool fresh_add_default = area_count == 0;
     payload.view = decode_spreadsheet_view(view_info, view_path, payload.document, false);

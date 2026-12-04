@@ -4756,9 +4756,6 @@ private:
                         model::UuidValue{canonical_uuid(required_attribute(child, "dimensionUuid", owner))}};
                 } else {
                     action.handler = required_attribute(child, "handler", owner);
-                    if (action.handler.empty())
-                        fail("OOF2003", child, std::string(owner), name, "non-empty action handler",
-                            "empty", "Action requires a handler");
                 }
                 for (xmlAttrPtr attr = child->properties; attr != nullptr; attr = attr->next) {
                     const std::string_view attr_name(reinterpret_cast<const char*>(attr->name));
@@ -4872,7 +4869,8 @@ private:
         if (item.type != model::CommandBarButtonKind::submenu && (!item.buttons.empty() || item.buttons_state != model::CommandBarButtonsState{}))
             fail("OOF2003", node, std::string(owner), "Buttons", "Submenu only", "present", "Only Submenu items may contain buttons");
         if (item.type == model::CommandBarButtonKind::separator &&
-            std::any_of(seen.begin(), seen.end(), [](const auto& field) {
+            std::any_of(seen.begin(), seen.end(), [clear_picture = item.clear_picture](const auto& field) {
+                if (field == "Picture") return !clear_picture;
                 return field != "ClientInterfaceVariant" && field != "ClientInterfaceTheme" &&
                     field != "CommandControlKind" && field != "AutomaticInsertionLocks" && field != "PlacementPriority" &&
                     field != "Text" && field != "Explanation" && field != "ToolTip" &&

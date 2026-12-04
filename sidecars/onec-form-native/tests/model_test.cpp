@@ -3366,7 +3366,9 @@ void test_help_metamodel() {
             root_auto_link->default_value.canonical == "true" &&
             nested_auto_link->default_value.canonical == "false",
         "AutoLink должен учитывать разные defaults корневой и вложенной Panel");
-    expect(registry.root_panel_properties().size() == 16 &&
+    expect(registry.root_panel_properties().size() == 18 &&
+            registry.root_panel_property("Enabled") &&
+            registry.root_panel_property("ToolTip") &&
             registry.root_panel_property("Font") &&
             registry.root_panel_property("Border") &&
             registry.root_panel_property("FieldBackColor") &&

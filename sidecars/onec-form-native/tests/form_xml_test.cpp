@@ -5537,7 +5537,7 @@ void test_document_form_extension_xml_contract() {
 }
 
 void test_main_panel_typed_xml_contract() {
-    const std::string xml = R"XML(<Form id="1" name="Traversal" ordinaryFormVersion="2.1"><Panel><AutoTabOrder>false</AutoTabOrder></Panel></Form>)XML";
+    const std::string xml = R"XML(<Form id="1" name="Traversal" ordinaryFormVersion="2.1"><Panel><AutoTabOrder>false</AutoTabOrder><Enabled>false</Enabled><ToolTip>Root</ToolTip></Panel></Form>)XML";
     const auto parsed = source::parse_form_xml(xml);
     expect(parsed.ok(), parsed ? "" : parsed.diagnostics().front().message);
     expect(!std::get<bool>(parsed.value().form().panel.properties.find(model::PropertyId::from_name("AutoTabOrder"))->value),
@@ -5558,9 +5558,8 @@ void test_main_panel_typed_xml_contract() {
     expect(defaults.ok(), defaults ? "" : defaults.diagnostics().front().message);
     const auto implicit = source::serialize_form_xml(defaults.value());
     expect(implicit.ok() && implicit.value().find("<Panel>") == std::string::npos, "default traversal must not create an explicit panel value");
-    const std::array<std::pair<std::string_view, model::PropertyValue>, 4> unsupported{{
-        {"Enabled", false}, {"ToolTip", std::string("Tip")}, {"Transparent", true},
-        {"ScrollPageMode", true},
+    const std::array<std::pair<std::string_view, model::PropertyValue>, 2> unsupported{{
+        {"Transparent", true}, {"ScrollPageMode", true},
     }};
     for (const auto& [name, value] : unsupported) {
         auto invalid_form = parsed.value().form();
@@ -5569,7 +5568,7 @@ void test_main_panel_typed_xml_contract() {
         expect(!invalid_document.validate().ok() && !source::serialize_form_xml(invalid_document),
             "unimplemented main Panel properties must not be silently lost");
     }
-    for (const auto body : {"<Enabled>false</Enabled>", "<Transparent>true</Transparent>"}) {
+    for (const auto body : {"<ScrollPageMode>true</ScrollPageMode>", "<Transparent>true</Transparent>"}) {
         const auto invalid = std::string(R"XML(<Form id="1" name="Invalid" ordinaryFormVersion="2.1"><Panel>)XML") + body + "</Panel></Form>";
         expect(!source::parse_form_xml(invalid), "unsupported main Panel property must not parse");
     }
