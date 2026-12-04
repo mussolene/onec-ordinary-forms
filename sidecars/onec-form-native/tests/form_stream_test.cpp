@@ -5754,6 +5754,7 @@ void test_menu_action_values_and_optional_overrides_round_trip() {
     separator.name = "Separator";
     separator.type = model::CommandBarButtonKind::separator;
     separator.clear_picture = true;
+    separator.automatic_insertion_locks = 0;
 
     std::get<model::ButtonPayload>(button.payload).buttons = {explicit_empty, absent_overrides, separator};
     document.add_control(std::move(button));
@@ -28818,7 +28819,26 @@ void test_context_menu_named_reference_roundtrip() {
             break;
         }
     }
-    expect(!form_stream::decode_document(missing_namespace), "numeric menu ID alone must not resolve an absent context namespace");
+    const auto unresolved_context = form_stream::decode_document(missing_namespace);
+    expect(unresolved_context && unresolved_context.value().reconstruction_complete(),
+        "an unresolved ContextMenu must retain its complete collection identity");
+    const auto unresolved_context_xml = source::serialize_form_xml(unresolved_context.value());
+    expect(unresolved_context_xml && unresolved_context_xml.value().find(
+        "uuid=\"33333333-3333-4333-8333-333333333333\"") != std::string::npos,
+        "the stored namespace must survive without resolving to a different menu");
+    const auto unresolved_parsed = source::parse_form_xml(unresolved_context_xml.value());
+    expect(unresolved_parsed.ok(), "named collection identity must parse");
+    const auto unresolved_rebuilt = form_stream::encode_document(unresolved_parsed.value());
+    const auto unresolved_row = [](const auto& stream) {
+        const auto& rows = stream.items[11].items;
+        const auto marker = std::ranges::find(rows, std::string_view{"33333333-3333-4333-8333-333333333333"},
+            &list_stream::ListValue::atom);
+        return marker == rows.end() ? std::string{} : list_stream::dump_compact(
+            list_stream::ListValue::list(std::vector<list_stream::ListValue>(marker - 2, marker + 3)));
+    };
+    expect(unresolved_rebuilt && !unresolved_row(missing_namespace).empty() &&
+        unresolved_row(unresolved_rebuilt.value()) == unresolved_row(missing_namespace),
+        "ContextMenu must rebuild its original target even if no button path resolves");
     auto item_only = namespaced;
     auto& item_only_rows = item_only.items[11].items;
     for (std::size_t index = 1; index + 4 < item_only_rows.size(); index += 5) {
@@ -28826,8 +28846,9 @@ void test_context_menu_named_reference_roundtrip() {
         item_only_rows[index + 2].atom = inner_button_identity.first;
         item_only_rows[index + 3].atom = inner_button_identity.second;
     }
-    expect(!form_stream::decode_document(item_only),
-        "the identity of a button alone must not resolve a ContextMenu collection");
+    const auto item_only_read = form_stream::decode_document(item_only);
+    expect(item_only_read && item_only_read.value().reconstruction_complete(),
+        "a saved ContextMenu that points to a button must keep its unresolved identity");
 
     const auto detached = source::parse_form_xml(R"XML(<Form id="1" name="DetachedContext" ordinaryFormVersion="2.1">
 <ChildItems>
@@ -28846,9 +28867,11 @@ void test_context_menu_named_reference_roundtrip() {
         "Detached submenu XML must name its CommandSource");
     detached_record.value().items[11].items[4].atom = "55";
     const auto missing_target = form_stream::decode_document(detached_record.value());
-    expect(missing_target && missing_target.value().reconstruction_complete(), "A context target absent from every collection must load as Undefined");
+    expect(missing_target && missing_target.value().reconstruction_complete(),
+        "a context target absent from every collection must keep its assigned identity");
     const auto* missing_button = missing_target.value().find_control(model::ObjectId{3});
-    expect(missing_button && !missing_button->extension_properties.find(context_id) &&
+    const auto* unresolved = missing_button ? missing_button->extension_properties.find(context_id) : nullptr;
+    expect(unresolved && std::get<model::CommandBarButtonRef>(unresolved->value).collection_identity &&
         missing_button->extension_properties.find(auto_id) &&
         missing_button->extension_properties.find(auto_id)->value == model::PropertyValue{false},
         "A missing collection must preserve the separate AutoContextMenu flag");
@@ -36462,6 +36485,22 @@ void test_catalog_list_parent_filter_binding_round_trip() {
     unrelated.replace(unrelated.rfind(type_id), type_id.size(), "22222222-2222-4222-8222-222222222222");
     expect(!source::parse_form_xml(unrelated) && !source::parse_form_xml(unrelated, context),
         "a differently typed attribute must not inherit the main catalog list filter");
+
+    auto hierarchy = source_xml;
+    const auto extension = hierarchy.find("<MainAttribute attributeId=\"0\"/><CatalogListFormExtension/>");
+    hierarchy.replace(extension, std::string_view{"<MainAttribute attributeId=\"0\"/><CatalogListFormExtension/>"}.size(),
+        "<MainAttribute attributeId=\"2\"/><CatalogItemFormExtension/>");
+    constexpr std::string_view filter_members = "<Member name=\"Filter\"/><Member name=\"Ref\"/><Member name=\"Value\"/>";
+    hierarchy.replace(hierarchy.find(filter_members), filter_members.size(),
+        "<Member name=\"Parent\"/><Member name=\"Parent\"/><Member name=\"Parent\"/>");
+    const auto hierarchy_form = source::parse_form_xml(hierarchy);
+    expect(hierarchy_form.ok(), "a saved path can traverse multiple parents of a catalog main attribute");
+    const auto hierarchy_bin = oof::save_form_bin(hierarchy_form.value());
+    expect(hierarchy_bin.ok(), "the full catalog parent chain must encode");
+    const auto hierarchy_restored = oof::load_form_bin(hierarchy_bin.value(), "ParentFilter");
+    expect(hierarchy_restored && source::verify_form_xml_readback(hierarchy_form.value(), hierarchy_restored.value(),
+        source::FormXmlMetadataAnnotations::omit).ok(),
+        "all named members of the catalog parent chain must survive strict binary readback");
 }
 
 void test_table_current_data_binding_round_trip() {

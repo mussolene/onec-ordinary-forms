@@ -193,12 +193,6 @@ private:
 using FormRef = Reference<Form>;
 using ControlRef = Reference<ControlNode>;
 
-struct CommandBarButtonRef {
-    ControlRef owner;
-    std::vector<std::string> path;
-    std::optional<ObjectId> source{};
-    friend bool operator==(const CommandBarButtonRef&, const CommandBarButtonRef&) = default;
-};
 using PageRef = Reference<Page>;
 using AttributeRef = Reference<Attribute>;
 using CommandRef = Reference<Command>;
@@ -371,6 +365,14 @@ struct CompositeIdValue {
     bool is_null = true;
 
     friend bool operator==(const CompositeIdValue&, const CompositeIdValue&) = default;
+};
+
+struct CommandBarButtonRef {
+    ControlRef owner;
+    std::vector<std::string> path;
+    std::optional<ObjectId> source{};
+    std::optional<CompositeIdValue> collection_identity{};
+    friend bool operator==(const CommandBarButtonRef&, const CommandBarButtonRef&) = default;
 };
 
 enum class TypeDomainTerm : std::uint8_t {

@@ -417,9 +417,9 @@
   </xs:simpleType>
 
   <xs:complexType name="ContextMenuReferenceValueType">
-    <xs:sequence><xs:element name="Button" minOccurs="0" maxOccurs="unbounded">
+    <xs:choice minOccurs="0"><xs:element name="CollectionIdentity" type="CompositeIdValueType"/><xs:element name="Button" maxOccurs="unbounded">
       <xs:complexType><xs:attribute name="name" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/></xs:restriction></xs:simpleType></xs:attribute></xs:complexType>
-    </xs:element></xs:sequence>
+    </xs:element></xs:choice>
     <xs:attribute name="controlId" type="ObjectIdType" use="optional"/>
     <xs:attribute name="sourceId" type="ObjectIdType" use="optional"/>
   </xs:complexType>

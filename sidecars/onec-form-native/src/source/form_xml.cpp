@@ -1643,6 +1643,15 @@ model::PropertyValue parse_property_value(
         case mm::ValueCodec::context_menu_reference: {
             const auto control_id = optional_attribute(node, "controlId");
             const auto source_id = optional_attribute(node, "sourceId");
+            const auto children = element_children(node);
+            if (children.size() == 1 && node_name(children.front()) == "CollectionIdentity") {
+                if (!control_id || source_id || !trim_ascii(node_text(node)).empty())
+                    fail("OOF2003", node, std::string(object_id), property, "CommandBar and collection identity",
+                        "incompatible fields", "ContextMenu collection identity requires only controlId");
+                return model::CommandBarButtonRef{
+                    model::ControlRef{parse_object_id(*control_id, node, property, object_id)}, {}, {},
+                    parse_composite_id(children.front())};
+            }
             auto path = parse_submenu_path(node, property, object_id);
             if (!path.empty() && !control_id)
                 fail("OOF2003", node, std::string(object_id), property,
@@ -6121,6 +6130,12 @@ private:
                     writer_.empty(name, {{"controlId", object_id_text(control->id())}});
                 } else {
                     const auto& reference = require_value<model::CommandBarButtonRef>(value, object_id, name, "context menu reference");
+                    if (reference.collection_identity) {
+                        writer_.open(name, {{"controlId", object_id_text(reference.owner.id())}});
+                        write_composite_id("CollectionIdentity", *reference.collection_identity, object_id);
+                        writer_.close(name);
+                        return;
+                    }
                     if (reference.path.empty()) serialization_fail(std::string(object_id), std::string(name),
                         "non-empty button path", "empty", "ContextMenu button path is empty");
                     XmlAttributes attributes{{"controlId", object_id_text(reference.owner.id())}};

@@ -659,6 +659,7 @@ bool property_api_enumeration_matches(
 
 bool submenu_reference_resolves(const OrdinaryFormDocument& document, const CommandBarButtonRef& reference,
     std::optional<ObjectId> source_id = std::nullopt) noexcept {
+    if (reference.collection_identity) return false;
     if (reference.source) {
         if (reference.path.empty() || source_id) return false;
         source_id = reference.source;
@@ -689,6 +690,15 @@ bool submenu_reference_resolves(const OrdinaryFormDocument& document, const Comm
     return true;
 }
 
+bool context_menu_reference_valid(const OrdinaryFormDocument& document, const CommandBarButtonRef& reference) noexcept {
+    if (!reference.collection_identity) return submenu_reference_resolves(document, reference);
+    const auto& identity = *reference.collection_identity;
+    const auto* owner = document.find_control(reference.owner.id());
+    return owner && owner->kind() == ControlKind::command_bar && reference.path.empty() && !reference.source &&
+        !identity.is_null && identity.object_id > 0 && identity.object_id <= std::numeric_limits<std::uint32_t>::max() &&
+        canonical_nonzero_uuid(identity.uuid.canonical);
+}
+
 bool valid_typed_uuid(std::string_view uuid) noexcept;
 
 bool valid_named_picture_reference(const PictureRef& picture) noexcept {
@@ -715,7 +725,7 @@ bool property_value_references_resolve(
                 const auto* control = document.find_control(typed_value.owner);
                 return control && control->kind() == ControlKind::calendar_field;
             } else if constexpr (std::is_same_v<Value, CommandBarButtonRef>) {
-                return submenu_reference_resolves(document, typed_value);
+                return context_menu_reference_valid(document, typed_value);
             } else if constexpr (std::is_same_v<Value, FormRef>) {
                 return typed_value.id() == document.form().id;
             } else if constexpr (std::is_same_v<Value, AttributeRef>) {
@@ -1834,6 +1844,10 @@ bool OrdinaryFormDocument::supports_table_source_binding_path(const DataPath& pa
     const auto reference = path.attribute();
     const auto* attribute = reference ? find_attribute(reference.id()) : nullptr;
     if (!attribute) return false;
+    if (form_.extension == FormExtensionKind::catalog_item && form_.main_attribute == reference &&
+        std::ranges::all_of(path.members, [](const auto& member) {
+            return !member.uuid && !member.type && member.name == "Parent";
+        })) return true;
     const auto composite = MetadataContext::resolve_composite_path(attribute->type, path.members,
         composite_binding_extension(reference), metadata_context_.get());
     return composite && *composite;
@@ -4613,7 +4627,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 } else if constexpr (std::is_same_v<Value, PageRef>) {
                     require_page(source, typed_value);
                 } else if constexpr (std::is_same_v<Value, CommandBarButtonRef>) {
-                    if (!submenu_reference_resolves(*this, typed_value)) {
+                    if (!context_menu_reference_valid(*this, typed_value)) {
                         add_violation(report, InvariantCode::dangling_reference, source,
                             typed_value.owner.id(), "context menu button path does not resolve");
                     }

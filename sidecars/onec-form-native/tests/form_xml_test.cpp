@@ -3902,11 +3902,17 @@ void test_catalog_source_bindings_matrix() {
         .items.at(3).items.at(1).items.at(9).items.at(2).items.at(2);
     path.items[1].atom = "3";
     path.items.push_back(path.items.back());
-    expect(!oof::storage::form_stream::decode_document(deep_stream, "CatalogBindings"),
-        "native Save drops a continuation through standard Parent, so its input cannot be declared complete");
-    expect(!source::parse_form_xml(catalog_prefix +
-        "<Parent><DataPath attributeId=\"2\"><Member name=\"Parent\"/><Member name=\"Parent\"/></DataPath></Parent>" + suffix),
-        "unrepresentable repeated Parent source paths must fail before writing a BIN");
+    const auto deep_form = oof::storage::form_stream::decode_document(deep_stream, "CatalogBindings");
+    expect(deep_form && deep_form.value().reconstruction_complete(),
+        "the repeated Parent path is part of the stored binding");
+    const auto deep_xml = source::serialize_form_xml(deep_form.value());
+    expect(deep_xml.ok(), "the two Parent members must have a named XML representation");
+    const auto deep_parsed = source::parse_form_xml(deep_xml.value());
+    expect(deep_parsed.ok(), "an archived Parent chain must parse independently of Designer Save");
+    const auto deep_rebuilt = oof::storage::form_stream::encode_document(deep_parsed.value());
+    expect(deep_rebuilt && oof::storage::list_stream::dump_compact(deep_rebuilt.value()) ==
+        oof::storage::list_stream::dump_compact(deep_stream),
+        "autonomous writing must preserve each Parent member");
 
     auto list_prefix = prefix;
     list_prefix.insert(list_prefix.find("<Attributes>"),
