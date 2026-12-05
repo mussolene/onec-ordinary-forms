@@ -5859,7 +5859,7 @@ void test_shared_menu_action_round_trip() {
           <CommandBarButton name="Line" type="Separator" actionId="Line"><ToolTip/></CommandBarButton>
           <CommandBarButton name="More" type="Submenu"><CommandSourceRef sourceId="5"/></CommandBarButton>
         </Buttons><CommandSources><CommandSource id="5"><Buttons>
-          <CommandBarButton name="Second" type="Action" actionRef="First"><Text>Second caption</Text></CommandBarButton>
+          <CommandBarButton name="Second" type="Action" actionRef="First"><AutomaticText><DefaultText>Second caption</DefaultText></AutomaticText></CommandBarButton>
           <CommandBarButton name="OtherLine" type="Separator" actionRef="Line"/>
         </Buttons></CommandSource></CommandSources></CommandBar></ChildItems>
       </Form>)XML";
@@ -8450,12 +8450,14 @@ void test_automatic_button_text_without_explicit_text_round_trip() {
     expect(decoded.ok(), decoded ? "single # automatic caption must decode" : decoded.diagnostics().front().message);
     const auto* decoded_control = decoded.value().find_control(model::ObjectId{2});
     const auto* decoded_payload = decoded_control ? std::get_if<model::ButtonPayload>(&decoded_control->payload) : nullptr;
-    expect(decoded_payload && decoded_payload->buttons == std::vector<model::CommandBarButton>{action},
+    auto action_with_automatic_text = action;
+    action_with_automatic_text.automatic_text = model::LocalizedStringValue{{{"#", "Renamed panel action"}}};
+    expect(decoded_payload && decoded_payload->buttons == std::vector<model::CommandBarButton>{action_with_automatic_text},
         "automatic caption must not become explicit Text or replace independent Action.Text");
     const auto rebuilt = form_stream::encode_document(decoded.value());
     expect(rebuilt.ok(), rebuilt ? "automatic caption model must rebuild" : rebuilt.diagnostics().front().message);
-    expect(list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(encoded.value()),
-        "rebuild must restore empty computed caption while keeping Text absent");
+    expect(list_stream::dump_compact(rebuilt.value()) == list_stream::dump_compact(automatic),
+        "rebuild must keep the stored automatic caption while Text remains absent");
 
     const auto rejects_property = [&](const list_stream::ListValue& value, std::string_view label) {
         auto invalid = encoded.value();
@@ -8468,23 +8470,30 @@ void test_automatic_button_text_without_explicit_text_round_trip() {
         list_stream::ListValue::raw_atom("1"), list_stream::ListValue::raw_atom("1"),
         list_stream::ListValue::list({list_stream::ListValue::string_atom("#")}),
     }), "malformed automatic localized caption must be rejected");
-    for (const auto cache : {
-             R"({1,0})", R"({1,1,{"#","Auto"}})", R"({1,1,{"ru","Русский"}})",
-             R"({1,1,{"en","English"}})", R"({1,2,{"ru","Русский"},{"en","English"}})",
-             R"({1,3,{"#","Auto"},{"ru","Русский"},{"en","English"}})"}) {
-        auto cached = encoded.value();
-        auto& menu = menu_at(cached);
-        menu.items[6 + action_count].items[6].items[4] = list_stream::parse(cache);
-        const auto loaded = form_stream::decode_document(cached, "AutomaticMenuText");
-        expect(loaded.ok() && loaded.value().reconstruction_complete(),
-            "Локализованная вычисляемая подпись действия с обработчиком должна читаться");
-        const auto xml = source::serialize_form_xml(loaded.value());
-        expect(xml.ok(), "Именованная модель действия должна сериализоваться в XML");
-        const auto from_xml = source::parse_form_xml(xml.value());
-        expect(from_xml.ok(), "XML действия должен читаться без исходного BIN");
-        const auto canonical = form_stream::encode_document(from_xml.value());
-        expect(canonical.ok() && list_stream::dump_compact(canonical.value()) == list_stream::dump_compact(encoded.value()),
-            "Сборка должна сохранять обработчик и Action.Text независимо от вычисляемой подписи");
+    for (bool empty_action : {false, true}) {
+        for (const auto cache : {
+                 R"({1,0})", R"({1,1,{"#","Auto"}})", R"({1,1,{"ru","Русский"}})",
+                 R"({1,1,{"en","English"}})", R"({1,2,{"ru","Русский"},{"en","English"}})",
+                 R"({1,3,{"#","Auto"},{"ru","Русский"},{"en","English"}})"}) {
+            auto cached = encoded.value();
+            auto& menu = menu_at(cached);
+            menu.items[6 + action_count].items[6].items[4] = list_stream::parse(cache);
+            if (empty_action) {
+                auto& stored_action = menu.items[5].items[4];
+                stored_action.items[1] = list_stream::ListValue::string_atom("");
+                stored_action.items[2].items[2] = list_stream::parse("{1,0}");
+            }
+            const auto loaded = form_stream::decode_document(cached, "AutomaticMenuText");
+            expect(loaded.ok() && loaded.value().reconstruction_complete(),
+                "Локализованная автоматическая подпись должна читаться независимо от действия");
+            const auto xml = source::serialize_form_xml(loaded.value());
+            expect(xml.ok(), "Именованная модель действия должна сериализоваться в XML");
+            const auto from_xml = source::parse_form_xml(xml.value());
+            expect(from_xml.ok(), "XML действия должен читаться без исходного BIN");
+            const auto canonical = form_stream::encode_document(from_xml.value());
+            expect(canonical.ok() && list_stream::dump_compact(canonical.value()) == list_stream::dump_compact(cached),
+                "Сборка должна сохранять автоматическую подпись и независимые свойства действия");
+        }
     }
     rejects_property(list_stream::parse(R"({2,1,{"ru","Text"}})"),
         "Неизвестная версия локализованной подписи должна отвергаться");

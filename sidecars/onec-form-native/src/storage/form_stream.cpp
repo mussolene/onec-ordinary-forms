@@ -9425,7 +9425,6 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
     struct SharedAction {
         std::string name;
         model::CommandBarButtonKind kind;
-        bool provides_caption = false;
     };
     struct ActionRecord {
         const LV* value;
@@ -9817,7 +9816,17 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                     "Inactive Separator Representation is normalized to the named model default."});
                 normalized.items[10] = raw("0");
             }
-            if (!text_present) normalized.items[4] = encoded_localized(std::string_view{});
+            if (!text_present) {
+                if (entry.type == model::CommandBarButtonKind::separator) {
+                    normalized.items[4] = encoded_localized(std::string_view{});
+                } else {
+                    // This caption belongs to the button. An Action can exist
+                    // without supplying text for the current client language.
+                    for (auto& translation : automatic_text.items)
+                        translation.text = normalize_model_line_endings(translation.text);
+                    entry.automatic_text = std::move(automatic_text);
+                }
+            }
             const auto priority_path = child_path(child_path(group_path, 6 + 2 * i), 8);
             const auto priority = raw_atom(props.items[8], priority_path);
             try {
@@ -9926,15 +9935,6 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                             child_path(action_path, 4), "Menu action target is unsupported");
                     }
                 }
-                if (action_record.shared) action_record.shared->provides_caption = entry.action.has_value();
-            }
-            // Вычисляемая подпись действия с обработчиком берется из Action.Text.
-            const bool handler_caption = shared_reference ? action_record.shared->provides_caption : entry.action.has_value();
-            if (!text_present && !handler_caption && entry.type != model::CommandBarButtonKind::separator) {
-                normalized.items[4] = encoded_localized(automatic_text);
-                for (auto& translation : automatic_text.items)
-                    translation.text = normalize_model_line_endings(translation.text);
-                entry.automatic_text = std::move(automatic_text);
             }
             const auto command_control_kind = integer_atom<std::int32_t>(normalized.items[13], child_path(path, 13));
             switch (command_control_kind) {

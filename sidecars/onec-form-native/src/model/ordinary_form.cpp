@@ -5296,9 +5296,9 @@ ValidationReport OrdinaryFormDocument::validate() const {
                             default: invalid("Unknown submenu generation context");
                         }
                     }
-                    if (!item.automatic_text.items.empty() && (item.text || item.action ||
+                    if (!item.automatic_text.items.empty() && (item.text ||
                             item.type == CommandBarButtonKind::separator || !valid_localized_string(item.automatic_text)))
-                        invalid("AutomaticText requires valid localized text without an explicit caption or handler action");
+                        invalid("AutomaticText requires valid localized text on a button without explicit Text");
                     if (item.type == CommandBarButtonKind::separator &&
                         (item.changes_data ||
                          item.representation != ButtonRepresentation::automatic || item.shortcut != ShortcutValue{} ||
@@ -5325,9 +5325,6 @@ ValidationReport OrdinaryFormDocument::validate() const {
                 if (definition == action_definitions.end() || definition->second->type != item->type)
                     add_violation(report, InvariantCode::invalid_property, control.id, {},
                         "actionRef must resolve to an item of the same kind within the menu");
-                else if (definition->second->action && !item->automatic_text.items.empty())
-                    add_violation(report, InvariantCode::invalid_property, control.id, {},
-                        "The referenced handler supplies the automatic caption");
             }
             for (const auto group : unowned_platform_groups)
                 if (platform_groups.contains(group))
