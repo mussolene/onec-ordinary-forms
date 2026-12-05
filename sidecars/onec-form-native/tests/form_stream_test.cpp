@@ -4721,8 +4721,21 @@ void test_chart_summary_text_value() {
         auto bad = encoded.value(); bad.items[1].items[2].items[2].items[1].items[3].items[offset + 4] = list_stream::ListValue::raw_atom("2");
         expect(!form_stream::decode_document(bad, "Summary").ok(), "invalid summary explicit flag must fail");
         if (i % 3 == 2) {
-            bad = encoded.value(); bad.items[1].items[2].items[2].items[1].items[3].items[offset + 4] = list_stream::ListValue::raw_atom("0");
-            expect(!form_stream::decode_document(bad, "Summary").ok(), "implicit flag with nondefault summary text must fail");
+            auto automatic = encoded.value();
+            automatic.items[1].items[2].items[2].items[1].items[3].items[offset + 4] = list_stream::ListValue::raw_atom("0");
+            const auto implicit = form_stream::decode_document(automatic, "Summary");
+            expect(implicit && implicit.value().reconstruction_complete(),
+                "Designer loads the stored localized caption in automatic mode");
+            const auto& implicit_summary = std::get<model::ChartPayload>(
+                implicit.value().find_control(model::ObjectId{2})->payload).summary_series;
+            expect(!implicit_summary.text && implicit_summary.value == expected_value,
+                "The regenerated caption must remain implicit and retain its typed value");
+            const auto saved = form_stream::encode_document(implicit.value());
+            expect(saved.ok(), "The implicit caption must rebuild");
+            const auto& saved_info = saved.value().items[1].items[2].items[2].items[1].items[3];
+            expect(saved_info.items[offset + 4].atom == "0" &&
+                list_stream::dump_compact(saved_info.items[offset + 3]) != list_stream::dump_compact(info.items[offset + 3]),
+                "Saving an automatic caption must regenerate its text without changing its mode");
         }
         bad = encoded.value(); bad.items[1].items[2].items[2].items[1].items[3].items[offset + 9] = list_stream::parse(R"VALUE({"#",00000000-0000-0000-0000-000000000001,0})VALUE");
         expect(!form_stream::decode_document(bad, "Summary").ok(), "unknown summary typed value must fail");
@@ -30184,9 +30197,9 @@ void test_chart_summary_series_color_roundtrip_and_guards() {
     expect(rebuilt_caption && list_stream::dump_compact(rebuilt_caption.value()) ==
             list_stream::dump_compact(encoded.value()),
         "an implicit SummarySeries caption must be rebuilt from the native default");
-    caption.items[1] = list_stream::ListValue::string_atom("Different text");
-    expect(!form_stream::decode_document(legacy_caption, "Main"),
-        "an unrelated implicit SummarySeries caption must still be diagnosed");
+    find_chart_record(legacy_caption)->items[3].items[8].items[1] = list_stream::ListValue::raw_atom("3");
+    expect_failure(form_stream::decode_document(legacy_caption, "Main"), "OOF1108",
+        "$/1/2/2/1/3/8", "a malformed SummarySeries caption must still be diagnosed");
     auto mismatch = encoded.value();
     auto* record = find_chart_record(mismatch);
     expect(record != nullptr, "SummarySeries mismatch fixture must expose Chart");

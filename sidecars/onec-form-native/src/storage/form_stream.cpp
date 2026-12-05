@@ -14819,17 +14819,10 @@ DecodedChartInfo decode_chart_info(const LV& header, const LV& original_info, co
         const bool explicit_summary_text = bool_atom(at(info, summary_offset + 4, info_path), child_path(info_path, summary_offset + 4));
         auto& summary_text = info.items[summary_offset + 3];
         const auto summary_text_path = child_path(info_path, summary_offset + 3);
-        if (explicit_summary_text) {
-            payload.summary_series.text = decoded_localized_text(summary_text, summary_text_path);
-        } else {
-            auto default_text = canonical_chart_series_defaults()[3];
-            auto neutral_text = default_text;
-            neutral_text.items[2].items[0] = string_value("#");
-            // Designer writes the current localized resource when the caption is implicit.
-            if (same_list_value(summary_text, neutral_text)) summary_text = default_text;
-            require_exact(summary_text, default_text, summary_text_path,
-                "Implicit SummarySeries Text must match the native default");
-        }
+        auto caption = decoded_localized_text(summary_text, summary_text_path);
+        // Designer regenerates the implicit caption from its localized resource on save.
+        if (explicit_summary_text) payload.summary_series.text = std::move(caption);
+        else summary_text = canonical_chart_series_defaults()[3];
         const auto summary_value = decoded_typed_value(at(info, summary_offset + 9, info_path), child_path(info_path, summary_offset + 9));
         if (!summary_value) fail("OOF1122", child_path(info_path, summary_offset + 9), "supported SummarySeries Value", "unsupported", "SummarySeries Value type is unsupported");
         payload.summary_series.value = *summary_value;
