@@ -4020,6 +4020,13 @@ private:
             required_attribute(node, "name", id_text),
             make_payload(descriptor->kind),
         };
+        if (const auto owned = optional_attribute(node, "ownCommandCollection")) {
+            auto* bar = std::get_if<model::CommandBarPayload>(&control.payload);
+            if (bar == nullptr)
+                fail("OOF2003", node, id_text, "ownCommandCollection", "CommandBar", type_name,
+                    "Собственная коллекция команд допустима только у CommandBar");
+            bar->own_command_collection = parse_boolean(*owned, node, "ownCommandCollection", id_text);
+        }
         if (const auto version = optional_attribute(node, "serializationVersion")) {
             auto* spreadsheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload);
             if (spreadsheet == nullptr)
@@ -7645,6 +7652,8 @@ private:
         const auto& descriptor = metamodel_.control(control.kind());
         const std::string id = object_id_text(control.id);
         XmlAttributes attributes{{"name", control.name}, {"id", id}};
+        if (const auto* bar = std::get_if<model::CommandBarPayload>(&control.payload); bar && bar->own_command_collection)
+            attributes.emplace_back("ownCommandCollection", "true");
         if (const auto* spreadsheet = std::get_if<model::SpreadsheetDocumentFieldPayload>(&control.payload);
             spreadsheet != nullptr && spreadsheet->serialization_version != model::SpreadsheetDocumentFieldSerializationVersion::v18)
             attributes.emplace_back("serializationVersion", std::to_string(static_cast<unsigned>(spreadsheet->serialization_version)));

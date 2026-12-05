@@ -2185,6 +2185,9 @@
         <NamedConcept name="CommandSource" russianName="Источник команд" evidenceRefs="ev_96d3f83b0c704d5aab19384e030f7a90"><Properties>
           <Property name="Buttons" russianName="Кнопки" source="DesignedBandSource"/><Property name="standardContext" russianName="Контекст стандартных команд"/>
         </Properties></NamedConcept>
+        <NamedConcept name="CommandBarCommandCollection" russianName="Коллекция команд панели"><Properties>
+          <Property name="ownCommandCollection" russianName="Собственная коллекция команд панели"/>
+        </Properties></NamedConcept>
         <NamedConcept name="StandardCommandGroup" russianName="Стандартная группа команд"><Properties>
           <Property name="Actions" russianName="Действия"/>
           <Property name="CreateBasedOn" russianName="На основании"/>

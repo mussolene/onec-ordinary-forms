@@ -2338,6 +2338,8 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
             "    </xs:sequence>\n"
             "    <xs:attribute name=\"name\" type=\"xs:string\" use=\"required\"/>\n"
             "    <xs:attribute name=\"id\" type=\"ObjectIdType\" use=\"required\"/>\n";
+        if (control.kind == model::ControlKind::command_bar)
+            output += "    <xs:attribute name=\"ownCommandCollection\" type=\"xs:boolean\" use=\"optional\"/>\n";
         if (control.kind == model::ControlKind::spreadsheet_document_field)
             output += "    <xs:attribute name=\"serializationVersion\" use=\"optional\" default=\"18\">"
                 "<xs:simpleType><xs:restriction base=\"xs:string\">"
@@ -2756,6 +2758,9 @@ std::string generate_palette_xsd(const Metamodel& metamodel) {
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"CommandSource\" russianName=\"Источник команд\" evidenceRefs=\"ev_96d3f83b0c704d5aab19384e030f7a90\"><Properties>\n"
         "          <Property name=\"Buttons\" russianName=\"Кнопки\" source=\"DesignedBandSource\"/><Property name=\"standardContext\" russianName=\"Контекст стандартных команд\"/>\n"
+        "        </Properties></NamedConcept>\n"
+        "        <NamedConcept name=\"CommandBarCommandCollection\" russianName=\"Коллекция команд панели\"><Properties>\n"
+        "          <Property name=\"ownCommandCollection\" russianName=\"Собственная коллекция команд панели\"/>\n"
         "        </Properties></NamedConcept>\n"
         "        <NamedConcept name=\"StandardCommandGroup\" russianName=\"Стандартная группа команд\"><Properties>\n";
     for (const auto& group : model::metamodel::platform_command_groups) {

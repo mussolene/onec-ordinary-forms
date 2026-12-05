@@ -8639,10 +8639,12 @@ void test_command_bar_owner_pair_and_strict_profile() {
     expect(std::get<model::CommandBarPayload>(separate_decoded.value().find_control(model::ObjectId{1})->payload).buttons ==
         std::get<model::CommandBarPayload>(document.find_control(model::ObjectId{1})->payload).buttons,
         "separate root group identity must preserve nested named actions");
+    separate_properties.items[9] = list_stream::ListValue::raw_atom("1");
+    separate_menu.items[6 + action_count].items[2] = list_stream::ListValue::raw_atom("1");
     const auto separate_rebuilt = form_stream::encode_document(separate_decoded.value());
     expect(separate_rebuilt.ok() && list_stream::dump_compact(separate_rebuilt.value()) ==
-        list_stream::dump_compact(encoded.value()),
-        "fresh serializer must derive menu group identity without retaining source records");
+        list_stream::dump_compact(separate_root_id),
+        "fresh serializer must derive a panel-owned menu identity without retaining the original key");
     auto unsupported_base_leaf = encoded.value();
     unsupported_base_leaf.items[1].items[2].items[2].items[1].items[2].items[1].items[0].items[20] =
         list_stream::ListValue::raw_atom("1");
@@ -28668,11 +28670,19 @@ void test_context_menu_named_reference_roundtrip() {
     const auto separate_bar = source::parse_form_xml(R"XML(
 <Form id="1" name="Main" ordinaryFormVersion="2.1"><ChildItems>
   <Button id="2" name="Button"><ContextMenu controlId="4"/><Position/></Button>
-  <CommandBar id="4" name="Bar"><Position/></CommandBar>
+  <CommandBar id="3" name="FormCommands"><Position/></CommandBar>
+  <CommandBar id="4" name="Bar" ownCommandCollection="true"><Position/></CommandBar>
+  <CommandBar id="55" name="AnotherBar" ownCommandCollection="true"><Position/></CommandBar>
 </ChildItems></Form>)XML");
     expect(separate_bar.ok(), "context menu with distinct command bar and collection identities must parse");
     const auto separate_bar_wire = form_stream::encode_document(separate_bar.value());
     expect(separate_bar_wire.ok(), "context menu must target the assigned root collection");
+    const auto root_id = [](const auto& stream, std::uint64_t id) {
+        return find_control_record(stream, id)->items[2].items[1].items[9].atom;
+    };
+    expect(root_id(separate_bar_wire.value(), 3) == "4" && root_id(separate_bar_wire.value(), 4) == "5" &&
+        root_id(separate_bar_wire.value(), 55) == "6",
+        "panel-owned collections must not alias each other, the form, or a built-in group");
     const auto separate_bar_read = form_stream::decode_document(separate_bar_wire.value());
     expect(separate_bar_read.ok(), "context menu with a reserved command bar ID must decode");
     const auto* button = separate_bar_read.value().find_control(model::ObjectId{2});
@@ -28703,8 +28713,18 @@ void test_context_menu_named_reference_roundtrip() {
         "context menu root collection identity must be independent from the command bar control identity");
     check(separate_read.value());
     const auto separate_xml = source::serialize_form_xml(separate_read.value());
-    expect(separate_xml.ok() && separate_xml.value() == public_xml.value(),
-        "sixteen control types must resolve the same named ContextMenu from a separately identified root collection");
+    expect(separate_xml.ok() && separate_xml.value().find(
+        "<CommandBar name=\"Tools\" id=\"2\" ownCommandCollection=\"true\">") != std::string::npos,
+        "a panel-owned collection must have a named representation independent of the platform ID");
+    const auto separate_parsed = source::parse_form_xml(separate_xml.value());
+    expect(separate_parsed.ok(), "panel-owned collection XML must parse");
+    const auto separate_rebuilt = form_stream::encode_document(separate_parsed.value());
+    expect(separate_rebuilt.ok() && root_id(separate_rebuilt.value(), 2) == "2",
+        "XML must rebuild the panel-owned root without reusing the form's command collection");
+    const auto separate_reread = form_stream::decode_document(separate_rebuilt.value());
+    expect(separate_reread.ok() && separate_reread.value().reconstruction_complete(),
+        "the rebuilt panel-owned root must be readable");
+    check(separate_reread.value());
 
     auto namespaced = encoded.value();
     auto* namespaced_bar = find_record_with_guid(namespaced, model::metamodel::descriptor_for(model::ControlKind::command_bar).guid);

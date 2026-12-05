@@ -1303,6 +1303,7 @@ struct CommandBarPayload final : TypedControlPayload<ControlKind::command_bar> {
     CommandBarButtonsState buttons_state;
     std::vector<CommandSource> command_sources;
     std::optional<StoredDefaultAction> stored_default_action;
+    bool own_command_collection = false;
 };
 struct ButtonPayload final : TypedControlPayload<ControlKind::button> {
     std::vector<CommandBarButton> buttons;

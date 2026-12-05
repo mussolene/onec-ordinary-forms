@@ -2436,6 +2436,7 @@ LV canonical_button_base(bool enabled, model::PropertyValue tool_tip = std::stri
 }
 
 constexpr std::string_view command_bar_root_marker = model::metamodel::form_command_namespace;
+constexpr std::uint64_t form_command_collection_id = 4;
 
 struct EncodedMenuIdentity {
     std::string marker;
@@ -2496,7 +2497,9 @@ std::uint64_t default_selected_owner_id(const model::OrdinaryFormDocument& docum
 }
 
 std::uint64_t command_bar_collection_id(const model::OrdinaryFormDocument& document, std::uint64_t control_id) {
-    constexpr std::uint64_t form_command_collection_id = 4;
+    const auto* control = document.find_control(model::ObjectId{control_id});
+    const auto* payload = control ? std::get_if<model::CommandBarPayload>(&control->payload) : nullptr;
+    if (!payload) return form_command_collection_id;
     const auto addresses_bar = [control_id](const std::optional<model::StandardMenuAction>& action) {
         return action && action->context == model::StandardMenuActionContext::command_bar &&
             action->command_bar.id().value() == control_id;
@@ -2509,7 +2512,7 @@ std::uint64_t command_bar_collection_id(const model::OrdinaryFormDocument& docum
         });
     };
     const auto& objects = document.collections();
-    const bool explicitly_addressed =
+    const bool owns_collection = payload->own_command_collection ||
         std::ranges::any_of(objects.events, [&](const auto& event) { return addresses_bar(event.standard_action); }) ||
         std::ranges::any_of(objects.controls, [&](const auto& control) {
             if (const auto* button = std::get_if<model::ButtonPayload>(&control.payload))
@@ -2521,17 +2524,36 @@ std::uint64_t command_bar_collection_id(const model::OrdinaryFormDocument& docum
                     });
             return false;
         });
-    // Designer uses the form command collection to populate automatic actions.
-    // A separate identity is needed only for individually addressed bars.
-    if (!explicitly_addressed) return form_command_collection_id;
-    if (control_id != form_command_collection_id &&
-        !model::metamodel::find_platform_command_group(model::metamodel::form_command_namespace, control_id))
-        return control_id;
+    // The form's command collection and the panel's own collection supply
+    // different automatic actions, even when nobody references the panel.
+    if (!owns_collection) return form_command_collection_id;
+    const auto reserved_group = [](std::uint64_t id) {
+        return id == form_command_collection_id ||
+            model::metamodel::find_platform_command_group(command_bar_root_marker, id) != nullptr;
+    };
+    const auto uses_standard_source = [](const model::CommandBarPayload& bar, std::uint64_t id) {
+        return std::ranges::any_of(bar.command_sources, [id](const auto& source) {
+            return source.standard_context && source.id.value() == id;
+        });
+    };
+    if (!reserved_group(control_id) && !uses_standard_source(*payload, control_id)) return control_id;
+    std::set<std::uint64_t> occupied;
+    std::size_t earlier_allocations = 0;
+    for (const auto& other : objects.controls) {
+        const auto id = other.id.value();
+        occupied.insert(id);
+        if (const auto* bar = std::get_if<model::CommandBarPayload>(&other.payload)) {
+            for (const auto& source : bar->command_sources)
+                if (source.standard_context) occupied.insert(source.id.value());
+            if (id < control_id && (reserved_group(id) || uses_standard_source(*bar, id))) ++earlier_allocations;
+        }
+    }
     std::uint64_t candidate = form_command_collection_id + 1;
-    while (document.find_control(model::ObjectId{candidate}) != nullptr ||
-        model::metamodel::find_platform_command_group(model::metamodel::form_command_namespace, candidate))
-        ++candidate;
-    return candidate;
+    for (;; ++candidate) {
+        if (reserved_group(candidate) || occupied.contains(candidate)) continue;
+        if (earlier_allocations == 0) return candidate;
+        --earlier_allocations;
+    }
 }
 
 LV canonical_command_bar_properties(LV base,
@@ -11807,9 +11829,8 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
 
     auto normalized = properties;
     normalized.items[0] = std::move(normalized_base);
-    // Native forms keep a separate root collection identity. After resolving
-    // the actual marker/ID pair, rebuild that identity from the named owner.
-    const auto canonical_collection_id = command_bar_collection_id(empty_document, raw_id);
+    // Menu identity is decoded separately from the other control properties.
+    const auto canonical_collection_id = form_command_collection_id;
     normalized.items[7] = encode_button_menu({}, empty_document, raw_id, command_bar_root_marker, canonical_collection_id, {});
     normalized.items[8] = raw(std::string(command_bar_root_marker));
     normalized.items[9] = raw(std::to_string(canonical_collection_id));
@@ -11846,6 +11867,8 @@ DecodedControl decode_command_bar(const LV& record, std::string_view path, const
     payload.buttons_state = std::move(menu.state);
     payload.command_sources = std::move(menu.sources);
     payload.stored_default_action = std::move(menu.stored_default_action);
+    payload.own_command_collection = root_group_owner == command_bar_root_marker &&
+        root_group_id != form_command_collection_id;
     control.position = std::move(geometry);
     DecodedControl result{std::move(control), std::nullopt, std::nullopt, std::move(menu.assets)};
     result.menu_root_key = menu_group_key(root_group_owner, root_group_id);
