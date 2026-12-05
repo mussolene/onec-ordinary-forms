@@ -1218,6 +1218,16 @@ void apply_proven_storage_overrides(
             {DefaultKind::boolean, "false"}});
     }
 
+    for (const auto& [name, russian, russian_type, codec, value_kind, default_kind, default_value] : std::array{
+             std::tuple{"MaxLength", u8"Максимальная длина", u8"Число", ValueCodec::unsigned32, ValueKind::number, DefaultKind::integer, "0"},
+             std::tuple{"MultiLine", u8"Многострочный режим", u8"Булево", ValueCodec::boolean, ValueKind::boolean, DefaultKind::boolean, "false"}}) {
+        active_x.push_back({PropertyId::from_name(name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
+            name, name, russian, russian_type, value_kind, codec, ApiAccess::read_write,
+            VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable, StorageCodec::control_info,
+            {default_kind, default_value}});
+    }
+
     auto& spreadsheet_properties = properties[static_cast<std::size_t>(ControlKind::spreadsheet_document_field)];
     // SpreadsheetDocumentField inherits the document API; these members are absent from its own help list.
     for (const auto& [name, russian, default_value] : std::array{

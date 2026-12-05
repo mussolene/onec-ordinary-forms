@@ -113,6 +113,39 @@ file(WRITE "${browser_dir}/Form.xml" "${other_active_x}")
 run_cli(1 "reject unsupported ActiveX class" build "${browser_dir}/Form.xml" "${browser_dir}/unsupported.bin" --json)
 require_contains("${CLI_STDOUT}" "OOF1122" "unsupported ActiveX has a storage diagnostic")
 
+set(text_box_dir "${test_root}/activex-text-box")
+file(MAKE_DIRECTORY "${text_box_dir}/Form")
+file(WRITE "${text_box_dir}/Form/Module.bsl" "${module_text}")
+file(WRITE "${text_box_dir}/Form.xml" [=[
+<Form id="1" name="Main" ordinaryFormVersion="2.1">
+  <Attributes>
+    <Attribute id="100" name="DataInput0">
+      <TypeDomain><Entry term="string" length="20"/></TypeDomain>
+    </Attribute>
+  </Attributes>
+  <ChildItems>
+    <ActiveXControl name="TextBox" id="102">
+      <DataPath attributeId="100"/>
+      <Position/>
+      <CLSID>8bd21d10-ec42-11ce-9e0d-00aa006002f3</CLSID>
+      <MaxLength>37</MaxLength>
+      <MultiLine>true</MultiLine>
+    </ActiveXControl>
+  </ChildItems>
+</Form>
+]=])
+run_cli(0 "assemble bound Forms TextBox" build "${text_box_dir}/Form.xml" "${text_box_dir}/Form.bin")
+run_cli(0 "read bound Forms TextBox" dump "${text_box_dir}/Form.bin" "${text_box_dir}/reopened/Form.xml")
+file(READ "${text_box_dir}/reopened/Form.xml" text_box_reopened)
+foreach(property IN ITEMS "<DataPath attributeId=\"100\"/>" "<Entry term=\"string\" length=\"20\"/>"
+    "<MaxLength>37</MaxLength>" "<MultiLine>true</MultiLine>")
+  require_contains("${text_box_reopened}" "${property}" "Forms TextBox property round trip")
+endforeach()
+run_cli(0 "reassemble bound Forms TextBox" build "${text_box_dir}/reopened/Form.xml" "${text_box_dir}/second.bin")
+run_cli(0 "reopen rebuilt Forms TextBox" dump "${text_box_dir}/second.bin" "${text_box_dir}/second/Form.xml")
+require_file_equals("${text_box_dir}/second/Form.xml" "${text_box_reopened}" "Forms TextBox named model round trip")
+require_file_equals("${text_box_dir}/second/Form/Module.bsl" "${module_text}" "Forms TextBox module round trip")
+
 # Недоверенный пакет не должен читать модуль вне своего каталога.
 set(module_escape_root "${test_root}/module-escape/Form")
 file(MAKE_DIRECTORY "${module_escape_root}")
@@ -418,7 +451,7 @@ math(EXPR remaining_total "${remaining_properties}+${remaining_events}+${remaini
 if(NOT coverage_ok OR NOT coverage_version STREQUAL "8.5.1.1343" OR
    NOT catalog_controls EQUAL 26 OR NOT target_controls EQUAL 25 OR
    NOT excluded_count EQUAL 1 OR NOT excluded_control STREQUAL "ActiveXControl" OR
-   NOT catalog_properties EQUAL 605 OR NOT excluded_properties EQUAL 10 OR
+   NOT catalog_properties EQUAL 607 OR NOT excluded_properties EQUAL 12 OR
    NOT descriptor_complete STREQUAL "OFF" OR remaining_total LESS 1)
   message(FATAL_ERROR "coverage JSON has unexpected values: ${CLI_STDOUT}")
 endif()

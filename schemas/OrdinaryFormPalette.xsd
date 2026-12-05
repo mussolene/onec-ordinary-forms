@@ -1581,6 +1581,8 @@
               <Property name="Silent" apiName="Silent" russianName="Без диалоговых окон" russianType="Булево" valueCodec="boolean"/>
               <Property name="RegisterAsBrowser" apiName="RegisterAsBrowser" russianName="Регистрация окна браузера" russianType="Булево" valueCodec="boolean"/>
               <Property name="RegisterAsDropTarget" apiName="RegisterAsDropTarget" russianName="Регистрация получателя перетаскивания" russianType="Булево" valueCodec="boolean"/>
+              <Property name="MaxLength" apiName="MaxLength" russianName="Максимальная длина" russianType="Число" valueCodec="unsigned32"/>
+              <Property name="MultiLine" apiName="MultiLine" russianName="Многострочный режим" russianType="Булево" valueCodec="boolean"/>
             </Properties>
             <Events>
             </Events>

@@ -12436,61 +12436,208 @@ LV web_browser_control_info(const model::PropertySet& properties) {
         raw("0"), raw("0"), raw("0"), list({raw("#base64:")}), list({raw("0")})});
 }
 
+constexpr std::string_view forms_text_box_clsid = "8bd21d10-ec42-11ce-9e0d-00aa006002f3";
+constexpr std::uint32_t forms_text_box_multiline = 0x80000000u;
+
+void append_activex_word(std::vector<std::uint8_t>& bytes, std::uint32_t value, unsigned width) {
+    for (unsigned index = 0; index < width; ++index)
+        bytes.push_back(static_cast<std::uint8_t>(value >> (index * 8)));
+}
+
+std::uint32_t activex_word(std::span<const std::uint8_t> bytes, std::size_t offset) {
+    std::uint32_t value = 0;
+    for (unsigned index = 0; index < 4; ++index)
+        value |= static_cast<std::uint32_t>(bytes[offset + index]) << (index * 8);
+    return value;
+}
+
+std::vector<std::uint8_t> decode_activex_packet(const LV& packet, std::string_view path, std::size_t maximum) {
+    require_list(packet, path);
+    if (packet.items.empty()) fail("OOF1114", std::string(path), "ActiveX packet", {}, "Missing ActiveX packet");
+    std::string base64;
+    for (std::size_t index = 0; index < packet.items.size(); ++index) {
+        const auto chunk = raw_atom(packet.items[index], path);
+        const bool marker = chunk.starts_with("#base64:");
+        if (marker != (index == 0))
+            fail("OOF1114", std::string(path), "one ActiveX packet marker", {}, "Invalid ActiveX packet");
+        for (const char c : std::string_view(chunk).substr(marker ? 8 : 0)) {
+            if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+            if (base64.size() == ((maximum + 2) / 3) * 4)
+                fail("OOF1122", std::string(path), "supported ActiveX packet size", {}, "ActiveX packet exceeds the supported size");
+            base64 += c;
+        }
+    }
+    return decode_base64(base64, path);
+}
+
+std::vector<std::uint8_t> forms_text_box_state(const model::PropertySet& properties) {
+    constexpr auto path = "$/ActiveXControl/MaxLength";
+    const auto* entry = properties.find(model::PropertyId::from_name("MaxLength"));
+    const std::int64_t* limit = entry ? std::get_if<std::int64_t>(&entry->value) : nullptr;
+    if (entry && (!limit || *limit < 0 || !std::in_range<std::uint32_t>(*limit)))
+        fail("OOF1122", path, "unsigned 32-bit MaxLength", {}, "TextBox MaxLength is out of range");
+    const auto max_length = limit ? static_cast<std::uint32_t>(*limit) : 0;
+    const bool multiline = explicit_bool(properties, "MultiLine", false);
+
+    // MS-OFORMS MorphDataControl v2 with the Designer factory font and appearance.
+    // MaxLength is omitted at its file-format default. MultiLine is bit 31 of VariousPropertyBits.
+    std::vector<std::uint8_t> bytes;
+    const auto word = [&](std::uint32_t value) { append_activex_word(bytes, value, 4); };
+    append_activex_word(bytes, 0x0200, 2);
+    append_activex_word(bytes, max_length ? 36 : 32, 2);
+    word(0x82000107u | (max_length ? 8u : 0u));
+    word(0);
+    word(0x2c80481bu | (multiline ? forms_text_box_multiline : 0u));
+    word(0x00ebfafcu);
+    word(0x00033041u);
+    if (max_length) word(max_length);
+    word(0x0086acb3u);
+    word(0);
+    word(0);
+
+    // TextProps v2, using the stock MS Shell Dlg font.
+    append_activex_word(bytes, 0x0200, 2);
+    append_activex_word(bytes, 28, 2);
+    word(0x35);
+    word(0x8000000c);
+    word(0xa5);
+    word(0x2cc);
+    constexpr std::string_view font = "MS Shell Dlg";
+    bytes.insert(bytes.end(), font.begin(), font.end());
+    return bytes;
+}
+
+const std::vector<std::uint8_t>& forms_text_box_preview() {
+    // Designer's WMF presentation for a newly inserted TextBox at its initial size.
+    // Write the stock frame with WMF drawing commands. The editable OLE state is saved separately.
+    static const auto preview = [] {
+        constexpr std::uint16_t set_window_origin = 0x020b, set_window_extent = 0x020c;
+        constexpr std::uint16_t create_brush = 0x02fc, select_object = 0x012d, pat_blt = 0x061d;
+        std::vector<std::uint8_t> data;
+        const auto word = [&](std::uint16_t value) { append_activex_word(data, value, 2); };
+        const auto record = [&](std::uint16_t function, std::initializer_list<std::uint16_t> parameters) {
+            append_activex_word(data, static_cast<std::uint32_t>(parameters.size() + 3), 4);
+            word(function);
+            for (const auto value : parameters) word(value);
+        };
+        // METAHEADER: memory metafile, 185 words, four GDI object slots.
+        for (const auto value : {1, 9, 0x300, 185, 0, 4, 11, 0, 0})
+            word(static_cast<std::uint16_t>(value));
+        record(0x0103, {8}); // SetMapMode
+        record(set_window_origin, {0, 0});
+        record(set_window_extent, {0, 0});
+        record(0x001e, {}); // SaveDC
+        constexpr std::array<std::uint16_t, 4> shades{0xff, 0xa0, 0xe3, 0x69};
+        constexpr std::uint16_t minus_one = 0xffff;
+        for (std::uint16_t index = 0; index < shades.size(); ++index) {
+            const auto shade = shades[index];
+            record(create_brush, {0, static_cast<std::uint16_t>(shade * 257), shade, 0});
+            record(select_object, {index});
+            if (index < 2) {
+                record(pat_blt, {0x21, 0xf0, 0, 0, 0, 0});
+                record(pat_blt, {0x21, 0xf0, 0, 0, 0, 0});
+            } else if (index == 2) {
+                record(pat_blt, {0x21, 0xf0, 0, minus_one, 0, 1});
+                record(pat_blt, {0x21, 0xf0, minus_one, 1, 1, 0});
+            } else {
+                record(pat_blt, {0x21, 0xf0, 1, minus_one, 0, 0});
+                record(pat_blt, {0x21, 0xf0, minus_one, 2, 0, minus_one});
+            }
+        }
+        record(set_window_origin, {0, 0});
+        record(set_window_extent, {0, 0});
+        record(0x0201, {0xfafc, 0xeb}); // SetBkColor
+        record(0x0a32, {0, 0, 0, 2, minus_one, minus_one, 1, 1}); // ExtTextOut
+        record(0x012e, {0, 0}); // SetTextAlign
+        record(0x0102, {1, 0}); // SetBkMode
+        record(0x0127, {minus_one}); // RestoreDC
+        record(0, {}); // EOF
+        return data;
+    }();
+    return preview;
+}
+
+LV forms_text_box_control_info(const model::PropertySet& properties) {
+    // Class interface registrations built by Designer, with no bound form handlers.
+    auto interfaces = ls::parse("{4,3,1000,{3,3,{-1}},5,1000,{3,3,{-22}},13,1001,{7,2,0,{-20},1,100},14,1000,{3,3,{-3}}}");
+    return list({raw("3"), raw(std::string(forms_text_box_clsid)), std::move(interfaces), raw("2"),
+        list({raw("#base64:" + encode_base64(forms_text_box_state(properties)))}),
+        raw("8"), raw("0"), raw("0"),
+        list({raw("#base64:" + encode_base64(forms_text_box_preview()))}), list({raw("0")})});
+}
+
 DecodedControl decode_active_x_control(const LV& record, std::string_view path, const GeometryContext& context) {
     require_arity(record, 6, path);
     const auto id = integer_atom<std::uint64_t>(record.items[1], child_path(path, 1));
     const auto info_path = child_path(path, 2);
     const auto& info = record.items[2];
     require_arity(info, 10, info_path);
-    if (uuid_atom(info.items[1], child_path(info_path, 1)).canonical != web_browser_clsid)
-        fail("OOF1122", info_path, "Shell.Explorer.2", {}, "The ActiveX class is unsupported");
+    const auto clsid = uuid_atom(info.items[1], child_path(info_path, 1));
+    const bool text_box = clsid.canonical == forms_text_box_clsid;
+    if (!text_box && clsid.canonical != web_browser_clsid)
+        fail("OOF1122", info_path, "Shell.Explorer.2 or Forms.TextBox.1", clsid.canonical, "The ActiveX class is unsupported");
     const auto state_path = child_path(info_path, 4);
-    const auto& packet = info.items[4];
-    require_list(packet, state_path);
-    std::string base64;
-    for (std::size_t i = 0; i < packet.items.size(); ++i) {
-        const auto chunk = raw_atom(packet.items[i], state_path);
-        const bool marker = chunk.starts_with("#base64:");
-        if (marker != (i == 0)) fail("OOF1114", state_path, "one ActiveX state marker", {}, "Invalid ActiveX state");
-        for (const char c : std::string_view(chunk).substr(marker ? 8 : 0)) {
-            if (c != '\r' && c != '\n' && c != ' ' && c != '\t') base64 += c;
-            if (base64.size() > 208)
-                fail("OOF1122", state_path, "156-byte WebBrowser state", {}, "WebBrowser state format is unsupported");
-        }
-    }
-    if (base64.size() != 208)
-        fail("OOF1122", state_path, "156-byte WebBrowser state", {}, "WebBrowser state format is unsupported");
-    const auto state = decode_base64(base64, state_path);
-    if (state.size() != 156)
-        fail("OOF1122", state_path, "156-byte WebBrowser state", {}, "WebBrowser state format is unsupported");
-    const auto word = [&](std::size_t offset) {
-        std::uint32_t value = 0;
-        for (std::size_t byte = 0; byte < 4; ++byte)
-            value |= static_cast<std::uint32_t>(state[offset + byte]) << (8 * byte);
-        return value;
-    };
+    const auto state = decode_activex_packet(info.items[4], state_path, text_box ? 72 : 156);
     const auto metadata_path = child_path(path, 4);
     const auto& metadata = record.items[4];
     auto name = string_atom(at(metadata, 1, metadata_path), child_path(metadata_path, 1));
     model::ControlNode control{model::ObjectId{id}, std::move(name), model::ActiveXControlPayload{}};
     auto& properties = control.properties();
-    properties.set_explicit(model::PropertyId::from_name("CLSID"), model::UuidValue{std::string(web_browser_clsid)});
-    constexpr std::array integer_properties{"ExtentX", "ExtentY", "ViewMode"};
-    for (std::size_t i = 0; i < integer_properties.size(); ++i) {
-        const auto value = std::bit_cast<std::int32_t>(word(4 * (i + 1)));
-        if (value) properties.set_explicit(model::PropertyId::from_name(integer_properties[i]), std::int64_t{value});
-    }
-    if (word(48) == 1)
-        properties.set_explicit(model::PropertyId::from_name("FolderView"),
-            model::EnumerationValue{"WebBrowserFolderView", "LargeIcons"});
-    const auto flags = word(68);
-    for (std::size_t i = 0; i < web_browser_flags.size(); ++i)
-        if (flags & (std::uint32_t{1} << i))
-            properties.set_explicit(model::PropertyId::from_name(web_browser_flags[i]), true);
-    if (state != web_browser_state(properties))
-        fail("OOF1122", state_path, "fully named WebBrowser state", {}, "WebBrowser state contains unsupported values");
+    properties.set_explicit(model::PropertyId::from_name("CLSID"), clsid);
     auto normalized = info;
-    const auto canonical = web_browser_control_info(properties);
+    LV canonical;
+    if (text_box) {
+        if (state.size() != 68 && state.size() != 72)
+            fail("OOF1122", state_path, "Forms.TextBox.1 MorphDataControl", {}, "TextBox state length is unsupported");
+        if (activex_word(state, 12) & forms_text_box_multiline)
+            properties.set_explicit(model::PropertyId::from_name("MultiLine"), true);
+        if (state.size() == 72)
+            properties.set_explicit(model::PropertyId::from_name("MaxLength"), std::int64_t{activex_word(state, 24)});
+        if (state != forms_text_box_state(properties))
+            fail("OOF1122", state_path, "named TextBox settings", {}, "TextBox state contains unsupported values");
+        canonical = forms_text_box_control_info(properties);
+        const auto& interfaces = normalized.items[2];
+        const auto& expected = canonical.items[2];
+        if (!interfaces.is_list || interfaces.items.size() != expected.items.size())
+            fail("OOF1122", child_path(info_path, 2), "TextBox interface registrations", {}, "TextBox interface registrations are unsupported");
+        require_exact(interfaces.items[0], expected.items[0], child_path(info_path, 2), "TextBox interface count differs");
+        for (std::size_t start = 1; start < expected.items.size(); start += 3) {
+            bool matched = false;
+            for (std::size_t candidate = 1; candidate < interfaces.items.size(); candidate += 3) {
+                if (interfaces.items[candidate].is_list || interfaces.items[candidate].atom != expected.items[start].atom)
+                    continue;
+                if (matched) fail("OOF1122", child_path(info_path, 2), "unique TextBox interface registration", {}, "Duplicate TextBox interface registration");
+                for (std::size_t field = 0; field < 3; ++field)
+                    require_exact(interfaces.items[candidate + field], expected.items[start + field],
+                        child_path(info_path, 2), "Unsupported TextBox interface registration");
+                matched = true;
+            }
+            if (!matched) fail("OOF1122", child_path(info_path, 2), "TextBox interface registration", {}, "Missing TextBox interface registration");
+        }
+        normalized.items[2] = expected;
+        const auto preview_path = child_path(info_path, 8);
+        if (decode_activex_packet(info.items[8], preview_path, forms_text_box_preview().size()) != forms_text_box_preview())
+            fail("OOF1122", preview_path, "standard TextBox preview", {}, "TextBox preview is unsupported");
+        normalized.items[8] = canonical.items[8];
+    } else {
+        if (state.size() != 156)
+            fail("OOF1122", state_path, "156-byte WebBrowser state", {}, "WebBrowser state format is unsupported");
+        constexpr std::array integer_properties{"ExtentX", "ExtentY", "ViewMode"};
+        for (std::size_t i = 0; i < integer_properties.size(); ++i) {
+            const auto value = std::bit_cast<std::int32_t>(activex_word(state, 4 * (i + 1)));
+            if (value) properties.set_explicit(model::PropertyId::from_name(integer_properties[i]), std::int64_t{value});
+        }
+        if (activex_word(state, 48) == 1)
+            properties.set_explicit(model::PropertyId::from_name("FolderView"),
+                model::EnumerationValue{"WebBrowserFolderView", "LargeIcons"});
+        const auto flags = activex_word(state, 68);
+        for (std::size_t i = 0; i < web_browser_flags.size(); ++i)
+            if (flags & (std::uint32_t{1} << i))
+                properties.set_explicit(model::PropertyId::from_name(web_browser_flags[i]), true);
+        if (state != web_browser_state(properties))
+            fail("OOF1122", state_path, "fully named WebBrowser state", {}, "WebBrowser state contains unsupported values");
+        canonical = web_browser_control_info(properties);
+    }
     normalized.items[4] = canonical.items[4];
     require_exact(normalized, canonical, info_path, "ActiveX settings outside the named profile are unsupported");
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5), "ActiveX cannot contain storage children");
@@ -12504,15 +12651,19 @@ LV encode_active_x_control(const model::ControlNode& control, const GeometryCont
     const auto& properties = control.properties();
     const auto* clsid = properties.find(model::PropertyId::from_name("CLSID"));
     const auto* type = clsid ? std::get_if<model::UuidValue>(&clsid->value) : nullptr;
-    if (!type || type->canonical != web_browser_clsid || control.data_path || !control.events.empty() ||
-        !control.children.empty())
-        fail("OOF1122", path, "Shell.Explorer.2 with named settings", {}, "ActiveX model is outside the supported profile");
-    require_allowed_properties(properties,
-        {"CLSID", "ExtentX", "ExtentY", "ViewMode", "FolderView", "Offline", "Silent",
-         "RegisterAsBrowser", "RegisterAsDropTarget"}, path);
+    const bool text_box = type && type->canonical == forms_text_box_clsid;
+    if (!type || (!text_box && type->canonical != web_browser_clsid) ||
+        (!text_box && control.data_path) || !control.events.empty() || !control.children.empty())
+        fail("OOF1122", path, "supported ActiveX class with named settings", {}, "ActiveX model is outside the supported profile");
+    if (text_box)
+        require_allowed_properties(properties, {"CLSID", "MaxLength", "MultiLine"}, path);
+    else
+        require_allowed_properties(properties,
+            {"CLSID", "ExtentX", "ExtentY", "ViewMode", "FolderView", "Offline", "Silent",
+             "RegisterAsBrowser", "RegisterAsDropTarget"}, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::active_x_control);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
-        web_browser_control_info(properties), encode_geometry(control.position, context, IncomingAnchorLists{}),
+        text_box ? forms_text_box_control_info(properties) : web_browser_control_info(properties), encode_geometry(control.position, context, IncomingAnchorLists{}),
         encode_control_metadata(control, path), list({raw("0")})});
 }
 
@@ -22458,8 +22609,6 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                 else if (guid == picture_descriptor.guid) child = decode_picture_decoration(record, record_path, context, warnings, reconstruction_complete);
                 else if (guid == model::metamodel::descriptor_for(model::ControlKind::splitter).guid)
                     child = decode_splitter(record, record_path, context, warnings, reconstruction_complete);
-                else if (guid == model::metamodel::descriptor_for(model::ControlKind::active_x_control).guid)
-                    child = decode_active_x_control(record, record_path, context);
                 else if (guid == dendrogram_descriptor.guid) {
                     const auto candidate_id = integer_atom<std::uint64_t>(at(record, 1, record_path),
                         child_path(record_path, 1));
@@ -22487,7 +22636,8 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                          guid == model::metamodel::descriptor_for(model::ControlKind::radio_button).guid ||
                          guid == model::metamodel::descriptor_for(model::ControlKind::table).guid ||
                          guid == calendar_descriptor.guid || guid == track_bar_descriptor.guid ||
-                         guid == label_descriptor.guid) {
+                         guid == label_descriptor.guid ||
+                         guid == model::metamodel::descriptor_for(model::ControlKind::active_x_control).guid) {
                     const auto kind = model::metamodel::find_by_guid(guid)->kind;
                     const auto candidate_id = integer_atom<std::uint64_t>(at(record, 1, record_path), child_path(record_path, 1));
                     if (candidate_id > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
@@ -22655,7 +22805,12 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                         }
                     }
                     const auto* linked_attribute = binding ? &*binding : nullptr;
-                    if (guid == label_descriptor.guid) {
+                    if (kind == model::ControlKind::active_x_control) {
+                        child = decode_active_x_control(record, record_path, context);
+                        if (binding && std::get<model::UuidValue>(child.control.properties().find(
+                                model::PropertyId::from_name("CLSID"))->value).canonical != forms_text_box_clsid)
+                            fail("OOF1122", "$/2/3", "bound Forms.TextBox.1", {}, "This ActiveX class does not support a DataPath");
+                    } else if (guid == label_descriptor.guid) {
                         child = decode_label(record, record_path, context, warnings, reconstruction_complete);
                     } else if (calendar_field_guid) {
                         child = decode_calendar_field(record, record_path, context, warnings, reconstruction_complete);

@@ -4383,6 +4383,8 @@
       <xs:element name="Silent" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="RegisterAsBrowser" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="RegisterAsDropTarget" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MaxLength" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MultiLine" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ActiveXControlEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
