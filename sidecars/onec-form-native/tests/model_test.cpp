@@ -3407,10 +3407,10 @@ void test_help_metamodel() {
             "CommandBar authoring colors must use the shared control base and the automatic default");
     }
     expect(
-        coverage.control_event_occurrences == 151,
+        coverage.control_event_occurrences == 153,
         "the metamodel must retain the verified Designer control event occurrences");
     expect(
-        coverage.unique_control_event_names == 105,
+        coverage.unique_control_event_names == 106,
         "the metamodel must retain the distinct Designer control event names");
     expect(
         coverage.control_extension_property_count == 11,

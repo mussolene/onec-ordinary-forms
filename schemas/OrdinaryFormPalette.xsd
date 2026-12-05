@@ -1081,6 +1081,8 @@
             <Events>
               <Event name="Selection" apiName="Selection" russianName="Выбор"/>
               <Event name="DetailProcessing" apiName="DetailProcessing" russianName="ОбработкаРасшифровки"/>
+              <Event name="OnActivate" apiName="OnActivate" russianName="При активизации содержимого"/>
+              <Event name="OnValueEdit" apiName="OnValueEdit" russianName="При редактировании значения"/>
             </Events>
           </Control>
           <Control name="PivotChart" apiName="PivotChart" russianName="СводнаяДиаграмма" children="none">

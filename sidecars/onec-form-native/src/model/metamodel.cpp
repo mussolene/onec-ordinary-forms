@@ -2715,6 +2715,8 @@ void apply_proven_storage_overrides(
     append_authoring_event(ControlKind::geographical_schema_field, "DetailProcessing", u8"Обработка расшифровки", 1);
     append_authoring_event(ControlKind::choice_field, "TextEditEnd", u8"Окончание ввода текста", 10);
     append_authoring_event(ControlKind::choice_field, "AutoCompleteText", u8"Автоподбор текста", 11);
+    append_authoring_event(ControlKind::chart, "OnActivate", u8"При активизации содержимого", 2);
+    append_authoring_event(ControlKind::chart, "OnValueEdit", u8"При редактировании значения", 3);
 
     // Недоступны как назначаемые действия обычной формы в 8.5.1.1343 Linux.
     for (const auto& [kind, name] : std::array{

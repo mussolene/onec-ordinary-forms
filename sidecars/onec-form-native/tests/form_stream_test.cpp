@@ -29624,7 +29624,10 @@ void test_dendrogram_named_events() {
 }
 
 void test_chart_named_events() {
-    constexpr std::array events{std::pair{"Selection", 0U}, std::pair{"DetailProcessing", 1U}};
+    constexpr std::array events{
+        std::pair{"Selection", 0U}, std::pair{"DetailProcessing", 1U},
+        std::pair{"OnActivate", 2U}, std::pair{"OnValueEdit", 3U},
+    };
     const auto make_document = [&](std::size_t series_count, std::size_t point_count,
                                    std::span<const std::pair<const char*, unsigned int>> selected,
                                    bool wrong_owner = false) {
@@ -29765,7 +29768,7 @@ void test_chart_named_events() {
             expect(!form_stream::decode_document(bad), message);
         };
         reject([](auto& info, auto i) { info.items[i] = list_stream::ListValue::raw_atom("2"); }, "invalid event flag must fail");
-        reject([](auto& info, auto i) { info.items[i+1].items[0] = list_stream::ListValue::raw_atom("3"); }, "invalid event count must fail");
+        reject([](auto& info, auto i) { info.items[i+1].items[0] = list_stream::ListValue::raw_atom("5"); }, "invalid event count must fail");
         reject([](auto& info, auto i) { info.items[i+1].items[1].items[0] = list_stream::ListValue::raw_atom("99"); }, "unknown event ID must fail");
         reject([](auto& info, auto i) { info.items[i+1].items[2].items[0] = list_stream::ListValue::raw_atom("0"); }, "duplicate event ID must fail");
         reject([](auto& info, auto i) { info.items[i+1].items[1].items[1] = list_stream::ListValue::raw_atom("00000000-0000-0000-0000-000000000000"); }, "invalid event tag must fail");

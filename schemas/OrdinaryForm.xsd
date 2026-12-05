@@ -2392,6 +2392,8 @@
     <xs:sequence>
       <xs:element name="Selection" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DetailProcessing" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="OnActivate" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="OnValueEdit" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 
