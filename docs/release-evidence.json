@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-rc.4",
-  "sourceDigest": "sha256:9ee79fe075e4c5f17bb68f129cac0971b939bde3a0134b5dc712ee19e54f038a",
+  "version": "1.0.0-rc.5",
+  "sourceDigest": "sha256:8e64a372771e8e16e458aa52418d97e6f51dbfa5da6b44aa5b3f618726d4331d",
   "verification": {
     "descriptorCoverageComplete": false,
     "realCorpusComplete": false,
@@ -10,21 +10,23 @@
       "xmlBinRoundTrip": "PASS",
       "nativeGetters": "PASS",
       "strictReload": "PASS",
-      "platform": "8.5.1.1343 Linux",
-      "scope": "Designer reload before and after a caption edit in named XML. Native snapshots for ten controls and the rest of the named graph match. Module and resource bytes match.",
+      "platform": "8.5.1.1343 Linux, 8.3.27.2214 Windows",
+      "scope": "Linux Designer reopened and reexported the edited README form. Windows Designer reexported four MorphData controls with 41 event assignments and preserved three named XML edits. BSL modules and named XML were compared.",
       "getterRecordsPerVariant": 1378,
       "evidenceRefs": [
         "ev_5865efbb74d143cda0e14d11223228a1",
-        "ev_e3c231e89445464f968bba5633264e9b"
-      ]
+        "ev_e3c231e89445464f968bba5633264e9b",
+        "ev_af351bfdbcf64784bd3358ca6f965734",
+        "ev_a0c15d57f7b54beea28de33d57e65148"
+      ],
+      "nativeGettersBasis": "The reviewed Linux getter sweep from rc.4 is retained for its original ten-control fixture. Candidate-specific Linux and Windows reexports are recorded separately."
     },
     "corpus": {
-      "scope": "Strict conversion on a focused corpus of ordinary forms, with separate regression coverage for platform-exported fixtures.",
-      "sourceForms": 99,
-      "identicalRoundTrips": 99,
+      "scope": "Replay of the 843-form regression set with strict BIN to XML to BIN to XML on the rc.5 CLI. Named XML, modules and resources compared byte for byte.",
+      "sourceForms": 843,
+      "identicalRoundTrips": 843,
       "identicalReadFailures": 0,
-      "regressions": 0,
-      "referenceFixtures": 9
+      "regressions": 0
     }
   },
   "limitations": [
