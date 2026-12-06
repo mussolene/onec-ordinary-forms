@@ -2589,6 +2589,7 @@
 
   <xs:complexType name="ActiveXControlEventsType">
     <xs:sequence>
+      <xs:element name="Change" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 
@@ -4385,6 +4386,11 @@
       <xs:element name="RegisterAsDropTarget" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MaxLength" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MultiLine" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Locked" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AutoTab" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="ForeColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ActiveXControlEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

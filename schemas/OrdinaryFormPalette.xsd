@@ -1583,8 +1583,14 @@
               <Property name="RegisterAsDropTarget" apiName="RegisterAsDropTarget" russianName="Регистрация получателя перетаскивания" russianType="Булево" valueCodec="boolean"/>
               <Property name="MaxLength" apiName="MaxLength" russianName="Максимальная длина" russianType="Число" valueCodec="unsigned32"/>
               <Property name="MultiLine" apiName="MultiLine" russianName="Многострочный режим" russianType="Булево" valueCodec="boolean"/>
+              <Property name="Locked" apiName="Locked" russianName="Только чтение" russianType="Булево" valueCodec="boolean"/>
+              <Property name="AutoTab" apiName="AutoTab" russianName="Переход при достижении предельной длины" russianType="Булево" valueCodec="boolean"/>
+              <Property name="BackColor" apiName="BackColor" russianName="Цвет фона" russianType="Цвет" valueCodec="color"/>
+              <Property name="ForeColor" apiName="ForeColor" russianName="Цвет текста" russianType="Цвет" valueCodec="color"/>
+              <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
             </Properties>
             <Events>
+              <Event name="Change" apiName="Change" russianName="Изменение"/>
             </Events>
           </Control>
         </Controls>

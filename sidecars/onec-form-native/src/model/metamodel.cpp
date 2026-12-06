@@ -1220,7 +1220,12 @@ void apply_proven_storage_overrides(
 
     for (const auto& [name, russian, russian_type, codec, value_kind, default_kind, default_value] : std::array{
              std::tuple{"MaxLength", u8"Максимальная длина", u8"Число", ValueCodec::unsigned32, ValueKind::number, DefaultKind::integer, "0"},
-             std::tuple{"MultiLine", u8"Многострочный режим", u8"Булево", ValueCodec::boolean, ValueKind::boolean, DefaultKind::boolean, "false"}}) {
+             std::tuple{"MultiLine", u8"Многострочный режим", u8"Булево", ValueCodec::boolean, ValueKind::boolean, DefaultKind::boolean, "false"},
+             std::tuple{"Locked", u8"Только чтение", u8"Булево", ValueCodec::boolean, ValueKind::boolean, DefaultKind::boolean, "false"},
+             std::tuple{"AutoTab", u8"Переход при достижении предельной длины", u8"Булево", ValueCodec::boolean, ValueKind::boolean, DefaultKind::boolean, "false"},
+             std::tuple{"BackColor", u8"Цвет фона", u8"Цвет", ValueCodec::color, ValueKind::color, DefaultKind::none, ""},
+             std::tuple{"ForeColor", u8"Цвет текста", u8"Цвет", ValueCodec::color, ValueKind::color, DefaultKind::none, ""},
+             std::tuple{"Font", u8"Шрифт", u8"Шрифт", ValueCodec::font, ValueKind::font, DefaultKind::none, ""}}) {
         active_x.push_back({PropertyId::from_name(name), DescriptorOwner::control,
             PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
             name, name, russian, russian_type, value_kind, codec, ApiAccess::read_write,
@@ -2638,6 +2643,11 @@ void apply_proven_storage_overrides(
     click->persistence = PersistenceClass::persisted_editable;
     click->storage_codec = StorageCodec::event_record;
     click->storage_tag = "e1692cc2-605b-4535-84dd-28440238746c";
+
+    events[static_cast<std::size_t>(ControlKind::active_x_control)].push_back({
+        DescriptorOwner::control, ControlKind::active_x_control, 0, "Change", "Change", u8"Изменение",
+        VersionMask::platform_8_5, PersistenceClass::persisted_editable, StorageCodec::event_record,
+        "e1692cc2-605b-4535-84dd-28440238746c", 2U});
 
     auto& label_events = events[static_cast<std::size_t>(ControlKind::label_decoration)];
     const auto label_click = std::ranges::find(

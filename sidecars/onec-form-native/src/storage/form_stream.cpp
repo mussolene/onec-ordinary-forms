@@ -12437,7 +12437,6 @@ LV web_browser_control_info(const model::PropertySet& properties) {
 }
 
 constexpr std::string_view forms_text_box_clsid = "8bd21d10-ec42-11ce-9e0d-00aa006002f3";
-constexpr std::uint32_t forms_text_box_multiline = 0x80000000u;
 
 void append_activex_word(std::vector<std::uint8_t>& bytes, std::uint32_t value, unsigned width) {
     for (unsigned index = 0; index < width; ++index)
@@ -12470,6 +12469,75 @@ std::vector<std::uint8_t> decode_activex_packet(const LV& packet, std::string_vi
     return decode_base64(base64, path);
 }
 
+constexpr std::array forms_text_box_flags{
+    std::pair{"Locked", 0x00000004u}, std::pair{"AutoTab", 0x40000000u},
+    std::pair{"MultiLine", 0x80000000u}};
+
+struct TextBoxColor {
+    std::string_view name;
+    std::size_t interface_id;
+    std::uint32_t factory_rgb;
+};
+constexpr TextBoxColor text_box_background{"BackColor", 3, 0x00ebfafc};
+constexpr TextBoxColor text_box_foreground{"ForeColor", 14, 0x00033041};
+
+std::optional<std::uint32_t> text_box_rgb(const model::PropertySet& properties, TextBoxColor color) {
+    const auto* entry = properties.find(model::PropertyId::from_name(color.name));
+    if (!entry) return std::nullopt;
+    const auto* value = std::get_if<model::ColorValue>(&entry->value);
+    const auto path = "$/ActiveXControl/" + std::string(color.name);
+    if (!value || value->kind != model::ColorKind::absolute)
+        fail("OOF1122", path, "opaque absolute RGB", {}, "TextBox explicit color must be RGB");
+    const auto encoded = encode_control_color(*value, path);
+    return integer_atom<std::uint32_t>(encoded.items[2].items[0], path);
+}
+
+std::vector<std::uint8_t> forms_text_box_font_packet(const model::PropertySet& properties) {
+    std::vector<std::uint8_t> bytes;
+    const auto word = [&](std::uint32_t value) { append_activex_word(bytes, value, 4); };
+    const auto half = [&](std::uint32_t value) { append_activex_word(bytes, value, 2); };
+    const auto* entry = properties.find(model::PropertyId::from_name("Font"));
+    half(0x0200);
+    if (!entry) {
+        // TextProps v2 for the stock MS Shell Dlg font.
+        half(28);
+        word(0x35);
+        word(0x8000000c);
+        word(0xa5);
+        word(0x2cc);
+        constexpr std::string_view font = "MS Shell Dlg";
+        bytes.insert(bytes.end(), font.begin(), font.end());
+        return bytes;
+    }
+    const auto* font = std::get_if<model::FontValue>(&entry->value);
+    if (!font || font->kind != model::FontKind::absolute || !font->height || !std::isfinite(*font->height) ||
+        *font->height < 1 || *font->height > 3276 || !font->face_name || font->face_name->empty() ||
+        font->face_name->size() > 31 || font->scale != 100 ||
+        !std::ranges::all_of(*font->face_name, [](unsigned char ch) { return ch >= 32 && ch <= 126; }))
+        fail("OOF1122", "$/ActiveXControl/Font", "absolute 100% font with ASCII face name and point size", {},
+            "TextBox font is outside the supported TextProps profile");
+
+    const auto length = static_cast<std::uint32_t>(font->face_name->size());
+    const auto padded_length = (length + 3u) & ~3u;
+    const auto bold = font->bold.value_or(false);
+    const auto effects = (bold ? 1u : 0u) | (font->italic.value_or(false) ? 2u : 0u) |
+        (font->underline.value_or(false) ? 4u : 0u) | (font->strikeout.value_or(false) ? 8u : 0u);
+    // Designer projects the absolute font to Windows logical pixels before writing twips.
+    const auto pixel_height = std::lround(*font->height * 96.0 / 72.0);
+    // TextProps size excludes the four-byte version and length header.
+    half(20 + padded_length);
+    word(0xb7);
+    word(0x80000000u | length);
+    word(0x40000000u | effects);
+    word(static_cast<std::uint32_t>(pixel_height * 15));
+    bytes.push_back(font->auto_char_set ? 0 : font->char_set);
+    bytes.push_back(static_cast<std::uint8_t>(font->pitch_and_family & 0x0f));
+    half(bold ? 700 : 400);
+    bytes.insert(bytes.end(), font->face_name->begin(), font->face_name->end());
+    bytes.resize(24 + padded_length, 0);
+    return bytes;
+}
+
 std::vector<std::uint8_t> forms_text_box_state(const model::PropertySet& properties) {
     constexpr auto path = "$/ActiveXControl/MaxLength";
     const auto* entry = properties.find(model::PropertyId::from_name("MaxLength"));
@@ -12477,7 +12545,9 @@ std::vector<std::uint8_t> forms_text_box_state(const model::PropertySet& propert
     if (entry && (!limit || *limit < 0 || !std::in_range<std::uint32_t>(*limit)))
         fail("OOF1122", path, "unsigned 32-bit MaxLength", {}, "TextBox MaxLength is out of range");
     const auto max_length = limit ? static_cast<std::uint32_t>(*limit) : 0;
-    const bool multiline = explicit_bool(properties, "MultiLine", false);
+    std::uint32_t flags = 0x2c80481bu;
+    for (const auto& [name, bit] : forms_text_box_flags)
+        if (explicit_bool(properties, name, false)) flags |= bit;
 
     // MS-OFORMS MorphDataControl v2 with the Designer factory font and appearance.
     // MaxLength is omitted at its file-format default. MultiLine is bit 31 of VariousPropertyBits.
@@ -12487,30 +12557,23 @@ std::vector<std::uint8_t> forms_text_box_state(const model::PropertySet& propert
     append_activex_word(bytes, max_length ? 36 : 32, 2);
     word(0x82000107u | (max_length ? 8u : 0u));
     word(0);
-    word(0x2c80481bu | (multiline ? forms_text_box_multiline : 0u));
-    word(0x00ebfafcu);
-    word(0x00033041u);
+    word(flags);
+    word(text_box_rgb(properties, text_box_background).value_or(text_box_background.factory_rgb));
+    word(text_box_rgb(properties, text_box_foreground).value_or(text_box_foreground.factory_rgb));
     if (max_length) word(max_length);
     word(0x0086acb3u);
     word(0);
     word(0);
 
-    // TextProps v2, using the stock MS Shell Dlg font.
-    append_activex_word(bytes, 0x0200, 2);
-    append_activex_word(bytes, 28, 2);
-    word(0x35);
-    word(0x8000000c);
-    word(0xa5);
-    word(0x2cc);
-    constexpr std::string_view font = "MS Shell Dlg";
+    const auto font = forms_text_box_font_packet(properties);
     bytes.insert(bytes.end(), font.begin(), font.end());
     return bytes;
 }
 
-const std::vector<std::uint8_t>& forms_text_box_preview() {
+std::vector<std::uint8_t> forms_text_box_preview(std::uint32_t background) {
     // Designer's WMF presentation for a newly inserted TextBox at its initial size.
     // Write the stock frame with WMF drawing commands. The editable OLE state is saved separately.
-    static const auto preview = [] {
+    const auto preview = [background] {
         constexpr std::uint16_t set_window_origin = 0x020b, set_window_extent = 0x020c;
         constexpr std::uint16_t create_brush = 0x02fc, select_object = 0x012d, pat_blt = 0x061d;
         std::vector<std::uint8_t> data;
@@ -12546,7 +12609,7 @@ const std::vector<std::uint8_t>& forms_text_box_preview() {
         }
         record(set_window_origin, {0, 0});
         record(set_window_extent, {0, 0});
-        record(0x0201, {0xfafc, 0xeb}); // SetBkColor
+        record(0x0201, {static_cast<std::uint16_t>(background), static_cast<std::uint16_t>(background >> 16)}); // SetBkColor
         record(0x0a32, {0, 0, 0, 2, minus_one, minus_one, 1, 1}); // ExtTextOut
         record(0x012e, {0, 0}); // SetTextAlign
         record(0x0102, {1, 0}); // SetBkMode
@@ -12557,13 +12620,26 @@ const std::vector<std::uint8_t>& forms_text_box_preview() {
     return preview;
 }
 
-LV forms_text_box_control_info(const model::PropertySet& properties) {
-    // Class interface registrations built by Designer, with no bound form handlers.
+LV forms_text_box_control_info(const model::PropertySet& properties, LV events) {
+    // Designer keeps the class property registrations separate from the event table.
     auto interfaces = ls::parse("{4,3,1000,{3,3,{-1}},5,1000,{3,3,{-22}},13,1001,{7,2,0,{-20},1,100},14,1000,{3,3,{-3}}}");
+    for (const auto& [color, slot] : std::array{
+            std::pair{text_box_background, 3u}, std::pair{text_box_foreground, 12u}}) {
+        if (const auto rgb = text_box_rgb(properties, color))
+            interfaces.items[slot] = list({raw("3"), raw("0"), list({raw(std::to_string(*rgb))})});
+    }
+    if (const auto* entry = properties.find(model::PropertyId::from_name("Font"))) {
+        auto font = encode_control_font(std::get<model::FontValue>(entry->value), "$/ActiveXControl/Font");
+        font.items[0] = raw("7");
+        font.items.pop_back();
+        interfaces.items[9] = std::move(font);
+    }
+    const auto preview = forms_text_box_preview(
+        text_box_rgb(properties, text_box_background).value_or(text_box_background.factory_rgb));
     return list({raw("3"), raw(std::string(forms_text_box_clsid)), std::move(interfaces), raw("2"),
         list({raw("#base64:" + encode_base64(forms_text_box_state(properties)))}),
         raw("8"), raw("0"), raw("0"),
-        list({raw("#base64:" + encode_base64(forms_text_box_preview()))}), list({raw("0")})});
+        list({raw("#base64:" + encode_base64(preview))}), std::move(events)});
 }
 
 DecodedControl decode_active_x_control(const LV& record, std::string_view path, const GeometryContext& context) {
@@ -12577,7 +12653,8 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
     if (!text_box && clsid.canonical != web_browser_clsid)
         fail("OOF1122", info_path, "Shell.Explorer.2 or Forms.TextBox.1", clsid.canonical, "The ActiveX class is unsupported");
     const auto state_path = child_path(info_path, 4);
-    const auto state = decode_activex_packet(info.items[4], state_path, text_box ? 72 : 156);
+    constexpr std::size_t maximum_text_box_state = 40 + 24 + 32; // MorphData, TextProps and padded font name.
+    const auto state = decode_activex_packet(info.items[4], state_path, text_box ? maximum_text_box_state : 156);
     const auto metadata_path = child_path(path, 4);
     const auto& metadata = record.items[4];
     auto name = string_atom(at(metadata, 1, metadata_path), child_path(metadata_path, 1));
@@ -12586,17 +12663,36 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
     properties.set_explicit(model::PropertyId::from_name("CLSID"), clsid);
     auto normalized = info;
     LV canonical;
+    std::vector<DecodedControlEvent> events;
     if (text_box) {
-        if (state.size() != 68 && state.size() != 72)
+        if (state.size() < 68)
             fail("OOF1122", state_path, "Forms.TextBox.1 MorphDataControl", {}, "TextBox state length is unsupported");
-        if (activex_word(state, 12) & forms_text_box_multiline)
-            properties.set_explicit(model::PropertyId::from_name("MultiLine"), true);
-        if (state.size() == 72)
+        const auto flags = activex_word(state, 12);
+        for (const auto& [name, bit] : forms_text_box_flags)
+            if (flags & bit) properties.set_explicit(model::PropertyId::from_name(name), true);
+        if (activex_word(state, 4) & 8u)
             properties.set_explicit(model::PropertyId::from_name("MaxLength"), std::int64_t{activex_word(state, 24)});
+
+        const auto& interfaces = normalized.items[2];
+        constexpr auto default_font = "{7,2,0,{-20},1,100}";
+        require_arity(interfaces, 13, child_path(info_path, 2));
+        for (std::size_t index = 1; index < interfaces.items.size(); index += 3) {
+            const auto interface_path = child_path(info_path, 2);
+            const auto id = integer_atom<std::uint32_t>(interfaces.items[index], interface_path);
+            const auto& value = interfaces.items[index + 2];
+            for (const auto color : {text_box_background, text_box_foreground}) {
+                if (id != color.interface_id) continue;
+                const auto decoded = decode_control_color(value, interface_path);
+                if (decoded.kind == model::ColorKind::absolute)
+                    properties.set_explicit(model::PropertyId::from_name(color.name), decoded);
+            }
+            if (id == 13 && ls::dump_compact(value) != default_font)
+                properties.set_explicit(model::PropertyId::from_name("Font"), decode_control_font(value, interface_path));
+        }
         if (state != forms_text_box_state(properties))
             fail("OOF1122", state_path, "named TextBox settings", {}, "TextBox state contains unsupported values");
-        canonical = forms_text_box_control_info(properties);
-        const auto& interfaces = normalized.items[2];
+        events = decode_control_event_collection(info.items[9], child_path(info_path, 9), control.kind());
+        canonical = forms_text_box_control_info(properties, info.items[9]);
         const auto& expected = canonical.items[2];
         if (!interfaces.is_list || interfaces.items.size() != expected.items.size())
             fail("OOF1122", child_path(info_path, 2), "TextBox interface registrations", {}, "TextBox interface registrations are unsupported");
@@ -12616,7 +12712,9 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
         }
         normalized.items[2] = expected;
         const auto preview_path = child_path(info_path, 8);
-        if (decode_activex_packet(info.items[8], preview_path, forms_text_box_preview().size()) != forms_text_box_preview())
+        const auto preview = forms_text_box_preview(
+            text_box_rgb(properties, text_box_background).value_or(text_box_background.factory_rgb));
+        if (decode_activex_packet(info.items[8], preview_path, preview.size()) != preview)
             fail("OOF1122", preview_path, "standard TextBox preview", {}, "TextBox preview is unsupported");
         normalized.items[8] = canonical.items[8];
     } else {
@@ -12643,27 +12741,30 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
     require_exact(record.items[5], list({raw("0")}), child_path(path, 5), "ActiveX cannot contain storage children");
     decode_control_metadata(metadata, metadata_path, control);
     control.position = decode_geometry(record.items[3], child_path(path, 3), context);
-    return {std::move(control), std::nullopt, std::nullopt, {}};
+    return {std::move(control), std::nullopt, std::nullopt, {}, std::move(events)};
 }
 
-LV encode_active_x_control(const model::ControlNode& control, const GeometryContext& context) {
+LV encode_active_x_control(const model::OrdinaryFormDocument& document,
+    const model::ControlNode& control, const GeometryContext& context) {
     constexpr auto path = "$/ActiveXControl";
     const auto& properties = control.properties();
     const auto* clsid = properties.find(model::PropertyId::from_name("CLSID"));
     const auto* type = clsid ? std::get_if<model::UuidValue>(&clsid->value) : nullptr;
     const bool text_box = type && type->canonical == forms_text_box_clsid;
     if (!type || (!text_box && type->canonical != web_browser_clsid) ||
-        (!text_box && control.data_path) || !control.events.empty() || !control.children.empty())
+        (!text_box && (control.data_path || !control.events.empty())) || !control.children.empty())
         fail("OOF1122", path, "supported ActiveX class with named settings", {}, "ActiveX model is outside the supported profile");
     if (text_box)
-        require_allowed_properties(properties, {"CLSID", "MaxLength", "MultiLine"}, path);
+        require_allowed_properties(properties, {"CLSID", "MaxLength", "MultiLine", "AutoTab", "Locked", "BackColor", "ForeColor", "Font"}, path);
     else
         require_allowed_properties(properties,
             {"CLSID", "ExtentX", "ExtentY", "ViewMode", "FolderView", "Offline", "Silent",
              "RegisterAsBrowser", "RegisterAsDropTarget"}, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::active_x_control);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
-        text_box ? forms_text_box_control_info(properties) : web_browser_control_info(properties), encode_geometry(control.position, context, IncomingAnchorLists{}),
+        text_box ? forms_text_box_control_info(properties, encode_control_event_collection(document, control, "$/ActiveXControl/Events"))
+                 : web_browser_control_info(properties),
+        encode_geometry(control.position, context, IncomingAnchorLists{}),
         encode_control_metadata(control, path), list({raw("0")})});
 }
 
@@ -24099,7 +24200,7 @@ Result<list_stream::ListValue> encode_document(
                 } else if (control->kind() == model::ControlKind::splitter) {
                     record = encode_splitter(*control, context);
                 } else if (control->kind() == model::ControlKind::active_x_control) {
-                    record = encode_active_x_control(*control, context);
+                    record = encode_active_x_control(document, *control, context);
                 } else if (control->kind() == model::ControlKind::label_decoration) {
                     record = encode_label(document, *control, context);
                 } else if (control->kind() == model::ControlKind::calendar_field) {
