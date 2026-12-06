@@ -13,6 +13,32 @@
 
 namespace oof::model::metamodel {
 
+// MS-OFORMS VariousPropertyBits for the Forms.TextBox.1 control.
+inline constexpr std::uint32_t forms_text_box_factory_flags = 0x2c80481bu;
+struct FormsTextBoxBoolean {
+    std::string_view name;
+    std::u8string_view russian_name;
+    std::uint32_t mask;
+
+    [[nodiscard]] constexpr bool factory_default() const noexcept {
+        return (forms_text_box_factory_flags & mask) != 0;
+    }
+};
+inline constexpr std::array forms_text_box_booleans{
+    FormsTextBoxBoolean{"MultiLine", u8"Многострочный режим", 1u << 31},
+    FormsTextBoxBoolean{"Locked", u8"Только чтение", 1u << 2},
+    FormsTextBoxBoolean{"AutoTab", u8"Переход при достижении предельной длины", 1u << 30},
+    FormsTextBoxBoolean{"IntegralHeight", u8"Отображать целые строки", 1u << 11},
+    FormsTextBoxBoolean{"EnterKeyBehavior", u8"Перенос строки по Enter", 1u << 20},
+    FormsTextBoxBoolean{"TabKeyBehavior", u8"Табуляция в тексте", 1u << 22},
+    FormsTextBoxBoolean{"WordWrap", u8"Перенос слов", 1u << 23},
+    FormsTextBoxBoolean{"BordersSuppress", u8"Подавление рамки", 1u << 25},
+    FormsTextBoxBoolean{"SelectionMargin", u8"Поле для выделения", 1u << 26},
+    FormsTextBoxBoolean{"AutoWordSelect", u8"Автовыделение слова", 1u << 27},
+    FormsTextBoxBoolean{"AutoSize", u8"Автоматический размер", 1u << 28},
+    FormsTextBoxBoolean{"HideSelection", u8"Скрывать выделение", 1u << 29},
+};
+
 enum class VersionMask : std::uint32_t {
     none = 0,
     platform_8_2 = 1U << 0,

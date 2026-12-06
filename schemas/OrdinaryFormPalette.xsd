@@ -1588,9 +1588,31 @@
               <Property name="BackColor" apiName="BackColor" russianName="Цвет фона" russianType="Цвет" valueCodec="color"/>
               <Property name="ForeColor" apiName="ForeColor" russianName="Цвет текста" russianType="Цвет" valueCodec="color"/>
               <Property name="Font" apiName="Font" russianName="Шрифт" russianType="Шрифт" valueCodec="font"/>
+              <Property name="PasswordChar" apiName="PasswordChar" russianName="Символ маски пароля" russianType="Строка" valueCodec="string"/>
+              <Property name="IntegralHeight" apiName="IntegralHeight" russianName="Отображать целые строки" russianType="Булево" valueCodec="boolean"/>
+              <Property name="EnterKeyBehavior" apiName="EnterKeyBehavior" russianName="Перенос строки по Enter" russianType="Булево" valueCodec="boolean"/>
+              <Property name="TabKeyBehavior" apiName="TabKeyBehavior" russianName="Табуляция в тексте" russianType="Булево" valueCodec="boolean"/>
+              <Property name="WordWrap" apiName="WordWrap" russianName="Перенос слов" russianType="Булево" valueCodec="boolean"/>
+              <Property name="BordersSuppress" apiName="BordersSuppress" russianName="Подавление рамки" russianType="Булево" valueCodec="boolean"/>
+              <Property name="SelectionMargin" apiName="SelectionMargin" russianName="Поле для выделения" russianType="Булево" valueCodec="boolean"/>
+              <Property name="AutoWordSelect" apiName="AutoWordSelect" russianName="Автовыделение слова" russianType="Булево" valueCodec="boolean"/>
+              <Property name="AutoSize" apiName="AutoSize" russianName="Автоматический размер" russianType="Булево" valueCodec="boolean"/>
+              <Property name="HideSelection" apiName="HideSelection" russianName="Скрывать выделение" russianType="Булево" valueCodec="boolean"/>
             </Properties>
             <Events>
               <Event name="Change" apiName="Change" russianName="Изменение"/>
+              <Event name="BeforeDragOver" apiName="BeforeDragOver" russianName="Перед перетаскиванием"/>
+              <Event name="BeforeDropOrPaste" apiName="BeforeDropOrPaste" russianName="Перед сбросом или вставкой"/>
+              <Event name="DblClick" apiName="DblClick" russianName="Двойное нажатие мыши"/>
+              <Event name="DropButtonClick" apiName="DropButtonClick" russianName="Нажатие кнопки раскрытия"/>
+              <Event name="Error" apiName="Error" russianName="Ошибка"/>
+              <Event name="KeyDown" apiName="KeyDown" russianName="Нажатие клавиши"/>
+              <Event name="KeyPress" apiName="KeyPress" russianName="Ввод символа"/>
+              <Event name="KeyUp" apiName="KeyUp" russianName="Отпускание клавиши"/>
+              <Event name="MouseDown" apiName="MouseDown" russianName="Нажатие кнопки мыши"/>
+              <Event name="MouseMove" apiName="MouseMove" russianName="Перемещение мыши"/>
+              <Event name="MouseUp" apiName="MouseUp" russianName="Отпускание кнопки мыши"/>
+              <Event name="OnChange" apiName="OnChange" russianName="ПриИзменении"/>
             </Events>
           </Control>
         </Controls>

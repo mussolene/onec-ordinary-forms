@@ -1,6 +1,7 @@
 #include "../model/chart_type.hpp"
 #include "../model/table_properties.hpp"
 #include "oof/storage/form_stream.hpp"
+#include "oof/storage/form_bin_container.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12469,9 +12470,9 @@ std::vector<std::uint8_t> decode_activex_packet(const LV& packet, std::string_vi
     return decode_base64(base64, path);
 }
 
-constexpr std::array forms_text_box_flags{
-    std::pair{"Locked", 0x00000004u}, std::pair{"AutoTab", 0x40000000u},
-    std::pair{"MultiLine", 0x80000000u}};
+constexpr std::uint32_t text_box_max_length_mask = 1u << 3;
+constexpr std::uint32_t text_box_password_mask = 1u << 9;
+constexpr std::size_t text_box_optional_data = 24;
 
 struct TextBoxColor {
     std::string_view name;
@@ -12545,22 +12546,35 @@ std::vector<std::uint8_t> forms_text_box_state(const model::PropertySet& propert
     if (entry && (!limit || *limit < 0 || !std::in_range<std::uint32_t>(*limit)))
         fail("OOF1122", path, "unsigned 32-bit MaxLength", {}, "TextBox MaxLength is out of range");
     const auto max_length = limit ? static_cast<std::uint32_t>(*limit) : 0;
-    std::uint32_t flags = 0x2c80481bu;
-    for (const auto& [name, bit] : forms_text_box_flags)
-        if (explicit_bool(properties, name, false)) flags |= bit;
+    std::uint32_t flags = model::metamodel::forms_text_box_factory_flags;
+    for (const auto& flag : model::metamodel::forms_text_box_booleans)
+        if (explicit_bool(properties, flag.name, flag.factory_default()) != flag.factory_default()) flags ^= flag.mask;
+
+    const auto password = explicit_string(properties, "PasswordChar");
+    std::uint32_t password_code = 0;
+    if (!password.empty()) {
+        std::size_t offset = 0;
+        password_code = formbin::detail::read_utf8_code_point(password, offset);
+        if (password_code == 0 || password_code > 0xffff || offset != password.size())
+            fail("OOF1122", "$/ActiveXControl/PasswordChar", "one BMP character or empty string", {},
+                "TextBox PasswordChar cannot be represented as one UTF-16 code unit");
+    }
 
     // MS-OFORMS MorphDataControl v2 with the Designer factory font and appearance.
     // MaxLength is omitted at its file-format default. MultiLine is bit 31 of VariousPropertyBits.
     std::vector<std::uint8_t> bytes;
     const auto word = [&](std::uint32_t value) { append_activex_word(bytes, value, 4); };
     append_activex_word(bytes, 0x0200, 2);
-    append_activex_word(bytes, max_length ? 36 : 32, 2);
-    word(0x82000107u | (max_length ? 8u : 0u));
+    const auto optional_size = (max_length ? 4 : 0) + (password_code ? 4 : 0);
+    append_activex_word(bytes, static_cast<std::uint32_t>(32 + optional_size), 2);
+    word(0x82000107u | (max_length ? text_box_max_length_mask : 0u) |
+        (password_code ? text_box_password_mask : 0u));
     word(0);
     word(flags);
     word(text_box_rgb(properties, text_box_background).value_or(text_box_background.factory_rgb));
     word(text_box_rgb(properties, text_box_foreground).value_or(text_box_foreground.factory_rgb));
     if (max_length) word(max_length);
+    if (password_code) word(password_code);
     word(0x0086acb3u);
     word(0);
     word(0);
@@ -12653,7 +12667,7 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
     if (!text_box && clsid.canonical != web_browser_clsid)
         fail("OOF1122", info_path, "Shell.Explorer.2 or Forms.TextBox.1", clsid.canonical, "The ActiveX class is unsupported");
     const auto state_path = child_path(info_path, 4);
-    constexpr std::size_t maximum_text_box_state = 40 + 24 + 32; // MorphData, TextProps and padded font name.
+    constexpr std::size_t maximum_text_box_state = 44 + 24 + 32; // MorphData, TextProps and padded font name.
     const auto state = decode_activex_packet(info.items[4], state_path, text_box ? maximum_text_box_state : 156);
     const auto metadata_path = child_path(path, 4);
     const auto& metadata = record.items[4];
@@ -12668,10 +12682,25 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
         if (state.size() < 68)
             fail("OOF1122", state_path, "Forms.TextBox.1 MorphDataControl", {}, "TextBox state length is unsupported");
         const auto flags = activex_word(state, 12);
-        for (const auto& [name, bit] : forms_text_box_flags)
-            if (flags & bit) properties.set_explicit(model::PropertyId::from_name(name), true);
-        if (activex_word(state, 4) & 8u)
-            properties.set_explicit(model::PropertyId::from_name("MaxLength"), std::int64_t{activex_word(state, 24)});
+        for (const auto& flag : model::metamodel::forms_text_box_booleans) {
+            const bool actual = (flags & flag.mask) != 0;
+            if (actual != flag.factory_default())
+                properties.set_explicit(model::PropertyId::from_name(flag.name), actual);
+        }
+        const auto mask = activex_word(state, 4);
+        std::size_t offset = text_box_optional_data;
+        if (mask & text_box_max_length_mask) {
+            properties.set_explicit(model::PropertyId::from_name("MaxLength"), std::int64_t{activex_word(state, offset)});
+            offset += 4;
+        }
+        if (mask & text_box_password_mask) {
+            const auto code = activex_word(state, offset);
+            if (code == 0 || code > 0xffff || (code >= 0xd800 && code <= 0xdfff))
+                fail("OOF1122", state_path, "one valid UTF-16 code unit and zero padding", {}, "TextBox PasswordChar is malformed");
+            std::string password;
+            formbin::detail::append_utf8(password, code);
+            properties.set_explicit(model::PropertyId::from_name("PasswordChar"), std::move(password));
+        }
 
         const auto& interfaces = normalized.items[2];
         constexpr auto default_font = "{7,2,0,{-20},1,100}";
@@ -12754,9 +12783,17 @@ LV encode_active_x_control(const model::OrdinaryFormDocument& document,
     if (!type || (!text_box && type->canonical != web_browser_clsid) ||
         (!text_box && (control.data_path || !control.events.empty())) || !control.children.empty())
         fail("OOF1122", path, "supported ActiveX class with named settings", {}, "ActiveX model is outside the supported profile");
-    if (text_box)
-        require_allowed_properties(properties, {"CLSID", "MaxLength", "MultiLine", "AutoTab", "Locked", "BackColor", "ForeColor", "Font"}, path);
-    else
+    if (text_box) {
+        constexpr auto allowed = [] {
+            constexpr std::array<std::string_view, 6> settings{"CLSID", "MaxLength", "BackColor", "ForeColor", "Font", "PasswordChar"};
+            std::array<std::string_view, settings.size() + model::metamodel::forms_text_box_booleans.size()> names{};
+            std::ranges::copy(settings, names.begin());
+            std::ranges::transform(model::metamodel::forms_text_box_booleans, names.begin() + settings.size(),
+                &model::metamodel::FormsTextBoxBoolean::name);
+            return names;
+        }();
+        require_allowed_properties(properties, allowed, path);
+    } else
         require_allowed_properties(properties,
             {"CLSID", "ExtentX", "ExtentY", "ViewMode", "FolderView", "Offline", "Silent",
              "RegisterAsBrowser", "RegisterAsDropTarget"}, path);

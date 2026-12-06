@@ -1218,20 +1218,32 @@ void apply_proven_storage_overrides(
             {DefaultKind::boolean, "false"}});
     }
 
-    for (const auto& [name, russian, russian_type, codec, value_kind, default_kind, default_value] : std::array{
-             std::tuple{"MaxLength", u8"Максимальная длина", u8"Число", ValueCodec::unsigned32, ValueKind::number, DefaultKind::integer, "0"},
-             std::tuple{"MultiLine", u8"Многострочный режим", u8"Булево", ValueCodec::boolean, ValueKind::boolean, DefaultKind::boolean, "false"},
-             std::tuple{"Locked", u8"Только чтение", u8"Булево", ValueCodec::boolean, ValueKind::boolean, DefaultKind::boolean, "false"},
-             std::tuple{"AutoTab", u8"Переход при достижении предельной длины", u8"Булево", ValueCodec::boolean, ValueKind::boolean, DefaultKind::boolean, "false"},
-             std::tuple{"BackColor", u8"Цвет фона", u8"Цвет", ValueCodec::color, ValueKind::color, DefaultKind::none, ""},
-             std::tuple{"ForeColor", u8"Цвет текста", u8"Цвет", ValueCodec::color, ValueKind::color, DefaultKind::none, ""},
-             std::tuple{"Font", u8"Шрифт", u8"Шрифт", ValueCodec::font, ValueKind::font, DefaultKind::none, ""}}) {
+    const auto add_text_box_flag = [&](const FormsTextBoxBoolean& flag) {
+        active_x.push_back({PropertyId::from_name(flag.name), DescriptorOwner::control,
+            PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
+            flag.name, flag.name, flag.russian_name, u8"Булево", ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write,
+            VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable, StorageCodec::control_info,
+            {DefaultKind::boolean, flag.factory_default() ? "true" : "false"}});
+    };
+    const auto add_text_box_property = [&](std::string_view name, std::u8string_view russian,
+        std::u8string_view russian_type, ValueCodec codec, ValueKind kind, DefaultValue default_value) {
         active_x.push_back({PropertyId::from_name(name), DescriptorOwner::control,
             PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
-            name, name, russian, russian_type, value_kind, codec, ApiAccess::read_write,
+            name, name, russian, russian_type, kind, codec, ApiAccess::read_write,
             VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable, StorageCodec::control_info,
-            {default_kind, default_value}});
-    }
+            default_value});
+    };
+    add_text_box_property("MaxLength", u8"Максимальная длина", u8"Число", ValueCodec::unsigned32,
+        ValueKind::number, {DefaultKind::integer, "0"});
+    // Keep the relative order of existing properties in the public XML sequence.
+    constexpr auto existing_flags = 3;
+    for (const auto& flag : std::span{forms_text_box_booleans}.first<existing_flags>()) add_text_box_flag(flag);
+    add_text_box_property("BackColor", u8"Цвет фона", u8"Цвет", ValueCodec::color, ValueKind::color, {DefaultKind::none, {}});
+    add_text_box_property("ForeColor", u8"Цвет текста", u8"Цвет", ValueCodec::color, ValueKind::color, {DefaultKind::none, {}});
+    add_text_box_property("Font", u8"Шрифт", u8"Шрифт", ValueCodec::font, ValueKind::font, {DefaultKind::none, {}});
+    add_text_box_property("PasswordChar", u8"Символ маски пароля", u8"Строка", ValueCodec::string, ValueKind::string,
+        {DefaultKind::string, ""});
+    for (const auto& flag : std::span{forms_text_box_booleans}.subspan<existing_flags>()) add_text_box_flag(flag);
 
     auto& spreadsheet_properties = properties[static_cast<std::size_t>(ControlKind::spreadsheet_document_field)];
     // SpreadsheetDocumentField inherits the document API; these members are absent from its own help list.
@@ -2644,10 +2656,27 @@ void apply_proven_storage_overrides(
     click->storage_codec = StorageCodec::event_record;
     click->storage_tag = "e1692cc2-605b-4535-84dd-28440238746c";
 
-    events[static_cast<std::size_t>(ControlKind::active_x_control)].push_back({
-        DescriptorOwner::control, ControlKind::active_x_control, 0, "Change", "Change", u8"Изменение",
-        VersionMask::platform_8_5, PersistenceClass::persisted_editable, StorageCodec::event_record,
-        "e1692cc2-605b-4535-84dd-28440238746c", 2U});
+    auto& active_x_events = events[static_cast<std::size_t>(ControlKind::active_x_control)];
+    // Designer stores the class event index, not the COM DISPID. The 1C host event has its own ID.
+    for (const auto& [name, russian, storage_id] : std::array{
+             std::tuple{"Change", u8"Изменение", 2U},
+             std::tuple{"BeforeDragOver", u8"Перед перетаскиванием", 0U},
+             std::tuple{"BeforeDropOrPaste", u8"Перед сбросом или вставкой", 1U},
+             std::tuple{"DblClick", u8"Двойное нажатие мыши", 3U},
+             std::tuple{"DropButtonClick", u8"Нажатие кнопки раскрытия", 4U},
+             std::tuple{"Error", u8"Ошибка", 5U},
+             std::tuple{"KeyDown", u8"Нажатие клавиши", 6U},
+             std::tuple{"KeyPress", u8"Ввод символа", 7U},
+             std::tuple{"KeyUp", u8"Отпускание клавиши", 8U},
+             std::tuple{"MouseDown", u8"Нажатие кнопки мыши", 9U},
+             std::tuple{"MouseMove", u8"Перемещение мыши", 10U},
+             std::tuple{"MouseUp", u8"Отпускание кнопки мыши", 11U},
+             std::tuple{"OnChange", u8"ПриИзменении", 2147483647U}}) {
+        active_x_events.push_back({DescriptorOwner::control, ControlKind::active_x_control,
+            active_x_events.size(), name, name, russian, VersionMask::platform_8_5,
+            PersistenceClass::persisted_editable, StorageCodec::event_record,
+            "e1692cc2-605b-4535-84dd-28440238746c", storage_id});
+    }
 
     auto& label_events = events[static_cast<std::size_t>(ControlKind::label_decoration)];
     const auto label_click = std::ranges::find(

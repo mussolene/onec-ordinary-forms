@@ -2590,6 +2590,18 @@
   <xs:complexType name="ActiveXControlEventsType">
     <xs:sequence>
       <xs:element name="Change" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeDragOver" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BeforeDropOrPaste" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DblClick" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="DropButtonClick" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Error" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="KeyDown" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="KeyPress" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="KeyUp" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MouseDown" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MouseMove" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MouseUp" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="OnChange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 
@@ -4391,6 +4403,16 @@
       <xs:element name="BackColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="ForeColor" type="ColorValueType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Font" type="FontValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="PasswordChar" type="xs:string" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="IntegralHeight" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="EnterKeyBehavior" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="TabKeyBehavior" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="WordWrap" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="BordersSuppress" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="SelectionMargin" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AutoWordSelect" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="AutoSize" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="HideSelection" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ActiveXControlEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

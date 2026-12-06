@@ -135,7 +135,24 @@ file(WRITE "${text_box_dir}/Form.xml" [=[
       <BackColor kind="absolute" red="18" green="164" blue="214"/>
       <ForeColor kind="absolute" red="123" green="33" blue="78"/>
       <Font kind="absolute" faceName="Arial Rounded MT Bold" height="14" bold="true"/>
-      <Events><Change id="103">TextBoxChange</Change></Events>
+      <PasswordChar>※</PasswordChar>
+      <WordWrap>false</WordWrap>
+      <SelectionMargin>false</SelectionMargin>
+      <Events>
+        <Change id="103">TextBoxChange</Change>
+        <BeforeDragOver id="104">TextBoxBeforeDragOver</BeforeDragOver>
+        <BeforeDropOrPaste id="105">TextBoxBeforeDropOrPaste</BeforeDropOrPaste>
+        <DblClick id="106">TextBoxDblClick</DblClick>
+        <DropButtonClick id="107">TextBoxDropButtonClick</DropButtonClick>
+        <Error id="108">TextBoxError</Error>
+        <KeyDown id="109">TextBoxKeyDown</KeyDown>
+        <KeyPress id="110">TextBoxKeyPress</KeyPress>
+        <KeyUp id="111">TextBoxKeyUp</KeyUp>
+        <MouseDown id="112">TextBoxMouseDown</MouseDown>
+        <MouseMove id="113">TextBoxMouseMove</MouseMove>
+        <MouseUp id="114">TextBoxMouseUp</MouseUp>
+        <OnChange id="115">TextBoxOnChange</OnChange>
+      </Events>
     </ActiveXControl>
   </ChildItems>
 </Form>
@@ -146,8 +163,13 @@ file(READ "${text_box_dir}/reopened/Form.xml" text_box_reopened)
 foreach(property IN ITEMS "<DataPath attributeId=\"100\"/>" "<Entry term=\"string\" length=\"20\"/>"
     "<MaxLength>37</MaxLength>" "<MultiLine>true</MultiLine>" "<Height>48</Height>" "<Width>160</Width>"
     "<Locked>true</Locked>" "<AutoTab>true</AutoTab>" "blue=\"214\"" "blue=\"78\""
-    "faceName=\"Arial Rounded MT Bold\"" "<Change" ">TextBoxChange</Change>")
+    "faceName=\"Arial Rounded MT Bold\"" "<PasswordChar>※</PasswordChar>" "<WordWrap>false</WordWrap>"
+    "<SelectionMargin>false</SelectionMargin>" "<Change" ">TextBoxChange</Change>")
   require_contains("${text_box_reopened}" "${property}" "Forms TextBox property round trip")
+endforeach()
+foreach(event IN ITEMS BeforeDragOver BeforeDropOrPaste DblClick DropButtonClick Error KeyDown
+    KeyPress KeyUp MouseDown MouseMove MouseUp OnChange)
+  require_contains("${text_box_reopened}" ">TextBox${event}</${event}>" "Forms TextBox event round trip")
 endforeach()
 run_cli(0 "reassemble bound Forms TextBox" build "${text_box_dir}/reopened/Form.xml" "${text_box_dir}/second.bin")
 run_cli(0 "reopen rebuilt Forms TextBox" dump "${text_box_dir}/second.bin" "${text_box_dir}/second/Form.xml")
@@ -459,7 +481,7 @@ math(EXPR remaining_total "${remaining_properties}+${remaining_events}+${remaini
 if(NOT coverage_ok OR NOT coverage_version STREQUAL "8.5.1.1343" OR
    NOT catalog_controls EQUAL 26 OR NOT target_controls EQUAL 25 OR
    NOT excluded_count EQUAL 1 OR NOT excluded_control STREQUAL "ActiveXControl" OR
-   NOT catalog_properties EQUAL 612 OR NOT excluded_properties EQUAL 17 OR
+   NOT catalog_properties EQUAL 622 OR NOT excluded_properties EQUAL 27 OR
    NOT descriptor_complete STREQUAL "OFF" OR remaining_total LESS 1)
   message(FATAL_ERROR "coverage JSON has unexpected values: ${CLI_STDOUT}")
 endif()
