@@ -1218,14 +1218,7 @@ void apply_proven_storage_overrides(
             {DefaultKind::boolean, "false"}});
     }
 
-    const auto add_text_box_flag = [&](const FormsTextBoxBoolean& flag) {
-        active_x.push_back({PropertyId::from_name(flag.name), DescriptorOwner::control,
-            PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
-            flag.name, flag.name, flag.russian_name, u8"Булево", ValueKind::boolean, ValueCodec::boolean, ApiAccess::read_write,
-            VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable, StorageCodec::control_info,
-            {DefaultKind::boolean, flag.factory_default() ? "true" : "false"}});
-    };
-    const auto add_text_box_property = [&](std::string_view name, std::u8string_view russian,
+    const auto add_morph_property = [&](std::string_view name, std::u8string_view russian,
         std::u8string_view russian_type, ValueCodec codec, ValueKind kind, DefaultValue default_value) {
         active_x.push_back({PropertyId::from_name(name), DescriptorOwner::control,
             PropertySurface::control_payload, ControlKind::active_x_control, active_x.size(),
@@ -1233,17 +1226,26 @@ void apply_proven_storage_overrides(
             VersionMask::platform_8_2_and_8_5, PersistenceClass::persisted_editable, StorageCodec::control_info,
             default_value});
     };
-    add_text_box_property("MaxLength", u8"Максимальная длина", u8"Число", ValueCodec::unsigned32,
+    const auto add_morph_flag = [&](const FormsTextBoxBoolean& flag) {
+        add_morph_property(flag.name, flag.russian_name, u8"Булево", ValueCodec::boolean, ValueKind::boolean,
+            {DefaultKind::boolean, flag.factory_default() ? "true" : "false"});
+    };
+    add_morph_property("MaxLength", u8"Максимальная длина", u8"Число", ValueCodec::unsigned32,
         ValueKind::number, {DefaultKind::integer, "0"});
     // Keep the relative order of existing properties in the public XML sequence.
     constexpr auto existing_flags = 3;
-    for (const auto& flag : std::span{forms_text_box_booleans}.first<existing_flags>()) add_text_box_flag(flag);
-    add_text_box_property("BackColor", u8"Цвет фона", u8"Цвет", ValueCodec::color, ValueKind::color, {DefaultKind::none, {}});
-    add_text_box_property("ForeColor", u8"Цвет текста", u8"Цвет", ValueCodec::color, ValueKind::color, {DefaultKind::none, {}});
-    add_text_box_property("Font", u8"Шрифт", u8"Шрифт", ValueCodec::font, ValueKind::font, {DefaultKind::none, {}});
-    add_text_box_property("PasswordChar", u8"Символ маски пароля", u8"Строка", ValueCodec::string, ValueKind::string,
+    for (const auto& flag : std::span{forms_text_box_booleans}.first<existing_flags>()) add_morph_flag(flag);
+    add_morph_property("BackColor", u8"Цвет фона", u8"Цвет", ValueCodec::color, ValueKind::color, {DefaultKind::none, {}});
+    add_morph_property("ForeColor", u8"Цвет текста", u8"Цвет", ValueCodec::color, ValueKind::color, {DefaultKind::none, {}});
+    add_morph_property("Font", u8"Шрифт", u8"Шрифт", ValueCodec::font, ValueKind::font, {DefaultKind::none, {}});
+    add_morph_property("PasswordChar", u8"Символ маски пароля", u8"Строка", ValueCodec::string, ValueKind::string,
         {DefaultKind::string, ""});
-    for (const auto& flag : std::span{forms_text_box_booleans}.subspan<existing_flags>()) add_text_box_flag(flag);
+    for (const auto& flag : std::span{forms_text_box_booleans}.subspan<existing_flags>()) add_morph_flag(flag);
+    add_morph_property("Caption", u8"Заголовок", u8"Строка", ValueCodec::string, ValueKind::string,
+        {DefaultKind::none, {}});
+    // The inherited Value is the runtime value of the 1C control.
+    add_morph_property("InitialValue", u8"Начальное значение", u8"Строка", ValueCodec::string, ValueKind::string,
+        {DefaultKind::none, {}});
 
     auto& spreadsheet_properties = properties[static_cast<std::size_t>(ControlKind::spreadsheet_document_field)];
     // SpreadsheetDocumentField inherits the document API; these members are absent from its own help list.
@@ -2677,6 +2679,10 @@ void apply_proven_storage_overrides(
             PersistenceClass::persisted_editable, StorageCodec::event_record,
             "e1692cc2-605b-4535-84dd-28440238746c", storage_id});
     }
+    active_x_events.push_back({DescriptorOwner::control, ControlKind::active_x_control,
+        active_x_events.size(), "Click", "Click", u8"Нажатие", VersionMask::platform_8_5,
+        PersistenceClass::persisted_editable, StorageCodec::event_record,
+        "e1692cc2-605b-4535-84dd-28440238746c"});
 
     auto& label_events = events[static_cast<std::size_t>(ControlKind::label_decoration)];
     const auto label_click = std::ranges::find(

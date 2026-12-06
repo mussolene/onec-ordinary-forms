@@ -3385,15 +3385,15 @@ void test_help_metamodel() {
         "Корневая Panel должна предоставлять только поддержанные общие свойства");
     const MetamodelCoverage& coverage = metamodel_coverage();
     expect(coverage.target_platform_version == "8.5.1.1343" && coverage.target_control_count == 25 &&
-               coverage.excluded_control_count == 1 && coverage.excluded_control_property_occurrences == 27,
+               coverage.excluded_control_count == 1 && coverage.excluded_control_property_occurrences == 29,
         "general ActiveX coverage is excluded even when named WebBrowser properties are present");
     expect(coverage.control_count == 26, "help catalog must cover 26 controls");
     expect(
-        coverage.control_property_occurrences == 622,
+        coverage.control_property_occurrences == 624,
         "executable metamodel must include the verified Designer properties, actual count " +
             std::to_string(coverage.control_property_occurrences));
     expect(
-        coverage.unique_control_property_names == 282,
+        coverage.unique_control_property_names == 283,
         "concrete properties include the verified Designer property names, actual count " +
             std::to_string(coverage.unique_control_property_names));
     const auto* search_by_value = find_property(ControlKind::list_box, "SearchByValue");
@@ -3407,7 +3407,7 @@ void test_help_metamodel() {
             "CommandBar authoring colors must use the shared control base and the automatic default");
     }
     expect(
-        coverage.control_event_occurrences == 166,
+        coverage.control_event_occurrences == 167,
         "the metamodel must retain the verified Designer control event occurrences");
     expect(
         coverage.unique_control_event_names == 118,

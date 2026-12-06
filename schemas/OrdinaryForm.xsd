@@ -2602,6 +2602,7 @@
       <xs:element name="MouseMove" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="MouseUp" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="OnChange" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Click" type="EventHandlerType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
   </xs:complexType>
 
@@ -4413,6 +4414,8 @@
       <xs:element name="AutoWordSelect" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="AutoSize" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="HideSelection" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="Caption" type="xs:string" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InitialValue" type="xs:string" minOccurs="0" maxOccurs="1"/>
       <xs:element name="Events" type="ActiveXControlEventsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>

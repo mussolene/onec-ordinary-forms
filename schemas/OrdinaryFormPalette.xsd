@@ -1598,6 +1598,8 @@
               <Property name="AutoWordSelect" apiName="AutoWordSelect" russianName="Автовыделение слова" russianType="Булево" valueCodec="boolean"/>
               <Property name="AutoSize" apiName="AutoSize" russianName="Автоматический размер" russianType="Булево" valueCodec="boolean"/>
               <Property name="HideSelection" apiName="HideSelection" russianName="Скрывать выделение" russianType="Булево" valueCodec="boolean"/>
+              <Property name="Caption" apiName="Caption" russianName="Заголовок" russianType="Строка" valueCodec="string"/>
+              <Property name="InitialValue" apiName="InitialValue" russianName="Начальное значение" russianType="Строка" valueCodec="string"/>
             </Properties>
             <Events>
               <Event name="Change" apiName="Change" russianName="Изменение"/>
@@ -1613,6 +1615,7 @@
               <Event name="MouseMove" apiName="MouseMove" russianName="Перемещение мыши"/>
               <Event name="MouseUp" apiName="MouseUp" russianName="Отпускание кнопки мыши"/>
               <Event name="OnChange" apiName="OnChange" russianName="ПриИзменении"/>
+              <Event name="Click" apiName="Click" russianName="Нажатие"/>
             </Events>
           </Control>
         </Controls>

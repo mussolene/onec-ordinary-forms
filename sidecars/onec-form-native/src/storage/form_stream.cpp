@@ -12438,6 +12438,39 @@ LV web_browser_control_info(const model::PropertySet& properties) {
 }
 
 constexpr std::string_view forms_text_box_clsid = "8bd21d10-ec42-11ce-9e0d-00aa006002f3";
+constexpr std::string_view forms_check_box_clsid = "8bd21d40-ec42-11ce-9e0d-00aa006002f3";
+constexpr std::string_view forms_combo_box_clsid = "8bd21d30-ec42-11ce-9e0d-00aa006002f3";
+
+enum class MorphClass { text_box, check_box, combo_box };
+
+std::vector<model::metamodel::EventDescriptor> morph_event_descriptors(MorphClass kind) {
+    using namespace std::literals;
+    constexpr std::array text_box{
+        "BeforeDragOver"sv, "BeforeDropOrPaste"sv, "Change"sv, "DblClick"sv, "DropButtonClick"sv,
+        "Error"sv, "KeyDown"sv, "KeyPress"sv, "KeyUp"sv, "MouseDown"sv, "MouseMove"sv, "MouseUp"sv
+    };
+    constexpr std::array check_box{
+        "BeforeDragOver"sv, "BeforeDropOrPaste"sv, "Change"sv, "Click"sv, "DblClick"sv,
+        "Error"sv, "KeyDown"sv, "KeyPress"sv, "KeyUp"sv, "MouseDown"sv, "MouseMove"sv, "MouseUp"sv
+    };
+    constexpr std::array combo_box{
+        "BeforeDragOver"sv, "BeforeDropOrPaste"sv, "Change"sv, "Click"sv, "DblClick"sv, "DropButtonClick"sv,
+        "Error"sv, "KeyDown"sv, "KeyPress"sv, "KeyUp"sv, "MouseDown"sv, "MouseMove"sv, "MouseUp"sv
+    };
+    std::span<const std::string_view> names = text_box;
+    if (kind == MorphClass::check_box) names = check_box;
+    if (kind == MorphClass::combo_box) names = combo_box;
+    const auto descriptors = model::metamodel::event_descriptors(model::ControlKind::active_x_control);
+    std::vector<model::metamodel::EventDescriptor> result;
+    result.reserve(names.size() + 1);
+    for (auto descriptor : descriptors) {
+        const auto match = std::ranges::find(names, descriptor.api_name);
+        if (match != names.end()) descriptor.storage_event_id = static_cast<std::uint32_t>(match - names.begin());
+        else if (descriptor.api_name != "OnChange") continue;
+        result.push_back(descriptor);
+    }
+    return result;
+}
 
 void append_activex_word(std::vector<std::uint8_t>& bytes, std::uint32_t value, unsigned width) {
     for (unsigned index = 0; index < width; ++index)
@@ -12470,30 +12503,202 @@ std::vector<std::uint8_t> decode_activex_packet(const LV& packet, std::string_vi
     return decode_base64(base64, path);
 }
 
-constexpr std::uint32_t text_box_max_length_mask = 1u << 3;
-constexpr std::uint32_t text_box_password_mask = 1u << 9;
-constexpr std::size_t text_box_optional_data = 24;
+enum MorphField : unsigned {
+    morph_flags = 0, morph_background = 1, morph_foreground = 2, morph_max_length = 3,
+    morph_display_style = 6, morph_size = 8, morph_password = 9, morph_match_entry = 16,
+    morph_show_drop_button = 18, morph_value = 22,
+    morph_caption = 23, morph_border = 25
+};
 
-struct TextBoxColor {
+// Indexed by MS-OFORMS PropMask bit. Size and string contents live in ExtraDataBlock.
+constexpr std::array<unsigned, 31> morph_field_widths{
+    4, 4, 4, 4, 1, 1, 1, 1, 0, 2, 4, 2, 2, 2, 2, 2,
+    1, 1, 1, 0, 1, 1, 4, 4, 4, 4, 4, 2, 2, 2, 0
+};
+constexpr std::uint32_t morph_reserved_bit = 1u << 31;
+constexpr std::uint32_t morph_compressed_string = 1u << 31;
+
+struct MorphData {
+    std::array<std::optional<std::uint32_t>, morph_field_widths.size()> fields;
+    std::array<std::uint32_t, 2> size{};
+    std::optional<std::string> value;
+    std::optional<std::string> caption;
+    std::vector<std::uint8_t> font;
+
+    bool operator==(const MorphData&) const = default;
+};
+
+constexpr std::size_t morph_align(std::size_t offset, std::size_t alignment) {
+    return (offset + alignment - 1) & ~(alignment - 1);
+}
+
+MorphData read_morph_data(std::span<const std::uint8_t> bytes, std::string_view path) {
+    const auto invalid = [&](std::string_view expectation) {
+        fail("OOF1122", std::string(path), std::string(expectation), {}, "Invalid MorphDataControl");
+    };
+    if (bytes.size() < 12 || bytes[0] != 0 || bytes[1] != 2)
+        invalid("MorphDataControl v2 header");
+    const std::size_t data_end = 4 + bytes[2] + (std::size_t{bytes[3]} << 8);
+    const auto mask = activex_word(bytes, 4);
+    if (data_end < 12 || data_end > bytes.size() || activex_word(bytes, 8) != 0 ||
+        !(mask & (1u << morph_size)) || !(mask & morph_reserved_bit) || (mask & 0x58080000u))
+        invalid("supported MorphData mask and size");
+    std::size_t offset = 12;
+    const auto read = [&](unsigned width) {
+        offset = morph_align(offset, width);
+        if (offset > data_end || data_end - offset < width) invalid("complete MorphData field");
+        std::uint32_t result = 0;
+        for (unsigned index = 0; index < width; ++index)
+            result |= std::uint32_t{bytes[offset++]} << (8 * index);
+        return result;
+    };
+    MorphData result;
+    for (unsigned field = 0; field < morph_field_widths.size(); ++field) {
+        const auto width = morph_field_widths[field];
+        if (width && (mask & (1u << field))) result.fields[field] = read(width);
+    }
+    for (auto& extent : result.size) extent = read(4);
+    const auto read_string = [&](std::optional<std::uint32_t>& header) -> std::optional<std::string> {
+        if (!header) return std::nullopt;
+        const auto length = *header & ~morph_compressed_string;
+        const bool compressed = (*header & morph_compressed_string) != 0;
+        header.reset();
+        if (offset > data_end || data_end - offset < length || (!compressed && length % 2))
+            invalid("complete MorphData string");
+        const auto end = offset + length;
+        std::string text;
+        while (offset < end) {
+            auto cp = read(compressed ? 1 : 2);
+            if (!compressed && cp >= 0xd800 && cp <= 0xdbff) {
+                if (offset == end) invalid("valid UTF-16 surrogate pair");
+                const auto low = read(2);
+                if (low < 0xdc00 || low > 0xdfff) invalid("valid UTF-16 surrogate pair");
+                cp = 0x10000 + ((cp - 0xd800) << 10) + low - 0xdc00;
+            } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+                invalid("valid UTF-16 surrogate pair");
+            }
+            formbin::detail::append_utf8(text, cp);
+        }
+        offset = morph_align(end, 4);
+        return text;
+    };
+    result.value = read_string(result.fields[morph_value]);
+    result.caption = read_string(result.fields[morph_caption]);
+    if (offset != data_end) invalid("complete MorphData extra data");
+    result.font.assign(bytes.begin() + data_end, bytes.end());
+    return result;
+}
+
+std::vector<std::uint8_t> write_morph_data(MorphData data) {
+    const auto encode_string = [&](const std::optional<std::string>& text, MorphField field) {
+        std::vector<std::uint8_t> encoded;
+        if (!text) return encoded;
+        std::vector<std::uint32_t> code_points;
+        for (std::size_t offset = 0; offset < text->size();)
+            code_points.push_back(formbin::detail::read_utf8_code_point(*text, offset));
+        const bool compressed = std::ranges::all_of(code_points, [](auto cp) { return cp < 256; });
+        for (auto cp : code_points) {
+            if (compressed) encoded.push_back(static_cast<std::uint8_t>(cp));
+            else if (cp < 0x10000) append_activex_word(encoded, cp, 2);
+            else {
+                cp -= 0x10000;
+                append_activex_word(encoded, 0xd800 + (cp >> 10), 2);
+                append_activex_word(encoded, 0xdc00 + (cp & 0x3ff), 2);
+            }
+        }
+        if (encoded.size() > 0xffff)
+            fail("OOF1122", "$/ActiveXControl", "MorphData string within stream size", {}, "MorphData string is too long");
+        data.fields[field] = static_cast<std::uint32_t>(encoded.size()) |
+            (compressed ? morph_compressed_string : 0u);
+        encoded.resize(morph_align(encoded.size(), 4));
+        return encoded;
+    };
+    const auto value = encode_string(data.value, morph_value);
+    const auto caption = encode_string(data.caption, morph_caption);
+    std::uint32_t mask = morph_reserved_bit | (1u << morph_size);
+    for (unsigned field = 0; field < data.fields.size(); ++field)
+        if (data.fields[field]) mask |= 1u << field;
+
+    std::vector<std::uint8_t> bytes{0, 2, 0, 0};
+    append_activex_word(bytes, mask, 4);
+    append_activex_word(bytes, 0, 4);
+    const auto write = [&](std::uint32_t number, unsigned width) {
+        bytes.resize(morph_align(bytes.size(), width));
+        append_activex_word(bytes, number, width);
+    };
+    for (unsigned field = 0; field < data.fields.size(); ++field)
+        if (data.fields[field]) write(*data.fields[field], morph_field_widths[field]);
+    for (const auto extent : data.size) write(extent, 4);
+    bytes.insert(bytes.end(), value.begin(), value.end());
+    bytes.insert(bytes.end(), caption.begin(), caption.end());
+    const auto length = bytes.size() - 4;
+    if (length > 0xffff)
+        fail("OOF1122", "$/ActiveXControl", "16-bit MorphData size", {}, "MorphData exceeds the stream size");
+    bytes[2] = static_cast<std::uint8_t>(length);
+    bytes[3] = static_cast<std::uint8_t>(length >> 8);
+    bytes.insert(bytes.end(), data.font.begin(), data.font.end());
+    return bytes;
+}
+
+struct MorphColor {
     std::string_view name;
-    std::size_t interface_id;
     std::uint32_t factory_rgb;
 };
-constexpr TextBoxColor text_box_background{"BackColor", 3, 0x00ebfafc};
-constexpr TextBoxColor text_box_foreground{"ForeColor", 14, 0x00033041};
+constexpr MorphColor morph_background_color{"BackColor", 0x00ebfafc};
+constexpr MorphColor morph_foreground_color{"ForeColor", 0x00033041};
 
-std::optional<std::uint32_t> text_box_rgb(const model::PropertySet& properties, TextBoxColor color) {
+struct MorphDefaultField {
+    MorphField field;
+    std::uint32_t value;
+};
+
+struct MorphClassProfile {
+    MorphClass kind;
+    std::string_view clsid;
+    std::string_view interfaces;
+    std::uint32_t font_id;
+    std::uint32_t foreground_id;
+    std::optional<std::uint32_t> flags;
+    std::span<const MorphDefaultField> fields;
+    std::string_view default_value;
+    bool allows_caption;
+};
+
+constexpr std::array text_box_fields{MorphDefaultField{morph_border, 0x0086acb3u}};
+constexpr std::array check_box_fields{MorphDefaultField{morph_display_style, 4}};
+constexpr std::array combo_box_fields{
+    MorphDefaultField{morph_display_style, 3}, MorphDefaultField{morph_match_entry, 1},
+    MorphDefaultField{morph_show_drop_button, 2}, MorphDefaultField{morph_border, 0x0086acb3u}
+};
+constexpr std::array morph_profiles{
+    MorphClassProfile{MorphClass::text_box, forms_text_box_clsid,
+        "{4,3,1000,{3,3,{-1}},5,1000,{3,3,{-22}},13,1001,{7,2,0,{-20},1,100},14,1000,{3,3,{-3}}}",
+        13, 14, model::metamodel::forms_text_box_factory_flags, text_box_fields, "", false},
+    MorphClassProfile{MorphClass::check_box, forms_check_box_clsid,
+        "{3,3,1000,{3,3,{-1}},7,1001,{7,2,0,{-20},1,100},8,1000,{3,3,{-3}}}",
+        7, 8, std::nullopt, check_box_fields, "0", true},
+    MorphClassProfile{MorphClass::combo_box, forms_combo_box_clsid,
+        "{4,3,1000,{3,3,{-1}},5,1000,{3,3,{-22}},16,1001,{7,2,0,{-20},1,100},17,1000,{3,3,{-3}}}",
+        16, 17, model::metamodel::forms_text_box_factory_flags, combo_box_fields, "", false}
+};
+
+const MorphClassProfile* find_morph_profile(std::string_view clsid) {
+    const auto entry = std::ranges::find(morph_profiles, clsid, &MorphClassProfile::clsid);
+    return entry == morph_profiles.end() ? nullptr : &*entry;
+}
+
+std::optional<std::uint32_t> morph_rgb(const model::PropertySet& properties, MorphColor color) {
     const auto* entry = properties.find(model::PropertyId::from_name(color.name));
     if (!entry) return std::nullopt;
     const auto* value = std::get_if<model::ColorValue>(&entry->value);
     const auto path = "$/ActiveXControl/" + std::string(color.name);
     if (!value || value->kind != model::ColorKind::absolute)
-        fail("OOF1122", path, "opaque absolute RGB", {}, "TextBox explicit color must be RGB");
+        fail("OOF1122", path, "opaque absolute RGB", {}, "MorphData explicit color must be RGB");
     const auto encoded = encode_control_color(*value, path);
     return integer_atom<std::uint32_t>(encoded.items[2].items[0], path);
 }
 
-std::vector<std::uint8_t> forms_text_box_font_packet(const model::PropertySet& properties) {
+std::vector<std::uint8_t> morph_font_packet(const model::PropertySet& properties) {
     std::vector<std::uint8_t> bytes;
     const auto word = [&](std::uint32_t value) { append_activex_word(bytes, value, 4); };
     const auto half = [&](std::uint32_t value) { append_activex_word(bytes, value, 2); };
@@ -12516,7 +12721,7 @@ std::vector<std::uint8_t> forms_text_box_font_packet(const model::PropertySet& p
         font->face_name->size() > 31 || font->scale != 100 ||
         !std::ranges::all_of(*font->face_name, [](unsigned char ch) { return ch >= 32 && ch <= 126; }))
         fail("OOF1122", "$/ActiveXControl/Font", "absolute 100% font with ASCII face name and point size", {},
-            "TextBox font is outside the supported TextProps profile");
+            "MorphData font is outside the supported TextProps profile");
 
     const auto length = static_cast<std::uint32_t>(font->face_name->size());
     const auto padded_length = (length + 3u) & ~3u;
@@ -12539,16 +12744,19 @@ std::vector<std::uint8_t> forms_text_box_font_packet(const model::PropertySet& p
     return bytes;
 }
 
-std::vector<std::uint8_t> forms_text_box_state(const model::PropertySet& properties) {
+MorphData morph_data_state(const MorphClassProfile& profile, const model::PropertySet& properties) {
     constexpr auto path = "$/ActiveXControl/MaxLength";
     const auto* entry = properties.find(model::PropertyId::from_name("MaxLength"));
     const std::int64_t* limit = entry ? std::get_if<std::int64_t>(&entry->value) : nullptr;
     if (entry && (!limit || *limit < 0 || !std::in_range<std::uint32_t>(*limit)))
-        fail("OOF1122", path, "unsigned 32-bit MaxLength", {}, "TextBox MaxLength is out of range");
+        fail("OOF1122", path, "unsigned 32-bit MaxLength", {}, "MorphData MaxLength is out of range");
     const auto max_length = limit ? static_cast<std::uint32_t>(*limit) : 0;
-    std::uint32_t flags = model::metamodel::forms_text_box_factory_flags;
-    for (const auto& flag : model::metamodel::forms_text_box_booleans)
-        if (explicit_bool(properties, flag.name, flag.factory_default()) != flag.factory_default()) flags ^= flag.mask;
+    const auto default_flags = profile.flags.value_or(0);
+    std::uint32_t flags = default_flags;
+    for (const auto& flag : model::metamodel::forms_text_box_booleans) {
+        const bool default_value = (default_flags & flag.mask) != 0;
+        if (explicit_bool(properties, flag.name, default_value) != default_value) flags ^= flag.mask;
+    }
 
     const auto password = explicit_string(properties, "PasswordChar");
     std::uint32_t password_code = 0;
@@ -12560,34 +12768,27 @@ std::vector<std::uint8_t> forms_text_box_state(const model::PropertySet& propert
                 "TextBox PasswordChar cannot be represented as one UTF-16 code unit");
     }
 
-    // MS-OFORMS MorphDataControl v2 with the Designer factory font and appearance.
-    // MaxLength is omitted at its file-format default. MultiLine is bit 31 of VariousPropertyBits.
-    std::vector<std::uint8_t> bytes;
-    const auto word = [&](std::uint32_t value) { append_activex_word(bytes, value, 4); };
-    append_activex_word(bytes, 0x0200, 2);
-    const auto optional_size = (max_length ? 4 : 0) + (password_code ? 4 : 0);
-    append_activex_word(bytes, static_cast<std::uint32_t>(32 + optional_size), 2);
-    word(0x82000107u | (max_length ? text_box_max_length_mask : 0u) |
-        (password_code ? text_box_password_mask : 0u));
-    word(0);
-    word(flags);
-    word(text_box_rgb(properties, text_box_background).value_or(text_box_background.factory_rgb));
-    word(text_box_rgb(properties, text_box_foreground).value_or(text_box_foreground.factory_rgb));
-    if (max_length) word(max_length);
-    if (password_code) word(password_code);
-    word(0x0086acb3u);
-    word(0);
-    word(0);
-
-    const auto font = forms_text_box_font_packet(properties);
-    bytes.insert(bytes.end(), font.begin(), font.end());
-    return bytes;
+    MorphData data;
+    if (profile.flags || flags != default_flags) data.fields[morph_flags] = flags;
+    data.fields[morph_background] = morph_rgb(properties, morph_background_color).value_or(morph_background_color.factory_rgb);
+    data.fields[morph_foreground] = morph_rgb(properties, morph_foreground_color).value_or(morph_foreground_color.factory_rgb);
+    if (max_length && profile.kind != MorphClass::check_box) data.fields[morph_max_length] = max_length;
+    if (password_code && profile.kind == MorphClass::text_box) data.fields[morph_password] = password_code;
+    for (const auto& field : profile.fields) data.fields[field.field] = field.value;
+    if (const auto value = explicit_string(properties, "InitialValue", profile.default_value);
+        !value.empty() || !profile.default_value.empty())
+        data.value = value;
+    if (profile.allows_caption) {
+        if (const auto caption = explicit_string(properties, "Caption"); !caption.empty()) data.caption = caption;
+    }
+    data.font = morph_font_packet(properties);
+    return data;
 }
 
-std::vector<std::uint8_t> forms_text_box_preview(std::uint32_t background) {
-    // Designer's WMF presentation for a newly inserted TextBox at its initial size.
-    // Write the stock frame with WMF drawing commands. The editable OLE state is saved separately.
-    const auto preview = [background] {
+std::vector<std::uint8_t> morph_preview(MorphClass kind, std::uint32_t background) {
+    // Designer caches the stock OLE presentation independently of the editable state.
+    const auto preview = [kind, background] {
+        const bool check_box = kind == MorphClass::check_box;
         constexpr std::uint16_t set_window_origin = 0x020b, set_window_extent = 0x020c;
         constexpr std::uint16_t create_brush = 0x02fc, select_object = 0x012d, pat_blt = 0x061d;
         std::vector<std::uint8_t> data;
@@ -12597,8 +12798,9 @@ std::vector<std::uint8_t> forms_text_box_preview(std::uint32_t background) {
             word(function);
             for (const auto value : parameters) word(value);
         };
-        // METAHEADER: memory metafile, 185 words, four GDI object slots.
-        for (const auto value : {1, 9, 0x300, 185, 0, 4, 11, 0, 0})
+        // METAHEADER: memory metafile, size, number of GDI slots, and largest record.
+        for (const auto value : {1, 9, 0x300, check_box ? 115 : 185, 0, check_box ? 1 : 4,
+                 check_box ? 37 : 11, 0, 0})
             word(static_cast<std::uint16_t>(value));
         record(0x0103, {8}); // SetMapMode
         record(set_window_origin, {0, 0});
@@ -12606,27 +12808,42 @@ std::vector<std::uint8_t> forms_text_box_preview(std::uint32_t background) {
         record(0x001e, {}); // SaveDC
         constexpr std::array<std::uint16_t, 4> shades{0xff, 0xa0, 0xe3, 0x69};
         constexpr std::uint16_t minus_one = 0xffff;
-        for (std::uint16_t index = 0; index < shades.size(); ++index) {
-            const auto shade = shades[index];
-            record(create_brush, {0, static_cast<std::uint16_t>(shade * 257), shade, 0});
-            record(select_object, {index});
-            if (index < 2) {
-                record(pat_blt, {0x21, 0xf0, 0, 0, 0, 0});
-                record(pat_blt, {0x21, 0xf0, 0, 0, 0, 0});
-            } else if (index == 2) {
-                record(pat_blt, {0x21, 0xf0, 0, minus_one, 0, 1});
-                record(pat_blt, {0x21, 0xf0, minus_one, 1, 1, 0});
-            } else {
-                record(pat_blt, {0x21, 0xf0, 1, minus_one, 0, 0});
-                record(pat_blt, {0x21, 0xf0, minus_one, 2, 0, minus_one});
+        if (check_box) {
+            record(create_brush, {0, static_cast<std::uint16_t>(background), static_cast<std::uint16_t>(background >> 16), 0});
+            record(select_object, {0});
+            record(pat_blt, {0x21, 0xf0, 0, 3, 0, 0xfffd});
+        } else {
+            for (std::uint16_t index = 0; index < shades.size(); ++index) {
+                const auto shade = shades[index];
+                record(create_brush, {0, static_cast<std::uint16_t>(shade * 257), shade, 0});
+                record(select_object, {index});
+                if (index < 2) {
+                    record(pat_blt, {0x21, 0xf0, 0, 0, 0, 0});
+                    record(pat_blt, {0x21, 0xf0, 0, 0, 0, 0});
+                } else if (index == 2) {
+                    record(pat_blt, {0x21, 0xf0, 0, minus_one, 0, 1});
+                    record(pat_blt, {0x21, 0xf0, minus_one, 1, 1, 0});
+                } else {
+                    record(pat_blt, {0x21, 0xf0, 1, minus_one, 0, 0});
+                    record(pat_blt, {0x21, 0xf0, minus_one, 2, 0, minus_one});
+                }
             }
         }
         record(set_window_origin, {0, 0});
         record(set_window_extent, {0, 0});
         record(0x0201, {static_cast<std::uint16_t>(background), static_cast<std::uint16_t>(background >> 16)}); // SetBkColor
-        record(0x0a32, {0, 0, 0, 2, minus_one, minus_one, 1, 1}); // ExtTextOut
+        if (!check_box) {
+            const std::uint16_t text_extent = kind == MorphClass::combo_box ? 2 : 1;
+            record(0x0a32, {0, 0, 0, 2, minus_one, minus_one, text_extent, 1}); // ExtTextOut
+        }
         record(0x012e, {0, 0}); // SetTextAlign
         record(0x0102, {1, 0}); // SetBkMode
+        if (check_box) {
+            // DIBBITBLT with the 1x1 monochrome checkbox glyph at the stock zero extent.
+            record(0x0940, {0x20, 0xcc, 0, 0, 0, 0, 0, 0,
+                40, 0, 1, 0, 1, 0, 1, 1, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0xffff, 0xff, 0, 0});
+        }
         record(0x0127, {minus_one}); // RestoreDC
         record(0, {}); // EOF
         return data;
@@ -12634,24 +12851,64 @@ std::vector<std::uint8_t> forms_text_box_preview(std::uint32_t background) {
     return preview;
 }
 
-LV forms_text_box_control_info(const model::PropertySet& properties, LV events) {
+bool matches_morph_preview(MorphClass kind, const model::PropertySet& properties,
+    std::span<const std::uint8_t> actual, std::vector<std::uint8_t> stock) {
+    if (std::ranges::equal(actual, stock)) return true;
+    if (kind != MorphClass::check_box || explicit_string(properties, "Caption").empty()) return false;
+
+    // Designer regenerates this zero-extent presentation from Caption and Font on load.
+    // Recognize its four caption records without retaining native LOGFONT padding.
+    constexpr std::array caption_records{
+        std::pair{0x02fbu, 28u}, std::pair{0x012du, 4u}, std::pair{0x0209u, 5u}, std::pair{0x0a32u, 13u}
+    };
+    constexpr std::size_t caption_offset = 142; // DIBBITBLT begins here in the stock presentation.
+    constexpr std::size_t caption_bytes = 100;
+    if (actual.size() != stock.size() + caption_bytes) return false;
+    const auto read_short = [&](std::size_t offset) {
+        return static_cast<unsigned>(actual[offset]) | (static_cast<unsigned>(actual[offset + 1]) << 8);
+    };
+    stock[6] = static_cast<std::uint8_t>(actual.size() / 2);
+    stock[10] = 2;
+    if (!std::ranges::equal(actual.first(caption_offset), std::span{stock}.first(caption_offset))) return false;
+    std::size_t offset = caption_offset;
+    for (const auto& [function, words] : caption_records) {
+        if (activex_word(actual, offset) != words || read_short(offset + 4) != function) return false;
+        offset += 2 * words;
+    }
+    const auto foreground = morph_rgb(properties, morph_foreground_color).value_or(morph_foreground_color.factory_rgb);
+    constexpr std::size_t select_object = caption_offset + 2 * 28;
+    constexpr std::size_t set_text_color = select_object + 2 * 4;
+    constexpr std::size_t ext_text_out = set_text_color + 2 * 5;
+    if (read_short(select_object + 6) != 1 || activex_word(actual, set_text_color + 6) != foreground ||
+        read_short(ext_text_out + 10) != 1 || read_short(ext_text_out + 12) != 4)
+        return false;
+    return std::ranges::equal(actual.subspan(offset), std::span{stock}.subspan(caption_offset));
+}
+
+LV morph_control_info(const MorphClassProfile& profile, const model::PropertySet& properties, LV events) {
     // Designer keeps the class property registrations separate from the event table.
-    auto interfaces = ls::parse("{4,3,1000,{3,3,{-1}},5,1000,{3,3,{-22}},13,1001,{7,2,0,{-20},1,100},14,1000,{3,3,{-3}}}");
-    for (const auto& [color, slot] : std::array{
-            std::pair{text_box_background, 3u}, std::pair{text_box_foreground, 12u}}) {
-        if (const auto rgb = text_box_rgb(properties, color))
-            interfaces.items[slot] = list({raw("3"), raw("0"), list({raw(std::to_string(*rgb))})});
+    auto interfaces = ls::parse(profile.interfaces);
+    for (std::size_t index = 1; index < interfaces.items.size(); index += 3) {
+        const auto id = integer_atom<std::uint32_t>(interfaces.items[index], "$/ActiveXControl");
+        auto& value = interfaces.items[index + 2];
+        for (const auto& [color, interface_id] : std::array{
+                std::pair{morph_background_color, 3u}, std::pair{morph_foreground_color, profile.foreground_id}}) {
+            if (id != interface_id) continue;
+            if (const auto rgb = morph_rgb(properties, color))
+                value = list({raw("3"), raw("0"), list({raw(std::to_string(*rgb))})});
+        }
+        if (id == profile.font_id) {
+            if (const auto* entry = properties.find(model::PropertyId::from_name("Font"))) {
+                value = encode_control_font(std::get<model::FontValue>(entry->value), "$/ActiveXControl/Font");
+                value.items[0] = raw("7");
+                value.items.pop_back();
+            }
+        }
     }
-    if (const auto* entry = properties.find(model::PropertyId::from_name("Font"))) {
-        auto font = encode_control_font(std::get<model::FontValue>(entry->value), "$/ActiveXControl/Font");
-        font.items[0] = raw("7");
-        font.items.pop_back();
-        interfaces.items[9] = std::move(font);
-    }
-    const auto preview = forms_text_box_preview(
-        text_box_rgb(properties, text_box_background).value_or(text_box_background.factory_rgb));
-    return list({raw("3"), raw(std::string(forms_text_box_clsid)), std::move(interfaces), raw("2"),
-        list({raw("#base64:" + encode_base64(forms_text_box_state(properties)))}),
+    const auto preview = morph_preview(profile.kind,
+        morph_rgb(properties, morph_background_color).value_or(morph_background_color.factory_rgb));
+    return list({raw("3"), raw(std::string(profile.clsid)), std::move(interfaces), raw("2"),
+        list({raw("#base64:" + encode_base64(write_morph_data(morph_data_state(profile, properties))))}),
         raw("8"), raw("0"), raw("0"),
         list({raw("#base64:" + encode_base64(preview))}), std::move(events)});
 }
@@ -12663,12 +12920,12 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
     const auto& info = record.items[2];
     require_arity(info, 10, info_path);
     const auto clsid = uuid_atom(info.items[1], child_path(info_path, 1));
-    const bool text_box = clsid.canonical == forms_text_box_clsid;
-    if (!text_box && clsid.canonical != web_browser_clsid)
-        fail("OOF1122", info_path, "Shell.Explorer.2 or Forms.TextBox.1", clsid.canonical, "The ActiveX class is unsupported");
+    const auto* morph_profile = find_morph_profile(clsid.canonical);
+    if (!morph_profile && clsid.canonical != web_browser_clsid)
+        fail("OOF1122", info_path, "supported ActiveX class", clsid.canonical, "The ActiveX class is unsupported");
     const auto state_path = child_path(info_path, 4);
-    constexpr std::size_t maximum_text_box_state = 44 + 24 + 32; // MorphData, TextProps and padded font name.
-    const auto state = decode_activex_packet(info.items[4], state_path, text_box ? maximum_text_box_state : 156);
+    constexpr std::size_t maximum_morph_state = 4 + 0xffff + 24 + 32; // MorphData, TextProps and padded font name.
+    const auto state = decode_activex_packet(info.items[4], state_path, morph_profile ? maximum_morph_state : 156);
     const auto metadata_path = child_path(path, 4);
     const auto& metadata = record.items[4];
     auto name = string_atom(at(metadata, 1, metadata_path), child_path(metadata_path, 1));
@@ -12678,23 +12935,20 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
     auto normalized = info;
     LV canonical;
     std::vector<DecodedControlEvent> events;
-    if (text_box) {
-        if (state.size() < 68)
-            fail("OOF1122", state_path, "Forms.TextBox.1 MorphDataControl", {}, "TextBox state length is unsupported");
-        const auto flags = activex_word(state, 12);
+    if (morph_profile) {
+        const auto& profile = *morph_profile;
+        const auto morph = read_morph_data(state, state_path);
+        const auto default_flags = profile.flags.value_or(0);
+        const auto flags = morph.fields[morph_flags].value_or(default_flags);
         for (const auto& flag : model::metamodel::forms_text_box_booleans) {
             const bool actual = (flags & flag.mask) != 0;
-            if (actual != flag.factory_default())
+            if (actual != ((default_flags & flag.mask) != 0))
                 properties.set_explicit(model::PropertyId::from_name(flag.name), actual);
         }
-        const auto mask = activex_word(state, 4);
-        std::size_t offset = text_box_optional_data;
-        if (mask & text_box_max_length_mask) {
-            properties.set_explicit(model::PropertyId::from_name("MaxLength"), std::int64_t{activex_word(state, offset)});
-            offset += 4;
-        }
-        if (mask & text_box_password_mask) {
-            const auto code = activex_word(state, offset);
+        if (const auto limit = morph.fields[morph_max_length])
+            properties.set_explicit(model::PropertyId::from_name("MaxLength"), std::int64_t{*limit});
+        if (const auto password_code = morph.fields[morph_password]) {
+            const auto code = *password_code;
             if (code == 0 || code > 0xffff || (code >= 0xd800 && code <= 0xdfff))
                 fail("OOF1122", state_path, "one valid UTF-16 code unit and zero padding", {}, "TextBox PasswordChar is malformed");
             std::string password;
@@ -12702,49 +12956,61 @@ DecodedControl decode_active_x_control(const LV& record, std::string_view path, 
             properties.set_explicit(model::PropertyId::from_name("PasswordChar"), std::move(password));
         }
 
+        if (morph.value && *morph.value != profile.default_value)
+            properties.set_explicit(model::PropertyId::from_name("InitialValue"), *morph.value);
+        if (morph.caption && profile.allows_caption)
+            properties.set_explicit(model::PropertyId::from_name("Caption"), *morph.caption);
+
         const auto& interfaces = normalized.items[2];
         constexpr auto default_font = "{7,2,0,{-20},1,100}";
-        require_arity(interfaces, 13, child_path(info_path, 2));
+        require_list(interfaces, child_path(info_path, 2));
+        if (interfaces.items.empty() || (interfaces.items.size() - 1) % 3 != 0)
+            fail("OOF1122", child_path(info_path, 2), "MorphData interface registration triples", {},
+                "Invalid MorphData interface registrations");
         for (std::size_t index = 1; index < interfaces.items.size(); index += 3) {
             const auto interface_path = child_path(info_path, 2);
             const auto id = integer_atom<std::uint32_t>(interfaces.items[index], interface_path);
             const auto& value = interfaces.items[index + 2];
-            for (const auto color : {text_box_background, text_box_foreground}) {
-                if (id != color.interface_id) continue;
+            for (const auto& [color, interface_id] : std::array{
+                    std::pair{morph_background_color, 3u}, std::pair{morph_foreground_color, profile.foreground_id}}) {
+                if (id != interface_id) continue;
                 const auto decoded = decode_control_color(value, interface_path);
                 if (decoded.kind == model::ColorKind::absolute)
                     properties.set_explicit(model::PropertyId::from_name(color.name), decoded);
             }
-            if (id == 13 && ls::dump_compact(value) != default_font)
+            if (id == profile.font_id && ls::dump_compact(value) != default_font)
                 properties.set_explicit(model::PropertyId::from_name("Font"), decode_control_font(value, interface_path));
         }
-        if (state != forms_text_box_state(properties))
-            fail("OOF1122", state_path, "named TextBox settings", {}, "TextBox state contains unsupported values");
-        events = decode_control_event_collection(info.items[9], child_path(info_path, 9), control.kind());
-        canonical = forms_text_box_control_info(properties, info.items[9]);
+        if (morph != morph_data_state(profile, properties))
+            fail("OOF1122", state_path, "named MorphData settings", {}, "MorphData state contains unsupported values");
+        events = decode_named_control_events(info.items[9], child_path(info_path, 9), morph_event_descriptors(profile.kind));
+        canonical = morph_control_info(profile, properties, info.items[9]);
         const auto& expected = canonical.items[2];
         if (!interfaces.is_list || interfaces.items.size() != expected.items.size())
-            fail("OOF1122", child_path(info_path, 2), "TextBox interface registrations", {}, "TextBox interface registrations are unsupported");
-        require_exact(interfaces.items[0], expected.items[0], child_path(info_path, 2), "TextBox interface count differs");
+            fail("OOF1122", child_path(info_path, 2), "MorphData interface registrations", {}, "MorphData interface registrations are unsupported");
+        require_exact(interfaces.items[0], expected.items[0], child_path(info_path, 2), "MorphData interface count differs");
         for (std::size_t start = 1; start < expected.items.size(); start += 3) {
             bool matched = false;
             for (std::size_t candidate = 1; candidate < interfaces.items.size(); candidate += 3) {
                 if (interfaces.items[candidate].is_list || interfaces.items[candidate].atom != expected.items[start].atom)
                     continue;
-                if (matched) fail("OOF1122", child_path(info_path, 2), "unique TextBox interface registration", {}, "Duplicate TextBox interface registration");
+                if (matched) fail("OOF1122", child_path(info_path, 2), "unique MorphData interface registration", {}, "Duplicate MorphData interface registration");
                 for (std::size_t field = 0; field < 3; ++field)
                     require_exact(interfaces.items[candidate + field], expected.items[start + field],
-                        child_path(info_path, 2), "Unsupported TextBox interface registration");
+                        child_path(info_path, 2), "Unsupported MorphData interface registration");
                 matched = true;
             }
-            if (!matched) fail("OOF1122", child_path(info_path, 2), "TextBox interface registration", {}, "Missing TextBox interface registration");
+            if (!matched) fail("OOF1122", child_path(info_path, 2), "MorphData interface registration", {}, "Missing MorphData interface registration");
         }
         normalized.items[2] = expected;
         const auto preview_path = child_path(info_path, 8);
-        const auto preview = forms_text_box_preview(
-            text_box_rgb(properties, text_box_background).value_or(text_box_background.factory_rgb));
-        if (decode_activex_packet(info.items[8], preview_path, preview.size()) != preview)
-            fail("OOF1122", preview_path, "standard TextBox preview", {}, "TextBox preview is unsupported");
+        const auto preview = morph_preview(profile.kind,
+            morph_rgb(properties, morph_background_color).value_or(morph_background_color.factory_rgb));
+        constexpr std::size_t check_box_caption_cache_size = 330;
+        const auto actual_preview = decode_activex_packet(info.items[8], preview_path,
+            std::max(preview.size(), check_box_caption_cache_size));
+        if (!matches_morph_preview(profile.kind, properties, actual_preview, preview))
+            fail("OOF1122", preview_path, "standard MorphData preview", {}, "MorphData preview is unsupported");
         normalized.items[8] = canonical.items[8];
     } else {
         if (state.size() != 156)
@@ -12779,19 +13045,16 @@ LV encode_active_x_control(const model::OrdinaryFormDocument& document,
     const auto& properties = control.properties();
     const auto* clsid = properties.find(model::PropertyId::from_name("CLSID"));
     const auto* type = clsid ? std::get_if<model::UuidValue>(&clsid->value) : nullptr;
-    const bool text_box = type && type->canonical == forms_text_box_clsid;
-    if (!type || (!text_box && type->canonical != web_browser_clsid) ||
-        (!text_box && (control.data_path || !control.events.empty())) || !control.children.empty())
+    const auto* morph_profile = type ? find_morph_profile(type->canonical) : nullptr;
+    if (!type || (!morph_profile && type->canonical != web_browser_clsid) ||
+        (!morph_profile && (control.data_path || !control.events.empty())) || !control.children.empty())
         fail("OOF1122", path, "supported ActiveX class with named settings", {}, "ActiveX model is outside the supported profile");
-    if (text_box) {
-        constexpr auto allowed = [] {
-            constexpr std::array<std::string_view, 6> settings{"CLSID", "MaxLength", "BackColor", "ForeColor", "Font", "PasswordChar"};
-            std::array<std::string_view, settings.size() + model::metamodel::forms_text_box_booleans.size()> names{};
-            std::ranges::copy(settings, names.begin());
-            std::ranges::transform(model::metamodel::forms_text_box_booleans, names.begin() + settings.size(),
-                &model::metamodel::FormsTextBoxBoolean::name);
-            return names;
-        }();
+    if (morph_profile) {
+        std::vector<std::string_view> allowed{"CLSID", "BackColor", "ForeColor", "Font", "InitialValue"};
+        if (morph_profile->kind != MorphClass::check_box) allowed.push_back("MaxLength");
+        if (morph_profile->kind == MorphClass::text_box) allowed.push_back("PasswordChar");
+        if (morph_profile->allows_caption) allowed.push_back("Caption");
+        for (const auto& flag : model::metamodel::forms_text_box_booleans) allowed.push_back(flag.name);
         require_allowed_properties(properties, allowed, path);
     } else
         require_allowed_properties(properties,
@@ -12799,7 +13062,9 @@ LV encode_active_x_control(const model::OrdinaryFormDocument& document,
              "RegisterAsBrowser", "RegisterAsDropTarget"}, path);
     const auto& descriptor = model::metamodel::descriptor_for(model::ControlKind::active_x_control);
     return list({raw(std::string(descriptor.guid)), raw(std::to_string(control.id.value())),
-        text_box ? forms_text_box_control_info(properties, encode_control_event_collection(document, control, "$/ActiveXControl/Events"))
+        morph_profile ? morph_control_info(*morph_profile, properties,
+                   encode_named_control_events(document, model::ControlRef{control.id}, control.events,
+                       morph_event_descriptors(morph_profile->kind), "$/ActiveXControl/Events"))
                  : web_browser_control_info(properties),
         encode_geometry(control.position, context, IncomingAnchorLists{}),
         encode_control_metadata(control, path), list({raw("0")})});
@@ -22945,9 +23210,10 @@ static Result<model::OrdinaryFormDocument> decode_document_impl(
                     const auto* linked_attribute = binding ? &*binding : nullptr;
                     if (kind == model::ControlKind::active_x_control) {
                         child = decode_active_x_control(record, record_path, context);
-                        if (binding && std::get<model::UuidValue>(child.control.properties().find(
-                                model::PropertyId::from_name("CLSID"))->value).canonical != forms_text_box_clsid)
-                            fail("OOF1122", "$/2/3", "bound Forms.TextBox.1", {}, "This ActiveX class does not support a DataPath");
+                        if (binding && !find_morph_profile(std::get<model::UuidValue>(child.control.properties().find(
+                                model::PropertyId::from_name("CLSID"))->value).canonical))
+                            fail("OOF1122", "$/2/3", "MorphData class supporting DataPath", {},
+                                "This ActiveX class does not support a DataPath");
                     } else if (guid == label_descriptor.guid) {
                         child = decode_label(record, record_path, context, warnings, reconstruction_complete);
                     } else if (calendar_field_guid) {

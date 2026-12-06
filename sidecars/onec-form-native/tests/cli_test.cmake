@@ -113,10 +113,10 @@ file(WRITE "${browser_dir}/Form.xml" "${other_active_x}")
 run_cli(1 "reject unsupported ActiveX class" build "${browser_dir}/Form.xml" "${browser_dir}/unsupported.bin" --json)
 require_contains("${CLI_STDOUT}" "OOF1122" "unsupported ActiveX has a storage diagnostic")
 
-set(text_box_dir "${test_root}/activex-text-box")
-file(MAKE_DIRECTORY "${text_box_dir}/Form")
-file(WRITE "${text_box_dir}/Form/Module.bsl" "${module_text}")
-file(WRITE "${text_box_dir}/Form.xml" [=[
+set(morph_dir "${test_root}/activex-morph-data")
+file(MAKE_DIRECTORY "${morph_dir}/Form")
+file(WRITE "${morph_dir}/Form/Module.bsl" "${module_text}")
+file(WRITE "${morph_dir}/Form.xml" [=[
 <Form id="1" name="Main" ordinaryFormVersion="2.1">
   <Attributes>
     <Attribute id="100" name="DataInput0">
@@ -154,12 +154,33 @@ file(WRITE "${text_box_dir}/Form.xml" [=[
         <OnChange id="115">TextBoxOnChange</OnChange>
       </Events>
     </ActiveXControl>
+    <ActiveXControl name="CheckBox" id="120">
+      <Position><Height>24</Height><Width>160</Width></Position>
+      <CLSID>8bd21d40-ec42-11ce-9e0d-00aa006002f3</CLSID>
+      <Caption>Проверено</Caption>
+      <InitialValue>1</InitialValue>
+      <Events>
+        <DblClick id="121">CheckBoxDblClick</DblClick>
+        <Click id="122">CheckBoxClick</Click>
+      </Events>
+    </ActiveXControl>
+    <ActiveXControl name="ComboBox" id="130">
+      <Position><Height>24</Height><Width>160</Width></Position>
+      <CLSID>8bd21d30-ec42-11ce-9e0d-00aa006002f3</CLSID>
+      <MaxLength>27</MaxLength>
+      <InitialValue>Déjà</InitialValue>
+      <Events>
+        <DropButtonClick id="131">ComboBoxDropButtonClick</DropButtonClick>
+        <KeyDown id="132">ComboBoxKeyDown</KeyDown>
+        <Click id="133">ComboBoxClick</Click>
+      </Events>
+    </ActiveXControl>
   </ChildItems>
 </Form>
 ]=])
-run_cli(0 "assemble bound Forms TextBox" build "${text_box_dir}/Form.xml" "${text_box_dir}/Form.bin")
-run_cli(0 "read bound Forms TextBox" dump "${text_box_dir}/Form.bin" "${text_box_dir}/reopened/Form.xml")
-file(READ "${text_box_dir}/reopened/Form.xml" text_box_reopened)
+run_cli(0 "assemble Forms MorphData" build "${morph_dir}/Form.xml" "${morph_dir}/Form.bin")
+run_cli(0 "read Forms MorphData" dump "${morph_dir}/Form.bin" "${morph_dir}/reopened/Form.xml")
+file(READ "${morph_dir}/reopened/Form.xml" text_box_reopened)
 foreach(property IN ITEMS "<DataPath attributeId=\"100\"/>" "<Entry term=\"string\" length=\"20\"/>"
     "<MaxLength>37</MaxLength>" "<MultiLine>true</MultiLine>" "<Height>48</Height>" "<Width>160</Width>"
     "<Locked>true</Locked>" "<AutoTab>true</AutoTab>" "blue=\"214\"" "blue=\"78\""
@@ -171,10 +192,16 @@ foreach(event IN ITEMS BeforeDragOver BeforeDropOrPaste DblClick DropButtonClick
     KeyPress KeyUp MouseDown MouseMove MouseUp OnChange)
   require_contains("${text_box_reopened}" ">TextBox${event}</${event}>" "Forms TextBox event round trip")
 endforeach()
-run_cli(0 "reassemble bound Forms TextBox" build "${text_box_dir}/reopened/Form.xml" "${text_box_dir}/second.bin")
-run_cli(0 "reopen rebuilt Forms TextBox" dump "${text_box_dir}/second.bin" "${text_box_dir}/second/Form.xml")
-require_file_equals("${text_box_dir}/second/Form.xml" "${text_box_reopened}" "Forms TextBox named model round trip")
-require_file_equals("${text_box_dir}/second/Form/Module.bsl" "${module_text}" "Forms TextBox module round trip")
+foreach(property IN ITEMS "<Caption>Проверено</Caption>" "<InitialValue>1</InitialValue>"
+    "<InitialValue>Déjà</InitialValue>" "<MaxLength>27</MaxLength>"
+    ">CheckBoxDblClick</DblClick>" ">CheckBoxClick</Click>" ">ComboBoxDropButtonClick</DropButtonClick>"
+    ">ComboBoxKeyDown</KeyDown>" ">ComboBoxClick</Click>")
+  require_contains("${text_box_reopened}" "${property}" "Forms MorphData property and event round trip")
+endforeach()
+run_cli(0 "reassemble Forms MorphData" build "${morph_dir}/reopened/Form.xml" "${morph_dir}/second.bin")
+run_cli(0 "reopen rebuilt Forms MorphData" dump "${morph_dir}/second.bin" "${morph_dir}/second/Form.xml")
+require_file_equals("${morph_dir}/second/Form.xml" "${text_box_reopened}" "Forms MorphData named model round trip")
+require_file_equals("${morph_dir}/second/Form/Module.bsl" "${module_text}" "Forms MorphData module round trip")
 
 # Недоверенный пакет не должен читать модуль вне своего каталога.
 set(module_escape_root "${test_root}/module-escape/Form")
@@ -481,7 +508,7 @@ math(EXPR remaining_total "${remaining_properties}+${remaining_events}+${remaini
 if(NOT coverage_ok OR NOT coverage_version STREQUAL "8.5.1.1343" OR
    NOT catalog_controls EQUAL 26 OR NOT target_controls EQUAL 25 OR
    NOT excluded_count EQUAL 1 OR NOT excluded_control STREQUAL "ActiveXControl" OR
-   NOT catalog_properties EQUAL 622 OR NOT excluded_properties EQUAL 27 OR
+   NOT catalog_properties EQUAL 624 OR NOT excluded_properties EQUAL 29 OR
    NOT descriptor_complete STREQUAL "OFF" OR remaining_total LESS 1)
   message(FATAL_ERROR "coverage JSON has unexpected values: ${CLI_STDOUT}")
 endif()
