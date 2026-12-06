@@ -189,7 +189,9 @@ void print_conversion_result(
         if (converted_forms) {
             std::cout << "Converted ordinary forms: " << *converted_forms;
             if (failed_forms) std::cout << ", failed: " << failed_forms;
-            std::cout << " [" << path_text(output) << "]\n";
+            if (!output.empty()) std::cout << " [" << path_text(output) << ']';
+            else std::cout << " (output tree not published)";
+            std::cout << '\n';
         }
         for (const auto& item : diagnostics) {
             std::cerr << oof::to_string(item.severity) << ' ' << item.code << ": " << item.message;
@@ -200,8 +202,10 @@ void print_conversion_result(
     }
     std::cout << "{\"ok\":" << (failed_forms ? "false" : "true") << ",\"command\":";
     print_json_string(std::cout, command);
-    std::cout << ",\"output\":";
-    print_json_string(std::cout, path_text(output));
+    if (!output.empty()) {
+        std::cout << ",\"output\":";
+        print_json_string(std::cout, path_text(output));
+    }
     if (converted_forms) std::cout << ",\"convertedForms\":" << *converted_forms;
     if (failed_forms) std::cout << ",\"failedForms\":" << failed_forms;
     std::cout << ",\"diagnostics\":[";
@@ -941,7 +945,7 @@ int convert_tree(std::string_view command, const fs::path& input, const fs::path
         ++converted;
     }
     if (!failed_forms.empty() && (!draft || converted == 0)) {
-        print_diagnostics(diagnostics, json);
+        print_conversion_result(command, {}, diagnostics, json, converted, failed_forms.size());
         return 1;
     }
 
