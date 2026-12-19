@@ -2811,6 +2811,7 @@
   <xs:complexType name="TableColumnControlType">
     <xs:sequence>
       <xs:element name="ValueType" type="TypeDomainValueType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="InheritClientWindowContext" type="xs:boolean" minOccurs="0" maxOccurs="1"/>
       <xs:element name="DefaultStringLength" type="xs:unsignedInt" minOccurs="0" maxOccurs="1"/>
       <xs:element name="TypeLink" type="TypeLinkType" minOccurs="0" maxOccurs="1"/>
       <xs:choice minOccurs="0" maxOccurs="unbounded">

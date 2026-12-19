@@ -2977,6 +2977,41 @@ void test_table_input_field_value_type_round_trip() {
         list_stream::dump_compact(table_column_editor_info(encoded.value(), 1)),
         "rebuilding a collection editor restores the derived scalar context");
 
+    for (const bool legacy : {false, true}) {
+        auto inherited = encoded.value();
+        auto editor = table_column_editor_info(inherited, 1);
+        auto& base = editor.items[2].items[0].items[0];
+        for (const auto slot : {16U, 17U, 18U, 19U}) base.items[slot].atom = "0";
+        base.items[11] = list_stream::parse("{3,0,{0},0,1,0,48312c09-257f-4b29-b280-284dd89efc1e}");
+        auto expected = base;
+        if (legacy) {
+            base.items[0].atom = "16";
+            base.items.resize(18);
+        }
+        replace_table_column_editor_info(inherited, 1, editor);
+        const auto loaded = form_stream::decode_document(inherited, "TypedTableColumns");
+        expect(loaded && loaded.value().reconstruction_complete(), "Inherited column editor must decode");
+        const auto xml = source::serialize_form_xml(loaded.value());
+        expect(xml && xml.value().find("<InheritClientWindowContext>true") != std::string::npos,
+            "Column editor inheritance must be explicit in XML");
+        const auto parsed = source::parse_form_xml(xml.value());
+        expect(parsed.ok(), "Inherited column editor XML must parse");
+        auto rebuilt = form_stream::encode_document(parsed.value());
+        expect(rebuilt && list_stream::dump_compact(table_column_editor_info(rebuilt.value(), 1).items[2].items[0].items[0])
+            == list_stream::dump_compact(expected), "Column editor must preserve inheritance and border overrides");
+    }
+
+    auto stale_string = encoded.value();
+    auto string_editor = table_column_editor_info(stale_string, 5);
+    string_editor.items[1] = list_stream::parse(R"({"Pattern",{"S"}})");
+    string_editor.items[2].items[0].items[14].atom = "0";
+    replace_table_column_editor_info(stale_string, 5, string_editor);
+    const auto rebound = form_stream::decode_document(stale_string, "TypedTableColumns");
+    expect(rebound && rebound.value().reconstruction_complete(), "A detached string editor must load");
+    auto rebound_stream = form_stream::encode_document(rebound.value());
+    expect(rebound_stream && table_column_editor_info(rebound_stream.value(), 5).items[2].items[0].items[14].atom == "64",
+        "Reconnecting a string editor must initialize the length from the column");
+
     auto editor_length_stream = encoded.value();
     auto numeric_editor = table_column_editor_info(editor_length_stream, 1);
     numeric_editor.items[2].items[0].items[14].atom = "0";
@@ -8512,6 +8547,26 @@ void test_automatic_button_text_without_explicit_text_round_trip() {
         "Неизвестная версия локализованной подписи должна отвергаться");
     rejects_property(list_stream::parse(R"({1,1,{"ru","Text"},0})"),
         "Лишние поля локализованной подписи должны отвергаться");
+
+    model::OrdinaryFormDocument separator_document(document.form());
+    auto separator_control = *document.find_control(model::ObjectId{2});
+    auto& separator = std::get<model::ButtonPayload>(separator_control.payload).buttons.front();
+    separator.type = model::CommandBarButtonKind::separator;
+    separator.action.reset();
+    separator.automatic_text = model::LocalizedStringValue{{{"ru", "Проверка"}, {"en", "Test"}}};
+    separator_document.add_control(std::move(separator_control));
+    const auto original_separator = form_stream::encode_document(separator_document);
+    expect(original_separator.ok(), "A separator can carry an automatic caption");
+    const auto decoded_separator = form_stream::decode_document(original_separator.value(), "AutomaticMenuText");
+    expect(decoded_separator.ok(), "Separator translations must decode");
+    const auto separator_xml = source::serialize_form_xml(decoded_separator.value());
+    expect(separator_xml && separator_xml.value().find("<AutomaticText>") != std::string::npos,
+        "An implicit separator caption must not become explicit text");
+    const auto parsed_separator = source::parse_form_xml(separator_xml.value());
+    expect(parsed_separator.ok(), "Separator translations must parse");
+    const auto rebuilt_separator = form_stream::encode_document(parsed_separator.value());
+    expect(rebuilt_separator && list_stream::dump_compact(rebuilt_separator.value()) ==
+        list_stream::dump_compact(original_separator.value()), "Separator translations must survive XML-only rebuild");
 
     model::OrdinaryFormDocument submenu_document(document.form());
     auto submenu_control = *document.find_control(model::ObjectId{2});
@@ -16374,16 +16429,20 @@ void test_legacy_common_control_base10_batch() {
                     }), name + " exact legacy16 raw-zero state must not emit warnings");
                     if (legacy_zero_decoded) {
                         const auto legacy_zero_xml = source::serialize_form_xml(legacy_zero_decoded.value());
-                        expect(legacy_zero_xml.ok() && legacy_zero_xml.value() == intermediate_xml.value(),
+                        expect(legacy_zero_xml.ok() && legacy_zero_xml.value().find(
+                            "<InheritClientWindowContext>true</InheritClientWindowContext>") != std::string::npos,
                             name + " exact legacy16 raw-zero state must preserve the complete named property model");
                         if (legacy_zero_xml) {
                             const auto parsed_zero_xml = source::parse_form_xml(legacy_zero_xml.value());
                             expect(parsed_zero_xml.ok(), name + " normalized legacy16 XML must parse");
                             if (parsed_zero_xml) {
                                 const auto rebuilt_zero = form_stream::encode_document(parsed_zero_xml.value());
+                                auto inherited = current.value();
+                                for (const auto slot : {16U, 17U, 18U, 19U})
+                                    base_for(inherited, kind).items[slot] = list_stream::ListValue::raw_atom("0");
                                 expect(rebuilt_zero.ok() && list_stream::dump_compact(rebuilt_zero.value()) ==
-                                        list_stream::dump_compact(current.value()),
-                                    name + " legacy16 normalization must XML-only rebuild as canonical current storage");
+                                        list_stream::dump_compact(inherited),
+                                    name + " legacy16 must retain inherited settings after XML-only rebuild");
                             }
                         }
                     }

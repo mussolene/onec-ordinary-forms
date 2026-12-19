@@ -1942,6 +1942,7 @@ std::string generate_ordinary_form_xsd(const Metamodel& metamodel) {
         "  <xs:complexType name=\"TableColumnControlType\">\n"
         "    <xs:sequence>\n"
         "      <xs:element name=\"ValueType\" type=\"TypeDomainValueType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
+        "      <xs:element name=\"InheritClientWindowContext\" type=\"xs:boolean\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"DefaultStringLength\" type=\"xs:unsignedInt\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         "      <xs:element name=\"TypeLink\" type=\"TypeLinkType\" minOccurs=\"0\" maxOccurs=\"1\"/>\n"
         ;

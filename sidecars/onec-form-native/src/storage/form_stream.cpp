@@ -1780,7 +1780,7 @@ LV encode_control_border(const model::BorderValue& border, std::string_view path
             owner != model::ControlKind::usual_group && owner != model::ControlKind::chart))
         fail("OOF1122", std::string(path), "supported absolute Border type and integer width 0..5",
             "unsupported border", "Border cannot be represented by this control");
-    const auto state = border == control_border_default(owner) ? "0" : "3";
+    const auto state = border.without_overrides || border == control_border_default(owner) ? "0" : "3";
     const auto family = border.family.value_or(owner == model::ControlKind::usual_group
         ? model::BorderFamily::group_box : model::BorderFamily::controls);
     const auto factory = family == model::BorderFamily::group_box ? group_box_border_class : controls_border_class;
@@ -1836,6 +1836,8 @@ model::BorderValue decode_control_border(const LV& value, std::string_view path,
     if (factory == group_box_border_class && !owner_uses_group_box) border.family = model::BorderFamily::group_box;
     if ((factory == controls_border_class || factory == null_uuid) && owner_uses_group_box)
         border.family = model::BorderFamily::controls;
+    if (owner == model::ControlKind::input_field && state == 0)
+        border.without_overrides = true;
     const auto expected = encode_control_border(border, path, owner);
     normalized.items[5] = expected.items[5];
     if (owner == model::ControlKind::splitter && border == control_border_default(owner) &&
@@ -2085,8 +2087,11 @@ constexpr std::array common_base_state_slots{16U, 17U, 18U, 19U};
 constexpr std::size_t common_base_legacy_interface_hint_slot = 14;
 
 bool inherits_all_window_settings(const LV& base) {
+    // Generation 16 stores only variant and OS. Designer supplies zero for both missing fields.
+    const bool legacy = base.items.size() == 18 && same_list_value(base.items[0], raw("16"));
+    if (!legacy && (base.items.size() != 21 || !same_list_value(base.items[0], raw("19")))) return false;
     return std::ranges::all_of(common_base_state_slots, [&](const auto slot) {
-        return same_list_value(base.items[slot], raw("0"));
+        return slot >= base.items.size() || same_list_value(base.items[slot], raw("0"));
     });
 }
 
@@ -2101,8 +2106,9 @@ Record* locate_window_control_base(Record& record, model::ControlKind kind) {
         if (!base->is_list || index >= base->items.size()) return nullptr;
         base = &base->items[index];
     }
-    return base->is_list && base->items.size() == 21 && same_list_value(base->items[0], raw("19"))
-        ? base : nullptr;
+    if (!base->is_list) return nullptr;
+    if (base->items.size() == 21 && same_list_value(base->items[0], raw("19"))) return base;
+    return base->items.size() == 18 && same_list_value(base->items[0], raw("16")) ? base : nullptr;
 }
 
 bool button_inherits_client_window(const LV& base) {
@@ -7282,6 +7288,15 @@ LV canonical_table_column_editor_info(const model::TableColumnControl& control,
             std::span<const model::PictureAsset>{};
         write_editor_pictures(payload, control.properties, assets, path, attachments);
     }
+    if (control.inherit_client_window_context) {
+        for (const auto name : {"ClientOSInfo", "ClientInterfaceTheme", "ClientInterfaceScale"})
+            if (control.properties.contains(model::PropertyId::from_name(name)))
+                fail("OOF1122", std::string(path), "inherited window without overrides", name,
+                    "Editor window context conflicts with explicit settings");
+        auto& payload = control.kind == model::ControlKind::input_field ? info.items[2].items[0] : info.items[1];
+        auto& base = control.kind == model::ControlKind::check_box ? payload.items[0].items[0] : payload.items[0];
+        for (const auto slot : common_base_state_slots) base.items[slot] = raw("0");
+    }
     if (control.choices) write_choice_field_list(info.items[1], *control.choices, path);
     if (document) {
         const auto slot = control.kind == model::ControlKind::input_field ? 4U : 2U;
@@ -9818,15 +9833,10 @@ DecodedMenu decode_button_menu(const LV& menu, std::string_view path, std::strin
                 normalized.items[10] = raw("0");
             }
             if (!text_present) {
-                if (entry.type == model::CommandBarButtonKind::separator) {
-                    normalized.items[4] = encoded_localized(std::string_view{});
-                } else {
-                    // This caption belongs to the button. An Action can exist
-                    // without supplying text for the current client language.
-                    for (auto& translation : automatic_text.items)
-                        translation.text = normalize_model_line_endings(translation.text);
-                    entry.automatic_text = std::move(automatic_text);
-                }
+                // Designer retains the localized caption even for a separator.
+                for (auto& translation : automatic_text.items)
+                    translation.text = normalize_model_line_endings(translation.text);
+                entry.automatic_text = std::move(automatic_text);
             }
             const auto priority_path = child_path(child_path(group_path, 6 + 2 * i), 8);
             const auto priority = raw_atom(props.items[8], priority_path);
@@ -11999,7 +12009,7 @@ DecodedControl decode_button(const LV& record, std::string_view path, const Geom
     const std::string base_path = child_path(properties_path, 0);
     read_common_control_base(base, base_path, [&] {
         return canonical_button_base(true);
-    }, {warnings, raw_id, "Button", CommonControlBaseStatePolicy::button_inherited_window});
+    }, {warnings, raw_id, "Button", CommonControlBaseStatePolicy::button_inherited_window, true});
     auto common = decode_common_control_base(base, base_path, CommonControlBaseCapabilities{
         true, true, model::ControlKind::button, std::nullopt, model::ControlKind::button});
     const bool enabled = common.enabled;
@@ -19245,6 +19255,7 @@ model::TableColumn decode_table_column(
         std::vector<LV> original_links;
         bool input_field_scalar_pair = false;
         bool only_generated_scalar_context = false;
+        bool inherited_window = false;
         bool default_system_enum = false;
         model::TypeDomainPatternValue editor_type;
         if (editor_kind == model::ControlKind::check_box) read_check_box_info(editor_info, editor_path);
@@ -19280,6 +19291,7 @@ model::TableColumn decode_table_column(
                 generation == "21" && stored_property_arity == 39 &&
                 same_list_value(info.items[1].items[0], raw("16")) && base.is_list && base.items.size() == 13 &&
                 same_list_value(base.items[0], raw("10"));
+            inherited_window = inherits_all_window_settings(base);
             read_common_control_base(base, base_path, [&] {
                 return canonical_input_field_info({}, true, false, {}, {}, {}).items[2].items[0].items[0];
             }, {warnings, table_id, "TableColumn.InputField", CommonControlBaseStatePolicy::strict_default_layouts, true});
@@ -19293,9 +19305,12 @@ model::TableColumn decode_table_column(
                 column.control->properties.set_explicit(model::PropertyId::from_name("Shortcut"), shortcut);
             const auto type_path = child_path(editor_path, 1);
             auto stored_type = type_domain(editor_info.items[1], type_path);
-            const bool reconnect_numeric = !metadata_column && !tree_source && !source_extension &&
-                is_single_numeric_type_domain(column_type) && is_single_numeric_type_domain(stored_type) &&
-                stored_type != column_type;
+            const bool reconnect = !metadata_column && !tree_source && !source_extension && stored_type != column_type;
+            const bool reconnect_numeric = reconnect && is_single_numeric_type_domain(column_type) &&
+                is_single_numeric_type_domain(stored_type);
+            if (reconnect && is_single_string_type_domain(column_type) && is_single_string_type_domain(stored_type) &&
+                same_list_value(payload.items[input_field_mode_slot], raw("0")))
+                payload.items[input_field_length_slot] = raw(std::to_string(model::input_field_default_qualifiers(column_type).length));
             // ValueTable and ValueTree seed the editor from the enclosing column on load.
             editor_type = metadata_column ? std::move(stored_type) : column_type;
             if (can_repair_owner && editor_type.entries.size() == 1) {
@@ -19475,6 +19490,7 @@ model::TableColumn decode_table_column(
                 column.control->choices = read_choice_field_properties(payload, embedded_payload_path);
                 read_embedded_choice_options(payload, column.control->properties, embedded_payload_path);
                 const auto base_path = child_path(embedded_payload_path, 0);
+                inherited_window = inherits_all_window_settings(payload.items[0]);
                 read_common_control_base(payload.items[0], base_path, [&] {
                     return canonical_choice_field_info(true, std::string{}, {}).items[1].items[0];
                 }, {warnings, table_id, "TableColumn.ChoiceField", CommonControlBaseStatePolicy::choice_editor_window});
@@ -19485,9 +19501,10 @@ model::TableColumn decode_table_column(
                 auto& properties = payload.items[0];
                 const auto properties_path = child_path(embedded_payload_path, 0);
                 const auto base_path = child_path(properties_path, 0);
+                inherited_window = inherits_all_window_settings(properties.items[0]);
                 read_common_control_base(properties.items[0], base_path, [&] {
                     return canonical_check_box_info(true, std::string{}, std::string{}).items[1].items[0].items[0];
-                }, {warnings, table_id, "TableColumn.CheckBox", CommonControlBaseStatePolicy::strict_default_layouts});
+                }, {warnings, table_id, "TableColumn.CheckBox", CommonControlBaseStatePolicy::strict_default_layouts, true});
                 decode_embedded_editor_base(properties.items[0], editor_kind, column.control->properties, base_path);
                 if (bool_atom(properties.items[0].items[control_base_transparent.slot], base_path))
                     column.control->properties.set_explicit(model::PropertyId::from_name("Transparent"), true);
@@ -19565,6 +19582,7 @@ model::TableColumn decode_table_column(
                 check_box ? canonical_payload.items[0] : canonical_payload, column.control->properties,
                 editor_path + "/base", editor_kind, false);
         }
+        column.control->inherit_client_window_context = inherited_window;
         report_unrepresented_fields(editor_info, canonical_editor, editor_path, "TableColumn", table_id, warnings, reconstruction_complete);
         if (link_context.owner_repair) warnings.push_back(std::move(*link_context.owner_repair));
     }
@@ -24556,7 +24574,7 @@ Result<list_stream::ListValue> encode_document(
                     auto* base = locate_window_control_base(record, control->kind());
                     const auto& properties = control->properties();
                     const auto specs = model::detail::control_window_theme_and_scale(control->kind());
-                    if (!base || properties.find(model::PropertyId::from_name(model::detail::client_os_info)) ||
+                    if (!base || base->items.size() != 21 || properties.find(model::PropertyId::from_name(model::detail::client_os_info)) ||
                         properties.find(model::PropertyId::from_name(model::detail::inherit_client_os_info)) ||
                         std::ranges::any_of(specs, [&](const auto& spec) {
                             return properties.find(model::PropertyId::from_name(spec.property)) != nullptr;

@@ -1346,8 +1346,9 @@ void test_table_column_editor_schema(xmlNodePtr schema, xmlSchemaPtr compiled) {
     xmlNodePtr type = schema_component(schema, "complexType", "TableColumnControlType");
     expect(type != nullptr, "Table Column Control must have its named type");
     const auto elements = direct_children(direct_child(type, "sequence"), "element");
-    const std::array<std::pair<std::string_view, std::string_view>, 57> expected{{
-        {"ValueType", "TypeDomainValueType"}, {"DefaultStringLength", "xs:unsignedInt"},
+    const std::array<std::pair<std::string_view, std::string_view>, 58> expected{{
+        {"ValueType", "TypeDomainValueType"}, {"InheritClientWindowContext", "xs:boolean"},
+        {"DefaultStringLength", "xs:unsignedInt"},
         {"TypeLink", "TypeLinkType"}, {"Enabled", "xs:boolean"},
         {"ReadOnly", "xs:boolean"}, {"Wrap", "xs:boolean"}, {"ChooseType", "xs:boolean"},
         {"ChoiceButton", "xs:boolean"}, {"OpenButton", "xs:boolean"}, {"ClearButton", "xs:boolean"},

@@ -84,7 +84,7 @@ bool valid_border_value(const BorderValue& value) noexcept {
                 (!value.family || *value.family == BorderFamily::controls || *value.family == BorderFamily::group_box) &&
                 (value.border_type != ControlBorderType::rounded || value.width == 1);
         case BorderKind::style_reference:
-            if (value.family || (value.border_type == ControlBorderType::rounded && value.width != 1)) return false;
+            if (value.without_overrides || value.family || (value.border_type == ControlBorderType::rounded && value.width != 1)) return false;
             if (std::holds_alternative<std::monostate>(value.style)) return true;
             if (const auto* name = std::get_if<QualifiedName>(&value.style)) return !name->value.empty();
             if (const auto* composite = std::get_if<CompositeIdValue>(&value.style)) {
@@ -5297,7 +5297,7 @@ ValidationReport OrdinaryFormDocument::validate() const {
                         }
                     }
                     if (!item.automatic_text.items.empty() && (item.text ||
-                            item.type == CommandBarButtonKind::separator || !valid_localized_string(item.automatic_text)))
+                            !valid_localized_string(item.automatic_text)))
                         invalid("AutomaticText requires valid localized text on a button without explicit Text");
                     if (item.type == CommandBarButtonKind::separator &&
                         (item.changes_data ||

@@ -473,6 +473,7 @@ struct BorderValue {
     std::optional<BorderFamily> family;
     bool override_type = false;
     bool override_width = false;
+    bool without_overrides = false;
 
     friend bool operator==(const BorderValue&, const BorderValue&) = default;
 };
@@ -1948,6 +1949,7 @@ struct TableColumnControl {
     std::optional<std::uint32_t> default_string_length;
     std::optional<ScalarControllerPlacement> scalar_controller;
     std::optional<ChoiceFieldList> choices{};
+    bool inherit_client_window_context = false;
 };
 
 enum class TableSourceExtensionKind : std::uint8_t {

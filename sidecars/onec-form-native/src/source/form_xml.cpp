@@ -916,10 +916,11 @@ model::BorderValue parse_border(xmlNodePtr node) {
     const auto kind = required_attribute(node, "kind");
     if (kind == "absolute") {
         if (seen.contains("styleName") || seen.contains("styleObjectId") || seen.contains("styleUuid") ||
-            seen.contains("overrideType") || seen.contains("overrideWidth")) {
+            seen.contains("overrideType") != seen.contains("overrideWidth") || value.override_type || value.override_width) {
             fail("OOF2003", node, {}, "Border", "absolute border without style attributes", "style",
                 "Absolute Border must not carry a style reference");
         }
+        value.without_overrides = seen.contains("overrideType");
         const auto type_name = required_attribute(node, "borderType");
         const auto type = std::ranges::find(border_type_names, type_name,
             &std::pair<model::ControlBorderType, std::string_view>::second);
@@ -4641,6 +4642,14 @@ private:
                             if (!value_type.entries.empty()) column.control->value_type = std::move(value_type);
                             continue;
                         }
+                        if (property_name == "InheritClientWindowContext") {
+                            if (!control_properties.insert(property_name).second)
+                                fail("OOF2003", property_node, std::string(owner), property_name,
+                                    "one window context", "duplicate", "Duplicate editor window context");
+                            column.control->inherit_client_window_context =
+                                parse_boolean(node_text(property_node), property_node, property_name, owner);
+                            continue;
+                        }
                         if (property_name == "DefaultStringLength") {
                             if (column.control->kind != model::ControlKind::input_field ||
                                 !control_properties.insert(property_name).second)
@@ -4889,7 +4898,7 @@ private:
                 if (field == "Picture") return !clear_picture;
                 return field != "ClientInterfaceVariant" && field != "ClientInterfaceTheme" &&
                     field != "CommandControlKind" && field != "AutomaticInsertionLocks" && field != "PlacementPriority" &&
-                    field != "Text" && field != "Explanation" && field != "ToolTip" &&
+                    field != "Text" && field != "AutomaticText" && field != "Explanation" && field != "ToolTip" &&
                     field != "Enabled" && field != "Checked";
             }))
             fail("OOF2003", node, std::string(owner), "fields", "supported separator properties", "unsupported field",
@@ -5504,6 +5513,10 @@ private:
             attributes.emplace_back("kind", "absolute");
             attributes.emplace_back("borderType", std::string(type->second));
             attributes.emplace_back("width", std::to_string(value.width));
+            if (value.without_overrides) {
+                attributes.emplace_back("overrideType", "false");
+                attributes.emplace_back("overrideWidth", "false");
+            }
             if (value.family) attributes.emplace_back("family", *value.family == model::BorderFamily::group_box ? "GroupBox" : "Controls");
         } else {
             attributes.emplace_back("kind", "styleReference");
@@ -8028,6 +8041,8 @@ private:
                     if (!column.control->value_type->entries.empty())
                         write_type_domain("ValueType", *column.control->value_type, owner);
                 }
+                if (column.control->inherit_client_window_context)
+                    writer_.text("InheritClientWindowContext", "true");
                 auto length = column.control->default_string_length;
                 std::optional<model::NumericQualifiers> qualifiers_default;
                 const auto& scalar = column.control->scalar_controller;
