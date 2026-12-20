@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-rc.6",
-  "sourceDigest": "sha256:d5210d6cf61760d3d4bfe8754989148b645bca343e2c8ac63d8c58732e7fbb5a",
+  "version": "1.0.0-rc.7",
+  "sourceDigest": "sha256:b7f38f207f1855048b8b7d04da622df15e608a9b01d7d15a6dc4d74f3edfca9b",
   "verification": {
     "descriptorCoverageComplete": false,
     "realCorpusComplete": false,
@@ -18,7 +18,8 @@
         "ev_5865efbb74d143cda0e14d11223228a1",
         "ev_e3c231e89445464f968bba5633264e9b"
       ],
-      "nativeGettersBasis": "The Linux getter results cover the original ten-control fixture from rc.4. No new getter sweep was performed for rc.6."
+      "nativeGettersBasis": "The Linux getter results cover the original ten-control fixture from rc.4. No new getter sweep was performed for rc.6.",
+      "releaseBasis": "Native checks were performed on rc.6 (sha256:d5210d6cf61760d3d4bfe8754989148b645bca343e2c8ac63d8c58732e7fbb5a). The only change to fingerprinted sources in rc.7 is the OOF_VERSION string in CMakeLists.txt. Designer checks were not repeated."
     },
     "corpus": {
       "scope": "Strict BIN to XML to BIN to XML on a focused set of 102 forms with the rc.6 CLI. Named XML, modules and resources compared byte for byte. The rc.5 regression set was not rerun.",
