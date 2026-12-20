@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-rc.5",
-  "sourceDigest": "sha256:8e64a372771e8e16e458aa52418d97e6f51dbfa5da6b44aa5b3f618726d4331d",
+  "version": "1.0.0-rc.6",
+  "sourceDigest": "sha256:d5210d6cf61760d3d4bfe8754989148b645bca343e2c8ac63d8c58732e7fbb5a",
   "verification": {
     "descriptorCoverageComplete": false,
     "realCorpusComplete": false,
@@ -10,21 +10,20 @@
       "xmlBinRoundTrip": "PASS",
       "nativeGetters": "PASS",
       "strictReload": "PASS",
-      "platform": "8.5.1.1343 Linux, 8.3.27.2214 Windows",
-      "scope": "Linux Designer reopened and reexported the edited README form. Windows Designer reexported four MorphData controls with 41 event assignments and preserved three named XML edits. BSL modules and named XML were compared.",
+      "platform": "8.5.1.1343 Linux",
+      "scope": "Designer reopened original and rebuilt forms in separate external processor variants. All 102 pairs matched in named XML, modules and resources. All 67 implicit separator captions and 800 column editor packets matched. All 11 height edits survived strict reexport.",
       "getterRecordsPerVariant": 1378,
       "evidenceRefs": [
+        "ev_3287b7d8f33c49bf9969dcd0a8d2700d",
         "ev_5865efbb74d143cda0e14d11223228a1",
-        "ev_e3c231e89445464f968bba5633264e9b",
-        "ev_af351bfdbcf64784bd3358ca6f965734",
-        "ev_a0c15d57f7b54beea28de33d57e65148"
+        "ev_e3c231e89445464f968bba5633264e9b"
       ],
-      "nativeGettersBasis": "The reviewed Linux getter sweep from rc.4 is retained for its original ten-control fixture. Candidate-specific Linux and Windows reexports are recorded separately."
+      "nativeGettersBasis": "The Linux getter results cover the original ten-control fixture from rc.4. No new getter sweep was performed for rc.6."
     },
     "corpus": {
-      "scope": "Replay of the 843-form regression set with strict BIN to XML to BIN to XML on the rc.5 CLI. Named XML, modules and resources compared byte for byte.",
-      "sourceForms": 843,
-      "identicalRoundTrips": 843,
+      "scope": "Strict BIN to XML to BIN to XML on a focused set of 102 forms with the rc.6 CLI. Named XML, modules and resources compared byte for byte. The rc.5 regression set was not rerun.",
+      "sourceForms": 102,
+      "identicalRoundTrips": 102,
       "identicalReadFailures": 0,
       "regressions": 0
     }

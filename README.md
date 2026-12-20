@@ -7,9 +7,9 @@
 
 ## Быстрый старт
 
-[Скачайте архив выпуска](https://github.com/mussolene/onec-ordinary-forms/releases) `oof-<версия>-<платформа>.zip` для Windows x64, Linux x64, macOS Intel или macOS Apple Silicon. Для обеих сборок Mac нужна macOS 26 или новее. Распакуйте архив и проверьте запуск командой `./oof --version` в Linux и macOS или `.\oof.exe --version` в PowerShell. Зависимости уже включены в сборки.
+Для Linux x86_64 [скачайте полный архив выпуска](https://github.com/mussolene/onec-ordinary-forms/releases) `onec-ordinary-forms-<версия>-linux-x86_64.tar.gz`. В нём есть `oof`, схемы, документация и пример из `examples/fixtures/minimal/`. Проверьте контрольную сумму по файлу `SHA256SUMS`, распакуйте архив и выполните `./oof --version`.
 
-Чтобы вызывать `oof` по имени, добавьте каталог с исполняемым файлом в `PATH`. Пример ниже находится в `examples/fixtures/minimal/` в исходниках и в полном архиве `onec-ordinary-forms-<версия>-linux-x86_64.tar.gz`.
+[Переносимые ZIP для Windows, Linux и macOS](docs/development.md#переносимые-сборки-cli) собираются отдельно. Для Windows проверьте запуск командой `.\oof.exe --version` в PowerShell. Чтобы вызывать `oof` по имени, добавьте каталог с исполняемым файлом в `PATH`.
 
 Для сборки из исходников нужны компилятор C++20, CMake 3.20+, libxml2 2.14.6+, zlib и ICU 60+. Выполните команды из корня репозитория.
 Если зависимости установлены через Homebrew, добавьте к первой команде `-DCMAKE_PREFIX_PATH="$(brew --prefix)/opt/libxml2;$(brew --prefix)/opt/icu4c"`.
